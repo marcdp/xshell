@@ -30,7 +30,8 @@ export default {
                             <span x-text="item.provider"></span>
                             <span x-text="item.connection ?? '—'"></span>
                             <div style="text-align:right">
-                                <x-button x-if="item.source == 'configured'" class="anchor" icon="x-preview" tooltip="Inspect configured filesystem"
+                                <x-button x-if="item.source == 'configured'" class="anchor" icon="x-preview"
+                                    x-attr:tooltip="item.conflict ? 'Application configuration shadows a stored registration' : 'Inspect configured filesystem'"
                                     x-attr:data-name="item.name" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
                                 <x-button x-if="item.source != 'configured'" class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-name="item.name" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
                                 <x-button x-if="item.source != 'configured'" class="anchor" icon="x-close" tooltip="Delete" x-attr:data-name="item.name" x-on:click="remove" x-attr:disabled="state.busy"></x-button>

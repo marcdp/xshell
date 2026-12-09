@@ -61,7 +61,7 @@
             "returns": {
                 "type": "any",
                 "schema": {"type": ["object", "null"]},
-                "description": "Promise resolving to a defensive definition with source configured or preferences, or null when the definition is missing. Configured definitions are read-only. Conflicts and legacy registrations requiring authentication review are flagged."
+                "description": "Promise resolving to a defensive definition with source configured or preferences, or null when the definition is missing. Configured definitions are read-only and have conflict set to true when they shadow a stored registration."
             }
         },
         "saveDefinition": {

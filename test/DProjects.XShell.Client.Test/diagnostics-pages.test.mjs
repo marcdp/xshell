@@ -251,8 +251,8 @@ test("Modules diagnostics opens the shared stacked details by keyboard and doubl
     const page = { src: "/_assets/xshell-diagnostics/pages/application/modules.js" };
     const navigation = { navigate: t.mock.fn() };
     const controller = ModulesPage.controller({ page, navigation });
-    const row = Object.assign(new EventTarget(), { value: "orders", selected: true, closest() { return this; } });
-    const listView = ListView.controller({ host: { querySelectorAll: () => [row] } });
+    const row = Object.assign(new EventTarget(), { value: "orders", selected: true, getAttribute: () => null, closest() { return this; } });
+    const listView = ListView.controller({ state: { ...ListView.state }, host: { querySelectorAll: () => [row] } });
     row.addEventListener("activate", event => controller.openDetails({ event }));
     assert.match(ModulesPage.template, /x-on:activate="openDetails"/);
     assert.match(ModulesPage.template, /x-prop:value="module\.id"/);
@@ -262,7 +262,7 @@ test("Modules diagnostics opens the shared stacked details by keyboard and doubl
     await listView.keydown({ event: Object.assign(new Event("keydown", { cancelable: true }), { key: "Enter" }) });
     controller.openDetails({ event: { detail: {} } });
     assert.deepEqual(navigation.navigate.mock.calls.map(call => call.arguments[0]), ["orders", "xshell"].map(id => ({
-        href: "page:x:/pages/preferences/modules-module.js", page, open: "stack", params: { id }
+        href: "page:x:/pages/preferences/modules-detail.js", page, open: "stack", params: { id }
     })));
 
     // Keep keyboard and pointer events on the existing external manifest link.

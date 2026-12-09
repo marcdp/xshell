@@ -4,7 +4,8 @@ export default {
     contract:{
         description:"Create or edit an independent Identity and its claims.",
         properties:{
-            identityId:{type:"string", default:null, state:true, query:true, reflect:true, description:"Immutable UUID of the selected Identity."}
+            identityId:{type:"string", default:null, state:true, query:true, reflect:true, description:"Immutable UUID of the selected Identity."},
+            initialName:{type:"string", default:"", state:true, query:true, description:"Suggested name for a new Identity."}
         }
     },
     meta:{
@@ -73,7 +74,7 @@ export default {
                     // A standalone create draft also belongs to the generation active when its editor opens.
                     try {
                         await identities.ready?.();
-                        Object.assign(state, {loading:false, ready:true});
+                        Object.assign(state, {name:state.initialName || "", loading:false, ready:true});
                     } catch (error) {
                         Object.assign(state, {loading:false, error:identityError(error, "Unable to admit the Identity editor.")});
                     }

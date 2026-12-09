@@ -940,7 +940,7 @@ test("Chromium resets historical Vault storage only after explicit authorization
                             }
                             if (layout.name === "metadata") store.put({id:"vault", version:corruption === "metadata" ? 2 : 1});
                             if (layout.name === "secrets" && corruption === "name") {
-                                store.put({id:"legacy", ownerScope:"", name:"x-filesystem:credentials:legacy"});
+                                store.put({id:"legacy", ownerScope:"", name:"old:secret"});
                             }
                         }
                     };

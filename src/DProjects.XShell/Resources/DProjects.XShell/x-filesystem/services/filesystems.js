@@ -5,7 +5,6 @@ import {EntryType, checkAbort} from "../providers/filesystem.js";
 const DEFINITION_PREFIX = "x-filesystem:filesystem:";
 const NAMED_SCHEME = "named";
 const TEST_TIMEOUT = 10000;
-const bundledProviders = new Set(["file", "http", "mem", "opfs"].map(name => new URL(`../providers/filesystem-${name}.js`, import.meta.url).href));
 const routingErrors = Object.freeze({
     "identity-not-found": "The selected Vault Identity does not exist.",
     "connection-not-found": "No eligible Vault Connection matches the filesystem root.",
@@ -198,13 +197,9 @@ export default class Filesystems {
     }
     async saveDefinition(definition) {
         // Validate the complete registration before writing Preferences.
-        if (arguments.length !== 1) throw new TypeError("Save a Filesystem using one definition with a top-level connection reference.");
         const normalized = await this.#normalizeDefinition(definition);
         const {name} = normalized;
         this.#assertWritableDefinition(name);
-        if (definition.connection === undefined && (await this.getDefinition(name))?.needsConnectionReview) {
-            throw new Error(`Choose a Connection reference or explicitly select no authentication for Filesystem '${name}'.`);
-        }
         await this.#resolveDefinition(normalized);
 
         // Invalidate only the matching named runtime identity after the registration commits.
@@ -231,9 +226,6 @@ export default class Filesystems {
         const creation = (async () => {
             const definition = this.#configured.has(name) ? await this.#normalizeDefinition(this.#configured.get(name)) : await this.getDefinition(name);
             if (!definition) throw new Error(`Filesystem definition not found: ${name}`);
-            if (definition.needsConnectionReview) {
-                throw new Error(`Review and re-save Filesystem '${name}' with a Connection reference or explicitly select no authentication.`);
-            }
             const {Implementation, options} = await this.#resolveDefinition(definition);
             return this.#createProvider(definition.provider, options, Implementation, definition.connection);
         })();
@@ -410,10 +402,7 @@ export default class Filesystems {
         return authentication;
     }
     #validateAuthentication(provider, Implementation, connection) {
-        // Refuse to construct a legacy credential-dependent provider with a different argument contract.
-        if ("credentialsDefinition" in Implementation) {
-            throw new Error(`Filesystem provider '${provider}' uses retired credentials. Update the provider and reconfigure its registrations.`);
-        }
+        // Enforce the provider's declared authentication capability.
         const authentication = this.#getProviderAuthentication(provider, Implementation);
         if (connection !== null && authentication === "none") throw new Error(`Filesystem provider '${provider}' does not support Vault authentication.`);
         if (connection === null && authentication === "required") throw new Error(`Filesystem provider '${provider}' requires a Connection reference.`);
@@ -426,15 +415,12 @@ export default class Filesystems {
         if (this.#configured.has(name)) throw new Error(`Filesystem '${name}' is configured and read-only.`);
     }
     async #describeDefinition(name, stored) {
-        // Older custom registrations did not record whether they depended on a Vault Secret.
+        // Describe the effective definition and flag any shadowed Preferences record.
         const configured = this.#configured.has(name);
         const value = configured ? this.#configured.get(name) : stored;
         if (value == null) return null;
         const definition = await this.#normalizeDefinition(value);
-        const needsConnectionReview = !configured && value.connection === undefined &&
-            !bundledProviders.has(this.#providers.get(definition.provider)?.implementation);
-        return {...definition, source: configured ? "configured" : "preferences",
-            ...(configured && stored != null && {conflict: true}), ...(needsConnectionReview && {needsConnectionReview: true})};
+        return {...definition, source: configured ? "configured" : "preferences", ...(configured && stored != null && {conflict: true})};
     }
     async #importProvider(providerId, definition, url = providerId) {
         // Import the implementation class before asking it to deserialize provider configuration.
@@ -611,7 +597,6 @@ export default class Filesystems {
             throw new TypeError("Filesystem definition must be a non-null object.");
         }
         this.#validateDefinitionName(definition.name);
-        if (Object.hasOwn(definition, "credentials")) throw new TypeError("Filesystem credentials are retired. Configure a Vault Connection reference.");
         if (definition.label !== undefined && typeof definition.label !== "string") {
             throw new TypeError("Filesystem definition label must be a string.");
         }

@@ -4,7 +4,7 @@ import test from "node:test";
 
 import IdentitiesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/identities.js";
 import IdentityRemovalPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/identities-remove.js";
-import IdentityPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/identities-identity.js";
+import IdentityPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/identities-detail.js";
 import VaultPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with {type:"json"};
@@ -101,10 +101,12 @@ test("Core Preferences registers peer Identities and Vault entries and new Pages
     }
 });
 
-test("duplicate Identity names preserve the creation draft so the user can retry", async () => {
-    const f = fixture(IdentityPage);
+test("Identity creation prefills a suggested name and preserves the draft on a duplicate", async () => {
+    const f = fixture(IdentityPage, {state:{initialName:first.name}});
     await f.controller.load();
-    Object.assign(f.state, {name:first.name, description:"Keep this draft"});
+    assert.equal(IdentityPage.contract.properties.initialName.query, true);
+    assert.equal(f.state.name, first.name);
+    f.state.description = "Keep this draft";
     await f.controller.save();
     assert.match(f.state.error, /Choose a different name/u);
     assert.equal(f.calls.close, 0);

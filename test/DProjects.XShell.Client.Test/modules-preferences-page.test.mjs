@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import ModulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules.js";
-import ModuleDetailsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules-module.js";
-import RepositoryDetailsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules-repository.js";
+import ModuleDetailsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules-detail.js";
+import RepositoryDetailsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules-repository-detail.js";
 import { createModuleSelection } from "./helpers/manifest-composition.mjs";
 
 const first = {id: "first", url: "https://example.test/first/catalog/index.json", label: "First repository", tags: ["local"]};
@@ -22,7 +22,7 @@ test("activating repository rows opens stacked details by configured position, i
     ]);
     for (const value of [0, 1, null, undefined, -1, "0", 2]) await controller.openRepository({ event: { detail: { value } } });
     assert.deepEqual(navigation.navigate.mock.calls.map(call => call.arguments[0]), [0, 1].map(position => ({
-        href: "page:x:/pages/preferences/modules-repository.js", page, open: "stack", params: { position }
+        href: "page:x:/pages/preferences/modules-repository-detail.js", page, open: "stack", params: { position }
     })));
     await discover.mock.calls[0].result;
 });
@@ -64,7 +64,7 @@ test("repository details retain bootstrap metadata while loading and show curren
     assert.equal(configured.label, first.label);
     await controller.openModule({ event: { detail: { value: "orders" } } });
     assert.deepEqual(navigation.navigate.mock.calls[0].arguments, [{
-        href: "page:x:/pages/preferences/modules-module.js", page, open: "stack", params: { id: "orders", "repository-position": 0 }
+        href: "page:x:/pages/preferences/modules-detail.js", page, open: "stack", params: { id: "orders", "repository-position": 0 }
     }]);
 });
 
@@ -124,7 +124,7 @@ test("activating an installed, saved or available module opens its stacked detai
     ]) {
         await controller.openDetails({ event: { detail: { value } } });
         assert.deepEqual(navigation.navigate.mock.calls.at(-1).arguments, [
-            { href: "page:x:/pages/preferences/modules-module.js", page, open: "stack", params }
+            { href: "page:x:/pages/preferences/modules-detail.js", page, open: "stack", params }
         ]);
     }
 });

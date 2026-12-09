@@ -1,4 +1,4 @@
-export const identityHref = "page:x:/pages/preferences/identities-identity.js";
+export const identityHref = "page:x:/pages/preferences/identities-detail.js";
 export function isPreferenceUuid(value) {
     return typeof value === "string" && value.length === 36 && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(value);
 }

@@ -439,7 +439,6 @@ test("Filesystems.getUrl clones options and stays outside runtime and persistenc
                 return url;
             }
         };
-        static get credentialsDefinition() { throw new Error("credentials must stay private"); }
         static getCacheKey() { throw new Error("preview must not access the runtime cache"); }
         constructor() { throw new Error("preview must not construct an instance"); }
     }`);
@@ -641,38 +640,39 @@ test("configured and stored registrations coexist and conflicting stored data is
     assert.deepEqual(services.resolved, []);
 });
 
-test("Filesystems validates reference syntax, provider capabilities, and legacy registrations before execution", async () => {
+test("Filesystems validates reference syntax and provider capabilities before execution", async () => {
     const implementation = "data:text/javascript," + encodeURIComponent(`export default class {
         static authentication = "required";
         static optionsDefinition = {schema:{type:"object"}, parseUrl() { return {}; }, getUrl() { return "secure:"; }};
         constructor(_services, _options, transport) { this.transport = transport; }
     }`);
-    const legacy = implementation.replace(encodeURIComponent('static authentication = "required";'),
-        encodeURIComponent('static credentialsDefinition = {schema:{type:"object"}};'));
+    const optional = implementation.replace(encodeURIComponent('static authentication = "required";'),
+        encodeURIComponent('static authentication = "optional";'));
     const mem = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-mem.js", import.meta.url).href;
     const key = "x-filesystem:filesystem:";
-    const stored = {name:"old", provider:"secure", options:{}};
-    const preferences = createPreferences([[key + "old", stored], [key + "stale", {name:"stale", provider:"missing", options:{}}]]);
+    const stored = {name:"ordinary", provider:"secure", options:{}};
+    const preferences = createPreferences([[key + stored.name, stored], [key + "stale", {name:"stale", provider:"missing", options:{}}]]);
     const captured = [];
     const authenticatedFetch = {async fetch(url, init) { captured.push([url, init]); }};
-    const {filesystems, serviceScope} = createRuntime({secure:{implementation}, mem:{implementation:mem}, legacy:{implementation:legacy}},
+    const {filesystems, serviceScope} = createRuntime({secure:{implementation}, mem:{implementation:mem}},
         {preferences, authenticatedFetch});
     const definition = {name:"work", provider:"secure"};
     for (const connection of ["", "work:", "Work:files", "work:files:extra", false, {}, 1]) {
         await assert.rejects(filesystems.saveDefinition({...definition, connection}), /Connection reference must be/);
     }
-    await assert.rejects(filesystems.saveDefinition(definition, {token:"retired"}), /one definition/);
     await assert.rejects(filesystems.saveDefinition({...definition, options:{connection:"work:files"}}), /outside provider options/);
     await assert.rejects(filesystems.saveDefinition({...definition, provider:"mem", connection:"work"}), /does not support Vault authentication/);
     await assert.rejects(filesystems.saveDefinition(definition), /requires a Connection reference/);
     await assert.rejects(filesystems.open("secure:"), /requires a Connection reference/);
-    await assert.rejects(filesystems.open("legacy:"), /uses retired credentials/);
-    assert.equal((await filesystems.getDefinition("old")).needsConnectionReview, true);
-    await assert.rejects(filesystems.openNamed("old"), /Review and re-save/);
-    await assert.rejects(filesystems.saveDefinition(stored), /Choose a Connection reference/);
-    assert.deepEqual(await preferences.get(key + "old"), stored);
-    await filesystems.saveDefinition({...stored, connection:"unprovisioned:files"});
-    const {transport} = await filesystems.openNamed("old");
+    const ordinary = createRuntime({secure:{implementation:optional}}, {preferences}).filesystems;
+    assert.equal((await ordinary.getDefinition(stored.name)).connection, null);
+    assert.equal((await ordinary.openNamed(stored.name)).transport.authenticated, false);
+    assert.deepEqual(await preferences.get(key + stored.name), stored);
+    await ordinary.saveDefinition(stored);
+    assert.equal((await preferences.get(key + stored.name)).connection, null);
+
+    await filesystems.saveDefinition({...definition, connection:"unprovisioned:files"});
+    const {transport} = await filesystems.openNamed(definition.name);
     assert.equal(transport.authenticated, true);
     await filesystems.removeDefinition("stale");
     assert.equal(await filesystems.getDefinition("stale"), null);
@@ -1109,7 +1109,6 @@ test("filesystem implementations retain direct dependency/options construction",
         assert.equal(Object.hasOwn(Implementation, "parseUrl"), false);
         assert.equal(Object.hasOwn(Implementation, "getUrl"), false);
         assert.equal(Object.hasOwn(Implementation, "create"), false);
-        assert.equal(Object.hasOwn(Implementation, "credentialsDefinition"), false);
     }
     assert.equal(FilesystemMem.getCacheKey("mem:"), null);
     assert.equal(FilesystemMem.getCacheKey("mem:workspace"), "mem:workspace");

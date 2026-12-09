@@ -64,7 +64,7 @@ export default {
 
             <x-button slot="footer" label="Test" x-on:click="testConnection" x-attr:disabled="state.busy || state.testing"></x-button>
             <x-button x-if="!state.configured" slot="footer" class="submit" label="Save" x-on:click="save" x-attr:disabled="state.busy || state.testing"></x-button>
-            <x-button slot="cancel" class="cancel" label="Cancel" x-on:click="cancel" x-attr:disabled="state.busy"></x-button>
+            <x-button slot="cancel" class="cancel" x-attr:label="state.configured ? 'Close' : 'Cancel'" x-on:click="cancel" x-attr:disabled="state.busy"></x-button>
         </x-form>
     `,
 
@@ -98,7 +98,6 @@ export default {
         let alive = true;
         let urlRevision = 0;
         let activeTest = null;
-        let needsConnectionReview = false;
 
         return {
             async load() {
@@ -118,10 +117,8 @@ export default {
 
                         state.editing = true;
                         state.configured = definition.source === "configured";
-                        needsConnectionReview = definition.needsConnectionReview === true;
                         state.registrationNote = definition.conflict ? "A stored registration with this name is hidden by the configured definition."
-                            : state.configured ? "This definition is managed in application configuration."
-                            : needsConnectionReview ? "Review the authentication choice and save this registration before opening it." : "";
+                            : state.configured ? "This definition is managed in application configuration." : "";
                         state.name = definition.name;
                         state.label = definition.label;
                         state.description = definition.description ?? "";
@@ -230,20 +227,26 @@ export default {
                     return;
                 }
                 const owners = await identities.list().catch(() => null);
-                let connections = null, canUnlock = false;
+                let unlocked = false, canUnlock = false;
                 if (owners?.length) {
                     try {
                         await vault.ready();
-                        canUnlock = vault.status !== "unlocked" && !!vault.options.pageUnlock;
-                        if (vault.status === "unlocked") connections = await vault.connections.list({all:true});
-                    } catch { /* Leave metadata unavailable when Vault or its inventory cannot be read. */ }
+                        unlocked = vault.status === "unlocked";
+                        canUnlock = !unlocked && !!vault.options.pageUnlock;
+                    } catch { /* Keep Identity choices when Vault is unavailable. */ }
                 }
+
+                // Read metadata within each Identity so an unrelated failure cannot hide healthy Connections.
+                const sortedOwners = [...(owners ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+                const inventory = await Promise.all(sortedOwners.map(async owner => ({
+                    owner,
+                    connections: unlocked ? await vault.connections.list({identityId:owner.id}).catch(() => null) : null
+                })));
                 if (!alive || state.authentication === "none") return;
                 const domain = [];
-                for (const owner of [...(owners ?? [])].sort((a, b) => a.name.localeCompare(b.name))) {
+                for (const {owner, connections} of inventory) {
                     domain.push({value:owner.name, label:owner.name + " — Automatic"});
-                    const owned = (connections ?? []).filter(item => item.identityId === owner.id).sort((a, b) => a.name.localeCompare(b.name));
-                    for (const {name, label} of owned) {
+                    for (const {name, label} of (connections ?? []).sort((a, b) => a.name.localeCompare(b.name))) {
                         const value = owner.name + ":" + name;
                         domain.push({value, label:label && label !== name ? value + " — " + label : value});
                     }
@@ -251,8 +254,8 @@ export default {
                 const selected = this.connectionReference();
                 if (selected !== null && !domain.some(item => item.value === selected)) {
                     const {identity} = await readConnectionReference(selected, config, resolver);
-                    const missingOwner = owners && !owners.some(owner => owner.name === identity);
-                    const availability = missingOwner ? "Identity missing" : connections ? "Connection missing" : "metadata unavailable";
+                    const scope = inventory.find(({owner}) => owner.name === identity);
+                    const availability = owners && !scope ? "Identity missing" : scope?.connections ? "Connection missing" : "metadata unavailable";
                     domain.push({value:selected, label:selected + " — " + availability});
                 }
                 if (!alive || state.authentication === "none") return;
@@ -281,16 +284,17 @@ export default {
                 try {
                     const owners = await identities.list();
                     const open = (editor, params = {}) => navigation.navigate({href:`page:x:/pages/preferences/${editor}.js`, page, open:"stack", params});
-                    if (!owners.length) return await open("identities-identity");
+                    const selected = this.connectionReference();
+                    const reference = selected === null ? null : await readConnectionReference(selected, config, resolver);
+                    const owner = reference ? owners.find(item => item.name === reference.identity) : owners.length === 1 ? owners[0] : null;
+                    if (reference && !owner) return await open("identities-detail", {"initial-name":reference.identity});
+                    if (!owners.length) return await open("identities-detail");
                     await vault.ready();
                     if (vault.status !== "unlocked") await this.unlockVault();
                     if (vault.status !== "unlocked") return;
 
                     // Prefill from this draft without selecting a provider or creating a Connection.
-                    const selected = this.connectionReference();
-                    const reference = selected === null ? null : await readConnectionReference(selected, config, resolver);
-                    const owner = reference ? owners.find(item => item.name === reference.identity) : owners.length === 1 ? owners[0] : null;
-                    const name = state.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+                    const name = reference?.connection ?? state.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
                     const realm = /^https?:/.test(state.url) ? state.url.replace(/\/$/, "") + "/" : "";
                     await open("vault-connection", {...(owner && {"identity-id":owner.id}), ...(name && {"initial-name":name}),
                         ...(realm && {"initial-realm":realm})});
@@ -381,11 +385,6 @@ export default {
                         connection: this.connectionReference(),
                         options: JSON.parse(JSON.stringify(state.options))
                     };
-                    // Require an explicit decision before a legacy registration can open without authentication.
-                    if (needsConnectionReview && definition.connection === null && await dialog.confirm({
-                        title: "Save without Vault authentication",
-                        message: "This older registration may have used stored credentials. Save it for ordinary access?"
-                    }) !== "yes") return;
                     await filesystems.saveDefinition(definition);
                     if (alive) await page.close();
                 } catch (error) {

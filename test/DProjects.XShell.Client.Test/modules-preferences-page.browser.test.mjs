@@ -33,7 +33,7 @@ async function verifyRepositoryInspection() {
     const defaults = { component: { renderEngine: "x-client", stateEngine: "proxy" }, page: { renderEngine: "x-client", stateEngine: "proxy" } };
     const services = {
         config: { app: { id: "x", repositories }, xshell: {}, modules: { x: { defaults } } },
-        logger: console, bus: { emit() {} },
+        logger: console, bus: Object.assign(new EventTarget(), { emit() {} }),
         modules: {
             registry: [], getAvailableModules: async () => ({ modules: [] }),
             getRepository(position) { reads.push(position); return catalog.promise; },
@@ -88,11 +88,11 @@ async function verifyRepositoryInspection() {
     enter(link);
     check(!requests.length, "External repository link activated the row");
     dblclick(row);
-    check(requests[0]?.href.endsWith("/modules-repository.js") && requests[0]?.open === "stack" && requests[0]?.params.position === 0,
+    check(requests[0]?.href.endsWith("/modules-repository-detail.js") && requests[0]?.open === "stack" && requests[0]?.params.position === 0,
         "Repository row did not open the correct Stack Page");
 
     // Verify that the details Pages bind their queries and render current metadata and counts.
-    const repository = await mount("modules-repository", "?position=" + requests[0].params.position);
+    const repository = await mount("modules-repository-detail", "?position=" + requests[0].params.position);
     const field = (host, label) => host.querySelector('x-datafield[label="' + label + '"]')?.textContent.trim();
     await until(() => field(repository, "Metadata source") === "Bootstrap configuration", "Bootstrap metadata was not rendered");
     check(repository.page.label === "Bootstrap catalog" && field(repository, "Precedence") === "1", "Configured label or precedence is wrong");
@@ -109,12 +109,11 @@ async function verifyRepositoryInspection() {
     enter(moduleLink);
     check(requests.length === 1, "External module link activated the row");
     dblclick(published);
-    check(requests[1]?.href.endsWith("/modules-module.js") && requests[1]?.open === "stack", "Published module did not open Stack details");
-    const detail = await mount("modules-module", "?" + new URLSearchParams(requests[1].params));
+    check(requests[1]?.href.endsWith("/modules-detail.js") && requests[1]?.open === "stack", "Published module did not open Stack details");
+    const detail = await mount("modules-detail", "?" + new URLSearchParams(requests[1].params));
     await until(() => field(detail, "Version") === "2.0.0", "Repository version did not render for the active module ID");
     check(JSON.stringify(reads) === '[0,["x",0]]', "Repository position was not bound into both Pages");
-    check(detail.querySelector('x-anchor[open="stack"]')?.getAttribute("href")?.endsWith("/modules-repository.js?position=0"),
-        "Module details did not link back to repository zero");
+    check(field(detail, "Repository") === "Bootstrap catalog (shared)", "Module details did not identify repository zero");
     check(!errors.length, errors.map(error => error.stack ?? error).join("\n"));
 }
 

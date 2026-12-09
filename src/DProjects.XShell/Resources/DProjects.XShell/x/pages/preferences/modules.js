@@ -198,7 +198,7 @@ export default {
                 if (!Number.isSafeInteger(position) || !Object.hasOwn(state.repositories, position) || state.busy || discovery.signal.aborted) return;
                 state.operationError = "";
                 try {
-                    await navigation.navigate({ href: "page:x:/pages/preferences/modules-repository.js", page, open: "stack", params: { position } });
+                    await navigation.navigate({ href: "page:x:/pages/preferences/modules-repository-detail.js", page, open: "stack", params: { position } });
                 } catch (error) {
                     state.operationError = error.message;
                 }
@@ -218,7 +218,7 @@ export default {
                 else if (!module.active) params.version = module.selectedVersion;
                 state.operationError = "";
                 try {
-                    await navigation.navigate({ href: "page:x:/pages/preferences/modules-module.js", page, open: "stack", params });
+                    await navigation.navigate({ href: "page:x:/pages/preferences/modules-detail.js", page, open: "stack", params });
                 } catch (error) {
                     state.operationError = error.message;
                 }

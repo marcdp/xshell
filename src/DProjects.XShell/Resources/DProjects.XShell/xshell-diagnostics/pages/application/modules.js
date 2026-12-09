@@ -85,7 +85,7 @@ export default {
                 // Open the shared detail Page for the activated module or framework.
                 const id = event.detail?.value;
                 if (!id) return;
-                return navigation.navigate({ href: "page:x:/pages/preferences/modules-module.js", page, open: "stack", params: { id } });
+                return navigation.navigate({ href: "page:x:/pages/preferences/modules-detail.js", page, open: "stack", params: { id } });
             },
             keepManifestActivation({ event }) {
                 // Keep activation on the manifest link when it receives Enter or a double-click.

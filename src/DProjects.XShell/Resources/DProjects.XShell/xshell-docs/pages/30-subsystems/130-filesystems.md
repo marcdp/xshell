@@ -149,23 +149,21 @@ If a name already exists in Preferences, the configured definition takes precede
 preserved and is visible again when the configuration no longer reserves its name. `listDefinitions()` and `getDefinition()` include
 `source` (`"configured"` or `"preferences"`). The Service rejects save and remove calls for configured names.
 
-### Preferences and compatibility
+### Preferences
 
-The inventory shows the provider and Connection reference. Configured definitions can be inspected. For editable definitions, the detail Page
+The inventory shows the provider and Connection reference. The inspect action indicates when a configured definition shadows a stored registration.
+Configured definitions open read-only with **Test** and **Close**. For editable definitions, the detail Page
 generates provider fields from the options schema and displays one **Connection** selector for providers that support authentication.
 Optional providers offer **None**. Identity-only routing is available while Vault is locked. Use **Unlock Vault to list Connections** to load
-explicit choices. The current reference remains visible when metadata is unavailable or the Identity or Connection is missing.
+explicit choices. Connections are listed within each Identity, so unrelated orphaned Connections do not hide healthy choices.
+The current reference remains visible when metadata is unavailable or the Identity or Connection is missing.
 
-The add action opens the existing Vault Connection editor, with suggestions from the draft. If no Identity exists, the action first
-opens the Identity editor. The Filesystem draft stays open underneath, and the selector refreshes after committed changes. Entities created
+The add action opens the existing Vault Connection editor and suggests the Connection name from the selected qualified reference or a slug
+based on the Filesystem name. It prefills the owning Identity and canonical HTTP realm when available. If the selected Identity is missing,
+the action opens the Identity editor with the referenced name. With no Identity and no selected reference, it opens a blank Identity editor.
+The Filesystem draft stays open underneath, and the selector refreshes after committed changes. Entities created
 in either editor persist independently of the Filesystem. Changing the provider, its options, or the Connection clears the prior Test result.
 The read-only **URL** and **Reference** fields show the canonical URL and the named reference. Save works without a successful Test.
-
-The retired Filesystem-specific Secret mechanism is no longer used. Historical Secrets are preserved. Bundled providers never consumed
-those payloads, and their older registrations without a `connection` field still open normally. Older custom registrations without that
-field require review because their records did not indicate whether they depended on a Secret. Update custom providers that still declare
-the old credential API. Then create a Vault Connection separately and resave the registration with its reference, or explicitly choose
-no authentication where appropriate.
 
 ### Authenticated read URLs
 

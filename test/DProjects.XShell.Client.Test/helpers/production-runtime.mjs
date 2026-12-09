@@ -726,7 +726,8 @@ async function verifyPackedFilesystemAuthentication() {
             await create("outside", root + "/elsewhere/", "work");
             await vault.lock();
             const options = {host:location.host, path:${JSON.stringify(remotePath + "/docs")}};
-            for (const [name, connection] of [["documents","work:files"], ["automatic","work"], ["missing","work:missing"], ["mismatch","work:outside"]]) {
+            for (const [name, connection] of [["documents","work:files"], ["automatic","work"], ["missing","work:missing"],
+                ["mismatch","work:outside"], ["future","work:future-files"], ["company","company:files"]]) {
                 await filesystems.saveDefinition({name, provider:"http", connection, options});
             }
             phase6.documents = await filesystems.openNamed("documents");
@@ -736,9 +737,11 @@ async function verifyPackedFilesystemAuthentication() {
 
         const {match, field, timeout, click, set} = identityPreferencesControls(page);
         const manager = "preferences/filesystems.js", detail = "preferences/filesystems-detail.js";
-        const unlock = "preferences/vault-unlock.js", editor = "preferences/vault-connection.js";
+        const unlock = "preferences/vault-unlock.js", editor = "preferences/vault-connection.js", identity = "preferences/identities-detail.js";
         await page.evaluate(`phase6.navigation.navigate({href:"page:x-filesystem:/pages/preferences/filesystems.js", open:"stack"}).then(() => true)`);
-        await timeout(match('x-button[tooltip="Inspect configured filesystem"][data-name="scratch"]', manager), "Configured registration did not render");
+        await click("Inspect scratch", manager, 'x-button[tooltip="Inspect configured filesystem"][data-name="scratch"]');
+        await timeout(field("Name", detail) + '?.hasAttribute("disabled")', "Configured registration was editable");
+        await click("Close", detail);
         await click("Edit documents", manager, 'x-button[tooltip="Edit"][data-name="documents"]');
         const connection = field("Connection", detail);
         await timeout(connection + '?.value === "work:files"', "The locked editor did not preserve the qualified reference");
@@ -754,18 +757,32 @@ async function verifyPackedFilesystemAuthentication() {
         await click("Unlock", unlock);
         await timeout(match('x-notice[label="Connection test"][type="success"]', detail), "Authenticated Filesystem Test did not reach its root");
 
-        // Create through the existing Connection editor and refresh the original Filesystem draft.
+        // Create a missing Connection through the existing editor and refresh the original Filesystem draft.
+        await click("Cancel", detail);
+        await click("Edit future", manager, 'x-button[tooltip="Edit"][data-name="future"]');
+        await timeout(connection + '?.value === "work:future-files"', "The missing reference was not preserved");
         await click("Add Connection", detail, 'x-button[tooltip="Add Connection"]');
-        await timeout(field("Name", editor) + '?.value === "documents"', "The Vault Connection editor did not receive the suggested name");
+        await timeout(field("Name", editor) + '?.value === "future-files"', "The Vault Connection editor did not receive the referenced name");
         await timeout(field("Realm URL", editor) + "?.value === " + JSON.stringify(base + remotePath + "/docs/"), "The Vault Connection realm was not prefilled");
         await set("Realm URL", base + remotePath + "/docs/future/", editor);
         await set("Provider", "httpBasic", editor);
         await set("Username", "work", editor);
         await set("Password", "synthetic", editor);
         await click("Save", editor);
-        await timeout(`[...(${control}?.options ?? [])].some(option => option.value === "work:documents")`,
+        await timeout(`[...(${control}?.options ?? [])].some(option => option.value === "work:future-files" && option.textContent === "work:future-files")`,
             "The original editor did not list the newly saved Connection");
-        await timeout(connection + '?.value === "work:files"', "The Filesystem draft did not survive the stacked editor");
+        await timeout(connection + '?.value === "work:future-files"', "The Filesystem draft did not survive the stacked editor");
+
+        // Create the missing owner through the Identity editor and return to the same qualified reference.
+        await click("Cancel", detail);
+        await click("Edit company", manager, 'x-button[tooltip="Edit"][data-name="company"]');
+        await timeout(connection + '?.value === "company:files"', "The missing Identity reference was not preserved");
+        await click("Add Connection", detail, 'x-button[tooltip="Add Connection"]');
+        await timeout(field("Name", identity) + '?.value === "company"', "The Identity editor did not receive the referenced name");
+        await click("Save", identity);
+        await timeout(`[...(${control}?.options ?? [])].some(option => option.value === "company")`,
+            "The original editor did not list the new Identity");
+        await timeout(connection + '?.value === "company:files"', "The Filesystem draft did not survive Identity creation");
 
         const operations = await page.evaluate(`(async () => {
             const {documents, filesystems, vault, identities} = phase6;
@@ -801,7 +818,7 @@ async function verifyPackedIdentityPreferences(packages) {
         const framework = base + config.xshell.assets.path + "/xshell.js";
         await installPhase6Services(page, framework);
         const {match, field, button, timeout, click, set, fillIdentityClaims, expand, close, menu, openMenu} = identityPreferencesControls(page);
-        const list = "preferences/identities.js", detail = "preferences/identities-identity.js", vaultPage = "preferences/vault.js";
+        const list = "preferences/identities.js", detail = "preferences/identities-detail.js", vaultPage = "preferences/vault.js";
         const editor = kind => "preferences/vault-" + kind + ".js";
         const selectVaultIdentity = async value => {
             const select = field("Identity", vaultPage) + '?.shadowRoot?.querySelector("select")';
@@ -830,7 +847,7 @@ async function verifyPackedIdentityPreferences(packages) {
         await fillIdentityClaims(detail);
         await click("Save", detail);
         await timeout('phase6.identities.list().then(items => items.length === 1)', "Identity was not saved while Vault was locked");
-        await timeout(`!${match('x-page[src*="/preferences/identities-identity.js"]')}`, "The Identity editor did not close after creation");
+        await timeout(`!${match('x-page[src*="/preferences/identities-detail.js"]')}`, "The Identity editor did not close after creation");
         const identity = await page.evaluate("phase6.identities.list().then(items => items[0])");
         assert.deepEqual(identity.claims, [{type:"department", value:""}, {type:"department", value:"Engineering"}]);
         assert.equal(identity.subject, " Case:Sensitive ");
@@ -861,7 +878,7 @@ async function verifyPackedIdentityPreferences(packages) {
         await timeout('phase6.vault.status === "locked"', "Peer lock did not propagate");
 
         assert.equal(await page.evaluate(`!${match('x-details[label="Vault resources"]', detail)}`), true);
-        await close("identities-identity");
+        await close("identities-detail");
         await openMenu("Vault");
         await click("Unlock vault", vaultPage);
         await set("Master password", password, editor("unlock"));
@@ -1039,7 +1056,7 @@ async function verifyPackedIdentityPreferences(packages) {
         assert.equal(await page.evaluate(`phase6.identities.update(${sameId}, {description:"Stale write"}, {expectedRevision:${obsolete.revision}})
             .then(() => "written", error => error.code)`), "identity-context-invalid");
         const oldTime = await page.evaluate("performance.timeOrigin");
-        await close("identities-identity");
+        await close("identities-detail");
         await click("Remove obsolete Identity", list, `x-button[icon="x-close"][data-id="${obsolete.id}"]`);
         await click("Remove", "preferences/identities-remove.js");
         await timeout(match('x-notice[label="Identity management"][message*="storage context is no longer active"]', list),
@@ -1061,7 +1078,7 @@ async function verifyFirefoxIdentityPreferences(packages) {
     await withFirefoxPage(join(workspace, "firefox-identity-preferences"), base + "/", async page => {
         await waitForPage(page, home);
         const {match, field, button, timeout, click, set, fillIdentityClaims, expand, close, openMenu} = identityPreferencesControls(page);
-        const list = "preferences/identities.js", detail = "preferences/identities-identity.js", vaultPage = "preferences/vault.js";
+        const list = "preferences/identities.js", detail = "preferences/identities-detail.js", vaultPage = "preferences/vault.js";
         const editor = kind => "preferences/vault-" + kind + ".js";
 
         // A separate client of the packed worker supplies fixture state and observes committed service results.
@@ -1088,7 +1105,7 @@ async function verifyFirefoxIdentityPreferences(packages) {
         const id = JSON.stringify(identity.id);
         assert.equal(identity.name, "firefox-identity");
         assert.equal(identity.label, "");
-        await timeout(`!${match('x-page[src*="/preferences/identities-identity.js"]')}`, "Firefox did not close the editor after creation");
+        await timeout(`!${match('x-page[src*="/preferences/identities-detail.js"]')}`, "Firefox did not close the editor after creation");
         await click("Edit existing Identity", list, `x-button[icon="x-edit"][data-id="${identity.id}"]`);
         await expand("Advanced", detail);
         await timeout(`${field("UUID", detail)}?.value === ${id}`, "Firefox did not open the saved Identity");
@@ -1098,7 +1115,7 @@ async function verifyFirefoxIdentityPreferences(packages) {
         await set("Description", "Metadata edited while locked", detail);
         await click("Save", detail);
         await timeout(`phase8.identities.getInfo(${id}).then(info => info.revision === 2 && info.label === "Firefox Identity")`, "Firefox did not save the metadata edit");
-        await timeout(`!${match('x-page[src*="/preferences/identities-identity.js"]')}`, "Firefox did not close the editor after editing");
+        await timeout(`!${match('x-page[src*="/preferences/identities-detail.js"]')}`, "Firefox did not close the editor after editing");
         assert.equal(await page.evaluate("phase8.vault.status"), "locked");
 
         // Use the real authentication dialog and create a Secret from the selected owner filter.
@@ -1161,7 +1178,7 @@ async function verifyFirefoxIdentityPreferences(packages) {
         })()`);
         await click("Save", detail);
         await timeout(match('x-notice[label="Identity editor"][message*="storage context is no longer active"]', detail), "Firefox did not report the rejected save");
-        await close("identities-identity");
+        await close("identities-detail");
         await click("Remove obsolete Identity", list, `x-button[icon="x-close"][data-id="${before.id}"]`);
         await click("Remove", "preferences/identities-remove.js");
         await timeout(match('x-notice[label="Identity management"][message*="storage context is no longer active"]', list),

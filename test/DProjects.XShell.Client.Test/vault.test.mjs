@@ -721,7 +721,7 @@ test("Vault reports legacy resource names without rewriting or deleting records"
     const stores = ["secrets", "keys", "certificates"];
     const originals = stores.map(store => database.records(store)[0]);
     const metadata = database.records("metadata");
-    const legacyNames = ["x-filesystem:credentials:legacy", "Old Key", "old_cert"];
+    const legacyNames = ["old:secret", "Old Key", "old_cert"];
     for (const [index, store] of stores.entries()) {
         database.putRecord(store, {...originals[index], name:legacyNames[index]});
         await assert.rejects(vault[store].list(), {code:"vault-resource-name-incompatible"});

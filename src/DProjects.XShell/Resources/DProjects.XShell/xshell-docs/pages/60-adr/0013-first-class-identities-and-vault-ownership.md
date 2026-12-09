@@ -415,7 +415,7 @@ Named Filesystems use the shared [qualified Connection reference](../30-subsyste
 as a top-level `connection` field. Filesystems passes the reference unchanged to Authenticated Fetch for HTTP requests.
 A missing or null field requests ordinary execution where the provider supports it.
 
-The Filesystems-specific credential mechanism is retired. The same selection and protected execution model is reusable by DataSets,
+The same selection and protected execution model is reusable by DataSets,
 Modules, Pages, and other Services. See [Filesystems](../30-subsystems/130-filesystems.md).
 
 ## Alternatives considered

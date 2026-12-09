@@ -54,12 +54,12 @@ function createManager({confirmResult = null, navigationError = null} = {}) {
 }
 
 function createDetail({filesystemName = "", validationErrors = [], record = definition, owners = [{id:"id-work", name:"work"}],
-    connections = [], vaultStatus = "locked",
-    getUrl = async provider => `${provider}:`, testConnection = async () => ({success: true, url: "secure:", duration: 1}), saveDefinition, confirmResult = null
+    connections = [], unavailableOwners = [], vaultStatus = "locked",
+    getUrl = async provider => `${provider}:`, testConnection = async () => ({success: true, url: "secure:", duration: 1}), saveDefinition
 } = {}) {
     // Provide generated-schema validators and capture the generic Filesystems editor calls.
     const state = {...structuredClone(FilesystemDetailPage.state), filesystemName};
-    const calls = {listProviders: 0, getDefinition: [], getUrl: [], test: [], saveDefinition: [], close: [], navigate: [], unlock: [], inventory: [], confirm: []};
+    const calls = {listProviders: 0, getDefinition: [], getUrl: [], test: [], saveDefinition: [], close: [], navigate: [], unlock: [], inventory: []};
     const filesystems = {
         async listProviders() { calls.listProviders++; return structuredClone(providers); },
         async getDefinition(name) { calls.getDefinition.push(name); return name === record.name ? structuredClone(record) : null; },
@@ -81,15 +81,18 @@ function createDetail({filesystemName = "", validationErrors = [], record = defi
         target.addEventListener(type, typeof listener === "string" ? event => controller[listener]({event}) : listener);
     }};
     const vault = {status:vaultStatus, options:{pageUnlock:"page:x:/pages/preferences/vault-unlock.js"}, async ready() {},
-        connections:{async list(...args) { calls.inventory.push(args); return structuredClone(connections); }}};
+        connections:{async list(scope) {
+            calls.inventory.push(scope);
+            if (unavailableOwners.includes(scope.identityId)) throw new Error("Identity inventory unavailable");
+            return structuredClone(connections.filter(item => item.identityId === scope.identityId));
+        }}};
     const config = {xshell:{assets:{path:"/_assets/xshell"}}};
     const resolver = {resolve(id) {
         assert.equal(id, "esm:/_assets/xshell/utils/connection.js");
         return {url:new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/connection.js", import.meta.url).href};
     }};
     const navigation = {async navigate(args) { calls.navigate.push(args); }};
-    const dialog = {async open(args) { calls.unlock.push(args); vault.status = "unlocked"; },
-        async confirm(args) { calls.confirm.push(args); return confirmResult; }};
+    const dialog = {async open(args) { calls.unlock.push(args); vault.status = "unlocked"; }};
     const identities = {async list() { return structuredClone(owners); }};
     const controller = FilesystemDetailPage.controller({state, filesystems, page, events, navigation, dialog, identities, vault, bus, config, resolver});
     return {state, calls, controller, host, bus};
@@ -106,7 +109,6 @@ test("Filesystem preference Pages satisfy the Page schema and keep storage Servi
     assert.equal(FilesystemDetailPage.contract.properties.filesystemName.query, true);
     assert.equal(Object.hasOwn(FilesystemDetailPage.contract.properties.filesystemName, "context"), false);
     assert.match(FilesystemsPage.controller.toString(), /^controller\(\{state, filesystems, dialog, bus, events, navigation, page\}\)/u);
-    assert.doesNotMatch(FilesystemDetailPage.template, /credentialsEditor|credentialsSchema/u);
 });
 
 test("Filesystem manager opens stacked editors and refreshes from the Filesystems domain event", async () => {
@@ -206,7 +208,8 @@ test("Filesystem detail loads existing values, merges defaults, and locks identi
 test("Filesystem detail lists exact references after explicit unlock and distinguishes missing metadata", async () => {
     const owners = [{id:"id-work", name:"work"}, {id:"id-personal", name:"personal"}];
     const connections = [{identityId:"id-work", name:"z", label:"Z"}, {identityId:"id-work", name:"a"}, {identityId:"id-personal", name:"files"}];
-    const {state, calls, controller} = createDetail({filesystemName:"work", owners, connections});
+    const unavailableOwners = [];
+    const {state, calls, controller} = createDetail({filesystemName:"work", owners, connections, unavailableOwners});
     await controller.load();
     assert.deepEqual(state.connectionDomain.map(item => item.value), ["personal", "work", "work:documents"]);
     assert.match(state.connectionDomain.at(-1).label, /metadata unavailable/);
@@ -214,9 +217,13 @@ test("Filesystem detail lists exact references after explicit unlock and disting
     assert.deepEqual(calls.inventory, []);
     await controller.unlockVault();
     assert.deepEqual(calls.unlock, [{href:"page:x:/pages/preferences/vault-unlock.js"}]);
-    assert.deepEqual(calls.inventory, [[{all:true}]]);
+    assert.deepEqual(calls.inventory, [{identityId:"id-personal"}, {identityId:"id-work"}]);
     assert.deepEqual(state.connectionDomain.map(item => item.value), ["personal", "personal:files", "work", "work:a", "work:z", "work:documents"]);
     assert.match(state.connectionDomain.at(-1).label, /Connection missing/);
+    unavailableOwners.push("id-work");
+    await controller.refreshConnections();
+    assert.deepEqual(state.connectionDomain.map(item => item.value), ["personal", "personal:files", "work", "work:documents"]);
+    assert.match(state.connectionDomain.at(-1).label, /metadata unavailable/);
     await controller.save();
     assert.equal(calls.saveDefinition[0][0].connection, "work:documents");
 
@@ -232,23 +239,39 @@ test("Filesystem detail reuses the Identity and Connection editors and retains t
     await controller.providerChanged({event:{detail:{newValue:"secure"}}});
     Object.assign(state, {name:"Documents.V2", label:"Draft", options:{path:"/documents"}});
     await controller.addConnection();
-    assert.equal(calls.navigate[0].href, "page:x:/pages/preferences/identities-identity.js");
+    assert.equal(calls.navigate[0].href, "page:x:/pages/preferences/identities-detail.js");
     assert.equal(calls.navigate[0].open, "stack");
     assert.deepEqual(calls.unlock, []);
     owners.push({id:"work-id", name:"work"});
     await controller.refreshConnections();
     assert.deepEqual(state.connectionDomain.map(item => item.value), ["work"]);
-    state.connection = "work";
+    state.connection = "company:company-files";
     await controller.addConnection();
-    assert.equal(calls.navigate[1].href, "page:x:/pages/preferences/vault-connection.js");
-    assert.deepEqual(calls.navigate[1].params, {"identity-id":"work-id", "initial-name":"documents-v2", "initial-realm":"https://files.test/documents/"});
-    connections.push({identityId:"work-id", name:"documents-v2"});
+    assert.equal(calls.navigate[1].href, "page:x:/pages/preferences/identities-detail.js");
+    assert.equal(calls.navigate[1].open, "stack");
+    assert.deepEqual(calls.navigate[1].params, {"initial-name":"company"});
+    assert.deepEqual(calls.unlock, []);
+    owners.push({id:"company-id", name:"company"});
+    await controller.refreshConnections();
+    await controller.addConnection();
+    assert.equal(calls.navigate[2].href, "page:x:/pages/preferences/vault-connection.js");
+    assert.equal(calls.navigate[2].open, "stack");
+    assert.deepEqual(calls.navigate[2].params, {"identity-id":"company-id", "initial-name":"company-files", "initial-realm":"https://files.test/documents/"});
+    connections.push({identityId:"company-id", name:"company-files"});
     await controller.connectionsUpdated({event:{detail:{kind:"connection"}}});
-    assert.deepEqual(state.connectionDomain.map(item => item.value), ["work", "work:documents-v2"]);
-    assert.deepEqual([state.name, state.label, state.options, state.connection], ["Documents.V2", "Draft", {path:"/documents"}, "work"]);
+    assert.deepEqual(state.connectionDomain.map(item => item.value), ["company", "company:company-files", "work"]);
+    assert.deepEqual([state.name, state.label, state.options, state.connection], ["Documents.V2", "Draft", {path:"/documents"}, "company:company-files"]);
     assert.deepEqual(calls.close, []);
     await controller.save();
-    assert.equal(calls.saveDefinition[0][0].connection, "work");
+    assert.equal(calls.saveDefinition[0][0].connection, "company:company-files");
+
+    // Automatic routing uses the Filesystem slug, or the Connection editor's empty default.
+    state.connection = "work";
+    await controller.addConnection();
+    assert.equal(calls.navigate[3].params["initial-name"], "documents-v2");
+    state.name = "";
+    await controller.addConnection();
+    assert.equal(calls.navigate[4].params["initial-name"], undefined);
     await controller.providerChanged({event:{detail:{newValue:"mem"}}});
     assert.equal(controller.connectionReference(), null);
 });
@@ -267,17 +290,6 @@ test("configured Filesystems are inspectable without save or remove actions", as
     await manager.controller.remove({event:{currentTarget:{dataset:{name:record.name}}}});
     assert.deepEqual(manager.calls.confirm, []);
     assert.deepEqual(manager.calls.remove, []);
-});
-
-test("legacy registrations need an explicit decision before saving without authentication", async () => {
-    const record = {...definition, connection:null, needsConnectionReview:true};
-    for (const confirmResult of [null, "yes"]) {
-        const {controller, calls} = createDetail({filesystemName:record.name, record, confirmResult});
-        await controller.load();
-        await controller.save();
-        assert.equal(calls.confirm.length, 1);
-        assert.equal(calls.saveDefinition.length, confirmResult === "yes" ? 1 : 0);
-    }
 });
 
 test("Filesystem detail updates the URL from options and the reference from a valid name", async () => {
@@ -468,11 +480,12 @@ test("Filesystem detail cancels pending tests on Cancel, host close, and unload"
     }
 });
 
-test("Filesystem detail renders the Test action, working notice, and connection result in Chromium", chromiumOnly, async () => {
+test("Filesystem Preferences render Test feedback, configured inspection, and the conflict tooltip in Chromium", chromiumOnly, async () => {
     await runInChromium(async () => {
         // Exercise the real XTemplate event bindings and rendered attributes with controlled Service completion.
-        const [{default: detail}, {default: createRenderEngine}] = await Promise.all([
+        const [{default: detail}, {default: manager}, {default: createRenderEngine}] = await Promise.all([
             import("/resources/x-filesystem/pages/preferences/filesystems-detail.js"),
+            import("/resources/x-filesystem/pages/preferences/filesystems.js"),
             import("/resources/xshell/render-engines/x-client.js")
         ]);
         const check = (condition, message) => { if (!condition) throw new Error(message); };
@@ -508,6 +521,30 @@ test("Filesystem detail renders the Test action, working notice, and connection 
         const notice = host.querySelector('x-notice[type="success"]');
         check(notice?.getAttribute("message") === "Connection successful. Filesystem root is accessible.", "The result notice did not render");
         check(form === host.querySelector("x-form") && !testButton.hasAttribute("disabled") && !saveButton.hasAttribute("disabled"), "The editor did not resume");
+
+        // Inspect configured controls and render a shadowed registration in the inventory.
+        check(form.querySelector('x-button[label="Cancel"]'), "The editable definition did not offer Cancel");
+        Object.assign(state, {configured:true, editing:true, authentication:"optional"});
+        renderer.render();
+        for (const label of ["Name", "Provider", "Connection", "Label", "Description"]) {
+            check(form.querySelector(`x-datafield[label="${label}"]`)?.hasAttribute("disabled"), `${label} was editable`);
+        }
+        check(form.querySelector("x-schema[disabled]"), "Provider options were editable");
+        check(form.querySelector('x-button[label="Close"]') && !form.querySelector('x-button[label="Cancel"]'), "Configured inspection did not offer Close");
+        check(!form.querySelector('x-button[label="Save"], x-button[command="addConnection"]'), "Configured inspection showed edit actions");
+        check(form.querySelector('x-button[label="Test"]:not([disabled])'), "Configured inspection did not offer Test");
+
+        const listHost = document.body.appendChild(document.createElement("section"));
+        const listFactory = createRenderEngine(manager.template, {});
+        listFactory.init();
+        const list = listFactory.create({host:listHost, state:{...manager.state, ready:true, items:[
+            {name:"shadowed", source:"configured", conflict:true}, {name:"configured", source:"configured"}
+        ]}, handler() {}});
+        list.mount();
+        list.render();
+        const tooltip = name => listHost.querySelector(`x-button[data-name="${name}"]`)?.getAttribute("tooltip");
+        check(tooltip("shadowed") === "Application configuration shadows a stored registration", "The inventory did not disclose the conflict");
+        check(tooltip("configured") === "Inspect configured filesystem", "The inventory reported an unexpected conflict");
     }, [""]);
 });
 

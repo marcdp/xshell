@@ -133,7 +133,7 @@ export default {
                 if (!id || !state.catalog || request.signal.aborted) return;
                 state.error = "";
                 try {
-                    await navigation.navigate({ href: "page:x:/pages/preferences/modules-module.js", page, open: "stack",
+                    await navigation.navigate({ href: "page:x:/pages/preferences/modules-detail.js", page, open: "stack",
                         params: { id, "repository-position": state.position } });
                 } catch (error) {
                     if (!request.signal.aborted) state.error = error.message;
