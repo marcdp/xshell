@@ -36,6 +36,7 @@ export default {
             labelMode:      {type:"string", default:"auto", attribute:true, state:true, description:""},
             labelSecondary: {type:"string", default:"", attribute:true, state:true, description:""},
             labelSuffix:    {type:"string", default:"", attribute:true, state:true, description:""},
+            icon:           {type:"string", default:"", attribute:true, state:true, description:""},
             description:    {type:"string", default:"", attribute:true, state:true, description:""},
             message:        {type:"string", default:"", attribute:true, state:true, description:""},
             type:           {type:"string", default:"", attribute:true, state:true, description:""},
@@ -499,20 +500,18 @@ export default {
 
 
         /* collapsible */
-        .label-container:has(label.collapsed) ~ .input,
+        .label-container:has(label.collapsed) ~ .input:not(.slot),
         .label-container:has(label.collapsed) ~ .input-dropdown,
-        .input-dropdown[hidden],
-        :host .label-container:has(label.collapsed) ~ .native-input {display:none;}
-        label.collapsible span.caption {cursor:pointer;}
-        label.collapsible .icon-collapsible { display:inline-block; transition:transform var(--x-transition-duration) ease; margin-bottom:-.25em;}
-        label.collapsible.collapsed .icon-collapsible {transform:rotate(-90deg);}
-        
-        /* collapse animation */
+        .label-container:has(label.collapsed) ~ .native-input,
+        .input-dropdown[hidden] {display:none;}
+
         .label-container:has(label.collapsible) ~ .input.slot {
             display:grid;
             grid-template-rows:1fr;
-            visibility:visible;
-            transition:grid-template-rows .25s ease, padding-block .25s ease, border-block-width .25s ease, visibility .25s;
+            transition:grid-template-rows var(--x-transition-duration) ease,
+                padding-block var(--x-transition-duration) ease,
+                border-block-width var(--x-transition-duration) ease,
+                visibility var(--x-transition-duration);
         }
 
         .label-container:has(label.collapsible) ~ .input.slot > slot {
@@ -523,11 +522,19 @@ export default {
 
         .label-container:has(label.collapsed) ~ .input.slot {
             grid-template-rows:0fr;
-            min-height:0;
             padding-block:0;
             border-block-width:0;
             visibility:hidden;
         }
+
+        /* collapsible icon */
+        label.collapsible span.caption {cursor:pointer;}
+        label.collapsible .icon-collapsible {
+            display:inline-block;
+            transition:transform var(--x-transition-duration) ease;
+            margin-bottom:-.25em;
+        }
+        label.collapsible.collapsed .icon-collapsible {transform:rotate(-90deg);}
 
         /* collapsible icon */
         label.collapsible .icon-collapsible {
@@ -547,6 +554,7 @@ export default {
             <div>
                 <label x-if="state.label" x-attr:for="state.inputId" x-attr:label-mode="state.labelMode" x-class:collapsed="state.collapsed" x-class:collapsible="state.collapsible">
                     <span class="caption" x-on:click="toggleCollapse">
+                        <x-icon class="icon" x-if="state.icon" x-attr:icon="state.icon"></x-icon>
                         <span class="label" x-if="state.label" x-text="state.label"></span>
                         <span class="required" x-if="state.required">*</span>
                         <span class="label-suffix" x-if="state.labelSuffix" x-text="state.labelSuffix"></span>
@@ -584,6 +592,7 @@ export default {
         <div x-if="state.type==''" class="input slot">
             <slot>&nbsp;</slot>
         </div>
+        
 
         <select x-elseif="state.type=='select'" 
             class="input" 

@@ -49,7 +49,7 @@ export default {
 
     // style
     style: `
-        :host {display: block;}
+        :host {display: block; margin-bottom:1em;}
 
         .header {color:var(--x-color-text); _min-height: 2.5em; padding: 0 .75em; padding-left:0;cursor: pointer;user-select: none;}
         :host([disabled]) .header { cursor: default; opacity: .6; }
@@ -66,6 +66,7 @@ export default {
         :host ::slotted(x-datafields:first-child) {padding-top:.5em;}
 
         /* .datafield */
+        
         :host(.datafield) .body .content {margin-top:.5em;
             background:var(--x-datafield-background);
             border-radius: var(--x-datafield-border-radius);

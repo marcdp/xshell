@@ -20,14 +20,163 @@ export default {
 
         <x-form x-if="state.ready" command="save">
 
-            <x-datafields label="General">
+            <x-datafields>
                 <x-datafield label="Name" type="slug" x-model="state.name" required x-attr:disabled="!!state.persistedId || state.busy"></x-datafield>
                 <x-datafield label="Issuer" type="text" x-model="state.issuer" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield label="Subject" type="text" x-model="state.subject" x-attr:disabled="state.busy"></x-datafield>
             </x-datafields>
 
-            <x-details x-if="state.persistedId" label="Advanced">
-                <x-datafields columns="2">
+            <x-datafields>
+                <x-datafield type="list" label="Claims" description="Ordered informational attributes. Types may repeat, and values may be empty." collapsible
+                    x-model="state.claims" item-default='{"type":"","value":""}' x-attr:add="!state.busy"
+                    x-attr:label-suffix="(state.claims.length > 0 ? state.claims.length : '')"
+                    >
+                    <x-datafields x-for="claim in state.claims" class="grid" columns="2" x-attr:move="!state.busy" x-attr:remove="!state.busy">
+                        <x-datafield type="text" label="Type" required x-model="claim.type" x-attr:disabled="state.busy"></x-datafield>
+                        <x-datafield type="text" label="Value" x-model="claim.value" x-attr:disabled="state.busy" style="flex:1"></x-datafield>
+                    </x-datafields>
+                </x-datafield>
+            </x-datafields>
+
+            <x-notice x-if="state.resourceError" type="error" label="Vault resources" x-attr:message="state.resourceError"></x-notice>
+
+            <x-datafields x-if="state.persistedId && !state.identityRemoved && state.vaultStatus != 'unlocked'">
+                <x-datafield label="Vault resources" description="Vault resources associated with this identity">
+                    <x-notice x-if="state.vaultStatus == 'loading'" type="working" label="Checking Vault"></x-notice>
+                    <x-empty x-elseif="state.vaultStatus == 'locked'" icon="x-lock" label="Vault locked" message="Unlock it to access associated resources.">
+                        <x-button label="Unlock vault" icon="x-key" command="openUnlock" x-attr:disabled="state.resourceBusy"></x-button>
+                    </x-empty>
+                    <x-empty x-elseif="state.vaultStatus == 'uninitialized'" icon="x-password" label="Vault not initialized" message="The vault has not been initialized. Create it to manage resources.">
+                        <x-button label="Create vault" icon="x-key" command="openUnlock" x-attr:disabled="state.resourceBusy"></x-button>
+                    </x-empty>
+                    <x-notice x-elseif="state.vaultStatus == 'unavailable'" type="error" label="Vault unavailable" x-attr:message="state.vaultError"></x-notice>
+                </x-datafield>
+            </x-datafields>
+
+            <x-datafields x-if="state.vaultStatus == 'unlocked'">
+                <x-datafield label="Connections" icon="x-lock" x-attr:label-suffix="(state.connections.length > 0 ? state.connections.length : '')" class="no-padding" x-attr:collapsed="state.connections.length == 0" collapsible description="List of authenticated connections associated with this identity">
+                    <x-notice x-if="state.inventoryLoading.connections" type="working" label="Loading connections"></x-notice>
+                    <x-notice x-if="state.inventoryErrors.connections" type="error" x-attr:message="state.inventoryErrors.connections"></x-notice>
+                    <x-listview view="details" aria-label="Connections" data-collection="connections" x-on:activate="editResource">
+                        <x-listview-head>
+                            <x-listview-column label="Connection" width="minmax(9em, 1.2fr)"></x-listview-column>
+                            <x-listview-column label="Provider" width="7em"></x-listview-column>
+                            <x-listview-column label="Realm" width="minmax(8em, 1fr)"></x-listview-column>
+                            <x-listview-column label="Created" width="6em"></x-listview-column>
+                            <x-listview-column label="Last used" width="8em"></x-listview-column>
+                            <x-listview-column width="5em" style="text-align:right">
+                                <x-button class="anchor" icon="x-add" tooltip="Add connection" data-collection="connections" x-on:click="addResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.connections"></x-button>
+                            </x-listview-column>
+                        </x-listview-head>
+                        <x-listview-body>
+                            <x-listview-item x-for="item in state.connections" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
+                                x-attr:description="item.label" icon="x-link">
+                                <span x-text="item.provider"></span>
+                                <span x-text="item.realm"></span>
+                                <span x-text="item.created"></span>
+                                <span x-text="item.lastUsed"></span>
+                                <div style="text-align:right">
+                                    <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="connections" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.connections"></x-button>
+                                    <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="connections" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.connections"></x-button>
+                                </div>
+                            </x-listview-item>
+                        </x-listview-body>
+                    </x-listview>
+                    <x-empty class="plain" x-if="!state.connections.length && !state.inventoryErrors.connections && !state.inventoryLoading.connections" icon="x-link" label="No connections"></x-empty>
+                </x-datafield>
+
+                <x-datafield label="Secrets" icon="x-lock" class="no-padding" collapsible x-attr:label-suffix="(state.secrets.length > 0 ? state.secrets.length : '')" x-attr:collapsed="state.secrets.length == 0" description="List of vault secrets associated with this identity">
+                    <x-notice x-if="state.inventoryLoading.secrets" type="working" label="Loading secrets"></x-notice>
+                    <x-notice x-if="state.inventoryErrors.secrets" type="error" x-attr:message="state.inventoryErrors.secrets"></x-notice>
+                    <x-listview view="details" aria-label="Secrets" data-collection="secrets" x-on:activate="editResource">
+                        <x-listview-head>
+                            <x-listview-column label="Secret"></x-listview-column>
+                            <x-listview-column label="Created" width="6em"></x-listview-column>
+                            <x-listview-column label="Last used" width="8em"></x-listview-column>
+                            <x-listview-column width="5em" style="text-align:right">
+                                <x-button class="anchor" icon="x-add" tooltip="Add secret" data-collection="secrets" x-on:click="addResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.secrets"></x-button>
+                            </x-listview-column>
+                        </x-listview-head>
+                        <x-listview-body>
+                            <x-listview-item x-for="item in state.secrets" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
+                                x-attr:description="item.label" icon="x-password">
+                                <span x-text="item.created"></span>
+                                <span x-text="item.lastUsed"></span>
+                                <div style="text-align:right">
+                                    <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="secrets" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.secrets"></x-button>
+                                    <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="secrets" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.secrets"></x-button>
+                                </div>
+                            </x-listview-item>
+                        </x-listview-body>
+                    </x-listview>
+                    <x-empty class="plain" x-if="!state.secrets.length && !state.inventoryErrors.secrets && !state.inventoryLoading.secrets" icon="x-password" label="No secrets"></x-empty>
+                </x-datafield>
+
+                <x-datafield label="Keys" icon="x-lock" class="no-padding" collapsible x-attr:label-suffix="(state.keys.length > 0 ? state.keys.length : '')" x-attr:collapsed="state.keys.length == 0" description="List of secured/unexportable keys associated with this identity">
+                    <x-notice x-if="state.inventoryLoading.keys" type="working" label="Loading keys"></x-notice>
+                    <x-notice x-if="state.inventoryErrors.keys" type="error" x-attr:message="state.inventoryErrors.keys"></x-notice>
+                    <x-listview view="details" aria-label="Keys" data-collection="keys" x-on:activate="editResource">
+                        <x-listview-head>
+                            <x-listview-column label="Key"></x-listview-column>
+                            <x-listview-column label="Algorithm" width="10em"></x-listview-column>
+                            <x-listview-column label="Created" width="6em"></x-listview-column>
+                            <x-listview-column label="Last used" width="8em"></x-listview-column>
+                            <x-listview-column width="5em" style="text-align:right">
+                                <x-button class="anchor" icon="x-add" tooltip="Add key" data-collection="keys" x-on:click="addResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.keys"></x-button>
+                            </x-listview-column>
+                        </x-listview-head>
+                        <x-listview-body>
+                            <x-listview-item x-for="item in state.keys" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
+                                x-attr:description="item.label" icon="x-key">
+                                <span x-text="item.algorithm"></span>
+                                <span x-text="item.created"></span>
+                                <span x-text="item.lastUsed"></span>
+                                <div style="text-align:right">
+                                    <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="keys" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.keys"></x-button>
+                                    <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="keys" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.keys"></x-button>
+                                </div>
+                            </x-listview-item>
+                        </x-listview-body>
+                    </x-listview>
+                    <x-empty class="plain" x-if="!state.keys.length && !state.inventoryErrors.keys && !state.inventoryLoading.keys" icon="x-key" label="No keys"></x-empty>
+                </x-datafield>
+
+                <x-datafield label="Certificates" icon="x-lock" class="no-padding" collapsible x-attr:label-suffix="(state.certificates.length > 0 ? state.certificates.length : '')" x-attr:collapsed="state.certificates.length == 0" description="List of secured/unexportable certificates associated with this identity">
+                    <x-notice x-if="state.inventoryLoading.certificates" type="working" label="Loading certificates"></x-notice>
+                    <x-notice x-if="state.inventoryErrors.certificates" type="error" x-attr:message="state.inventoryErrors.certificates"></x-notice>
+                    <x-listview view="details" aria-label="Certificates" data-collection="certificates" x-on:activate="editResource">
+                        <x-listview-head>
+                            <x-listview-column label="Certificate"></x-listview-column>
+                            <x-listview-column label="Type" width="5em"></x-listview-column>
+                            <x-listview-column label="Format" width="5em"></x-listview-column>
+                            <x-listview-column label="Size" width="5em"></x-listview-column>
+                            <x-listview-column label="Created" width="6em"></x-listview-column>
+                            <x-listview-column label="Last used" width="8em"></x-listview-column>
+                            <x-listview-column width="5em" style="text-align:right">
+                                <x-button class="anchor" icon="x-add" tooltip="Add certificate" data-collection="certificates" x-on:click="addResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.certificates"></x-button>
+                            </x-listview-column>
+                        </x-listview-head>
+                        <x-listview-body>
+                            <x-listview-item x-for="item in state.certificates" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
+                                x-attr:description="item.label" icon="x-file">
+                                <span x-text="item.type"></span>
+                                <span x-text="item.format"></span>
+                                <span x-text="item.size"></span>
+                                <span x-text="item.created"></span>
+                                <span x-text="item.lastUsed"></span>
+                                <div style="text-align:right">
+                                    <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="certificates" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.certificates"></x-button>
+                                    <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="certificates" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.certificates"></x-button>
+                                </div>
+                            </x-listview-item>
+                        </x-listview-body>
+                    </x-listview>
+                    <x-empty class="plain" x-if="!state.certificates.length && !state.inventoryErrors.certificates && !state.inventoryLoading.certificates" icon="x-file" label="No certificates"></x-empty>
+                </x-datafield>
+            </x-datafields>
+
+            <x-details x-if="state.persistedId" label="Advanced" description="Advanced details for this identity">
+                <x-datafields columns="2" >
                     <x-datafield label="Label" type="text" x-model="state.label" x-attr:disabled="state.busy" columns="2"></x-datafield>
                     <x-datafield label="Description" type="textarea" x-model="state.description" x-attr:disabled="state.busy" columns="2"></x-datafield>
                     <x-datafield type="text" label="UUID" readonly x-prop:value="state.persistedId" columns="2"></x-datafield>
@@ -37,152 +186,11 @@ export default {
                 </x-datafields>
             </x-details>
 
-            <x-datafields>
-                <x-datafield type="list" label="Claims" description="Ordered informational attributes. Types may repeat, and values may be empty."
-                    x-model="state.claims" item-default='{"type":"","value":""}' x-attr:add="!state.busy">
-                    <x-datafields x-for="claim in state.claims" class="grid" columns="2" x-attr:move="!state.busy" x-attr:remove="!state.busy">
-                        <x-datafield type="text" label="Type" required x-model="claim.type" x-attr:disabled="state.busy"></x-datafield>
-                        <x-datafield type="text" label="Value" x-model="claim.value" x-attr:disabled="state.busy" style="flex:1"></x-datafield>
-                    </x-datafields>
-                </x-datafield>
-            </x-datafields>
-
             <x-button slot="cancel" class="cancel" label="Cancel" command="cancel"></x-button>
             <x-button slot="footer" class="submit" label="Save" command="submit" x-attr:disabled="state.busy"></x-button>
         </x-form>
 
-        <x-notice x-if="state.resourceError" type="error" label="Vault resources" x-attr:message="state.resourceError"></x-notice>
-        <x-datafields x-if="state.persistedId && !state.identityRemoved" label="Vault resources">
-            <x-notice x-if="state.vaultStatus == 'loading'" type="working" label="Checking Vault"></x-notice>
-            <x-empty x-elseif="state.vaultStatus == 'locked'" icon="x-lock" label="Vault locked">
-                <x-button label="Unlock vault" icon="x-key" command="openUnlock" x-attr:disabled="state.resourceBusy"></x-button>
-            </x-empty>
-            <x-empty x-elseif="state.vaultStatus == 'uninitialized'" icon="x-password" label="Vault not initialized">
-                <x-button label="Create vault" icon="x-key" command="openUnlock" x-attr:disabled="state.resourceBusy"></x-button>
-            </x-empty>
-            <x-notice x-elseif="state.vaultStatus == 'unavailable'" type="error" label="Vault unavailable" x-attr:message="state.vaultError"></x-notice>
-        </x-datafields>
-        <x-datafields x-if="state.vaultStatus == 'unlocked'">
-            <x-datafield label="Connections" x-attr:label-suffix="(state.connections.length > 0 ? state.connections.length : '')" class="no-padding" collapsible>
-                <x-notice x-if="state.inventoryLoading.connections" type="working" label="Loading connections"></x-notice>
-                <x-notice x-if="state.inventoryErrors.connections" type="error" x-attr:message="state.inventoryErrors.connections"></x-notice>
-                <x-listview view="details" aria-label="Connections" data-collection="connections" x-on:activate="editResource">
-                    <x-listview-head>
-                        <x-listview-column label="Connection" width="minmax(9em, 1.2fr)"></x-listview-column>
-                        <x-listview-column label="Provider" width="7em"></x-listview-column>
-                        <x-listview-column label="Realm" width="minmax(8em, 1fr)"></x-listview-column>
-                        <x-listview-column label="Created" width="6em"></x-listview-column>
-                        <x-listview-column label="Last used" width="8em"></x-listview-column>
-                        <x-listview-column width="5em" style="text-align:right">
-                            <x-button class="anchor" icon="x-add" tooltip="Add connection" data-collection="connections" x-on:click="addResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.connections"></x-button>
-                        </x-listview-column>
-                    </x-listview-head>
-                    <x-listview-body>
-                        <x-listview-item x-for="item in state.connections" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
-                            x-attr:description="item.label" icon="x-link">
-                            <span x-text="item.provider"></span>
-                            <span x-text="item.realm"></span>
-                            <span x-text="item.created"></span>
-                            <span x-text="item.lastUsed"></span>
-                            <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="connections" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.connections"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="connections" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.connections"></x-button>
-                            </div>
-                        </x-listview-item>
-                    </x-listview-body>
-                </x-listview>
-                <x-empty class="plain" x-if="!state.connections.length && !state.inventoryErrors.connections && !state.inventoryLoading.connections" icon="x-link" label="No connections"></x-empty>
-            </x-datafield>
-
-            <x-datafield label="Secrets" class="no-padding" collapsible x-attr:label-suffix="(state.secrets.length > 0 ? state.secrets.length : '')" x-attr:collapsed="state.secrets.length == 0">
-                <x-notice x-if="state.inventoryLoading.secrets" type="working" label="Loading secrets"></x-notice>
-                <x-notice x-if="state.inventoryErrors.secrets" type="error" x-attr:message="state.inventoryErrors.secrets"></x-notice>
-                <x-listview view="details" aria-label="Secrets" data-collection="secrets" x-on:activate="editResource">
-                    <x-listview-head>
-                        <x-listview-column label="Secret"></x-listview-column>
-                        <x-listview-column label="Created" width="6em"></x-listview-column>
-                        <x-listview-column label="Last used" width="8em"></x-listview-column>
-                        <x-listview-column width="5em" style="text-align:right">
-                            <x-button class="anchor" icon="x-add" tooltip="Add secret" data-collection="secrets" x-on:click="addResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.secrets"></x-button>
-                        </x-listview-column>
-                    </x-listview-head>
-                    <x-listview-body>
-                        <x-listview-item x-for="item in state.secrets" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
-                            x-attr:description="item.label" icon="x-password">
-                            <span x-text="item.created"></span>
-                            <span x-text="item.lastUsed"></span>
-                            <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="secrets" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.secrets"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="secrets" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.secrets"></x-button>
-                            </div>
-                        </x-listview-item>
-                    </x-listview-body>
-                </x-listview>
-                <x-empty class="plain" x-if="!state.secrets.length && !state.inventoryErrors.secrets && !state.inventoryLoading.secrets" icon="x-password" label="No secrets"></x-empty>
-            </x-datafield>
-
-            <x-datafield label="Keys" class="no-padding" collapsible x-attr:label-suffix="(state.keys.length > 0 ? state.keys.length : '')" x-attr:collapsed="state.keys.length == 0">
-                <x-notice x-if="state.inventoryLoading.keys" type="working" label="Loading keys"></x-notice>
-                <x-notice x-if="state.inventoryErrors.keys" type="error" x-attr:message="state.inventoryErrors.keys"></x-notice>
-                <x-listview view="details" aria-label="Keys" data-collection="keys" x-on:activate="editResource">
-                    <x-listview-head>
-                        <x-listview-column label="Key"></x-listview-column>
-                        <x-listview-column label="Algorithm" width="10em"></x-listview-column>
-                        <x-listview-column label="Created" width="6em"></x-listview-column>
-                        <x-listview-column label="Last used" width="8em"></x-listview-column>
-                        <x-listview-column width="5em" style="text-align:right">
-                            <x-button class="anchor" icon="x-add" tooltip="Add key" data-collection="keys" x-on:click="addResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.keys"></x-button>
-                        </x-listview-column>
-                    </x-listview-head>
-                    <x-listview-body>
-                        <x-listview-item x-for="item in state.keys" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
-                            x-attr:description="item.label" icon="x-key">
-                            <span x-text="item.algorithm"></span>
-                            <span x-text="item.created"></span>
-                            <span x-text="item.lastUsed"></span>
-                            <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="keys" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.keys"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="keys" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.keys"></x-button>
-                            </div>
-                        </x-listview-item>
-                    </x-listview-body>
-                </x-listview>
-                <x-empty class="plain" x-if="!state.keys.length && !state.inventoryErrors.keys && !state.inventoryLoading.keys" icon="x-key" label="No keys"></x-empty>
-            </x-datafield>
-
-            <x-datafield label="Certificates" class="no-padding" collapsible x-attr:label-suffix="(state.certificates.length > 0 ? state.certificates.length : '')" x-attr:collapsed="state.certificates.length == 0">
-                <x-notice x-if="state.inventoryLoading.certificates" type="working" label="Loading certificates"></x-notice>
-                <x-notice x-if="state.inventoryErrors.certificates" type="error" x-attr:message="state.inventoryErrors.certificates"></x-notice>
-                <x-listview view="details" aria-label="Certificates" data-collection="certificates" x-on:activate="editResource">
-                    <x-listview-head>
-                        <x-listview-column label="Certificate"></x-listview-column>
-                        <x-listview-column label="Type" width="5em"></x-listview-column>
-                        <x-listview-column label="Format" width="5em"></x-listview-column>
-                        <x-listview-column label="Size" width="5em"></x-listview-column>
-                        <x-listview-column label="Created" width="6em"></x-listview-column>
-                        <x-listview-column label="Last used" width="8em"></x-listview-column>
-                        <x-listview-column width="5em" style="text-align:right">
-                            <x-button class="anchor" icon="x-add" tooltip="Add certificate" data-collection="certificates" x-on:click="addResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.certificates"></x-button>
-                        </x-listview-column>
-                    </x-listview-head>
-                    <x-listview-body>
-                        <x-listview-item x-for="item in state.certificates" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
-                            x-attr:description="item.label" icon="x-file">
-                            <span x-text="item.type"></span>
-                            <span x-text="item.format"></span>
-                            <span x-text="item.size"></span>
-                            <span x-text="item.created"></span>
-                            <span x-text="item.lastUsed"></span>
-                            <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="certificates" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.certificates"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="certificates" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.certificates"></x-button>
-                            </div>
-                        </x-listview-item>
-                    </x-listview-body>
-                </x-listview>
-                <x-empty class="plain" x-if="!state.certificates.length && !state.inventoryErrors.certificates && !state.inventoryLoading.certificates" icon="x-file" label="No certificates"></x-empty>
-            </x-datafield>
-        </x-datafields>
+        
     `,
     state:{
         ready:false, 
