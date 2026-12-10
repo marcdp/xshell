@@ -92,9 +92,14 @@ test("Connection testing uses saved or draft credentials and does not gate savin
     assert.equal(saved.state.lastTested, "Never");
     assert.equal(saved.state.lastTestResult, "Not tested");
     const lastTestedAt = "2026-01-03T11:10:00.000Z";
-    saved.connections.getInfo = async () => ({...info, lastTestedAt, lastTestSucceeded:true});
+    saved.connections.list = async () => assert.fail("Refreshing a test must read only the Connection under test.");
+    saved.connections.getInfo = async (name, scope) => {
+        assert.equal(name, info.name);
+        assert.deepEqual(scope, {identityId:owner});
+        return {...info, lastTestedAt, lastTestSucceeded:true};
+    };
     await saved.controller.testConnection();
-    assert.deepEqual(saved.calls.slice(-2), [["test", {name:info.name, ...expected}], ["info", info.name]]);
+    assert.deepEqual(saved.calls.at(-1), ["test", {name:info.name, ...expected}]);
     assert.match(saved.state.testResult.message, /HTTP 200/u);
     assert.equal(saved.state.lastTested, new Date(lastTestedAt).toLocaleString());
     assert.equal(saved.state.lastTestResult, "Successful");

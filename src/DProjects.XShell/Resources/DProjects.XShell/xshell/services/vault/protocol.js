@@ -5,8 +5,8 @@ import {parseConnectionReference} from "../../utils/connection.js";
 import {UUID_PATTERN} from "./storage-schema.js";
 import {identityRemovalOptions, validIdentityId, validRevision} from "../identities/metadata.js";
 
-// Connection Fetch carries a qualified reference and, for Identity handles only, a bound owner UUID.
-export const VERSION = 28;
+// Connection metadata includes saved test results and emits a change event on commit.
+export const VERSION = 29;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;

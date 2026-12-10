@@ -626,7 +626,7 @@ test("Chromium rejects an older Vault worker at the same development asset URL",
     // Keep serving the same .dev generation while simulating the previous protocol and HTTP Basic policy.
     const protocol = await readFile(new URL("xshell/services/vault/protocol.js", resources), "utf8");
     const core = await readFile(new URL("xshell/services/vault/core.js", resources), "utf8");
-    const oldProtocol = protocol.replace(/export const VERSION = \d+;/, "export const VERSION = 9;");
+    const oldProtocol = protocol.replace(/export const VERSION = \d+;/, "export const VERSION = 28;");
     const oldCore = core.replace("checkRealmTransport(realm, provider.allowHttpLocalhost || this.#allowHttpLocalhost);",
         "if (!provider.allowHttpLocalhost) checkRealmTransport(realm, this.#allowHttpLocalhost);");
     assert.notEqual(protocol, oldProtocol);

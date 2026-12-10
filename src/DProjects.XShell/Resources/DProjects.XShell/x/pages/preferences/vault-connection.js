@@ -63,6 +63,8 @@ export default {
                     </x-datafield>
                 </x-datafields>
                 <x-datafields>
+                    <x-notice x-if="!state.editing || state.configMode == 'replace'" type="info" label="Draft test"
+                        message="Testing unsaved configuration leaves the saved test timestamp and result unchanged."></x-notice>
                     <div class="test-connection">
                         <x-datafield type="text" label="Test URL" placeholder="Uses the realm URL" x-model="state.testUrl" x-on:change="clearTest" x-attr:disabled="state.busy || state.testing"></x-datafield>
                         <x-button label="Test" tooltip="Test connection" command="testConnection" x-attr:disabled="state.busy || state.testing || !state.type || !state.identitySelection"></x-button>
@@ -195,8 +197,8 @@ export default {
             async refreshUsage() {
                 // Refresh operational metadata without replacing the editor's configuration snapshot or unsaved fields.
                 try {
-                    const current = await readVaultResource(connections, original.id, original.identityId);
-                    if (lifetime.signal.aborted || ownerSignal?.aborted) return;
+                    const current = await connections.getInfo(original.name, {identityId:original.identityId});
+                    if (current?.id !== original.id || lifetime.signal.aborted || ownerSignal?.aborted) return;
                     Object.assign(state, {lastUsedDisplay:displayDate(current.lastUsedAt), ...connectionTestDisplay(current)});
                 } catch { /* The test can fail while Vault or the owner becomes unavailable. */ }
             },

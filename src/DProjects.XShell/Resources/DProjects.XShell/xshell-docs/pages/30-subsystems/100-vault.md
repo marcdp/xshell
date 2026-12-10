@@ -916,7 +916,8 @@ The handshake checks the mount and profile ID against the worker name. An exclus
 distinct URLs from owning the same Vault database
 in the browser storage partition. Different application mounts and profiles get independent workers and databases.
 Incompatible script or protocol generations fail closed. Protocol 24 accepts empty Identity and Passkey labels. Upgrade open tabs before
-using unlabeled records because older code rejects them. Existing records and storage formats are preserved.
+using unlabeled records because older code rejects them. Protocol 29 requires a worker that records saved Connection test metadata.
+Existing records and storage formats are preserved.
 
 [Profile removal](170-profiles.md#removing-a-profile) uses the database ownership lock. The worker stops admitting requests, cancels client
 interactions, drains outstanding work, and discards the session before relinquishing the database. Reloading a tab alone is not a
