@@ -157,6 +157,11 @@ function shouldUpdateLastUsedAt(previous, now) {
     return previous === null || (typeof previous === "string" && Math.floor(now / 60_000) > Math.floor(Date.parse(previous) / 60_000));
 }
 
+function connectionTestMetadata({lastTestedAt = null, lastTestSucceeded = null}) {
+    // Older records omit both fields and begin with no recorded test.
+    return {lastTestedAt, lastTestSucceeded};
+}
+
 function newRecordId() {
     // Generate the stable storage identity with the browser's secure UUID API.
     if (typeof crypto.randomUUID !== "function") throw new Error("Vault requires crypto.randomUUID().");
@@ -626,7 +631,8 @@ export default class VaultCore {
                     if (record.identityId === null || owners.has(record.identityId)) continue;
                     const [label, description] = await this.#readFields(record, session, purpose, ["label", "description"], kind);
                     const {id, identityId, name, createdAt, modifiedAt, lastUsedAt, revision} = record;
-                    items.push({collection, id, identityId, name, label, description, createdAt, modifiedAt, lastUsedAt, revision});
+                    const test = collection === "connections" ? connectionTestMetadata(record) : {};
+                    items.push({collection, id, identityId, name, label, description, createdAt, modifiedAt, lastUsedAt, ...test, revision});
                 }
             }
             return items;
@@ -1282,7 +1288,8 @@ export default class VaultCore {
         this.#checkConnectionTransport(realm, provider);
         const metadata = namedMetadata(options, "Connection", ["authType", "realm", "authInfo"]);
         await validateData(provider, authInfo, () => this.assertSession(session));
-        const record = {id:newRecordId(), version:CONNECTION_RECORD_VERSION, identityId, name, authType, realm, ...this.#newNamedRevision()};
+        const record = {id:newRecordId(), version:CONNECTION_RECORD_VERSION, identityId, name, authType, realm,
+            ...this.#newNamedRevision(), ...connectionTestMetadata({})};
         const fields = this.#metadataFields(metadata, true);
         const [encrypted, authenticatedName] = await Promise.all([
             this.#encryptFields(session.key, record, connectionPurpose, {...fields, authInfo:JSON.stringify(authInfo)}),
@@ -1348,7 +1355,8 @@ export default class VaultCore {
         await this.#writeConnection(record, session, expected, (store, current) => {
             this.#validateConnectionRecord(current);
             if (replacing) previousGeneration = base64Encode(current.authInfo.iv);
-            return store.put({...current, ...encrypted, ...this.#nextNamedRevision(current, "Connection")});
+            const test = replacing ? connectionTestMetadata({}) : {};
+            return store.put({...current, ...encrypted, ...test, ...this.#nextNamedRevision(current, "Connection")});
         });
         if (replacing) this.#invalidateConnection(record.id, previousGeneration);
         this.#notifyChanged("connection", "saved");
@@ -1438,6 +1446,10 @@ export default class VaultCore {
             !bytes(record.authInfo?.iv, 12) || !(bytes(record.authInfo?.ciphertext)?.length >= 16)) {
             throw new Error("Connection identity or encrypted configuration is damaged.");
         }
+        const {lastTestedAt, lastTestSucceeded} = connectionTestMetadata(record);
+        if (!validLastUsedAt(lastTestedAt) || (lastTestedAt === null ? lastTestSucceeded !== null : typeof lastTestSucceeded !== "boolean")) {
+            throw new Error("Connection test metadata is damaged.");
+        }
     }
 
     #checkConnectionTransport(realm, provider) {
@@ -1497,12 +1509,13 @@ export default class VaultCore {
         return this.#connectionInfo(record, fields);
     }
 
-    #connectionInfo({id, identityId, name, authType, realm, createdAt, modifiedAt, lastUsedAt, revision}, [label, description]) {
+    #connectionInfo(record, [label, description]) {
         // Keep invalid stored timestamps out of Connection metadata returned to callers.
+        const {id, identityId, name, authType, realm, createdAt, modifiedAt, lastUsedAt, revision} = record;
         if (!Number.isFinite(Date.parse(createdAt)) || !Number.isFinite(Date.parse(modifiedAt))) {
             throw new Error("Connection timestamp metadata is damaged.");
         }
-        return {id, identityId, name, label, description, authType, realm, createdAt, modifiedAt, lastUsedAt, revision};
+        return {id, identityId, name, label, description, authType, realm, createdAt, modifiedAt, lastUsedAt, ...connectionTestMetadata(record), revision};
     }
 
     #clearConnectionIdentities() {
@@ -1676,7 +1689,8 @@ export default class VaultCore {
         // Recheck the admitted record at every dispatch without performing global routing.
         const native = makeRequest({url:target.href, method:"GET", mode:"cors"}, undefined, session.signal);
         const now = () => globalThis.performance?.now() ?? Date.now();
-        let started, preflightError, response, usedRecord, usedAt, outboundResponse;
+        let started, preflightError, response, duration, usedRecord, usedAt, outboundResponse;
+        let dispatched = false;
         try {
             response = await provider.fetch(native, data, Object.freeze({realm, signal:session.signal, check,
                 allocateDigestNonceCount:(realm, nonce) => this.#allocateDigestNonceCount(record, session, realm, nonce),
@@ -1695,6 +1709,7 @@ export default class VaultCore {
                             if (outbound?.method !== "GET" || outbound.body !== null) throw new TypeError("Invalid Connection test request.");
                             started ??= now();
                             const pending = guardedFetch(outbound, realm, session.signal, check);
+                            dispatched = true;
                             void pending.catch(() => {});
                             return {pending, current};
                         });
@@ -1705,20 +1720,25 @@ export default class VaultCore {
                     outboundResponse = result;
                     return result;
                 }}));
+
+            // Release the body immediately and return only local diagnostics.
+            duration = Math.max(0, Math.round(now() - started));
+            if (response instanceof Response && response.body) void response.body.cancel().catch(() => {});
+            check();
+            if (!isHttpResponse(response) || response !== outboundResponse || !Number.isSafeInteger(duration)) {
+                throw new TypeError("Unable to complete the connection test.");
+            }
         } catch (error) {
             check();
+            // A failed exchange records a test outcome without counting as operational use.
+            if (record && dispatched && !preflightError) {
+                await this.#recordConnectionUsage(record, undefined, session, {completedAt:Date.now(), succeeded:false});
+                check();
+            }
             if (error instanceof ConnectionDiagnosticError || error instanceof MlDsaUnsupportedError) throw error;
             throw preflightError ?? new TypeError("Unable to complete the connection test.");
         }
-
-        // Release the body immediately and return only local diagnostics.
-        const duration = Math.max(0, Math.round(now() - started));
-        if (response instanceof Response && response.body) void response.body.cancel().catch(() => {});
-        check();
-        if (!isHttpResponse(response) || response !== outboundResponse || !Number.isSafeInteger(duration)) {
-            throw new TypeError("Unable to complete the connection test.");
-        }
-        if (usedRecord) await this.#recordConnectionUsage(usedRecord, usedAt, session);
+        if (usedRecord) await this.#recordConnectionUsage(usedRecord, usedAt, session, {completedAt:Date.now(), succeeded:response.ok});
         check();
         return {status:response.status, statusText:"", duration};
     }
@@ -2364,29 +2384,44 @@ export default class VaultCore {
         } catch { /* Informational usage never changes a valid operation's result. */ }
     }
 
-    async #recordConnectionUsage(record, usedAt, session) {
+    async #recordConnectionUsage(record, usedAt, session, test) {
         // Recheck owner and credentials before the best-effort write, after remote execution.
         try {
             await this.withResourceScope({identityId:record.identityId}, this.#usageSession(session), async admitted => {
                 // Run independent writes with independent deadlines after authoritative owner admission.
                 const work = {...admitted, signal:AbortSignal.any([session.signal, this.#ownershipSession.signal])};
-                if (shouldUpdateLastUsedAt(record.lastUsedAt, usedAt)) try {
+                if (usedAt !== undefined && shouldUpdateLastUsedAt(record.lastUsedAt, usedAt)) try {
                     await this.#writeRecord(CONNECTION_STORE, this.#usageSession(work), store => store.get(record.id), (store, latest) => {
                         this.#assertConnectionSnapshot(latest, record);
                         this.#validateConnectionRecord(latest);
-                        if (validLastUsedAt(latest.lastUsedAt) && shouldUpdateLastUsedAt(latest.lastUsedAt, usedAt)) {
+                        if (shouldUpdateLastUsedAt(latest.lastUsedAt, usedAt)) {
                             return store.put({...latest, lastUsedAt:new Date(usedAt).toISOString()});
                         }
                     });
                 } catch { /* Resource usage can fail independently of Identity usage. */ }
-                // A credential replacement is allowed under shared admission; verify the exact generation again.
-                const usage = this.#usageSession(work);
-                const current = await this.#readRecord(CONNECTION_STORE, store => store.get(record.id), usage);
-                this.#assertConnectionSnapshot(current, record);
-                this.#validateConnectionRecord(current);
-                await this.#recordIdentityUsage(record.identityId, usedAt, usage);
+                if (usedAt !== undefined) {
+                    // A credential replacement is allowed under shared admission; verify the exact generation again.
+                    const usage = this.#usageSession(work);
+                    const current = await this.#readRecord(CONNECTION_STORE, store => store.get(record.id), usage);
+                    this.#assertConnectionSnapshot(current, record);
+                    this.#validateConnectionRecord(current);
+                    await this.#recordIdentityUsage(record.identityId, usedAt, usage);
+                }
+                if (test) {
+                    // Commit the test pair after usage so cancellation during usage still prevents a test write.
+                    let tested = false;
+                    await this.#writeRecord(CONNECTION_STORE, this.#usageSession(work), store => store.get(record.id), (store, latest) => {
+                        this.#assertConnectionSnapshot(latest, record);
+                        this.#validateConnectionRecord(latest);
+                        // Keep newer completions and all independently committed metadata.
+                        if (latest.lastTestedAt != null && test.completedAt < Date.parse(latest.lastTestedAt)) return;
+                        tested = true;
+                        return store.put({...latest, lastTestedAt:new Date(test.completedAt).toISOString(), lastTestSucceeded:test.succeeded});
+                    });
+                    if (tested) this.#notifyChanged("connection", "tested");
+                }
             });
-        } catch { /* Usage is best effort and never restores deleted records. */ }
+        } catch { /* Operational metadata is best effort and never restores deleted records. */ }
     }
 
     #writeRecord(storeName, session, read, write) {

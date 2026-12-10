@@ -113,6 +113,7 @@ for (const orphan of orphans) {
 ```
 
 A snapshot contains `collection`, `id`, `identityId`, `name`, `label`, `description`, `createdAt`, `modifiedAt`, `lastUsedAt`, and `revision`.
+Connection snapshots also include `lastTestedAt` and `lastTestSucceeded`.
 The worker does not decrypt the confidential payload for classification. Neither counts nor metadata are exposed while locked. Orphan
 management never opens an authentication dialog. Unlock Vault first, then inspect and explicitly select an individual record:
 
@@ -536,7 +537,8 @@ normalized realm are each unique within that owner. The provider account and des
 | `test(options, { signal }?)` | Tests a saved Connection or draft selected with `identityId`, using a GET within its realm. |
 
 All methods are asynchronous. Management and tests require an unlocked Vault. Connection metadata contains `id`, `identityId`, `name`, `label`,
-`description`, `authType`, `realm`, `createdAt`, `modifiedAt`, `lastUsedAt`, and `revision`. The worker keeps saved `authInfo` confidential.
+`description`, `authType`, `realm`, `createdAt`, `modifiedAt`, `lastUsedAt`, `lastTestedAt`, `lastTestSucceeded`, and `revision`.
+The worker keeps saved `authInfo` confidential.
 Committed mutations publish `vault:changed` with `kind:"connection"` and `action:"saved"` or `"removed"`.
 
 Supply both `expectedId` and `expectedRevision` to update or remove the record observed by `getInfo()` or `list()`. The worker checks both
@@ -775,8 +777,19 @@ const draftResult = await vault.connections.test({
 
 Supply `identityId` and either `name` or `authType`, `realm`, and `authInfo`. Supply both expected-record fields or omit both. An omitted `url` uses the selected
 realm. The worker authenticates and rechecks the saved record before sending a request. Tests use the selected configuration even when
-ordinary Fetch would choose a more specific realm. Saved credentials stay in the worker. Draft data, Test URLs, and results are never
-stored by a test, and tests emit no mutation event.
+ordinary Fetch would choose a more specific realm. Saved credentials stay in the worker.
+
+The read-only fields `lastTestedAt` and `lastTestSucceeded` start at `null` on new and previously stored Connections without test metadata.
+A completed saved test records its UTC completion timestamp and whether the result was HTTP 2xx. A non-2xx response or a failed exchange
+after dispatch, including a network failure, records `false`. Cancelled tests and tests rejected before dispatch preserve the previous result. Draft tests and
+ordinary authenticated Fetch leave both fields alone. Vault stores only the timestamp and Boolean outcome, and emits `vault:changed` with
+kind `connection` and action `tested` after the pair commits.
+
+`lastUsedAt` is the approximate timestamp of operational use, which includes saved tests that return an HTTP result. A network failure
+can update `lastTestedAt` while leaving `lastUsedAt` unchanged. The test metadata write leaves `modifiedAt` and `revision` unchanged.
+Label and description edits preserve both test fields. Replacing credentials resets both to `null`. Preferences shows **Never** and
+**Not tested** for an untested configuration. **Successful** and **Failed** describe the historical result for the endpoint tested at
+that time. Current availability or authentication at other endpoints can differ.
 
 The worker generates a bodyless GET and uses the provider's ordinary realm and transport policies. Message Signature signs that GET. Digest
 performs its challenge and authenticated follow-up. Use a read-only endpoint that requires authentication. GET can still have side effects

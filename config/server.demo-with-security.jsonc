@@ -1,0 +1,62 @@
+{
+    "server": {
+        "environment": "Development"
+    },
+
+    "authentication": {
+        "schemes": {
+            "api-key": {
+                "implementation": "api-key",
+                "options": {
+                    "headerName": "X-API-Key",
+                    "credentials": {
+                        "test-user": {
+                            "secretHash": "zJSii9o1mSb7+mB8Cuu+kWngTu/voFu5x5bsDqLGGlk=", // SHA-256 of the demo key: xshell-security-demo-key
+                            "claims": [
+                                {"type": "name", "value": "Test User"},
+                                {"type": "role", "value": "admin"}
+                            ]
+                        }
+                    }
+                }
+            }
+        }
+    },
+
+    "authorization": {
+        "policies": {
+            "authenticated": {
+                "schemes": ["api-key"],
+                "requireAuthenticatedUser": true
+            }
+        }
+    },
+
+    "middlewares": [
+        {
+            "path": "/api/test",
+            "handler": "DProjects.XShell.Middlewares.StaticFilesMiddleware",
+            "authorization": "authenticated",
+            "options": {
+                "directory": "./security-demo"
+            }
+        },
+        {
+            "path": "/_resources/DProjects.XShell",
+            "handler": "DProjects.XShell.Middlewares.DevelopmentMiddleware",
+            "options": {
+                "directory": "../src/DProjects.XShell/Resources/DProjects.XShell"
+            }
+        },
+        {
+            "path": "/",
+            "handler": "DProjects.XShell.Middlewares.XShellWebMiddleware",
+            "options": {
+                "module": "module:x-demo:0.9.0",
+                "repositories": [
+                    "/_resources/DProjects.XShell/index.json"
+                ]
+            }
+        }
+    ]
+}

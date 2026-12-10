@@ -1924,7 +1924,8 @@ test("HTTP Digest tests time the full exchange and update saved usage once per U
     assert.deepEqual(await identity.connections.test({...options, authInfo:{...data, password:"draft"}}), report);
     assert.deepEqual(database.records("connections"), original);
     assert.deepEqual(await identity.connections.test({name:"digest", ...expectRecord(saved)}), report);
-    const used = {...saved, lastUsedAt:new Date(minute + 900).toISOString()};
+    const timestamp = new Date(minute + 900).toISOString();
+    const used = {...saved, lastUsedAt:timestamp, lastTestedAt:timestamp, lastTestSucceeded:false};
     assert.deepEqual(await identity.connections.getInfo("digest"), used);
     date.mock.mockImplementation(() => minute + 59_999);
     assert.equal((await identity.connections.fetch(root)).status, 403);
@@ -1985,7 +1986,9 @@ test("Connection testing selects the named configuration and validates before ne
     const before = database.records("connections");
     for (const [index, record] of before.entries()) {
         assert.equal(new Date(record.lastUsedAt).toISOString(), record.lastUsedAt);
-        assert.deepEqual(record, {...initial[index], lastUsedAt:record.lastUsedAt});
+        const test = record.id === broad.id ? {lastTestedAt:record.lastTestedAt, lastTestSucceeded:true} : {};
+        if (record.id === broad.id) assert.equal(new Date(record.lastTestedAt).toISOString(), record.lastTestedAt);
+        assert.deepEqual(record, {...initial[index], lastUsedAt:record.lastUsedAt, ...test});
     }
     for (const candidate of [
         {name:"broad", ...bearer()}, {...bearer(), method:"POST"}, {...bearer(), headers:{}}, {...bearer(), body:"data"},
@@ -2005,15 +2008,102 @@ test("Connection testing selects the named configuration and validates before ne
     await assert.rejects(identity.connections.test({name:"broad", url:"https://other.example/"}), /within the Connection's realm/);
     await assert.rejects(identity.connections.test({name:"broad"}), /configuration cannot be validated/);
     database.putRecord("connections", record);
+    assert.equal(changed(), count + 2);
+    assert.deepEqual(database.records("connections"), before);
     setGlobal("fetch", async () => { throw new Error("synth-sensitive-network-message"); });
     await assert.rejects(identity.connections.test({name:"broad"}), {message:"Unable to complete the connection test."});
-    assert.equal(changed(), count);
-    assert.deepEqual(database.records("connections"), before);
+    assert.equal(changed(), count + 4);
+    const failed = database.records("connections").find(item => item.id === broad.id);
+    assert.ok(Date.parse(failed.lastTestedAt) >= Date.parse(record.lastTestedAt));
+    assert.deepEqual(failed, {...record, lastTestedAt:failed.lastTestedAt, lastTestSucceeded:false});
 
     // Removing and recreating the same name must not satisfy the old expected identity.
     await remoteIdentity.connections.remove("broad");
     await remoteIdentity.connections.create("broad", bearer("https://other.example/"));
     await assert.rejects(identity.connections.test({name:"broad", ...expectRecord(broad)}), conflict);
+});
+
+test("saved test metadata is compatible with older records and tracks the credential generation", async () => {
+    const {database, make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const identity = await identityServices.get(vault).create({name:"fixture"});
+    const scope = {identityId:identity.id};
+    const created = await identity.connections.create("saved", bearer());
+    assert.equal(created.lastTestedAt, null);
+    assert.equal(created.lastTestSucceeded, null);
+    for (const key of ["lastTestedAt", "lastTestSucceeded"]) {
+        await assert.rejects(identity.connections.create("other", {...bearer(), [key]:null}), TypeError);
+        await assert.rejects(identity.connections.update("saved", {[key]:null}), TypeError);
+    }
+
+    // Legacy storage has neither field. Both public projections expose the same nullable pair.
+    const [{lastTestedAt, lastTestSucceeded, ...legacy}] = database.records("connections");
+    database.putRecord("connections", legacy);
+    assert.deepEqual(await vault.connections.getInfo("saved", scope), created);
+    assert.deepEqual(await identity.connections.list(), [created]);
+    setGlobal("fetch", async () => new Response(null, {status:204}));
+    await identity.connections.test({name:"saved"});
+    const tested = await identity.connections.getInfo("saved");
+    assert.equal(new Date(tested.lastTestedAt).toISOString(), tested.lastTestedAt);
+    assert.equal(tested.lastTestSucceeded, true);
+    assert.deepEqual(tested, {...created, lastUsedAt:tested.lastUsedAt, lastTestedAt:tested.lastTestedAt, lastTestSucceeded:true});
+    assert.deepEqual(await vault.connections.list(scope), [tested]);
+    assert.deepEqual(await vault.connections.getInfo("saved", scope), tested);
+
+    await vault.lock();
+    await assert.rejects(vault.connections.test({name:"saved", ...scope}), /locked/);
+    await vault.unlock({password});
+    assert.deepEqual(await identity.connections.getInfo("saved"), tested);
+    await identity.connections.update("saved", {label:"Edited", description:"Public description"});
+    const edited = await identity.connections.getInfo("saved");
+    assert.equal(edited.lastTestedAt, tested.lastTestedAt);
+    assert.equal(edited.lastTestSucceeded, tested.lastTestSucceeded);
+    await identity.connections.update("saved", {authInfo:{token:"replacement"}});
+    const replaced = await identity.connections.getInfo("saved");
+    assert.equal(replaced.lastTestedAt, null);
+    assert.equal(replaced.lastTestSucceeded, null);
+    assert.equal(replaced.lastUsedAt, tested.lastUsedAt);
+    assert.equal(replaced.revision, edited.revision + 1);
+});
+
+test("concurrent test commits keep the newest completion pair and merge a concurrent description edit", {timeout:10_000}, async t => {
+    const {database, make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const identity = await createOwner(vault, "fixture");
+    const saved = await identity.connections.create("saved", bearer());
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    setGlobal("fetch", async () => new Response(null, {status:204}));
+    // Seed operational usage so the first Connection write below is for test metadata only.
+    await identity.connections.fetch(root);
+    const entered = Promise.withResolvers(), proceed = Promise.withResolvers();
+    const write = VaultStorage.prototype.write;
+    let pause = true;
+    t.mock.method(VaultStorage.prototype, "write", async function (store, ...args) {
+        if (store === "connections" && pause) {
+            pause = false;
+            entered.resolve();
+            await proceed.promise;
+        }
+        return write.call(this, store, ...args);
+    });
+    const older = identity.connections.test({name:"saved"});
+    await entered.promise;
+    try {
+        await identity.connections.update("saved", {description:"Retain this edit"});
+        const edited = await identity.connections.getInfo("saved");
+        now++;
+        setGlobal("fetch", async () => new Response(null, {status:401}));
+        assert.equal((await identity.connections.test({name:"saved"})).status, 401);
+        const latest = {...edited, lastTestedAt:new Date(now).toISOString(), lastTestSucceeded:false};
+        assert.deepEqual(await identity.connections.getInfo("saved"), latest);
+        proceed.resolve();
+        assert.equal((await older).status, 204);
+        assert.deepEqual(await identity.connections.getInfo("saved"), latest);
+        assert.equal(database.records("connections")[0].revision, saved.revision + 1);
+    } finally { proceed.resolve(); }
 });
 
 test("a saved test rechecks its revision after provider preparation", {timeout:10_000}, async t => {
@@ -2037,6 +2127,7 @@ test("a saved test rechecks its revision after provider preparation", {timeout:1
     await remoteIdentity.connections.update("saved", {label:"Different revision"}, expectRecord(record));
     proceed.resolve();
     await pending;
+    assert.equal((await identity.connections.getInfo("saved")).lastTestedAt, null);
 });
 
 test("Connection test timeout and caller cancellation are request-local", {timeout:10_000}, async () => {
@@ -2085,12 +2176,16 @@ test("Connection test timeout and caller cancellation are request-local", {timeo
 });
 
 test("Vault invalidation and saved credential mutations cancel tests", {timeout:10_000}, async () => {
-    const {make} = fixture();
+    const {database, make} = fixture();
     const vault = make(), remote = make();
     await Promise.all([vault.ready(), remote.ready()]);
     await vault.initialize({password});
     const identity = await createOwner(vault, "fixture");
     const remoteIdentity = useOwner(remote, identity.id);
+    await identity.connections.create("saved", bearer());
+    setGlobal("fetch", async () => new Response(null, {status:204}));
+    await identity.connections.test({name:"saved"});
+    const baseline = await identity.connections.getInfo("saved");
     let entered;
     setGlobal("fetch", request => new Promise((resolve, reject) => {
         const {signal} = request;
@@ -2101,7 +2196,14 @@ test("Vault invalidation and saved credential mutations cancel tests", {timeout:
         entered = Promise.withResolvers();
         return {result:identity.connections.test(options), outbound:entered.promise};
     };
-    await identity.connections.create("saved", bearer());
+    const caller = new AbortController();
+    entered = Promise.withResolvers();
+    const cancelled = assert.rejects(identity.connections.test({name:"saved"}, {signal:caller.signal}), {name:"AbortError"});
+    await entered.promise;
+    caller.abort();
+    await cancelled;
+    assert.deepEqual(await identity.connections.getInfo("saved"), baseline);
+
     for (const [options, invalidate] of [
         [{name:"saved"}, () => remoteIdentity.connections.update("saved", {authInfo:{token:"new-token"}})],
         [{name:"saved"}, () => remoteIdentity.connections.remove("saved")],
@@ -2114,10 +2216,24 @@ test("Vault invalidation and saved credential mutations cancel tests", {timeout:
         await invalidate();
         await rejection;
         assert.equal(signal.aborted, true);
+        const [record] = database.records("connections");
+        assert.equal(record?.lastTestedAt ?? null, null);
+        assert.equal(record?.lastTestSucceeded ?? null, null);
     }
 
     await remote.unlock({password});
-    const disconnected = start(bearer());
+    await identity.connections.create("saved", bearer());
+    const abandoned = start({name:"saved"});
+    const rejected = assert.rejects(abandoned.result, error => error.name === "AbortError" || error.code === "identity-not-found");
+    await abandoned.outbound;
+    await identityServices.get(remote).remove(identity.id, {cascade:true});
+    await rejected;
+    assert.deepEqual(database.records("connections"), []);
+    await assert.rejects(vault.connections.test({name:"saved", identityId:identity.id}), {code:"identity-not-found"});
+
+    const another = await createOwner(vault, "another");
+    entered = Promise.withResolvers();
+    const disconnected = {result:another.connections.test(bearer()), outbound:entered.promise};
     const rejection = assert.rejects(disconnected.result, /connection was lost/);
     const {signal} = await disconnected.outbound;
     worker.connections[0].right.dispatchEvent(new Event("close"));
@@ -2129,7 +2245,7 @@ test("Vault invalidation and saved credential mutations cancel tests", {timeout:
     await remote.setSessionMinutes(1);
     await remote.unlock({password});
     entered = Promise.withResolvers();
-    const expired = assert.rejects(remoteIdentity.connections.test(bearer()), {name:"AbortError"});
+    const expired = assert.rejects(useOwner(remote, another.id).connections.test(bearer()), {name:"AbortError"});
     await entered.promise;
     const NativeDate = globalThis.Date;
     setGlobal("Date", class extends NativeDate { static now() { return NativeDate.now() + 120_000; } });
@@ -2297,11 +2413,12 @@ test("Only a saved Connection test updates usage; fetch metadata failures are be
     now += 20;
     resume.resolve();
     assert.equal((await pending).status, 404);
-    assert.deepEqual(database.records("connections"), [{...original, lastUsedAt:first}]);
+    const tested = {...original, lastUsedAt:first, lastTestedAt:first, lastTestSucceeded:false};
+    assert.deepEqual(database.records("connections"), [tested]);
     assert.deepEqual(identities.records("identities"), [owner]);
     database.failNextPut("connections");
     assert.equal((await identity.connections.fetch(root)).status, 404);
-    assert.deepEqual(database.records("connections"), [{...original, lastUsedAt:first}]);
+    assert.deepEqual(database.records("connections"), [tested]);
 });
 
 test("Connection usage survives body cancellation, but locking or aborting cancels a pending usage write", async t => {

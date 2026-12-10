@@ -1,5 +1,5 @@
 import {displayDate, ownerLabel} from "../../utils/identity.js";
-import {passkeyEnrollmentSupported} from "../../utils/vault.js";
+import {connectionTestDisplay, passkeyEnrollmentSupported} from "../../utils/vault.js";
 import {formatSessionDuration} from "../../utils/format.js";
 
 const sessionDurations = [15, 30, 60, 120, 240, 480, 1440, 4320, 10080, 43200, 0].map(minutes => ({
@@ -61,6 +61,8 @@ export default {
                         <x-listview-column label="Identity" width="7em"></x-listview-column>
                         <x-listview-column label="Created" width="6em"></x-listview-column>
                         <x-listview-column label="Last used" width="8em"></x-listview-column>
+                        <x-listview-column label="Last tested" width="8em"></x-listview-column>
+                        <x-listview-column label="Test result" width="8em"></x-listview-column>
                         <x-listview-column width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add connection" data-collection="connections" x-on:click="addResource" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
@@ -73,6 +75,12 @@ export default {
                             <span x-text="item.identity"></span>
                             <span x-text="item.created"></span>
                             <span x-text="item.lastUsed"></span>
+                            <span x-text="item.lastTested"></span>
+                            <span>
+                                <x-icon x-if="item.lastTestSucceeded == true" icon="x-success" style="color:var(--x-notice-color-success)"></x-icon>
+                                <x-icon x-if="item.lastTestSucceeded == false" icon="x-error" style="color:var(--x-notice-color-error)"></x-icon>
+                                <span x-text="item.lastTestResult"></span>
+                            </span>
                             <div style="text-align:right">
                                 <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="connections" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.busy"></x-button>
                                 <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="connections" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.busy"></x-button>
@@ -219,6 +227,8 @@ export default {
                             <x-listview-column label="Collection" width="8em"></x-listview-column>
                             <x-listview-column label="Original Identity UUID" width="20em"></x-listview-column>
                             <x-listview-column label="Last used" width="10em"></x-listview-column>
+                            <x-listview-column label="Last tested" width="8em"></x-listview-column>
+                            <x-listview-column label="Test result" width="8em"></x-listview-column>
                             <x-listview-column width="5em"></x-listview-column>
                         </x-listview-head>
                         <x-listview-body>
@@ -227,6 +237,12 @@ export default {
                                 <span x-text="item.kind"></span>
                                 <span x-text="item.identityId"></span>
                                 <span x-text="item.lastUsed"></span>
+                                <span x-text="item.lastTested"></span>
+                                <span>
+                                    <x-icon x-if="item.lastTestSucceeded == true" icon="x-success" style="color:var(--x-notice-color-success)"></x-icon>
+                                    <x-icon x-if="item.lastTestSucceeded == false" icon="x-error" style="color:var(--x-notice-color-error)"></x-icon>
+                                    <span x-text="item.lastTestResult"></span>
+                                </span>
                                 <div style="text-align:right">
                                     <x-button class="anchor" icon="x-close" tooltip="Remove" x-on:click="removeOrphan" x-attr:data-id="item.rowId"
                                         x-attr:disabled="state.busy"></x-button>
@@ -340,10 +356,12 @@ export default {
                 state.orphansLoading = true;
                 try {
                     const records = await vault.orphans.list();
-                    state.orphans = records.map(({collection, id, identityId, revision, name, label, lastUsedAt}) => ({
-                        rowId:collection + ":" + id, collection, id, identityId, revision, name, label:label === name ? "" : label,
-                        kind:collections[collection], icon:orphanIcons[collection], lastUsed:displayDate(lastUsedAt)
-                    }));
+                    state.orphans = records.map(record => {
+                        const {collection, id, identityId, revision, name, label, lastUsedAt} = record;
+                        return {rowId:collection + ":" + id, collection, id, identityId, revision, name, label:label === name ? "" : label,
+                            kind:collections[collection], icon:orphanIcons[collection], lastUsed:displayDate(lastUsedAt),
+                            ...(collection === "connections" && connectionTestDisplay(record))};
+                    });
                     state.inventoryErrors.orphans = "";
                 } catch (error) {
                     state.orphans = [];
@@ -355,12 +373,14 @@ export default {
 
             present(record, collection) {
                 // Format resource-specific metadata without including confidential values.
+                const formatDate = value => displayDate(value, {dateStyle:"short", timeStyle:"short"});
                 const {id, name, label, identityId, revision, createdAt, lastUsedAt, registration} = record;
                 const row = {id, name, label:label === (name ?? id) ? "" : label, identityId, revision, registration,
                     identity:identityId == null ? "Unassociated" : owners.find(owner => owner.id === identityId)?.name ?? identityId,
                     created:new Date(createdAt).toLocaleDateString(),
-                    lastUsed:lastUsedAt == null ? "Never" : new Date(lastUsedAt).toLocaleString(undefined, {dateStyle:"short", timeStyle:"short"})};
-                if (collection === "connections") Object.assign(row, {provider:providerNames.get(record.authType) ?? record.authType, realm:record.realm});
+                    lastUsed:formatDate(lastUsedAt)};
+                if (collection === "connections") Object.assign(row, connectionTestDisplay(record, formatDate),
+                    {provider:providerNames.get(record.authType) ?? record.authType, realm:record.realm});
                 if (collection === "certificates") Object.assign(row, {type:record.type === "personal" ? "Personal" : "Public",
                     format:record.format === "pkcs12" ? "PKCS#12" : record.format.toUpperCase(), size:record.size.toLocaleString() + " B"});
                 if (collection === "keys") row.algorithm = [record.algorithm, record.namedCurve ?? (record.modulusLength && record.modulusLength + " bits")].filter(Boolean).join(" · ");

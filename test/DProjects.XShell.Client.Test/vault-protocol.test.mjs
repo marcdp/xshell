@@ -518,10 +518,11 @@ test("verified orphan administration inspects primary stores and deletes only an
     identities.deleteRecord("identities", first.id);
     const inventory = await vault.orphans.list();
     assert.deepEqual(inventory.map(item => item.collection).sort(), Object.keys(creates).sort());
-    const projection = ["collection", "id", "identityId", "name", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"].sort();
+    const projection = ["collection", "id", "identityId", "name", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"];
     const exact = item => ({collection:item.collection, id:item.id, identityId:item.identityId, expectedRevision:item.revision});
     for (const item of inventory) {
-        assert.deepEqual(Object.keys(item).sort(), projection);
+        const test = item.collection === "connections" ? ["lastTestedAt", "lastTestSucceeded"] : [];
+        assert.deepEqual(Object.keys(item).sort(), [...projection, ...test].sort());
         assert.equal(item.identityId, first.id);
         assert.deepEqual(await vault.orphans.list({collection:item.collection}), [item]);
         const detached = await vault.orphans.list({collection:item.collection});

@@ -89,9 +89,20 @@ test("editing loads metadata only and replaces configuration only when requested
 test("Connection testing uses saved or draft credentials and does not gate saving", async () => {
     const saved = fixture(true);
     await saved.controller.load();
+    assert.equal(saved.state.lastTested, "Never");
+    assert.equal(saved.state.lastTestResult, "Not tested");
+    const lastTestedAt = "2026-01-03T11:10:00.000Z";
+    saved.connections.getInfo = async () => ({...info, lastTestedAt, lastTestSucceeded:true});
     await saved.controller.testConnection();
-    assert.deepEqual(saved.calls.at(-1), ["test", {name:info.name, ...expected}]);
+    assert.deepEqual(saved.calls.slice(-2), [["test", {name:info.name, ...expected}], ["info", info.name]]);
     assert.match(saved.state.testResult.message, /HTTP 200/u);
+    assert.equal(saved.state.lastTested, new Date(lastTestedAt).toLocaleString());
+    assert.equal(saved.state.lastTestResult, "Successful");
+    saved.connections.getInfo = async () => ({...info, lastTestedAt, lastTestSucceeded:false});
+    saved.connections.test = async () => { throw new Error("offline"); };
+    await saved.controller.testConnection();
+    assert.equal(saved.state.testResult.type, "error");
+    assert.equal(saved.state.lastTestResult, "Failed");
 
     const draft = fixture();
     await draft.controller.load();
@@ -105,6 +116,7 @@ test("Connection testing uses saved or draft credentials and does not gate savin
     await draft.controller.testConnection();
     assert.equal(draft.state.testResult.type, "error");
     assert.match(draft.state.testResult.message, /within the Connection's realm/u);
+    assert.equal(draft.state.lastTestResult, "Not tested");
     await draft.controller.save();
     assert.equal(draft.calls.at(-2)[0], "create");
 });

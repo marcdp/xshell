@@ -10,10 +10,10 @@
             "workingDirectory": "$(ProjectDir)",
             "commandLineArgs": "server --config ../../config/server.demo-prod.json"
         },
-        "DProjects.XShell server --config ../../config/server.security-demo.jsonc": {
+        "DProjects.XShell server --config ../../config/server.demo-with-security.jsonc": {
             "commandName": "Project",
             "workingDirectory": "$(ProjectDir)",
-            "commandLineArgs": "server --config ../../config/server.security-demo.jsonc"
+            "commandLineArgs": "server --config ../../config/server.demo-with-security.jsonc"
         },
         "DProjects.XShell server --config ../../config/server.test.jsonc": {
             "commandName": "Project",

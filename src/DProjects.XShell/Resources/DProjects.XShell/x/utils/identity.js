@@ -3,8 +3,8 @@ export function isPreferenceUuid(value) {
     return typeof value === "string" && value.length === 36 && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(value);
 }
 
-export function displayDate(value) {
-    return value == null ? "Never" : new Date(value).toLocaleString();
+export function displayDate(value, options) {
+    return value == null ? "Never" : new Date(value).toLocaleString(undefined, options);
 }
 
 export function ownerLabel(identity) {

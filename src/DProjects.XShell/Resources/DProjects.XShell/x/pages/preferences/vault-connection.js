@@ -1,5 +1,5 @@
 import {displayDate, ownerLabel} from "../../utils/identity.js";
-import {readVaultResource, requireVaultIdentity, vaultIdentityName, vaultIdentityOptions, vaultResourceOptions} from "../../utils/vault.js";
+import {connectionTestDisplay, readVaultResource, requireVaultIdentity, vaultIdentityName, vaultIdentityOptions, vaultResourceOptions} from "../../utils/vault.js";
 
 export default {
     contract: {
@@ -55,6 +55,12 @@ export default {
                     <x-datafield type="text" label="Modified" readonly x-prop:value="state.modifiedDisplay"></x-datafield>
                     <x-datafield type="text" label="Last used" readonly x-prop:value="state.lastUsedDisplay"></x-datafield>
                     <x-datafield type="number" label="Revision" readonly x-prop:value="state.revision"></x-datafield>
+                    <x-datafield type="text" label="Last tested" readonly x-prop:value="state.lastTested"></x-datafield>
+                    <x-datafield label="Test result">
+                        <x-icon x-if="state.lastTestSucceeded == true" icon="x-success" style="color:var(--x-notice-color-success)"></x-icon>
+                        <x-icon x-if="state.lastTestSucceeded == false" icon="x-error" style="color:var(--x-notice-color-error)"></x-icon>
+                        <span x-text="state.lastTestResult"></span>
+                    </x-datafield>
                 </x-datafields>
                 <x-datafields>
                     <div class="test-connection">
@@ -76,6 +82,7 @@ export default {
         ownerFixed:false, identitySelection:"", identityOptions:[], identityDisplay:"", uuid:"",
         ready:false, busy:false, editing:false, error:"", name:"", label:"", description:"", realm:"", type:"",
         createdDisplay:"", modifiedDisplay:"", lastUsedDisplay:"", revision:null,
+        lastTested:"Never", lastTestSucceeded:null, lastTestResult:"Not tested",
         providerDomain:[], providerLabel:"", configMode:"keep", configurationProviders:[], testUrl:"", testing:false, testResult:null,
         configModes:[{value:"keep", label:"Keep current configuration"}, {value:"replace", label:"Replace entire configuration"}]
     },
@@ -107,6 +114,7 @@ export default {
                         const {name, label, description, createdAt, modifiedAt, lastUsedAt, revision} = original;
                         Object.assign(state, {uuid:id, name, label, description, revision,
                             createdDisplay:displayDate(createdAt), modifiedDisplay:displayDate(modifiedAt), lastUsedDisplay:displayDate(lastUsedAt),
+                            ...connectionTestDisplay(original),
                             identityDisplay:fixedIdentity ? ownerLabel(fixedIdentity) : await vaultIdentityName(identities, identityId), identitySelection:identityId});
                         state.type = original.authType;
                         state.realm = original.realm;
@@ -157,6 +165,7 @@ export default {
                 if (state.testing || state.busy || !state.ready) return;
                 state.testing = true;
                 this.clearTest();
+                let savedTest = false;
                 try {
                     const identityId = original?.identityId ?? fixedIdentity?.id ?? state.identitySelection;
                     if (fixedIdentity) await requireVaultIdentity(identities, identityId, ownerSignal);
@@ -166,7 +175,8 @@ export default {
                         ? {name:original.name, ...vaultResourceOptions(original)}
                         : {identityId, authType:state.type, realm:state.realm, authInfo:this.configuration()};
                     if (state.testUrl.trim()) options.url = state.testUrl.trim();
-                    const {status, duration} = await connections.test(options);
+                    savedTest = Object.hasOwn(options, "name");
+                    const {status, duration} = await connections.test(options, {signal:ownerSignal ?? lifetime.signal});
                     state.testResult = {type:status >= 200 && status < 300 ? "success" : "warning", message:"HTTP " + status + " · " + duration + " ms"};
                 } catch (error) {
                     // Network failures can contain browser or endpoint details.
@@ -177,8 +187,18 @@ export default {
                     state.testResult = {type:"error", message:visible.includes(message) ? message
                         : "The connection test failed. Check the URL, provider configuration, and server CORS settings."};
                 } finally {
+                    if (savedTest && !lifetime.signal.aborted && !ownerSignal?.aborted) await this.refreshUsage();
                     state.testing = false;
                 }
+            },
+
+            async refreshUsage() {
+                // Refresh operational metadata without replacing the editor's configuration snapshot or unsaved fields.
+                try {
+                    const current = await readVaultResource(connections, original.id, original.identityId);
+                    if (lifetime.signal.aborted || ownerSignal?.aborted) return;
+                    Object.assign(state, {lastUsedDisplay:displayDate(current.lastUsedAt), ...connectionTestDisplay(current)});
+                } catch { /* The test can fail while Vault or the owner becomes unavailable. */ }
             },
 
             async save() {

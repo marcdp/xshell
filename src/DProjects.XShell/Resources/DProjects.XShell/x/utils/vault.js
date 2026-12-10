@@ -1,7 +1,13 @@
-import {isPreferenceUuid, ownerLabel} from "./identity.js";
+import {displayDate, isPreferenceUuid, ownerLabel} from "./identity.js";
 
 // Mirror the worker policy without importing across independently versioned modules.
 export const MIN_PASSWORD_LENGTH = 12;
+
+export function connectionTestDisplay({lastTestedAt, lastTestSucceeded}, formatDate = displayDate) {
+    // Present the stored outcome of a test of the saved configuration.
+    return {lastTested:formatDate(lastTestedAt), lastTestSucceeded,
+        lastTestResult:lastTestSucceeded === true ? "Successful" : lastTestSucceeded === false ? "Failed" : "Not tested"};
+}
 
 export function meetsPasswordMinimum(password) {
     // Count Unicode code points without transforming the password or allocating a copy.

@@ -559,6 +559,8 @@
           "createdAt",
           "modifiedAt",
           "lastUsedAt",
+          "lastTestedAt",
+          "lastTestSucceeded",
           "revision"
         ],
         "properties": {
@@ -579,6 +581,8 @@
             "format": "date-time",
             "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used."
           },
+          "lastTestedAt": {"type": ["string", "null"], "format": "date-time", "readOnly": true, "description": "UTC completion time of the last eligible saved test, or null if untested."},
+          "lastTestSucceeded": {"type": ["boolean", "null"], "readOnly": true, "description": "Whether that test returned HTTP 2xx, or null if untested."},
           "modifiedAt": {"type": "string", "format": "date-time", "description": "When the Connection was created or last updated."},
           "revision": {
             "type": "integer",
@@ -903,7 +907,7 @@
           "returns": {"type": "any", "description": "Native Response with a streamed body when present."}
         },
         "test": {
-          "description": "Test a saved Connection or an unsaved configuration under this Identity; discard the response body.",
+          "description": "Test a saved Connection or an unsaved configuration under this Identity; discard the response body. Eligible saved tests record the completion time and whether the result was HTTP 2xx.",
           "parameters": [
             {"name": "options", "ref": "connectionTestOptions", "required": true},
             {"name": "init", "ref": "connectionTestAccess", "required": false}

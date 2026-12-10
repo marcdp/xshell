@@ -149,7 +149,7 @@ test("Vault renders explicit details tables with header Add actions", () => {
     assert.match(orphans, /collapsible/u);
     assert.match(orphans, /view="details"/u);
     assert.deepEqual([...orphans.matchAll(/<x-listview-column label="([^"]+)"/gu)].map(match => match[1]),
-        ["Resource", "Collection", "Original Identity UUID", "Last used"]);
+        ["Resource", "Collection", "Original Identity UUID", "Last used", "Last tested", "Test result"]);
     assert.match(orphans, /x-attr:icon="item.icon"/u);
     assert.match(orphans, /icon="x-close" tooltip="Remove" x-on:click="removeOrphan"/u);
     assert.match(orphans, /label="No verified orphans"/u);

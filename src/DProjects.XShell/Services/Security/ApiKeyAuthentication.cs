@@ -34,8 +34,7 @@ namespace DProjects.XShell.Services.Security {
         protected override async Task<AuthenticateResult> HandleAuthenticateAsync() {
             // Use the Vault wire format, with one unambiguous opaque value.
             if (!Request.Headers.TryGetValue(Options.HeaderName, out var values)) return AuthenticateResult.NoResult();
-            if (!Request.IsHttps || values.Count != 1 || values[0] is not { Length: > 0 and <= 4096 } key ||
-                key[0] == ' ' || key[^1] == ' ' || key.Any(character => character is < ' ' or > '~' or ',')) {
+            if (!Request.IsHttps || values.Count != 1 || values[0] is not { Length: > 0 and <= 4096 } key || key[0] == ' ' || key[^1] == ' ' || key.Any(character => character is < ' ' or > '~' or ',')) {
                 return AuthenticateResult.Fail("Invalid API key.");
             }
 

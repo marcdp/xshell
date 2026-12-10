@@ -1,4 +1,5 @@
 import {displayDate, identityError, isPreferenceUuid} from "../../utils/identity.js";
+import {connectionTestDisplay} from "../../utils/vault.js";
 
 const resources = {connections:"connection", secrets:"secret", keys:"key", certificates:"certificate"};
 
@@ -64,6 +65,8 @@ export default {
                             <x-listview-column label="Realm" width="minmax(8em, 1fr)"></x-listview-column>
                             <x-listview-column label="Created" width="6em"></x-listview-column>
                             <x-listview-column label="Last used" width="8em"></x-listview-column>
+                            <x-listview-column label="Last tested" width="8em"></x-listview-column>
+                            <x-listview-column label="Test result" width="8em"></x-listview-column>
                             <x-listview-column width="5em" style="text-align:right">
                                 <x-button class="anchor" icon="x-add" tooltip="Add connection" data-collection="connections" x-on:click="addResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.connections"></x-button>
                             </x-listview-column>
@@ -75,6 +78,12 @@ export default {
                                 <span x-text="item.realm"></span>
                                 <span x-text="item.created"></span>
                                 <span x-text="item.lastUsed"></span>
+                                <span x-text="item.lastTested"></span>
+                                <span>
+                                    <x-icon x-if="item.lastTestSucceeded == true" icon="x-success" style="color:var(--x-notice-color-success)"></x-icon>
+                                    <x-icon x-if="item.lastTestSucceeded == false" icon="x-error" style="color:var(--x-notice-color-error)"></x-icon>
+                                    <span x-text="item.lastTestResult"></span>
+                                </span>
                                 <div style="text-align:right">
                                     <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="connections" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.connections"></x-button>
                                     <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="connections" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.connections"></x-button>
@@ -414,10 +423,12 @@ export default {
             present(record, collection, providerNames) {
                 // Keep the same table fields as Vault, omitting the owner column.
                 const {id, name, label, revision, createdAt, lastUsedAt} = record;
+                const formatDate = value => displayDate(value, {dateStyle:"short", timeStyle:"short"});
                 const row = {id, name, label:label === name ? "" : label, revision,
                     created:new Date(createdAt).toLocaleDateString(),
-                    lastUsed:lastUsedAt == null ? "Never" : new Date(lastUsedAt).toLocaleString(undefined, {dateStyle:"short", timeStyle:"short"})};
-                if (collection === "connections") Object.assign(row, {provider:providerNames.get(record.authType) ?? record.authType, realm:record.realm});
+                    lastUsed:formatDate(lastUsedAt)};
+                if (collection === "connections") Object.assign(row, connectionTestDisplay(record, formatDate),
+                    {provider:providerNames.get(record.authType) ?? record.authType, realm:record.realm});
                 if (collection === "keys") row.algorithm = [record.algorithm, record.namedCurve ?? (record.modulusLength && record.modulusLength + " bits")].filter(Boolean).join(" · ");
                 if (collection === "certificates") Object.assign(row, {type:record.type === "personal" ? "Personal" : "Public",
                     format:record.format === "pkcs12" ? "PKCS#12" : record.format.toUpperCase(), size:record.size.toLocaleString() + " B"});

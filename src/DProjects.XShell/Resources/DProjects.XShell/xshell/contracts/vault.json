@@ -726,8 +726,12 @@
                   "createdAt": {"type": "string", "format": "date-time"},
                   "modifiedAt": {"type": "string", "format": "date-time"},
                   "lastUsedAt": {"type": ["string", "null"], "format": "date-time"},
+                  "lastTestedAt": {"type": ["string", "null"], "format": "date-time", "readOnly": true, "description": "UTC completion time of the last eligible saved test, or null if untested."},
+                  "lastTestSucceeded": {"type": ["boolean", "null"], "readOnly": true, "description": "Whether that test returned HTTP 2xx, or null if untested."},
                   "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
-                }
+                },
+                "if": {"properties": {"collection": {"const": "connections"}}},
+                "then": {"required": ["lastTestedAt", "lastTestSucceeded"]}
               }
             }
           }
@@ -834,6 +838,8 @@
           "createdAt",
           "modifiedAt",
           "lastUsedAt",
+          "lastTestedAt",
+          "lastTestSucceeded",
           "revision"
         ],
         "properties": {
@@ -846,6 +852,8 @@
           "realm": { "type": "string", "pattern": "^https?://", "description": "An immutable destination scope, normalized with a trailing slash." },
           "createdAt": { "type": "string", "format": "date-time", "description": "When the Connection was created." },
           "lastUsedAt": { "type": ["string", "null"], "format": "date-time", "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used." },
+          "lastTestedAt": {"type": ["string", "null"], "format": "date-time", "readOnly": true, "description": "UTC completion time of the last eligible saved test, or null if untested."},
+          "lastTestSucceeded": {"type": ["boolean", "null"], "readOnly": true, "description": "Whether that test returned HTTP 2xx, or null if untested."},
           "modifiedAt": { "type": "string", "format": "date-time", "description": "When the Connection was created or last updated." },
           "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Starts at 1 and advances on each committed update." }
         }
@@ -980,6 +988,8 @@
                   "createdAt",
                   "modifiedAt",
                   "lastUsedAt",
+                  "lastTestedAt",
+                  "lastTestSucceeded",
                   "revision"
                 ],
                 "properties": {
@@ -996,6 +1006,8 @@
                   },
                   "createdAt": { "type": "string", "format": "date-time", "description": "When the Connection was created." },
                   "lastUsedAt": { "type": ["string", "null"], "format": "date-time", "description": "Approximate UTC timestamp of the last recorded operational usage, at most once per calendar minute, or null if never used." },
+                  "lastTestedAt": {"type": ["string", "null"], "format": "date-time", "readOnly": true, "description": "UTC completion time of the last eligible saved test, or null if untested."},
+                  "lastTestSucceeded": {"type": ["boolean", "null"], "readOnly": true, "description": "Whether that test returned HTTP 2xx, or null if untested."},
                   "modifiedAt": { "type": "string", "format": "date-time", "description": "When the Connection was created or last updated." },
                   "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "Starts at 1 and advances on each committed update." }
                 }
@@ -1238,10 +1250,10 @@
       }
     },
     "vault:changed": {
-      "description": "Forwarded to every connected tab after a Secret, Passkey, Key, Certificate, or Connection is successfully saved or removed, including a committed orphan removal.",
+      "description": "Forwarded to every connected tab after a Secret, Passkey, Key, Certificate, or Connection is successfully saved or removed, including a committed orphan removal, or after a saved Connection test updates its metadata.",
       "detail": {
         "kind": { "type": "string", "required": true, "schema": { "enum": ["secret", "passkey", "key", "certificate", "connection"] } },
-        "action": { "type": "string", "required": true, "schema": { "enum": ["saved", "removed"] } }
+        "action": { "type": "string", "required": true, "schema": { "enum": ["saved", "removed", "tested"] } }
       }
     },
     "vault:settings-changed": {

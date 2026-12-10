@@ -248,11 +248,21 @@ test("Vault contract validates and exposes only the declared Service and entity 
     assert.equal(validator.validate(null, connectionSchema.properties.identityId).valid, false);
     assert.equal("authInfo" in connectionSchema.properties, false);
     assert.equal("identities" in vault, false);
+    const connectionList = contract.types.connectionsApi.methods.list.returns.schema.items;
+    for (const [field, valid, invalid] of [["lastTestedAt", "2026-12-04T15:31:00.002Z", "invalid"], ["lastTestSucceeded", false, 1]]) {
+        assert.ok(connectionSchema.required.includes(field));
+        assert.ok(connectionList.required.includes(field));
+        assert.deepEqual(connectionList.properties[field], connectionSchema.properties[field]);
+        const schema = connectionSchema.properties[field];
+        assert.equal(schema.readOnly, true);
+        for (const value of [valid, null]) assert.equal(validator.validate(value, schema).valid, true);
+        assert.equal(validator.validate(invalid, schema).valid, false);
+    }
 
     assert.deepEqual(Object.keys(contract.events), ["vault:generation-invalidated", "vault:reset-changed",
         "vault:changed", "vault:settings-changed", "vault:status-changed"]);
     assert.deepEqual(contract.events["vault:changed"].detail.kind.schema.enum, ["secret", "passkey", "key", "certificate", "connection"]);
-    assert.deepEqual(contract.events["vault:changed"].detail.action.schema.enum, ["saved", "removed"]);
+    assert.deepEqual(contract.events["vault:changed"].detail.action.schema.enum, ["saved", "removed", "tested"]);
 });
 
 test("Detached entity methods stay bound to their Vault and follow its current session", async () => {

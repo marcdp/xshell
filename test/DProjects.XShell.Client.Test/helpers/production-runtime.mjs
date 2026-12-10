@@ -946,6 +946,37 @@ async function verifyPackedIdentityPreferences(packages) {
             await timeout(`phase6.vault.${collection}.list({identityId:${id}}).then(items => items.some(item => item.name === "${name}"))`,
                 "Wrong scope for saved " + kind);
         }
+        // A draft test leaves a new Connection untested; saved results refresh the editor and its parent inventory.
+        const connectionEditor = editor("connection");
+        const connectionRow = scope => match('x-listview[aria-label="Connections"] x-listview-item[label="endpoint"]', scope);
+        const history = (scope, value) => `${field("Test result", scope)}?.textContent.includes(${JSON.stringify(value)})`;
+        const connectionUrl = base + "/authenticated-fetch/items";
+        const getConnection = `phase6.vault.connections.getInfo("endpoint",{identityId:${id}})`;
+        const endpoint = await page.evaluate(getConnection);
+        const openEndpoint = () => click("Edit scoped Connection", detail, `x-button[icon="x-edit"][data-id="${endpoint.id}"]`);
+        await timeout(`${connectionRow(detail)}?.textContent.includes("Not tested")`, "The Identity inventory did not show an untested Connection");
+        await openEndpoint();
+        await expand("Advanced", connectionEditor);
+        await timeout(history(connectionEditor, "Not tested") + ` && ${field("Last tested", connectionEditor)}?.value === "Never"`,
+            "The Connection editor did not show the untested state");
+        await set("Test URL", connectionUrl, connectionEditor);
+        await click("Test", connectionEditor);
+        await timeout(history(connectionEditor, "Successful") + ` && ${field("Last tested", connectionEditor)}?.value !== "Never"`,
+            "The Connection editor did not refresh after the saved test succeeded");
+        await timeout(`${connectionRow(detail)}?.textContent.includes("Successful")`, "The Identity inventory did not refresh after the saved test");
+        assert.ok((await page.evaluate(getConnection)).lastUsedAt);
+        await click("Cancel", connectionEditor);
+        await timeout(`!${field("Name", connectionEditor)}`, "The tested Connection editor did not close");
+        await peer.evaluate(`phase6.vault.connections.update("endpoint",{authInfo:{username:"package-test",password:"incorrect"}},{identityId:${id}})`);
+        await timeout(`${connectionRow(detail)}?.textContent.includes("Not tested")`, "Replacing credentials did not clear the Identity inventory result");
+        await openEndpoint();
+        await expand("Advanced", connectionEditor);
+        await set("Test URL", connectionUrl, connectionEditor);
+        await click("Test", connectionEditor);
+        await timeout(match('x-notice[type="warning"][message*="HTTP 401"]', connectionEditor), "The saved test did not report HTTP 401");
+        await timeout(history(connectionEditor, "Failed"), "The Connection editor did not refresh after the saved test failed");
+        await click("Cancel", connectionEditor);
+        await timeout(`!${field("Name", connectionEditor)}`, "The failed Connection test editor did not close");
         const secretList = match('x-listview[aria-label="Secrets"]', detail);
         await timeout(`${secretList}?.querySelectorAll('x-listview-item[label="token"]').length === 1`,
             "Identity detail did not isolate the same-name Secret");
@@ -986,6 +1017,7 @@ async function verifyPackedIdentityPreferences(packages) {
 
         // The global manager distinguishes same-named resources, filters by UUID, and shares the same editors.
         await openMenu("Vault");
+        await timeout(`${connectionRow(vaultPage)}?.textContent.includes("Failed")`, "Vault did not display the historical Connection test result");
         const row = match('x-listview[aria-label="Secrets"] x-listview-item[label="token"]', vaultPage);
         await timeout(`${row} && document.body`, "The all-owner inventory did not render");
         const tokenCount = `${row}.closest("x-listview").querySelectorAll('x-listview-item[label="token"]').length`;

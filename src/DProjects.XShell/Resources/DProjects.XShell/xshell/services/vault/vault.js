@@ -498,7 +498,8 @@ export default class Vault {
                 this.#apply(message.state, message.event);
                 if (message.event === CHANGE_EVENT && record(message.detail, ["kind", "action"]) &&
                     ["secret", "key", "certificate", "passkey", "connection"].includes(message.detail.kind) &&
-                    ["saved", "removed"].includes(message.detail.action)) this.#emit(CHANGE_EVENT, message.detail);
+                    (["saved", "removed"].includes(message.detail.action) ||
+                        (message.detail.kind === "connection" && message.detail.action === "tested"))) this.#emit(CHANGE_EVENT, message.detail);
                 break;
             case "interaction": void this.#interact(connection, message); break;
             case "interaction-cancel":
