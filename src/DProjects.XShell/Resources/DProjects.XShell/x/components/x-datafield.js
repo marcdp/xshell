@@ -162,14 +162,13 @@ export default {
         .label-container {display:flex;}
         .label-container > div:first-child {flex:1;}
         .label-container.error {}
-        .label-container.error ~ .input,
-        .label-container.error ~ .input-dropdown > .input,
-        .label-container.error ~ .native-input > .input {border-color:var(--x-datafield-error-color)!important; color:var(--x-datafield-error-color);}
-        .label-container.error ~ .input::placeholder,
-        .label-container.error ~ .input-dropdown > .input input::placeholder,
-        .label-container.error ~ .native-input > .input::placeholder {color:var(--x-datafield-error-color); opacity:.5;}
-        .label-container.error ~ .container div label {color:var(--x-datafield-error-color)}
-        .label-container.error ~ select.input {color:var(--x-color-text);}
+        .label-container.error ~ .input-body > .input,
+        .label-container.error ~ .input-body > :is(.input-dropdown, .native-input) > .input {border-color:var(--x-datafield-error-color)!important; color:var(--x-datafield-error-color);}
+        .label-container.error ~ .input-body > .input::placeholder,
+        .label-container.error ~ .input-body > .input-dropdown > .input input::placeholder,
+        .label-container.error ~ .input-body > .native-input > .input::placeholder {color:var(--x-datafield-error-color); opacity:.5;}
+        .label-container.error ~ .input-body > .container div label {color:var(--x-datafield-error-color)}
+        .label-container.error ~ .input-body > select.input {color:var(--x-color-text);}
 
         :host label {display:var(--x-datafield-label-display, none); padding-bottom:.5em; width:100%; font-weight:bold;}
         :host label span.label {font-weight:600; }
@@ -299,7 +298,7 @@ export default {
         .input.object {padding-right:var(--x-datafield-padding-left);}
         
         /* file */
-        :host > input[type='file'], .native-input > input[type='file'] { padding:.35em; }
+        :host > .input-body > input[type='file'], .native-input > input[type='file'] { padding:.35em; }
         :host .input.file {padding:.22em; padding-left:.35em; min-height:2.1em; box-sizing:border-box;}
         :host .input.file input:focus {border:none; outline:none;}
         :host .input.file ul {margin:0; padding:0;}
@@ -358,7 +357,7 @@ export default {
         select .placeholder {
             color:var(--x-datafield-color-placeholder);
         }
-        :host > input[type='checkbox'], :host > input[type='radio'],
+        :host > .input-body > input:is([type='checkbox'], [type='radio']),
         .native-input > input:is([type='checkbox'], [type='radio']) {
             width:unset;
             height:1.8em;            
@@ -435,8 +434,10 @@ export default {
         :host(.menuitem) > .label-container label {padding:.4em 0 0; margin:0; box-sizing:border-box;}
         :host(.menuitem) > .label-container label span {font-weight:normal;}
         :host(.menuitem) > .label-container label span.label::after {content:":";}
-        :host(.menuitem) > .input, :host(.menuitem) > .native-input, :host(.menuitem) > .native-input > .input {flex:1; min-width:0;}
-        :host(.menuitem) > .input-dropdown {flex:1; width:auto; min-width:0;}
+        :host(.menuitem) > .input-body,
+        :host(.menuitem) > .input-body > :is(.input, .native-input),
+        :host(.menuitem) > .input-body > .native-input > .input {flex:1; min-width:0;}
+        :host(.menuitem) > .input-body > .input-dropdown {flex:1; width:auto; min-width:0;}
         :host(.menuitem) .error:is(.error-label, .error-inline) {flex-wrap:wrap; overflow-wrap:anywhere;}
         :host(.menuitem) .error-label {width:100%;}
         :host(.menuitem) > .error-inline {flex-basis:100%;}
@@ -499,32 +500,28 @@ export default {
         }
 
 
-        /* collapsible */
-        .label-container:has(label.collapsed) ~ .input:not(.slot),
-        .label-container:has(label.collapsed) ~ .input-dropdown,
-        .label-container:has(label.collapsed) ~ .native-input,
-        .input-dropdown[hidden] {display:none;}
-
-        .label-container:has(label.collapsible) ~ .input.slot {
+        /* Collapse the input row without shrinking the control inside it. */
+        .input-body {display:contents;}
+        .input-body[collapsed]:not([collapsible]) {display:none;}
+        .input-body[collapsible] {
             display:grid;
-            grid-template-rows:1fr;
-            transition:grid-template-rows var(--x-transition-duration) ease,
-                padding-block var(--x-transition-duration) ease,
-                border-block-width var(--x-transition-duration) ease,
-                visibility var(--x-transition-duration);
-        }
-
-        .label-container:has(label.collapsible) ~ .input.slot > slot {
-            display:block;
-            min-height:0;
+            align-items:start;
+            grid-template-columns:minmax(0, 1fr);
+            grid-template-rows:minmax(0, 1fr);
             overflow:hidden;
+            transition:grid-template-rows var(--x-transition-duration) ease;
         }
+        .input-body[collapsible][collapsed] {grid-template-rows:minmax(0, 0fr);}
 
-        .label-container:has(label.collapsed) ~ .input.slot {
-            grid-template-rows:0fr;
-            padding-block:0;
-            border-block-width:0;
-            visibility:hidden;
+        /* Clip the list's absolutely positioned toolbar with the input row. */
+        .input-body[collapsible]:has(> .list) {position:relative;}
+
+        /* Let dropdowns and other floating content overflow after expansion. */
+        @supports (transition-behavior: allow-discrete) {
+            .input-body[collapsible]:not([collapsed]) {
+                overflow:visible;
+                transition:grid-template-rows var(--x-transition-duration) ease, overflow var(--x-transition-duration) step-end allow-discrete;
+            }
         }
 
         /* collapsible icon */
@@ -533,17 +530,14 @@ export default {
             display:inline-block;
             transition:transform var(--x-transition-duration) ease;
             margin-bottom:-.25em;
+            margin-left:-.35em;
         }
-        label.collapsible.collapsed .icon-collapsible {transform:rotate(-90deg);}
-
-        /* collapsible icon */
-        label.collapsible .icon-collapsible {
-            transition:transform .25s ease;
-        }
+        label.collapsible.collapsed .icon-collapsible {transform:rotate(-90deg); }
 
         /* reduced motion */
         @media (prefers-reduced-motion: reduce) {
-            .label-container:has(label.collapsible) ~ .input.slot,
+            .input-body[collapsible],
+            .input-body[collapsible]:not([collapsed]),
             label.collapsible .icon-collapsible {transition:none;}
             :host(.switch) .checkbox input,
             :host(.switch) .checkbox input::before {transition:none;}
@@ -589,350 +583,354 @@ export default {
             </div>
         </div>
 
-        <div x-if="state.type==''" class="input slot">
-            <slot>&nbsp;</slot>
-        </div>
-        
+        <div class="input-body" x-attr:collapsible="state.collapsible" x-attr:collapsed="state.collapsed" x-attr:inert="state.collapsed">
 
-        <select x-elseif="state.type=='select'" 
-            class="input" 
-            x-model="state.value" 
-            x-attr:id="state.inputId"
-            x-attr:multiple="state.multiple"
-            x-attr:disabled="state.disabled"
-            x-on:keydown="updateSelectInputMode"
-            x-on:pointerdown="updateSelectInputMode"
-            x-on:pointermove="updateSelectInputMode"
-            >
-            <button x-if="state.isSelectCustomizable && !state.multiple" type="button"><selectedcontent></selectedcontent></button>
-            <option x-if="!state.multiple" x-text="state.placeholder" class="placeholder" value=""></option>
-            <option x-for="option in state.domainNormalized" x-attr:value="option.value | stringify" x-attr:disabled="state.disabled || option.disabled" x-attr:selected="state.selectedOptions[option.value]">
-                <x-icon x-if="state.isSelectCustomizable && !state.multiple && option.icon" x-attr:icon="option.icon" aria-hidden="true"></x-icon>
-                <span x-if="state.isSelectCustomizable && !state.multiple && option.description" class="select-option-text">
-                    <span class="select-option-label" x-text="option.label"></span>
-                    <span class="select-option-description"><span x-text="option.description"></span></span>
-                </span>{{ state.isSelectCustomizable && !state.multiple && option.description ? '' : option.label }}
-            </option>
-        </select>
-
-        <div x-elseif="state.type=='radios'" class="input container radios">
-            <div x-for="(option,index) in state.domainNormalized" x-attr:title="state.isPalette ? option.label : null">
-                <input type="radio" x-attr:value="option.value | stringify" name="radio" x-attr:id="'radio' + index" x-model="state.value"
-                    x-attr:disabled="state.disabled || option.disabled || (state.isPalette && state.readonly)"/>
-                <x-icon x-if="option.icon" x-attr:icon="option.icon"></x-icon>
-                <label x-attr:for="'radio' + index" x-style:--swatch-color="state.isPalette ? option.swatchColor : null">
-                    <span x-text="option.label" class="label"></span>
-                    <span x-if="option.description" x-text="option.description" class="description"></span>
-                </label>                
+            <div x-if="state.type==''" class="input slot">
+                <slot>&nbsp;</slot>
             </div>
-        </div>
+            
 
-        <div x-elseif="state.type=='checkbox'" class="input container checkbox">
-            <div>
-                <input type="checkbox" x-attr:value="state.value" name="checkbox" id="checkbox" x-model="state.value"
-                    x-attr:disabled="state.readonly || state.disabled" x-attr:role="state.isSwitch ? 'switch' : null"
-                    x-attr:aria-label="state.isSwitch && !state.labelSecondary ? (state.label || 'Switch') : null" />
-                <label x-text="state.labelSecondary" for="checkbox"></label>
-            </div>
-        </div>
-
-        <div x-elseif="state.type=='checkboxes'" class="input container">
-            <div x-for="(option,index) in state.domainNormalized">
-                <input type="checkbox" x-attr:value="option.value | stringify" x-attr:id="'radio' + index" name="checkbox" x-attr:checked="state.selectedOptions[option.value]" x-on:change="checkboxChanged" x-attr:disabled="state.disabled || option.disabled"/>
-                <label x-text="option.label" x-attr:for="'radio' + index"></label>
-            </div>
-        </div>
-
-        <textarea x-elseif="state.type=='textarea'" 
-            class="input" 
-            x-model="state.value"
-            x-attr:id="state.inputId"
-            x-attr:lang="state.lang" 
-            x-attr:spellcheck="state.spellcheck"
-            x-attr:placeholder="state.placeholder" 
-            x-attr:minlength="state.minlength"
-            x-attr:maxlength="state.maxlength"
-            x-attr:disabled="state.disabled" 
-            x-attr:readonly="state.readonly" 
-        ></textarea>
-
-        <x-dropdown x-elseif="state.type=='picker'" class="input-dropdown" x-attr:hidden="state.collapsed" x-prop:expanded="state.pickerKeyword != null" x-on:focusout="closePicker">
-            <div class="input picker">
-                <x-icon x-if="state.pickerItem && state.pickerItem.icon" x-attr:icon="state.pickerItem.icon" aria-hidden="true" class="picker-icon"></x-icon>
-                <input type="search" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" autocomplete="off"
-                    x-attr:id="state.inputId" x-attr:aria-label="state.label || 'Choose an option'"
-                    x-attr:aria-expanded="state.pickerKeyword != null ? 'true' : 'false'"
-                    x-attr:aria-controls="state.pickerKeyword != null ? state.pickerListId : null"
-                    x-attr:aria-activedescendant="state.pickerActiveId"
-                    x-attr:aria-required="state.required ? 'true' : null" x-attr:aria-invalid="state.errors.length ? 'true' : null"
-                    x-attr:placeholder="state.placeholder" x-attr:disabled="state.disabled" x-attr:readonly="state.readonly" x-attr:autofocus="state.autofocus"
-                    x-prop:value="state.pickerKeyword ?? (state.pickerItem ? state.pickerItem.label : state.value ?? '')"
-                    x-on:focus="pickerInput" x-on:input.stop="pickerInput" x-on:keydown="pickerKeydown"
-                    x-on:compositionstart="pickerInput" x-on:compositionend="pickerInput" />
-                <button x-if="state.hasSelection && !state.required && !state.disabled && !state.readonly" type="button" tabindex="-1"
-                    aria-label="Clear selection" data-clear x-on:mousedown.prevent="pickerButton" x-on:click="pickerButton">
-                    <x-icon icon="x-close" aria-hidden="true"></x-icon>
-                </button>
-                <button x-if="!state.disabled && !state.readonly" type="button" tabindex="-1"
-                    aria-label="Show options" x-on:mousedown.prevent="pickerButton" x-on:click="pickerButton">
-                    <x-icon icon="x-keyboard-arrow-down" aria-hidden="true"></x-icon>
-                </button>
-            </div>
-            <x-page x-if="state.pickerStarted" slot="dropdown" src="x:/pages/picker.js" layout="embed" x-prop:context="state.pickerContext" x-on:load="searchPicker" x-on:pickerhighlight="pickerHighlight" x-on:close.stop="commitPicker"></x-page>
-        </x-dropdown>
-
-        <div x-elseif="state.type=='text_i18n'" class="input i18n">
-            <div x-for="(lang,index) in state.langs">
-                <input 
-                    type="text" 
-                    class="input"
-                    x-prop:value="state.localizedValues[lang]"
-                    x-on:change="text_i18nChanged"
-                    x-attr:id="state.inputId + (index == 0 ? '' : index)"
-                    x-attr:lang="lang" 
-                    x-attr:placeholder="(index == 0 ? state.placeholder : '')" 
-                    x-attr:minlength="state.minlength"
-                    x-attr:maxlength="state.maxlength"
-                    x-attr:pattern="state.pattern"
-                    x-attr:disabled="state.disabled" 
-                    x-attr:readonly="state.readonly" 
-                    x-attr:spellcheck="state.spellcheck"
-                />
-                <span class="lang" x-text="lang" x-attr:title="state.langLabels[lang]"></span>
-            </div>
-        </div>
-
-        <div x-elseif="state.type=='textarea_i18n'" class="input i18n">
-            <div x-for="(lang,index) in state.langs">
-                <textarea 
-                    class="input" 
-                    x-prop:value="state.localizedValues[lang]"
-                    x-on:change="text_i18nChanged"
-                    x-attr:id="state.inputId + (index == 0 ? '' : index)"
-                    x-attr:lang="lang" 
-                    x-attr:placeholder="(index == 0 ? state.placeholder : '')" 
-                    x-attr:minlength="state.minlength"
-                    x-attr:maxlength="state.maxlength"
-                    x-attr:disabled="state.disabled" 
-                    x-attr:readonly="state.readonly" 
-                    x-attr:spellcheck="state.spellcheck"
-                ></textarea>
-                <span class="lang" x-text="lang" x-attr:title="state.langLabels[lang]"></span>
-            </div>
-        </div>
-        
-        <div x-elseif="state.type=='file'" class="input file">
-            <div x-if="state.files.length">
-                <ul x-for="file in state.files" x-key="id">
-                    <li>
-                        <x-anchor class="plain" x-attr:href="file.url" target="_blank"><x-icon icon="x-file"></x-icon>{{ file.name }}</x-anchor>
-                        <span x-if="file.size"> ({{ file.sizeFormatted }})</span>
-                        <x-button x-on:click="fileRemove" x-attr:data-file="file.id" x-attr:disabled="state.disabled || state.readonly" icon="x-close" class="anchor"></x-button>
-                    </li>                    
-                </ul>
-            </div>            
-            <div x-if="state.filesTemp.length">
-                <ul x-for="file in state.filesTemp" x-key="id">
-                    <li x-if="file.error" class="error">
-                        <x-icon icon="x-file"></x-icon> {{ file.name }}
-                        ({{ file.error }})
-                        <x-button x-on:click="fileRemove" x-attr:data-file="file.id" x-attr:disabled="state.disabled || state.readonly" icon="x-close" class="anchor"></x-button>
-                    </li>
-                    <li x-else>
-                        <x-anchor class="plain" x-attr:href="file.url" target="_blank"><x-spinner></x-spinner><x-icon icon="x-file"></x-icon> {{ file.name }}</x-anchor>
-                        <span x-if="file.size">/ {{ file.sizeFormatted }}</span>
-                        <span x-if="file.percent">/ {{ file.percent | number(1) }} %</span>                        
-                        <x-button x-on:click="fileRemove" x-attr:data-file="file.id" x-attr:disabled="state.disabled || state.readonly" icon="x-close" class="anchor"></x-button>
-                    </li>                    
-                </ul>
-            </div>            
-            <div class="file-picker" x-if="state.multiple || !state.value" x-class:drag-over="state.fileDragOver && !state.disabled && !state.readonly"
-                x-on:dragenter="fileDragOver" x-on:dragover="fileDragOver" x-on:dragleave="fileDragEnd" x-on:dragend="fileDragEnd" x-on:drop="fileDrop">
-                <div class="file-prompt" aria-hidden="true"><x-icon icon="x-arrow-up"></x-icon><span>Drop files here or <strong>browse</strong></span></div>
-                <input type="file" x-on:click="fileBrowse" x-on:change="fileChanged" x-attr:id="state.inputId" x-attr:disabled="state.disabled || state.readonly"
-                    x-attr:aria-disabled="state.fileUploading ? 'true' : null"
-                    x-attr:multiple="state.multiple" x-attr:required="state.required" x-attr:accept="state.accept" />
-            </div>
-            <div class="error file-rejection" role="status" x-text="state.fileRejection"></div>
-        </div>
-
-        <div x-elseif="state.type=='richtext'" class="input richtext">
-            <x-richtext
+            <select x-elseif="state.type=='select'" 
+                class="input" 
                 x-model="state.value" 
                 x-attr:id="state.inputId"
-                x-attr:lang="state.langs[state.langIndex]" 
-                x-attr:disabled="state.disabled" 
-                x-attr:readonly="state.readonly"
-                x-attr:spellcheck="state.spellcheck"
-            ></x-richtext>
-        </div>
-
-        <div x-elseif="state.type=='richtext_i18n'" class="input richtext">
-            <x-richtext
-                x-prop:value="state.localizedValues[state.langs[state.langIndex]]"
-                x-on:change="text_i18nChanged"
-                x-attr:id="state.inputId"
-                x-attr:lang="state.langs[state.langIndex]" 
-                x-attr:disabled="state.disabled" 
-                x-attr:readonly="state.readonly"
-                x-attr:spellcheck="state.spellcheck"
-            ></x-richtext>            
-        </div>
-
-        <div x-elseif="state.type=='javascript'" class="input code">
-            <x-code-editor x-model="state.value" mode="javascript"></x-code-editor>
-        </div>
-        <div x-elseif="state.type=='css'" class="input code">
-            <x-code-editor x-model="state.value" mode="css"></x-code-editor>
-        </div>
-        <div x-elseif="state.type=='html'" class="input code">
-            <x-code-editor x-model="state.value" mode="html"></x-code-editor>
-        </div>
-        <div x-elseif="state.type=='xml'" class="input code">
-            <x-code-editor x-model="state.value" mode="xml"></x-code-editor>
-        </div>
-        <div x-elseif="state.type=='markdown'" class="input code">
-            <x-code-editor x-model="state.value" mode="markdown"></x-code-editor>
-        </div>
-        <div x-elseif="state.type=='markdown_i18n'" class="input code">
-            <x-code-editor 
-                mode="markdown"
-                x-prop:value="state.localizedValues[state.langs[state.langIndex]]"
-                x-on:change="text_i18nChanged"
-                x-attr:id="state.inputId"
-                x-attr:lang="state.langs[state.langIndex]" 
-                x-attr:disabled="state.disabled" 
-                x-attr:readonly="state.readonly"
-                x-attr:spellcheck="state.spellcheck"
-            ></x-code-editor>
-        </div>
-
-        <div x-elseif="state.type=='object'" class="input object">
-            <input 
-                type="checkbox" 
-                x-on:change="objectChanged"
-                x-attr:id="state.inputId"
-                x-attr:checked="state.value != null"
+                x-attr:multiple="state.multiple"
                 x-attr:disabled="state.disabled"
-                x-attr:readonly="state.readonly" />
-            <div x-if="state.value != null">
-                <slot></slot>
+                x-on:keydown="updateSelectInputMode"
+                x-on:pointerdown="updateSelectInputMode"
+                x-on:pointermove="updateSelectInputMode"
+                >
+                <button x-if="state.isSelectCustomizable && !state.multiple" type="button"><selectedcontent></selectedcontent></button>
+                <option x-if="!state.multiple" x-text="state.placeholder" class="placeholder" value=""></option>
+                <option x-for="option in state.domainNormalized" x-attr:value="option.value | stringify" x-attr:disabled="state.disabled || option.disabled" x-attr:selected="state.selectedOptions[option.value]">
+                    <x-icon x-if="state.isSelectCustomizable && !state.multiple && option.icon" x-attr:icon="option.icon" aria-hidden="true"></x-icon>
+                    <span x-if="state.isSelectCustomizable && !state.multiple && option.description" class="select-option-text">
+                        <span class="select-option-label" x-text="option.label"></span>
+                        <span class="select-option-description"><span x-text="option.description"></span></span>
+                    </span>{{ state.isSelectCustomizable && !state.multiple && option.description ? '' : option.label }}
+                </option>
+            </select>
+
+            <div x-elseif="state.type=='radios'" class="input container radios">
+                <div x-for="(option,index) in state.domainNormalized" x-attr:title="state.isPalette ? option.label : null">
+                    <input type="radio" x-attr:value="option.value | stringify" name="radio" x-attr:id="'radio' + index" x-model="state.value"
+                        x-attr:disabled="state.disabled || option.disabled || (state.isPalette && state.readonly)"/>
+                    <x-icon x-if="option.icon" x-attr:icon="option.icon"></x-icon>
+                    <label x-attr:for="'radio' + index" x-style:--swatch-color="state.isPalette ? option.swatchColor : null">
+                        <span x-text="option.label" class="label"></span>
+                        <span x-if="option.description" x-text="option.description" class="description"></span>
+                    </label>                
+                </div>
             </div>
-        </div>
 
-        <div x-elseif="state.type=='list'" class="input list" x-attr:data-list-length="state.value.length">
-            <div class="list-buttons" x-if="state.add">
-                <x-button x-if="state.add" x-on:click="listAdd" icon="x-add" class="plain"></x-button>
+            <div x-elseif="state.type=='checkbox'" class="input container checkbox">
+                <div>
+                    <input type="checkbox" x-attr:value="state.value" name="checkbox" id="checkbox" x-model="state.value"
+                        x-attr:disabled="state.readonly || state.disabled" x-attr:role="state.isSwitch ? 'switch' : null"
+                        x-attr:aria-label="state.isSwitch && !state.labelSecondary ? (state.label || 'Switch') : null" />
+                    <label x-text="state.labelSecondary" for="checkbox"></label>
+                </div>
             </div>
-            <div class="list-body" x-on:edit="listEdit" x-on:remove="listRemove" x-on:move="listMove" x-attr:empty="!state.hasChilds">
-                <slot x-on:slotchange="slotchange"></slot>
+
+            <div x-elseif="state.type=='checkboxes'" class="input container">
+                <div x-for="(option,index) in state.domainNormalized">
+                    <input type="checkbox" x-attr:value="option.value | stringify" x-attr:id="'radio' + index" name="checkbox" x-attr:checked="state.selectedOptions[option.value]" x-on:change="checkboxChanged" x-attr:disabled="state.disabled || option.disabled"/>
+                    <label x-text="option.label" x-attr:for="'radio' + index"></label>
+                </div>
             </div>
-            <div class="list-buttons" x-if="state.add">
-                <x-button x-if="state.add" x-on:click="listAdd" icon="x-add" class="plain"></x-button>
-            </div>
-        </div>
-        
-        <div class="search" x-elseif="state.type=='search'">
-            <x-icon icon="x-search"></x-icon>
-            <input 
-                class="input"                
-                x-on:input="searchInput"
-                x-attr:autocomplete="state.autocomplete"
-                x-prop:value="state.value ?? ''"
-                x-attr:id="state.inputId"
-                x-attr:type="state.type" 
-                x-attr:placeholder="state.placeholder" 
-                x-attr:disabled="state.disabled"
-                x-attr:readonly="state.readonly"
-            />
-        </div>
 
-        <div x-elseif="state.type=='x-template'" class="input template">
-            <x-template
-                x-prop:template="state.template"
-                x-prop:value="state.value"
-                x-on:change="templateChanged"
-                x-on:command="templateCommand">
-            </x-template>
-        </div>
-        
-        <input x-elseif="state.type=='slug'"
-            type="text" class="input" spellcheck="false" autocapitalize="none"
-            x-prop:value="state.slugDraft ?? state.value ?? ''"
-            x-on:input="slugInput"
-            x-on:change.stop="commitSlug"
-            x-on:blur="commitSlug"
-            x-attr:id="state.inputId"
-            x-attr:lang="state.lang"
-            x-attr:placeholder="state.placeholder"
-            x-attr:disabled="state.disabled"
-            x-attr:readonly="state.readonly"
-            x-attr:minlength="state.minlength"
-            x-attr:maxlength="state.maxlength"
-            x-attr:pattern="state.pattern"
-            x-attr:required="state.required"
-            x-attr:autocomplete="state.autocomplete"
-        />
-
-        <x-tags x-elseif="state.type=='tags'"
-            class="input"
-            x-model="state.value"
-            x-attr:label="state.label"
-            x-attr:placeholder="state.placeholder"
-            x-attr:disabled="state.disabled"
-            x-attr:readonly="state.readonly">
-        </x-tags>
-
-        <x-rating x-elseif="state.type=='rating'" class="input"
-            x-model="state.value"
-            x-prop:max="state.max"
-            x-prop:step="state.step"
-            x-prop:label="state.label"
-            x-prop:disabled="state.disabled"
-            x-prop:readonly="state.readonly">
-        </x-rating>
-
-        <div x-elseif="state.type=='daterange'" class="input daterange">
-            <input type="date" data-endpoint="from" x-attr:id="state.inputId"
-                x-attr:aria-label="state.label ? state.label + ': Start date' : 'Start date'"
-                x-prop:value="state.dateRangeInputs.from" x-on:change.stop="dateRangeChanged"
-                x-attr:min="state.min" x-attr:max="state.max" x-attr:required="state.required"
-                x-attr:disabled="state.disabled" x-attr:readonly="state.readonly" />
-            <span aria-hidden="true">–</span>
-            <input type="date" data-endpoint="to"
-                x-attr:aria-label="state.label ? state.label + ': End date' : 'End date'"
-                x-prop:value="state.dateRangeInputs.to" x-on:change.stop="dateRangeChanged"
-                x-attr:min="state.min" x-attr:max="state.max" x-attr:required="state.required"
-                x-attr:disabled="state.disabled" x-attr:readonly="state.readonly" />
-        </div>
-
-        <div x-else class="native-input" x-on:focusout="maskPassword">
-            <input
-                class="input"
+            <textarea x-elseif="state.type=='textarea'" 
+                class="input" 
                 x-model="state.value"
                 x-attr:id="state.inputId"
-                x-attr:type="state.type"
-                x-attr:lang="state.lang"
+                x-attr:lang="state.lang" 
                 x-attr:spellcheck="state.spellcheck"
+                x-attr:placeholder="state.placeholder" 
+                x-attr:minlength="state.minlength"
+                x-attr:maxlength="state.maxlength"
+                x-attr:disabled="state.disabled" 
+                x-attr:readonly="state.readonly" 
+            ></textarea>
+
+            <x-dropdown x-elseif="state.type=='picker'" class="input-dropdown" x-prop:expanded="state.pickerKeyword != null" x-on:focusout="closePicker">
+                <div class="input picker">
+                    <x-icon x-if="state.pickerItem && state.pickerItem.icon" x-attr:icon="state.pickerItem.icon" aria-hidden="true" class="picker-icon"></x-icon>
+                    <input type="search" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" autocomplete="off"
+                        x-attr:id="state.inputId" x-attr:aria-label="state.label || 'Choose an option'"
+                        x-attr:aria-expanded="state.pickerKeyword != null ? 'true' : 'false'"
+                        x-attr:aria-controls="state.pickerKeyword != null ? state.pickerListId : null"
+                        x-attr:aria-activedescendant="state.pickerActiveId"
+                        x-attr:aria-required="state.required ? 'true' : null" x-attr:aria-invalid="state.errors.length ? 'true' : null"
+                        x-attr:placeholder="state.placeholder" x-attr:disabled="state.disabled" x-attr:readonly="state.readonly" x-attr:autofocus="state.autofocus"
+                        x-prop:value="state.pickerKeyword ?? (state.pickerItem ? state.pickerItem.label : state.value ?? '')"
+                        x-on:focus="pickerInput" x-on:input.stop="pickerInput" x-on:keydown="pickerKeydown"
+                        x-on:compositionstart="pickerInput" x-on:compositionend="pickerInput" />
+                    <button x-if="state.hasSelection && !state.required && !state.disabled && !state.readonly" type="button" tabindex="-1"
+                        aria-label="Clear selection" data-clear x-on:mousedown.prevent="pickerButton" x-on:click="pickerButton">
+                        <x-icon icon="x-close" aria-hidden="true"></x-icon>
+                    </button>
+                    <button x-if="!state.disabled && !state.readonly" type="button" tabindex="-1"
+                        aria-label="Show options" x-on:mousedown.prevent="pickerButton" x-on:click="pickerButton">
+                        <x-icon icon="x-keyboard-arrow-down" aria-hidden="true"></x-icon>
+                    </button>
+                </div>
+                <x-page x-if="state.pickerStarted" slot="dropdown" src="x:/pages/picker.js" layout="embed" x-prop:context="state.pickerContext" x-on:load="searchPicker" x-on:pickerhighlight="pickerHighlight" x-on:close.stop="commitPicker"></x-page>
+            </x-dropdown>
+
+            <div x-elseif="state.type=='text_i18n'" class="input i18n">
+                <div x-for="(lang,index) in state.langs">
+                    <input 
+                        type="text" 
+                        class="input"
+                        x-prop:value="state.localizedValues[lang]"
+                        x-on:change="text_i18nChanged"
+                        x-attr:id="state.inputId + (index == 0 ? '' : index)"
+                        x-attr:lang="lang" 
+                        x-attr:placeholder="(index == 0 ? state.placeholder : '')" 
+                        x-attr:minlength="state.minlength"
+                        x-attr:maxlength="state.maxlength"
+                        x-attr:pattern="state.pattern"
+                        x-attr:disabled="state.disabled" 
+                        x-attr:readonly="state.readonly" 
+                        x-attr:spellcheck="state.spellcheck"
+                    />
+                    <span class="lang" x-text="lang" x-attr:title="state.langLabels[lang]"></span>
+                </div>
+            </div>
+
+            <div x-elseif="state.type=='textarea_i18n'" class="input i18n">
+                <div x-for="(lang,index) in state.langs">
+                    <textarea 
+                        class="input" 
+                        x-prop:value="state.localizedValues[lang]"
+                        x-on:change="text_i18nChanged"
+                        x-attr:id="state.inputId + (index == 0 ? '' : index)"
+                        x-attr:lang="lang" 
+                        x-attr:placeholder="(index == 0 ? state.placeholder : '')" 
+                        x-attr:minlength="state.minlength"
+                        x-attr:maxlength="state.maxlength"
+                        x-attr:disabled="state.disabled" 
+                        x-attr:readonly="state.readonly" 
+                        x-attr:spellcheck="state.spellcheck"
+                    ></textarea>
+                    <span class="lang" x-text="lang" x-attr:title="state.langLabels[lang]"></span>
+                </div>
+            </div>
+            
+            <div x-elseif="state.type=='file'" class="input file">
+                <div x-if="state.files.length">
+                    <ul x-for="file in state.files" x-key="id">
+                        <li>
+                            <x-anchor class="plain" x-attr:href="file.url" target="_blank"><x-icon icon="x-file"></x-icon>{{ file.name }}</x-anchor>
+                            <span x-if="file.size"> ({{ file.sizeFormatted }})</span>
+                            <x-button x-on:click="fileRemove" x-attr:data-file="file.id" x-attr:disabled="state.disabled || state.readonly" icon="x-close" class="anchor"></x-button>
+                        </li>                    
+                    </ul>
+                </div>            
+                <div x-if="state.filesTemp.length">
+                    <ul x-for="file in state.filesTemp" x-key="id">
+                        <li x-if="file.error" class="error">
+                            <x-icon icon="x-file"></x-icon> {{ file.name }}
+                            ({{ file.error }})
+                            <x-button x-on:click="fileRemove" x-attr:data-file="file.id" x-attr:disabled="state.disabled || state.readonly" icon="x-close" class="anchor"></x-button>
+                        </li>
+                        <li x-else>
+                            <x-anchor class="plain" x-attr:href="file.url" target="_blank"><x-spinner></x-spinner><x-icon icon="x-file"></x-icon> {{ file.name }}</x-anchor>
+                            <span x-if="file.size">/ {{ file.sizeFormatted }}</span>
+                            <span x-if="file.percent">/ {{ file.percent | number(1) }} %</span>                        
+                            <x-button x-on:click="fileRemove" x-attr:data-file="file.id" x-attr:disabled="state.disabled || state.readonly" icon="x-close" class="anchor"></x-button>
+                        </li>                    
+                    </ul>
+                </div>            
+                <div class="file-picker" x-if="state.multiple || !state.value" x-class:drag-over="state.fileDragOver && !state.disabled && !state.readonly"
+                    x-on:dragenter="fileDragOver" x-on:dragover="fileDragOver" x-on:dragleave="fileDragEnd" x-on:dragend="fileDragEnd" x-on:drop="fileDrop">
+                    <div class="file-prompt" aria-hidden="true"><x-icon icon="x-arrow-up"></x-icon><span>Drop files here or <strong>browse</strong></span></div>
+                    <input type="file" x-on:click="fileBrowse" x-on:change="fileChanged" x-attr:id="state.inputId" x-attr:disabled="state.disabled || state.readonly"
+                        x-attr:aria-disabled="state.fileUploading ? 'true' : null"
+                        x-attr:multiple="state.multiple" x-attr:required="state.required" x-attr:accept="state.accept" />
+                </div>
+                <div class="error file-rejection" role="status" x-text="state.fileRejection"></div>
+            </div>
+
+            <div x-elseif="state.type=='richtext'" class="input richtext">
+                <x-richtext
+                    x-model="state.value" 
+                    x-attr:id="state.inputId"
+                    x-attr:lang="state.langs[state.langIndex]" 
+                    x-attr:disabled="state.disabled" 
+                    x-attr:readonly="state.readonly"
+                    x-attr:spellcheck="state.spellcheck"
+                ></x-richtext>
+            </div>
+
+            <div x-elseif="state.type=='richtext_i18n'" class="input richtext">
+                <x-richtext
+                    x-prop:value="state.localizedValues[state.langs[state.langIndex]]"
+                    x-on:change="text_i18nChanged"
+                    x-attr:id="state.inputId"
+                    x-attr:lang="state.langs[state.langIndex]" 
+                    x-attr:disabled="state.disabled" 
+                    x-attr:readonly="state.readonly"
+                    x-attr:spellcheck="state.spellcheck"
+                ></x-richtext>            
+            </div>
+
+            <div x-elseif="state.type=='javascript'" class="input code">
+                <x-code-editor x-model="state.value" mode="javascript"></x-code-editor>
+            </div>
+            <div x-elseif="state.type=='css'" class="input code">
+                <x-code-editor x-model="state.value" mode="css"></x-code-editor>
+            </div>
+            <div x-elseif="state.type=='html'" class="input code">
+                <x-code-editor x-model="state.value" mode="html"></x-code-editor>
+            </div>
+            <div x-elseif="state.type=='xml'" class="input code">
+                <x-code-editor x-model="state.value" mode="xml"></x-code-editor>
+            </div>
+            <div x-elseif="state.type=='markdown'" class="input code">
+                <x-code-editor x-model="state.value" mode="markdown"></x-code-editor>
+            </div>
+            <div x-elseif="state.type=='markdown_i18n'" class="input code">
+                <x-code-editor 
+                    mode="markdown"
+                    x-prop:value="state.localizedValues[state.langs[state.langIndex]]"
+                    x-on:change="text_i18nChanged"
+                    x-attr:id="state.inputId"
+                    x-attr:lang="state.langs[state.langIndex]" 
+                    x-attr:disabled="state.disabled" 
+                    x-attr:readonly="state.readonly"
+                    x-attr:spellcheck="state.spellcheck"
+                ></x-code-editor>
+            </div>
+
+            <div x-elseif="state.type=='object'" class="input object">
+                <input 
+                    type="checkbox" 
+                    x-on:change="objectChanged"
+                    x-attr:id="state.inputId"
+                    x-attr:checked="state.value != null"
+                    x-attr:disabled="state.disabled"
+                    x-attr:readonly="state.readonly" />
+                <div x-if="state.value != null">
+                    <slot></slot>
+                </div>
+            </div>
+
+            <div x-elseif="state.type=='list'" class="input list" x-attr:data-list-length="state.value.length">
+                <div class="list-buttons" x-if="state.add">
+                    <x-button x-if="state.add" x-on:click="listAdd" icon="x-add" class="plain"></x-button>
+                </div>
+                <div class="list-body" x-on:edit="listEdit" x-on:remove="listRemove" x-on:move="listMove" x-attr:empty="!state.hasChilds">
+                    <slot x-on:slotchange="slotchange"></slot>
+                </div>
+                <div class="list-buttons" x-if="state.add">
+                    <x-button x-if="state.add" x-on:click="listAdd" icon="x-add" class="plain"></x-button>
+                </div>
+            </div>
+            
+            <div class="search" x-elseif="state.type=='search'">
+                <x-icon icon="x-search"></x-icon>
+                <input 
+                    class="input"                
+                    x-on:input="searchInput"
+                    x-attr:autocomplete="state.autocomplete"
+                    x-prop:value="state.value ?? ''"
+                    x-attr:id="state.inputId"
+                    x-attr:type="state.type" 
+                    x-attr:placeholder="state.placeholder" 
+                    x-attr:disabled="state.disabled"
+                    x-attr:readonly="state.readonly"
+                />
+            </div>
+
+            <div x-elseif="state.type=='x-template'" class="input template">
+                <x-template
+                    x-prop:template="state.template"
+                    x-prop:value="state.value"
+                    x-on:change="templateChanged"
+                    x-on:command="templateCommand">
+                </x-template>
+            </div>
+            
+            <input x-elseif="state.type=='slug'"
+                type="text" class="input" spellcheck="false" autocapitalize="none"
+                x-prop:value="state.slugDraft ?? state.value ?? ''"
+                x-on:input="slugInput"
+                x-on:change.stop="commitSlug"
+                x-on:blur="commitSlug"
+                x-attr:id="state.inputId"
+                x-attr:lang="state.lang"
                 x-attr:placeholder="state.placeholder"
                 x-attr:disabled="state.disabled"
                 x-attr:readonly="state.readonly"
-                x-attr:min="state.min"
-                x-attr:max="state.max"
                 x-attr:minlength="state.minlength"
                 x-attr:maxlength="state.maxlength"
-                x-attr:multiple="state.multiple"
                 x-attr:pattern="state.pattern"
                 x-attr:required="state.required"
-                x-attr:step="state.step"
-                x-attr:accept="state.accept"
                 x-attr:autocomplete="state.autocomplete"
             />
-            <button x-if="state.type == 'password'" type="button" class="password-toggle" aria-label="Show password" aria-pressed="false"
-                x-attr:disabled="state.disabled || state.readonly"
-                x-on:mousedown.left="preservePasswordFocus" x-on:click="togglePassword">
-                <x-icon icon="x-preview" aria-hidden="true"></x-icon>
-            </button>
+
+            <x-tags x-elseif="state.type=='tags'"
+                class="input"
+                x-model="state.value"
+                x-attr:label="state.label"
+                x-attr:placeholder="state.placeholder"
+                x-attr:disabled="state.disabled"
+                x-attr:readonly="state.readonly">
+            </x-tags>
+
+            <x-rating x-elseif="state.type=='rating'" class="input"
+                x-model="state.value"
+                x-prop:max="state.max"
+                x-prop:step="state.step"
+                x-prop:label="state.label"
+                x-prop:disabled="state.disabled"
+                x-prop:readonly="state.readonly">
+            </x-rating>
+
+            <div x-elseif="state.type=='daterange'" class="input daterange">
+                <input type="date" data-endpoint="from" x-attr:id="state.inputId"
+                    x-attr:aria-label="state.label ? state.label + ': Start date' : 'Start date'"
+                    x-prop:value="state.dateRangeInputs.from" x-on:change.stop="dateRangeChanged"
+                    x-attr:min="state.min" x-attr:max="state.max" x-attr:required="state.required"
+                    x-attr:disabled="state.disabled" x-attr:readonly="state.readonly" />
+                <span aria-hidden="true">–</span>
+                <input type="date" data-endpoint="to"
+                    x-attr:aria-label="state.label ? state.label + ': End date' : 'End date'"
+                    x-prop:value="state.dateRangeInputs.to" x-on:change.stop="dateRangeChanged"
+                    x-attr:min="state.min" x-attr:max="state.max" x-attr:required="state.required"
+                    x-attr:disabled="state.disabled" x-attr:readonly="state.readonly" />
+            </div>
+
+            <div x-else class="native-input" x-on:focusout="maskPassword">
+                <input
+                    class="input"
+                    x-model="state.value"
+                    x-attr:id="state.inputId"
+                    x-attr:type="state.type"
+                    x-attr:lang="state.lang"
+                    x-attr:spellcheck="state.spellcheck"
+                    x-attr:placeholder="state.placeholder"
+                    x-attr:disabled="state.disabled"
+                    x-attr:readonly="state.readonly"
+                    x-attr:min="state.min"
+                    x-attr:max="state.max"
+                    x-attr:minlength="state.minlength"
+                    x-attr:maxlength="state.maxlength"
+                    x-attr:multiple="state.multiple"
+                    x-attr:pattern="state.pattern"
+                    x-attr:required="state.required"
+                    x-attr:step="state.step"
+                    x-attr:accept="state.accept"
+                    x-attr:autocomplete="state.autocomplete"
+                />
+                <button x-if="state.type == 'password'" type="button" class="password-toggle" aria-label="Show password" aria-pressed="false"
+                    x-attr:disabled="state.disabled || state.readonly"
+                    x-on:mousedown.left="preservePasswordFocus" x-on:click="togglePassword">
+                    <x-icon icon="x-preview" aria-hidden="true"></x-icon>
+                </button>
+            </div>
+
         </div>
 
         <p class="message" x-if="state.message" x-text="state.message"></p>
