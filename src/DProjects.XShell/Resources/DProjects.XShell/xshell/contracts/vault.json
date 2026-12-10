@@ -1,7 +1,7 @@
 {
   "$schema": "../../xshell/schemas/contract.schema.json",
   "label": "Vault",
-  "description": "Browser-local encrypted storage for Secrets, Keys and Certificates with optional independent Identity ownership, and Connections with required ownership. Passkeys authenticate access to Vault. A dedicated SharedWorker owns one memory-only session across the application's tabs. The master password and WebAuthn PRF passkeys independently wrap the same key. Protected operations authenticate indexed names and resource ownership. The pageUnlock option configures transparent authentication for secrets.get() and connections.fetch().",
+  "description": "Browser-local encrypted storage for Secrets, Keys and Certificates with optional independent Identity ownership, and Connections with required ownership. Passkeys authenticate access to Vault. A dedicated SharedWorker owns one memory-only session across the application's tabs. The master password and WebAuthn PRF passkeys independently wrap the same key. Protected operations authenticate indexed names and resource ownership. The pageUnlock option configures transparent authentication for secrets.get() and connections.fetch(). Identity-owned resource mutations require a scoped Identity Provider workflow.",
   "types": {
     "options": {
       "type": "object",
@@ -335,7 +335,7 @@
       "description": "Confidential value management operations.",
       "methods": {
         "set": {
-          "description": "Creates or updates a secret by exact name in the selected ownership scope. Values, metadata, names, and immutable ownership use authenticated encryption. Omitted metadata defaults to empty text on creation and is preserved on update. An empty string clears the corresponding field. Each successful call initializes or increments revision and updates modifiedAt atomically. Use createOnly:true to prohibit replacement, or supply both expectedId and expectedRevision for a conditional update. Requires an unlocked Vault.",
+          "description": "Direct management is limited to unassociated resources. Creates or updates a secret by exact name in the selected ownership scope. Values, metadata, names, and immutable ownership use authenticated encryption. Omitted metadata defaults to empty text on creation and is preserved on update. An empty string clears the corresponding field. Each successful call initializes or increments revision and updates modifiedAt atomically. Use createOnly:true to prohibit replacement, or supply both expectedId and expectedRevision for a conditional update. Requires an unlocked Vault.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "value", "ref": "secret", "required": true },
@@ -413,7 +413,7 @@
           }
         },
         "remove": {
-          "description": "Removes the secret with the supplied name if present. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
+          "description": "Direct management is limited to unassociated resources. Removes the secret with the supplied name if present. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
           "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } }, { "name": "options", "ref": "conditionalResourceScope", "required": false }],
           "returns": { "type": "void" }
         }
@@ -424,7 +424,7 @@
       "description": "Asymmetric Key management, signing, and signature verification.",
       "methods": {
         "create": {
-          "description": "Generates an ECDSA, Ed25519, RSA-PSS, RSASSA-PKCS1-v1_5, or ML-DSA Key and returns its metadata with effective parameters. Rejects duplicate names within the selected ownership scope. Requires an unlocked Vault.",
+          "description": "Direct management is limited to unassociated resources. Generates an ECDSA, Ed25519, RSA-PSS, RSASSA-PKCS1-v1_5, or ML-DSA Key and returns its metadata with effective parameters. Rejects duplicate names within the selected ownership scope. Requires an unlocked Vault.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "options", "ref": "keyCreation", "required": false }
@@ -483,7 +483,7 @@
           }
         },
         "update": {
-          "description": "Updates the encrypted label, description, or both for an existing Key. Omitted fields are preserved, and an empty string clears a field. An empty update is a no-op. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
+          "description": "Direct management is limited to unassociated resources. Updates the encrypted label, description, or both for an existing Key. Omitted fields are preserved, and an empty string clears a field. An empty update is a no-op. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "metadata", "ref": "keyMetadata", "required": true },
@@ -492,7 +492,7 @@
           "returns": { "type": "void" }
         },
         "remove": {
-          "description": "Removes a named Key and its encrypted private key if present. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
+          "description": "Direct management is limited to unassociated resources. Removes a named Key and its encrypted private key if present. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
           "parameters": [{ "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } }, { "name": "options", "ref": "conditionalResourceScope", "required": false }],
           "returns": { "type": "void" }
         },
@@ -579,7 +579,7 @@
       "description": "Non-exportable encrypted storage and metadata management for opaque certificate files.",
       "methods": {
         "import": {
-          "description": "Stores a copy of the complete opaque file, up to 10 MiB. Rejects duplicate names within the selected ownership scope. Requires an unlocked Vault.",
+          "description": "Direct management is limited to unassociated resources. Stores a copy of the complete opaque file, up to 10 MiB. Rejects duplicate names within the selected ownership scope. Requires an unlocked Vault.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "data", "type": "any", "required": true, "description": "JavaScript ArrayBuffer or typed-array view of the original file bytes." },
@@ -638,7 +638,7 @@
           }
         },
         "update": {
-          "description": "Updates the encrypted label or description. Omitted fields are preserved, and an empty string clears a field. Empty updates are no-ops. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
+          "description": "Direct management is limited to unassociated resources. Updates the encrypted label or description. Omitted fields are preserved, and an empty string clears a field. Empty updates are no-ops. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "metadata", "ref": "certificateMetadata", "required": true },
@@ -647,7 +647,7 @@
           "returns": { "type": "void" }
         },
         "remove": {
-          "description": "Removes the certificate and its encrypted file if present. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
+          "description": "Direct management is limited to unassociated resources. Removes the certificate and its encrypted file if present. Requires an unlocked Vault. When supplied together, the expected UUID and revision are verified inside the write transaction.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "options", "ref": "conditionalResourceScope", "required": false }
@@ -944,7 +944,7 @@
       "description": "Metadata management and realm-based authenticated Fetch through the Vault SharedWorker. Methods are asynchronous.",
       "methods": {
         "create": {
-          "description": "Creates a Connection with an immutable lowercase slug name. Names and normalized realms must each be unique within the owning Identity. Requires an unlocked vault.",
+          "description": "Use an Identity Provider management handle for this operation. Creates a Connection with an immutable lowercase slug name. Names and normalized realms must each be unique within the owning Identity. Requires an unlocked vault.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "options", "ref": "connectionCreate", "required": true }
@@ -1016,7 +1016,7 @@
           }
         },
         "update": {
-          "description": "Updates metadata and optionally replaces all provider configuration. Requires an unlocked vault.",
+          "description": "Use an Identity Provider management handle for this operation. Updates metadata and optionally replaces all provider configuration. Requires an unlocked vault.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "options", "ref": "connectionUpdate", "required": true },
@@ -1025,7 +1025,7 @@
           "returns": { "type": "void" }
         },
         "remove": {
-          "description": "Removes the Connection and its encrypted configuration if present. Requires an unlocked vault.",
+          "description": "Use an Identity Provider management handle for this operation. Removes the Connection and its encrypted configuration if present. Requires an unlocked vault.",
           "parameters": [
             { "name": "name", "type": "string", "required": true, "schema": { "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" } },
             { "name": "scope", "ref": "connectionPreconditions", "required": true }

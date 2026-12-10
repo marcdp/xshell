@@ -20,10 +20,11 @@
       "schema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "label", "description", "issuer", "subject", "claims", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
+        "required": ["id", "name", "provider", "label", "description", "issuer", "subject", "claims", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
         "properties": {
           "id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])", "readOnly": true},
           "name": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "readOnly": true, "description": "Immutable lowercase slug, unique within the admitted application mount and Profile."},
+          "provider": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "readOnly": true, "description": "Stable Identity Provider identifier."},
           "label": {"type": "string", "description": "Optional display label. Surrounding whitespace is trimmed. An empty string represents no label."},
           "description": {"type": "string"},
           "issuer": {"type": ["string", "null"], "minLength": 1, "description": "Informational issuer identifier."},
@@ -91,7 +92,7 @@
     },
     "updateOptions": {
       "type": "object",
-      "description": "Supplied fields replace existing values. A null issuer or subject clears that field.",
+      "description": "Identity Provider management handles accept these fields. Supplied fields replace existing values. A null issuer or subject clears that field.",
       "schema": {
         "type": "object",
         "additionalProperties": false,
@@ -137,11 +138,12 @@
     },
     "resourceAccess": {
       "type": "object",
-      "description": "Interaction policy for an Identity-scoped resource.",
+      "description": "Interaction policy for an Identity-scoped resource. Scope expiry also cancels pending operations.",
       "schema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "signal": {"description": "Optional native AbortSignal for this operation."},
           "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
         }
       }
@@ -160,6 +162,7 @@
           "expectedRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
           "label": {"type": "string", "description": "Optional custom display label. Empty clears the custom label."},
           "description": {"type": "string"},
+          "signal": {"description": "Optional native AbortSignal for this operation."},
           "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
         }
       }
@@ -181,6 +184,7 @@
           "namedCurve": {"type": "string", "enum": ["P-256", "P-384", "P-521"]},
           "modulusLength": {"type": "integer", "enum": [2048, 3072, 4096]},
           "hash": {"type": "string", "enum": ["SHA-256", "SHA-384", "SHA-512"]},
+          "signal": {"description": "Optional native AbortSignal for this operation."},
           "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
         },
         "if": {"required": ["algorithm"], "properties": {"algorithm": {"enum": ["RSA-PSS", "RSASSA-PKCS1-v1_5"]}}},
@@ -206,6 +210,7 @@
           "fileName": {"type": "string", "minLength": 1, "description": "Safe original filename with no directory components."},
           "label": {"type": "string", "description": "Custom display label, or an empty string when unset."},
           "description": {"type": "string"},
+          "signal": {"description": "Optional native AbortSignal for this operation."},
           "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
         },
         "if": {"required": ["type"], "properties": {"type": {"const": "personal"}}},
@@ -234,6 +239,7 @@
             "writeOnly": true,
             "description": "Complete confidential configuration validated against the selected provider's optionsSchema."
           },
+          "signal": {"description": "Optional native AbortSignal for this operation."},
           "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
         }
       }
@@ -248,6 +254,7 @@
         "properties": {
           "expectedId": {"type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])"},
           "expectedRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+          "signal": {"description": "Optional native AbortSignal for this operation."},
           "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
         }
       }
@@ -262,6 +269,7 @@
         "properties": {
           "expectedId": {"type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])"},
           "expectedRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+          "signal": {"description": "Optional native AbortSignal for this operation."},
           "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."}
         }
       }
@@ -649,7 +657,7 @@
       "description": "Frozen Secrets facade scoped to the handle's Identity UUID.",
       "methods": {
         "set": {
-          "description": "Create or replace a stored JSON value.",
+          "description": "Requires a Provider management handle. Create or replace a stored JSON value.",
           "parameters": [
             {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "value", "ref": "secret", "required": true},
@@ -690,7 +698,7 @@
           "returns": {"type": "array", "description": "Detached snapshots. Each item has the secretInfo type."}
         },
         "remove": {
-          "description": "Remove a Secret.",
+          "description": "Requires a Provider management handle. Remove a Secret.",
           "parameters": [
             {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "resourcePreconditions", "required": false}
@@ -704,7 +712,7 @@
       "description": "Frozen Keys facade scoped to the handle's Identity UUID.",
       "methods": {
         "create": {
-          "description": "Create a signing Key.",
+          "description": "Requires a Provider management handle. Create a signing Key.",
           "parameters": [
             {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "keyCreation", "required": false}
@@ -733,7 +741,7 @@
           "returns": {"type": "array", "description": "Detached snapshots. Each item has the keyInfo type."}
         },
         "update": {
-          "description": "Update writable Key metadata.",
+          "description": "Requires a Provider management handle. Update writable Key metadata.",
           "parameters": [
             {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "metadata", "ref": "resourceMetadata", "required": true},
@@ -742,7 +750,7 @@
           "returns": {"type": "void"}
         },
         "remove": {
-          "description": "Remove a Key.",
+          "description": "Requires a Provider management handle. Remove a Key.",
           "parameters": [
             {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "resourcePreconditions", "required": false}
@@ -790,7 +798,7 @@
       "description": "Frozen Certificates facade scoped to the handle's Identity UUID.",
       "methods": {
         "import": {
-          "description": "Import a Certificate from the supplied file bytes.",
+          "description": "Requires a Provider management handle. Import a Certificate from the supplied file bytes.",
           "parameters": [
             {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {
@@ -825,7 +833,7 @@
           "returns": {"type": "array", "description": "Detached snapshots. Each item has the certificateInfo type."}
         },
         "update": {
-          "description": "Update writable Certificate metadata.",
+          "description": "Requires a Provider management handle. Update writable Certificate metadata.",
           "parameters": [
             {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "metadata", "ref": "resourceMetadata", "required": true},
@@ -834,7 +842,7 @@
           "returns": {"type": "void"}
         },
         "remove": {
-          "description": "Remove a Certificate.",
+          "description": "Requires a Provider management handle. Remove a Certificate.",
           "parameters": [
             {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "resourcePreconditions", "required": false}
@@ -848,7 +856,7 @@
       "description": "Frozen Connections facade scoped to the handle's Identity UUID.",
       "methods": {
         "create": {
-          "description": "Create a Connection with an immutable lowercase slug name unique within this Identity, and immutable realm, provider and owner.",
+          "description": "Requires a Provider management handle. Create a Connection with an immutable lowercase slug name unique within this Identity, and immutable realm, provider and owner.",
           "parameters": [
             {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "connectionCreate", "required": true}
@@ -877,7 +885,7 @@
           "returns": {"type": "array", "description": "Detached snapshots. Each item has the connectionInfo type."}
         },
         "update": {
-          "description": "Update metadata or replace the complete credential configuration.",
+          "description": "Requires a Provider management handle. Update metadata or replace the complete credential configuration.",
           "parameters": [
             {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "options", "ref": "connectionUpdate", "required": true},
@@ -886,7 +894,7 @@
           "returns": {"type": "void"}
         },
         "remove": {
-          "description": "Remove a Connection.",
+          "description": "Requires a Provider management handle. Remove a Connection.",
           "parameters": [
             {"name": "name", "type": "string", "required": true, "schema": {"minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"}},
             {"name": "preconditions", "ref": "connectionPreconditions", "required": false}
@@ -918,7 +926,7 @@
     },
     "identity": {
       "type": "object",
-      "description": "Frozen handle bound to the original Service, admitted Profile, and runtime. Protected methods lazily resolve Vault, normally prompt when locked, and reject a missing owner or invalidated runtime. No ownership selectors are accepted.",
+      "description": "Frozen handle bound to the original Service, admitted Profile, and runtime. Protected methods lazily resolve Vault, normally prompt when locked, and reject a missing owner or invalidated runtime. Ordinary handles expose resource consumption. A Provider management handle also exposes resource mutations and update(options, preconditions) for metadata. No ownership selectors are accepted.",
       "schema": {
         "type": "object",
         "additionalProperties": false,
@@ -960,8 +968,30 @@
       "description": "Admit this runtime to Identity storage without opening IndexedDB or resolving Vault.",
       "returns": {"type": "void"}
     },
+    "listProviders": {
+      "description": "Discover the available Identity Provider registrations as detached metadata snapshots.",
+      "returns": {"type":"array", "schema":{"type":"array", "items":{"type":"object", "additionalProperties":false,
+        "required":["id", "label"], "properties":{"id":{"type":"string"}, "label":{"type":"string"}, "description":{"type":"string"}, "icon":{"type":"string"}}}}}
+    },
+    "createWithProvider": {
+      "description": "Run the selected Provider's creation workflow. An empty result cancels creation. A returned Identity handle represents a completed workflow.",
+      "parameters": [
+        {"name":"providerId", "ref":"identityName", "required":true},
+        {"name":"input", "type":"any", "required":false, "description":"Optional transient workflow input understood by the selected Provider."}
+      ],
+      "returns": {"ref":"identity", "description":"Resolves to undefined on cancellation."}
+    },
+    "manage": {
+      "description": "Run the Identity's registered Provider workflow with a short-lived management handle. Reject if the Provider is unavailable.",
+      "parameters": [
+        {"name":"id", "ref":"identityId", "required":true},
+          {"name":"input", "type":"any", "required":false, "description":"Optional transient workflow input understood by the registered Provider."},
+          {"name":"options", "type":"object", "required":false, "description":"Optional expected provider identifier (provider) and native AbortSignal (signal). The Service verifies ownership against the stored record."}
+      ],
+        "returns": {"type":"any", "description":"The registered Provider's workflow result, if supplied."}
+    },
     "create": {
-      "description": "Create an Identity with a new UUID and a unique immutable name. Labels need not be unique. A duplicate name rejects with identity-name-conflict.",
+      "description": "Run the manual Provider with explicit metadata and create an Identity with a new UUID and a unique immutable name. Labels need not be unique. A duplicate name rejects with identity-name-conflict.",
       "parameters": [{"name": "options", "ref": "createOptions", "required": true}],
       "returns": {"ref": "identity"}
     },
@@ -989,7 +1019,7 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "name", "label", "description", "issuer", "subject", "claims", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
+            "required": ["id", "name", "provider", "label", "description", "issuer", "subject", "claims", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
             "properties": {
               "id": {
                 "type": "string",
@@ -997,6 +1027,7 @@
                 "readOnly": true
               },
               "name": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "readOnly": true, "description": "Immutable lowercase slug, unique within the admitted application mount and Profile."},
+              "provider": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "readOnly": true, "description": "Stable Identity Provider identifier."},
               "label": {"type": "string", "description": "Optional display label. Surrounding whitespace is trimmed. An empty string represents no label."},
               "description": {"type": "string"},
               "issuer": {"type": ["string", "null"], "minLength": 1, "description": "Informational issuer identifier."},
@@ -1043,17 +1074,8 @@
       "parameters": [{"name": "id", "ref": "identityId", "required": true}],
       "returns": {"type": "boolean"}
     },
-    "update": {
-      "description": "Apply supplied metadata fields and return the resulting snapshot. An unchanged update preserves the revision and modification timestamp.",
-      "parameters": [
-        {"name": "id", "ref": "identityId", "required": true},
-        {"name": "options", "ref": "updateOptions", "required": true},
-        {"name": "preconditions", "ref": "revisionPreconditions", "required": false}
-      ],
-      "returns": {"ref": "identityInfo"}
-    },
     "remove": {
-      "description": "Remove an independent Identity. Restricted deletion is the default and rejects if it owns Vault resources. Cascade true explicitly authorizes one Vault transaction to delete all associated Secrets, Keys, Certificates, and Connections before the separate Identity registry deletion. If the registry deletion fails after the Vault commit, identity-removal-partial is reported and the Identity remains. An initialized Vault must be unlocked. Removal does not prompt automatically. An optional expectedRevision must match the Identity record.",
+      "description": "Remove an independent Identity. Restricted deletion is the default and rejects if it owns Vault resources. Cascade true explicitly authorizes one Vault transaction to delete all associated Secrets, Keys, Certificates, and Connections before the separate Identity registry deletion. If the registry deletion fails after the Vault commit, identity-removal-partial is reported and the Identity remains. An initialized Vault must be unlocked. Removal does not prompt automatically. An optional expectedRevision must match the Identity record. Optional Provider cleanup runs after local removal.",
       "parameters": [
         {"name": "id", "ref": "identityId", "required": true},
         {"name": "options", "ref": "removalOptions", "required": false}

@@ -10,15 +10,16 @@ import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with {type:"json"};
 import PageSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/page.schema.json" with {type:"json"};
 
-const first = {id:"6d9fc7bd-abcb-4e75-901d-3d9d4f87c879", revision:1, name:"first", label:"Shared label", issuer:"Registry", subject:"first",
+const first = {id:"6d9fc7bd-abcb-4e75-901d-3d9d4f87c879", revision:1, name:"first", provider:"manual", label:"Shared label", issuer:"Registry", subject:"first",
     description:"Metadata only", claims:[], createdAt:"2026-01-01T10:00:00.000Z", modifiedAt:"2026-01-01T10:00:00.000Z", lastUsedAt:null};
-const second = {...first, id:"ecbbae5a-c53f-47b6-ac37-c080e70cc8bc", name:"second", subject:"second"};
+const second = {...first, id:"ecbbae5a-c53f-47b6-ac37-c080e70cc8bc", name:"second", provider:"corporate", subject:"second"};
 const code = (code, message = code) => Object.assign(new Error(message), {code});
 const fromRow = (id, collection) => ({event:{currentTarget:{dataset:{id, collection}}}});
 
 function fixture(definition, settings = {}) {
     // Mocks record dependency resolution; asynchronous gates control exactly when an operation can complete.
-    const listeners = new Map(), calls = {resolved:[], confirm:[], open:[], navigate:[], list:[], remove:[], update:[], create:[], close:0};
+    const listeners = new Map(), calls = {resolved:[], confirm:[], open:[], navigate:[], list:[], remove:[], update:[], create:[], close:0,
+        manage:[], picker:[], workflows:[]};
     const state = {...structuredClone(definition.state), ...settings.state};
     let records = new Map([first, second].map(item => [item.id, structuredClone(item)]));
     let generation = new AbortController(), session = new AbortController();
@@ -41,20 +42,29 @@ function fixture(definition, settings = {}) {
             if (!records.has(id)) return;
             return {id, ...Object.fromEntries(collections.map(collection => [collection, {
                 list:options => vault[collection].list({identityId:id, ...options}),
-                remove:(name, options) => vault[collection].remove(name, {identityId:id, ...options})
             }]))};
         },
         async list() { return [...records.values()].map(item => structuredClone(item)); },
+        async listProviders() { return [{id:"manual", label:"Manual", icon:"x-profile", description:"Edit locally"},
+            {id:"corporate", label:"Corporate", icon:"x-lock"}]; },
+        async createWithProvider(id) { calls.workflows.push(id); return {id:first.id}; },
+        async manage(id, input, options) {
+            if (!input?.edit) return void calls.manage.push(id);
+            const {provider, signal} = options;
+            signal.throwIfAborted();
+            const {collection, args} = input.edit;
+            try {
+                if (!records.has(id)) throw code("identity-not-found");
+                assert.equal(records.get(id).provider, provider);
+                if (collection === undefined) return {ok:true, value:await this.update(id, ...args)};
+                await vault[collection].remove(args[0], {identityId:id, ...args[1]});
+                await emit("vault:changed", {kind:kinds[collection]});
+                return {ok:true};
+            } catch (error) { return {ok:false, error}; }
+        },
         async has(id) { return records.has(id); },
         async getInfo(id) { return structuredClone(records.get(id)); },
-        async create(options) {
-            calls.create.push(options);
-            if ([...records.values()].some(record => record.name === options.name)) {
-                throw code("identity-name-conflict", "Identity name is already in use. Choose a different name.");
-            }
-            records.set(first.id, {...first, ...options});
-            return {id:first.id, getInfo:() => this.getInfo(first.id)};
-        },
+        async getByName(name) { return [...records.values()].find(record => record.name === name); },
         async update(id, changes, options) {
             calls.update.push({id, changes, options});
             const current = records.get(id);
@@ -71,10 +81,11 @@ function fixture(definition, settings = {}) {
     };
     const dialog = {
         async confirm(options) { calls.confirm.push(options); return "yes"; },
-        async open(options) { calls.open.push(options); return null; }
+        async open(options) { calls.open.push(options); return null; },
+        async picker(options) { calls.picker.push(options); return null; }
     };
     const navigation = {async navigate(options) { calls.navigate.push(options); }};
-    const page = {context:settings.context, async close() { calls.close++; }};
+    const page = {async close(result) { calls.close++; calls.result = result; }};
     const bus = new EventTarget();
     let controller;
     const events = {on(target, type, listener) {
@@ -85,7 +96,11 @@ function fixture(definition, settings = {}) {
         await Promise.all((listeners.get(type) ?? []).map(listener => typeof listener === "string" ? controller[listener]({detail}) : listener({detail})));
     };
     const services = {resolve(name) { calls.resolved.push(name); return vault; }};
-    const params = {state, vault, getVault:() => services.resolve("vault"), identities, dialog, services, navigation, page, bus, events};
+    const context = settings.context ?? (definition === IdentityPage && state.identityId == null ? {stage(options) {
+        calls.create.push(options);
+        return options;
+    }} : {});
+    const params = {state, vault, getVault:() => services.resolve("vault"), identities, dialog, services, navigation, page, bus, events, context};
     controller = definition.controller(params);
     return {state, calls, vault, identities, dialog, controller, records, emit, page,
         changeSession(status, replace = false, notify = true) {
@@ -122,10 +137,10 @@ test("Identity creation prefills a suggested name and preserves the draft on a d
     assert.deepEqual([f.state.persistedId, f.state.name, f.state.label, f.state.description], [null, first.name, "", "Keep this draft"]);
     f.state.name = "available";
     await f.controller.save();
-    assert.equal(f.records.get(first.id).name, "available");
-    assert.equal(f.records.get(first.id).label, "");
-    assert.equal(f.calls.close, 0);
-    assert.deepEqual([f.state.identityId, f.state.persistedId, f.state.revision], [first.id, first.id, 1]);
+    assert.equal(f.calls.result.name, "available");
+    assert.equal(f.calls.result.label, "");
+    assert.equal(f.calls.close, 1);
+    assert.equal(f.state.persistedId, null);
 });
 
 test("Identity inventory is independent, uniquely keyed and refreshes on registry changes", async () => {
@@ -142,8 +157,8 @@ test("Identity inventory is independent, uniquely keyed and refreshes on registr
         assert.equal(f.state.items[0].createdDisplay, new Date(first.createdAt).toLocaleDateString());
         assert.equal(f.state.items[0].lastUsedDisplay, "Never");
         await f.controller.edit(fromRow(second.id));
-        assert.deepEqual(f.calls.navigate[0].params, {"identity-id":second.id});
-        assert.equal(f.calls.navigate[0].open, "stack");
+        assert.deepEqual(f.calls.manage, [second.id]);
+        assert.deepEqual(f.state.items.map(item => item.providerLabel), ["Manual", "Corporate"]);
     }
 
     const f = fixture(IdentitiesPage);
@@ -162,7 +177,7 @@ test("Identity inventory is independent, uniquely keyed and refreshes on registr
     assert.equal(f.state.loadError, "");
 });
 
-test("Identity creation, exact public fields, ordered duplicate claims, and revision-aware no-op", async () => {
+test("Identity creation stages the exact public fields and management respects the observed revision", async () => {
     const f = fixture(IdentityPage);
     await f.controller.load();
     assert.equal(f.state.persistedId, null);
@@ -178,17 +193,13 @@ test("Identity creation, exact public fields, ordered duplicate claims, and revi
     await f.controller.save();
     assert.deepEqual(f.calls.create[0], {name:"new-principal", label:"", description:"", issuer:"  ExTernal issuer  ", subject:" CaseSensitive ",
         claims:[{type:"department", value:""}, {type:"department", value:"first"}]});
-    assert.equal(f.calls.close, 0);
-    assert.equal(f.state.persistedId, first.id);
-    assert.deepEqual(f.calls.resolved, ["vault"]);
-    f.state.description = "Update saved Identity";
-    await f.controller.save();
-    assert.equal(f.calls.create.length, 1);
-    assert.deepEqual(f.calls.update, [{id:first.id, changes:{description:"Update saved Identity"}, options:{expectedRevision:1}}]);
     assert.equal(f.calls.close, 1);
+    assert.equal(f.state.persistedId, null);
+    assert.deepEqual(f.calls.resolved, []);
+    const saved = {...first, ...f.calls.result, revision:2};
 
     const unchanged = fixture(IdentityPage, {state:{identityId:first.id}});
-    unchanged.records.set(first.id, f.records.get(first.id));
+    unchanged.records.set(first.id, saved);
     await unchanged.controller.load();
     await unchanged.controller.save();
     assert.deepEqual(unchanged.calls.update, []);
@@ -196,7 +207,7 @@ test("Identity creation, exact public fields, ordered duplicate claims, and revi
 
     // Even a changed query cannot change the originally admitted identity.
     const edit = fixture(IdentityPage, {state:{identityId:first.id}});
-    edit.records.set(first.id, {...f.records.get(first.id), label:"Friendly name"});
+    edit.records.set(first.id, {...saved, label:"Friendly name"});
     await edit.controller.load();
     edit.state.identityId = second.id;
     edit.state.name = "not-an-edit";
@@ -348,7 +359,7 @@ test("Identity removal uses the observed revision and selected scope without unl
 });
 
 
-test("Identity filtering keeps same-name resource rows distinct and uses conditional removal", async () => {
+test("Vault displays distinct providers and routes owned changes to the Identity workflow", async () => {
     const f = fixture(VaultPage);
     const items = [first, second].map(({id, revision, createdAt}, index) => ({id:crypto.randomUUID(), identityId:id, revision,
         name:"same-token", label:index ? "Other token" : "First token", createdAt}));
@@ -365,17 +376,17 @@ test("Identity filtering keeps same-name resource rows distinct and uses conditi
     await f.controller.load();
     assert.deepEqual(f.state.identityOptions.map(option => option.label), ["All", "Unassociated", "first", "second"]);
     assert.deepEqual(f.state.secrets.map(item => item.id), items.map(item => item.id));
-    assert.deepEqual(f.state.secrets.map(({identity, label}) => [identity, label]), [["first", "First token"], ["second", "Other token"]]);
+    assert.deepEqual(f.state.secrets.map(({identity, label}) => [identity, label]), [["first · Manual", "First token"], ["second · Corporate", "Other token"]]);
     await f.controller.editResource(fromRow(items[1].id, "secrets"));
-    assert.deepEqual(f.calls.navigate[0].params, {"secret-id":items[1].id, "identity-id":second.id});
+    assert.deepEqual(f.calls.manage, [second.id]);
     await f.controller.removeResource(fromRow(items[1].id, "secrets"));
-    assert.deepEqual(f.calls.remove, [{collection:"secrets", name:"same-token", scope:{identityId:second.id, expectedId:items[1].id, expectedRevision:1}}]);
+    assert.deepEqual(f.calls.remove, []);
 
     const select = value => f.controller.changeIdentity({event:{detail:{newValue:value}}});
     await select(first.id);
     assert.deepEqual(f.state.secrets.map(item => item.id), [items[0].id]);
     await f.controller.addResource(fromRow(undefined, "secrets"));
-    assert.deepEqual(f.calls.navigate.at(-1).params, {"identity-id":first.id});
+    assert.deepEqual(f.calls.manage, [second.id, first.id]);
     await select("unassociated");
     assert.deepEqual(f.state.connections, []);
     assert.deepEqual(f.state.secrets, []);
@@ -460,10 +471,11 @@ test("Identity detail lists metadata and manages each collection by owner and ex
         await f.controller.editResource(fromRow(inventories[collection][1].id, collection));
         await f.controller.addResource(fromRow(undefined, collection));
         await f.controller.editResource(fromRow(item.id, collection));
+        assert.ok(f.calls.navigate.slice(-2).every(options => !Object.hasOwn(options, "context")));
         assert.deepEqual(f.calls.navigate.slice(-2).map(({href, open, params}) => ({href, open, params})), [
-            {href:"page:x:/pages/preferences/vault-" + kind + ".js", open:"stack", params:{"identity-id":first.id, "fixed-owner":true}},
+            {href:"page:x:/pages/preferences/vault-" + kind + ".js", open:"stack", params:{"identity-id":first.id}},
             {href:"page:x:/pages/preferences/vault-" + kind + ".js", open:"stack",
-                params:{"identity-id":first.id, "fixed-owner":true, [kind + "-id"]:item.id}}
+                params:{"identity-id":first.id, [kind + "-id"]:item.id}}
         ]);
         f.dialog.confirm = async () => "no";
         await f.controller.removeResource(fromRow(item.id, collection));
@@ -472,8 +484,9 @@ test("Identity detail lists metadata and manages each collection by owner and ex
         await f.controller.removeResource(fromRow(item.id, collection));
         assert.deepEqual(f.calls.confirm.at(-1), {title:"Remove " + kind + "?", variant:"yesno",
             message:"Permanently remove " + kind + " 'shared'?"});
-        assert.deepEqual(f.calls.remove.at(-1), {collection, name:"shared",
-            scope:{identityId:first.id, expectedId:item.id, expectedRevision:3, interactive:false}});
+        const {signal, ...scope} = f.calls.remove.at(-1).scope;
+        assert.ok(signal instanceof AbortSignal);
+        assert.deepEqual(scope, {identityId:first.id, expectedId:item.id, expectedRevision:3, interactive:false});
         assert.deepEqual(f.state[collection], []);
         assert.deepEqual(inventories[collection].map(record => record.identityId), [second.id, null]);
     }
@@ -575,24 +588,33 @@ test("Identity resource removal preserves stale errors and rejects confirmations
 });
 
 
-test("An Identity creation remains committed if its first metadata read fails", async () => {
-    const f = fixture(IdentityPage);
-    const getInfo = f.identities.getInfo;
+test("Add lists available providers and missing providers allow read-only inspection", async () => {
+    const f = fixture(IdentitiesPage);
     await f.controller.load();
-    await f.controller.addResource(fromRow(undefined, "connections"));
-    assert.deepEqual(f.calls.navigate, []);
-    assert.deepEqual(f.calls.resolved, []);
-    f.state.name = "saved-principal";
-    f.identities.getInfo = async () => { throw new Error("Read failed."); };
-    await f.controller.save();
-    assert.equal(f.state.identityId, first.id);
-    assert.equal(f.state.persistedId, null);
-    assert.equal(f.calls.create.length, 1);
-    assert.equal(f.state.error, "Read failed.");
-    f.identities.getInfo = getInfo;
-    await f.controller.save();
-    assert.equal(f.state.persistedId, first.id);
-    assert.equal(f.state.revision, 1);
-    assert.equal(f.calls.create.length, 1);
-    assert.equal(f.calls.close, 0);
+    await f.controller.add();
+    assert.deepEqual(f.calls.picker[0].domain, [{value:"manual", label:"Manual", icon:"x-profile", description:"Edit locally"},
+        {value:"corporate", label:"Corporate", icon:"x-lock"}]);
+    assert.deepEqual(f.calls.workflows, []);
+    f.dialog.picker = async () => "corporate";
+    await f.controller.add();
+    assert.deepEqual(f.calls.workflows, ["corporate"]);
+    f.identities.listProviders = async () => [];
+    await f.controller.refresh();
+    assert.equal(f.state.items[1].providerLabel, "corporate (unavailable)");
+    await f.controller.edit(fromRow(second.id));
+    assert.deepEqual(f.calls.manage, []);
+    assert.equal(f.calls.navigate[0].open, "stack");
+    assert.deepEqual(f.calls.navigate[0].params, {"identity-id":second.id});
+    const detail = fixture(IdentityPage, {state:{identityId:second.id}, context:{}});
+    const item = {id:crypto.randomUUID(), identityId:second.id, revision:1, name:"owned", label:"owned", createdAt:second.createdAt};
+    detail.vault.secrets.list = async () => [item];
+    await detail.controller.load();
+    await detail.changeSession("unlocked");
+    assert.equal(detail.state.provider, "corporate");
+    assert.equal(detail.state.readOnly, true);
+    assert.equal(detail.state.secrets[0].id, item.id);
+    await detail.controller.editResource(fromRow(item.id, "secrets"));
+    await detail.controller.save();
+    assert.deepEqual(detail.calls.update, []);
+    assert.deepEqual(detail.calls.navigate, []);
 });

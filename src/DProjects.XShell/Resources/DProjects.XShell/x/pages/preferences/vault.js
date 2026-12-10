@@ -1,4 +1,4 @@
-import {displayDate, ownerLabel} from "../../utils/identity.js";
+import {displayDate, displayDateTime, ownerLabel} from "../../utils/identity.js";
 import {connectionTestDisplay, passkeyEnrollmentSupported} from "../../utils/vault.js";
 import {formatSessionDuration} from "../../utils/format.js";
 
@@ -61,8 +61,6 @@ export default {
                         <x-listview-column label="Identity" width="7em"></x-listview-column>
                         <x-listview-column label="Created" width="6em"></x-listview-column>
                         <x-listview-column label="Last used" width="8em"></x-listview-column>
-                        <x-listview-column label="Last tested" width="8em"></x-listview-column>
-                        <x-listview-column label="Test result" width="8em"></x-listview-column>
                         <x-listview-column width="5em" style="text-align:right">
                             <x-button class="anchor" icon="x-add" tooltip="Add connection" data-collection="connections" x-on:click="addResource" x-attr:disabled="state.busy"></x-button>
                         </x-listview-column>
@@ -75,15 +73,9 @@ export default {
                             <span x-text="item.identity"></span>
                             <span x-text="item.created"></span>
                             <span x-text="item.lastUsed"></span>
-                            <span x-text="item.lastTested"></span>
-                            <span>
-                                <x-icon x-if="item.lastTestSucceeded == true" icon="x-success" style="color:var(--x-notice-color-success)"></x-icon>
-                                <x-icon x-if="item.lastTestSucceeded == false" icon="x-error" style="color:var(--x-notice-color-error)"></x-icon>
-                                <span x-text="item.lastTestResult"></span>
-                            </span>
                             <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="connections" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.busy"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="connections" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-edit" x-attr:tooltip="item.identityId ? 'Manage Identity' : 'Edit'" data-collection="connections" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.busy"></x-button>
+                                <x-button x-if="!item.identityId" class="anchor" icon="x-close" tooltip="Remove" data-collection="connections" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.busy"></x-button>
                             </div>
                         </x-listview-item>
                     </x-listview-body>
@@ -116,8 +108,8 @@ export default {
                             <span x-text="item.created"></span>
                             <span x-text="item.lastUsed"></span>
                             <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="certificates" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.busy"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="certificates" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-edit" x-attr:tooltip="item.identityId ? 'Manage Identity' : 'Edit'" data-collection="certificates" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.busy"></x-button>
+                                <x-button x-if="!item.identityId" class="anchor" icon="x-close" tooltip="Remove" data-collection="certificates" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.busy"></x-button>
                             </div>
                         </x-listview-item>
                     </x-listview-body>
@@ -146,8 +138,8 @@ export default {
                             <span x-text="item.created"></span>
                             <span x-text="item.lastUsed"></span>
                             <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="keys" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.busy"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="keys" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-edit" x-attr:tooltip="item.identityId ? 'Manage Identity' : 'Edit'" data-collection="keys" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.busy"></x-button>
+                                <x-button x-if="!item.identityId" class="anchor" icon="x-close" tooltip="Remove" data-collection="keys" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.busy"></x-button>
                             </div>
                         </x-listview-item>
                     </x-listview-body>
@@ -174,8 +166,8 @@ export default {
                             <span x-text="item.created"></span>
                             <span x-text="item.lastUsed"></span>
                             <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="secrets" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.busy"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="secrets" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.busy"></x-button>
+                                <x-button class="anchor" icon="x-edit" x-attr:tooltip="item.identityId ? 'Manage Identity' : 'Edit'" data-collection="secrets" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.busy"></x-button>
+                                <x-button x-if="!item.identityId" class="anchor" icon="x-close" tooltip="Remove" data-collection="secrets" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.busy"></x-button>
                             </div>
                         </x-listview-item>
                     </x-listview-body>
@@ -273,7 +265,7 @@ export default {
         const collections = {passkeys:"passkey", connections:"connection", certificates:"certificate", keys:"key", secrets:"secret"};
         const orphanIcons = {connections:"x-link", certificates:"x-file", keys:"x-key", secrets:"x-password"};
         let owners = [];
-        let providerNames = new Map();
+        let providerNames = new Map(), identityProviders = new Map();
 
         return {
             async load() {
@@ -316,7 +308,9 @@ export default {
                 // Read each collection independently so a failure has its own notice.
                 state.loading = true;
                 try {
-                    owners = await identities.list();
+                    const [records, providers] = await Promise.all([identities.list(), identities.listProviders()]);
+                    owners = records;
+                    identityProviders = new Map(providers.map(({id, label}) => [id, label]));
                     state.identityOptions = [{value:"all", label:"All"}, {value:"unassociated", label:"Unassociated"},
                         ...owners.map(owner => ({value:owner.id, label:ownerLabel(owner)}))];
                     if (!state.identityOptions.some(option => option.value === state.identity)) state.identity = "all";
@@ -373,10 +367,12 @@ export default {
 
             present(record, collection) {
                 // Format resource-specific metadata without including confidential values.
-                const formatDate = value => displayDate(value, {dateStyle:"short", timeStyle:"short"});
+                const formatDate = value => displayDateTime(value, {dateStyle:"short", timeStyle:"short"});
                 const {id, name, label, identityId, revision, createdAt, lastUsedAt, registration} = record;
+                const owner = owners.find(item => item.id === identityId);
+                const provider = owner && (identityProviders.get(owner.provider) ?? owner.provider + " (unavailable)");
                 const row = {id, name, label:label === (name ?? id) ? "" : label, identityId, revision, registration,
-                    identity:identityId == null ? "Unassociated" : owners.find(owner => owner.id === identityId)?.name ?? identityId,
+                    identity:owner ? ownerLabel(owner) + " · " + provider : identityId ?? "Unassociated",
                     created:new Date(createdAt).toLocaleDateString(),
                     lastUsed:formatDate(lastUsedAt)};
                 if (collection === "connections") Object.assign(row, connectionTestDisplay(record, formatDate),
@@ -441,25 +437,42 @@ export default {
 
             addResource({event}) {
                 const collection = event.currentTarget.dataset.collection;
-                const identityId = state.identityOptions.find(option => option.value === state.identity)?.value;
-                const params = collection !== "passkeys" && identityId && identityId !== "all" && identityId !== "unassociated"
-                    ? {"identity-id":identityId} : {};
-                return this.open(collections[collection], params);
+                if (collection === "passkeys") return this.open("passkey");
+                const owner = owners.find(item => item.id === state.identity);
+                if (owner) return this.manageOwner(owner.id);
+                if (collection !== "connections") return this.open(collections[collection]);
+                return this.runAction(async () => {
+                    // Connections always belong to an Identity. The selected owner determines the management workflow.
+                    const domain = owners.filter(item => identityProviders.has(item.provider))
+                        .map(item => ({value:item.id, label:ownerLabel(item), description:identityProviders.get(item.provider)}));
+                    if (!domain.length) throw new Error("Add an Identity with an available provider before creating a Connection.");
+                    const id = await dialog.picker({title:"Manage Connections", message:"Identity", inputType:"radios", domain, required:true});
+                    if (id) await identities.manage(id);
+                    await this.refresh();
+                });
             },
 
             editResource({event}) {
                 const {collection, id} = event.currentTarget.dataset;
                 const item = state[collection].find(row => row.id === (event.detail?.value ?? id));
                 if (!item) return;
+                if (item.identityId) return this.manageOwner(item.identityId);
                 const kind = collections[collection];
-                return this.open(kind, {[kind + "-id"]:item.id, ...(item.identityId && {"identity-id":item.identityId})});
+                return this.open(kind, {[kind + "-id"]:item.id});
+            },
+
+            manageOwner(id) {
+                return this.runAction(async () => {
+                    await identities.manage(id);
+                    await this.refresh();
+                });
             },
 
             removeResource({event}) {
                 // Keep the worker's immutable identity and revision preconditions on the deletion.
                 const {collection, id} = event.currentTarget.dataset;
                 const item = state[collection].find(row => row.id === id);
-                if (!item) return;
+                if (!item || item.identityId) return;
                 const kind = collections[collection];
                 return this.runAction(async () => {
                     const result = await dialog.confirm({title:"Remove " + kind + "?", variant:"yesno",
@@ -468,7 +481,7 @@ export default {
                     if (collection === "passkeys") {
                         await vault.passkeys.remove(id, {expectedRegistration:item.registration, expectedRevision:item.revision});
                     } else {
-                        await vault[collection].remove(item.name, {identityId:item.identityId, expectedId:id, expectedRevision:item.revision});
+                        await vault[collection].remove(item.name, {identityId:null, expectedId:id, expectedRevision:item.revision});
                     }
                     await this.refresh();
                 });

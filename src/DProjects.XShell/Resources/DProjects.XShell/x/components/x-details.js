@@ -67,7 +67,7 @@ export default {
 
         /* .datafield */
         
-        :host(.datafield) .body .content {margin-top:.5em;
+        :host(.datafield) .body .content {
             background:var(--x-datafield-background);
             border-radius: var(--x-datafield-border-radius);
             border: var(--x-datafield-border); 
@@ -76,6 +76,8 @@ export default {
             padding-right: var(--x-datafield-padding-left);
             position:relative;
         }
+        :host(.datafield) .header > .label + .description {margin:0;}
+        :host(.datafield) .header { margin-bottom:.5em; }
 
         /* .card */
         :host(.card) {padding-left:1em;border:var(--x-card-border); border-radius:var(--x-card-border-radius); box-shadow:var(--x-card-shadow); position:relative;}

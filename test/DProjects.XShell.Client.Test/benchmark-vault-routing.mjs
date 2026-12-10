@@ -1,6 +1,7 @@
 import {registerHooks} from "node:module";
 import {readFileSync} from "node:fs";
 import {performance} from "node:perf_hooks";
+import {withTestIdentityProvider} from "./fixtures/identity-provider.mjs";
 
 // Run with node benchmark-vault-routing.mjs [--expanded] [path-to-compatible-core.js].
 const coreUrl = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/core.js", import.meta.url).href;
@@ -74,12 +75,13 @@ for (const {connections, owners, orphans} of workloads) {
     try {
         const vault = new Vault();
         await vault.initialize({password});
-        identities = new Identities({bus:{emit() {}}, config:{app:{}}});
+        const runtime = withTestIdentityProvider(Identities, {bus:{emit() {}}, config:{app:{}}, services:{resolve:() => vault}});
+        identities = runtime.service;
         const ids = [];
         for (let index = 0; index < owners; index++) ids.push((await identities.create({name:"benchmark-owner-" + index, label:"Benchmark owner " + index})).id);
         for (let index = 0; index < connections; index++) {
-            await vault.connections.create("realm-" + index, {identityId:ids[index % owners], authType:"httpBearer",
-                realm:realm(index), authInfo:{token:"synthetic-token"}});
+            await runtime.manage(ids[index % owners], identity => identity.connections.create("realm-" + index, {authType:"httpBearer",
+                realm:realm(index), authInfo:{token:"synthetic-token"}}));
         }
         // Model unresolved authenticated owners by removing their independent metadata in the fixture.
         const eligible = owners - orphans;
@@ -119,15 +121,18 @@ if (expanded) {
         setGlobal("indexedDB", database.indexedDB);
         const environment = createWorkerEnvironment(setGlobal);
         const vault = new Vault();
-        const identities = new Identities({bus:{emit() {}}, config:{app:{}}, services:{resolve:() => vault}});
+        const {service:identities, manage} = withTestIdentityProvider(Identities,
+            {bus:{emit() {}}, config:{app:{}}, services:{resolve:() => vault}});
         const owner = await identities.create({name:"inventory-owner", label:"Inventory owner"});
         const payload = new Uint8Array(bytes).fill(42), value = "s".repeat(bytes);
         try {
             await vault.initialize({password});
-            for (let index = 0; index < count; index++) {
-                await vault.secrets.set("token-" + index, value, {identityId:owner.id});
-                await vault.certificates.import("cert-" + index, payload, {identityId:owner.id, type:"public", format:"der", fileName:"fixture.der"});
-            }
+            await manage(owner.id, async identity => {
+                for (let index = 0; index < count; index++) {
+                    await identity.secrets.set("token-" + index, value);
+                    await identity.certificates.import("cert-" + index, payload, {type:"public", format:"der", fileName:"fixture.der"});
+                }
+            });
             const samples = 5, payloadMiB = parseFloat(((2 * count * bytes) / 2 ** 20).toFixed(3));
             let nextTarget = 0;
             const measure = async (operation, run) => {

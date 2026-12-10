@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {createIndexedDB, createWorkerEnvironment, Identities, Vault, withIdentityDatabase} from "../fixtures/vault.mjs";
+import {withTestIdentityProvider} from "../fixtures/identity-provider.mjs";
 import AuthenticatedFetch from "../../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/authenticated-fetch.js";
 import {serviceForConsumer} from "../../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 
@@ -13,20 +14,23 @@ setGlobal("indexedDB", withIdentityDatabase(createIndexedDB()).indexedDB);
 
 const bus = {emit() {}};
 const vault = new Vault({bus});
-const identities = new Identities({bus, config:{app:{}}, services:{resolve:name => name === "vault" ? vault : undefined}});
+const {service:identities, manage} = withTestIdentityProvider(Identities,
+    {bus, config:{app:{}}, services:{resolve:name => name === "vault" ? vault : undefined}});
 const fetch = new AuthenticatedFetch({vault})[serviceForConsumer]();
 try {
     // Store credentials with the real ownership, Vault encryption and destination routing code.
-    const identity = await identities.create({name:"operator", label:"Untrusted local label", subject:"untrusted-local-subject"});
+    const {id} = await identities.create({name:"operator", label:"Untrusted local label", subject:"untrusted-local-subject"});
     await vault.initialize({password:"synthetic server interoperability fixture"});
-    await identity.connections.create("key", {realm:origin + "/api-key", authType:"httpApiKey",
-        authInfo:{headerName:"X-API-Key", apiKey:credentials.apiKey}});
-    await identity.connections.create("token", {realm:origin + "/bearer", authType:"httpBearer", authInfo:{token:credentials.token}});
     const signed = origin + "/signed/";
-    for (const [name, algorithm, keyId] of [["hmac", "hmac-sha256", "hmac"], ["ecdsa", "ecdsa-p256-sha256", 'ECDSA "\\']]) {
-        await identity.connections.create(name, {realm:signed + name + "/", authType:"httpSignature",
-            authInfo:{algorithm, keyId, key:credentials[name]}});
-    }
+    await manage(id, async identity => {
+        await identity.connections.create("key", {realm:origin + "/api-key", authType:"httpApiKey",
+            authInfo:{headerName:"X-API-Key", apiKey:credentials.apiKey}});
+        await identity.connections.create("token", {realm:origin + "/bearer", authType:"httpBearer", authInfo:{token:credentials.token}});
+        for (const [name, algorithm, keyId] of [["hmac", "hmac-sha256", "hmac"], ["ecdsa", "ecdsa-p256-sha256", 'ECDSA "\\']]) {
+            await identity.connections.create(name, {realm:signed + name + "/", authType:"httpSignature",
+                authInfo:{algorithm, keyId, key:credentials[name]}});
+        }
+    });
 
     // API key and Bearer requests use the same path as application calls to Authenticated Fetch.
     assert.equal(await (await fetch(origin + "/api-key")).text(), "writer|writer|other,write|");

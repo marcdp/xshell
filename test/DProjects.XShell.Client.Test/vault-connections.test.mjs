@@ -3,6 +3,7 @@ import {createHash, verify} from "node:crypto";
 import {afterEach, test} from "node:test";
 import {setImmediate as flush} from "node:timers/promises";
 import {createIndexedDB, createWorkerEnvironment, Identities, scopedConnections, Vault, withIdentityDatabase} from "./fixtures/vault.mjs";
+import {managedFixtureHandle, managedVaultFixture, withTestIdentityProvider} from "./fixtures/identity-provider.mjs";
 import {mlDsaPublicKey, mlDsaVectors, signingCredentials, verifyDigest, verifySignature} from "./fixtures/vault-http.mjs";
 import VaultCore from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/core.js";
 import VaultStorage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage.js";
@@ -23,6 +24,7 @@ const globals = new Map();
 let worker;
 const disposables = [];
 const identityServices = new WeakMap();
+const identityManagers = new WeakMap();
 function setGlobal(name, value) {
     if (!globals.has(name)) globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, {configurable:true, writable:true, value});
@@ -47,10 +49,12 @@ function fixture(onMessage) {
         const bus = {emit:(event, detail) => events.push({event, detail})};
         const vault = new Vault({bus, ...dependencies},
             dependencies?.dialog ? {pageUnlock:"page:x:/pages/preferences/vault-unlock.js"} : undefined);
-        const identities = new Identities({bus, config:{app:{}}, services:{resolve:name => name === "vault" ? vault : undefined}});
-        identityServices.set(vault, identities);
-        disposables.push(identities);
-        return vault;
+        const {service, manage} = withTestIdentityProvider(Identities, {bus, config:{app:{}}, services:{resolve:name => name === "vault" ? vault : undefined}});
+        const fixture = managedVaultFixture(vault, manage);
+        identityServices.set(fixture, service);
+        identityManagers.set(fixture, manage);
+        disposables.push(service);
+        return fixture;
     };
     return {database, identities, make, events};
 }
@@ -61,6 +65,7 @@ async function createOwner(vault, name, subject = name) {
 }
 
 function useOwner(vault, id) { return {id, connections:scopedConnections(vault, id)}; }
+const managedHandle = (vault, handle) => managedFixtureHandle(handle, identityManagers.get(vault));
 
 function observeRouting(t, beforeDecrypt) {
     // Count only Connection identity authentication, not Vault unlocks or per-request credential decryption.
@@ -376,6 +381,14 @@ test("a Connection create queued behind owner deletion observes the committed ab
     const vault = make(), peer = make();
     await vault.initialize({password});
     const owner = await createOwner(vault, "first", "First");
+    await vault.connections.has("probe", {identityId:owner.id});
+    const prepared = Promise.withResolvers(), submit = Promise.withResolvers();
+    const creation = identityManagers.get(peer)(owner.id, async identity => {
+        prepared.resolve();
+        await submit.promise;
+        await assert.rejects(identity.connections.create("late", bearer()), {code:"identity-not-found"});
+    });
+    await prepared.promise;
     const entered = Promise.withResolvers(), release = Promise.withResolvers();
     const holdRegistry = navigator.locks.request("xshell-identities", async () => {
         entered.resolve();
@@ -392,11 +405,11 @@ test("a Connection create queued behind owner deletion observes the committed ab
             await flush();
             ({held} = await navigator.locks.query());
         } while (!held.some(lock => lock.name === lifecycle && lock.mode === "exclusive"));
-        const creation = assert.rejects(useOwner(peer, owner.id).connections.create("late", bearer()), {code:"identity-not-found"});
+        submit.resolve();
         release.resolve();
         await Promise.all([holdRegistry, removal, creation]);
         assert.deepEqual(database.records("connections"), []);
-    } finally { release.resolve(); }
+    } finally { submit.resolve(); release.resolve(); }
 });
 
 test("routing reuses verified identity bytes but reads the inventory at all three admission boundaries", async t => {
@@ -602,7 +615,7 @@ test("admitted requests cannot switch to an Identity or Connection recreated und
     const vault = make();
     await vault.initialize({password});
     const identities = identityServices.get(vault);
-    const identity = await identities.create({name:"work"});
+    const identity = managedHandle(vault, await identities.create({name:"work"}));
     await identity.connections.create("files", bearer(root, "original"));
     const admitted = [];
     const port = worker.connections[0].left;
@@ -636,7 +649,7 @@ test("admitted requests cannot switch to an Identity or Connection recreated und
     const identityRequests = [start(vault, "work"), start(vault, "work:files"), start(identity, "work:files")];
     await pause.ready.promise;
     await identities.remove(identity.id, {cascade:true});
-    const replacement = await identities.create({name:"work"});
+    const replacement = managedHandle(vault, await identities.create({name:"work"}));
     await replacement.connections.create("files", bearer(root, "replacement"));
     release();
     await Promise.all(identityRequests);
@@ -1675,7 +1688,7 @@ test("ML-DSA Fetch rechecks ambiguous routes, streams responses, and cancels on 
             controller.enqueue(Uint8Array.of(42));
         }}));
     });
-    const handle = await identityServices.get(peer).get(owner.id);
+    const handle = managedHandle(peer, await identityServices.get(peer).get(owner.id));
     const reader = (await handle.connections.fetch(root)).body.getReader();
     assert.deepEqual((await reader.read()).value, Uint8Array.of(42));
     await assert.rejects(identityServices.get(vault).remove(owner.id), {code:"identity-owned-resources"});
@@ -2027,7 +2040,7 @@ test("saved test metadata is compatible with older records and tracks the creden
     const {database, make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    const identity = await identityServices.get(vault).create({name:"fixture"});
+    const identity = managedHandle(vault, await identityServices.get(vault).create({name:"fixture"}));
     const scope = {identityId:identity.id};
     const created = await identity.connections.create("saved", bearer());
     assert.equal(created.lastTestedAt, null);
@@ -2367,7 +2380,7 @@ test("Concurrent Connection responses recheck usage inside the write transaction
     const first = identity.connections.fetch(root);
     const second = identity.connections.fetch(root);
     await both.promise;
-    await identityServices.get(vault).update(identity.id, {label:"Changed during Fetch"});
+    await identityManagers.get(vault)(identity.id, handle => handle.update({label:"Changed during Fetch"}));
     const beforeUsage = await identityServices.get(vault).getInfo(identity.id);
     gate.resolve();
     assert.deepEqual((await Promise.all([first, second])).map(response => response.status), [500, 500]);
@@ -2387,7 +2400,7 @@ test("Only a saved Connection test updates usage; fetch metadata failures are be
     const [original] = database.records("connections");
     const [owner] = identities.records("identities");
     assert.equal(created.lastUsedAt, null);
-    await assert.rejects(identity.connections.create("other", {...bearer(), lastUsedAt:null}), /Invalid Connection options/u);
+    await assert.rejects(identity.connections.create("other", {...bearer(), lastUsedAt:null}), TypeError);
     await assert.rejects(identity.connections.update("saved", {lastUsedAt:null}), /Invalid Connection options/u);
     setGlobal("fetch", async () => new Response(null, {status:403}));
     assert.equal((await identity.connections.test(bearer(root, "unsaved-replacement"))).status, 403);

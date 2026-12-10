@@ -1,9 +1,9 @@
-import {displayDate, isPreferenceUuid, ownerLabel} from "./identity.js";
+import {displayDateTime, editManualIdentity, isPreferenceUuid, manualIdentityProvider, ownerLabel} from "./identity.js";
 
 // Mirror the worker policy without importing across independently versioned modules.
 export const MIN_PASSWORD_LENGTH = 12;
 
-export function connectionTestDisplay({lastTestedAt, lastTestSucceeded}, formatDate = displayDate) {
+export function connectionTestDisplay({lastTestedAt, lastTestSucceeded}, formatDate = displayDateTime) {
     // Present the stored outcome of a test of the saved configuration.
     return {lastTested:formatDate(lastTestedAt), lastTestSucceeded,
         lastTestResult:lastTestSucceeded === true ? "Successful" : lastTestSucceeded === false ? "Failed" : "Not tested"};
@@ -16,40 +16,38 @@ export function meetsPasswordMinimum(password) {
     return false;
 }
 
-export async function readVaultResource(collection, id, identityId) {
+export async function readVaultResource(collection, id, options) {
     // Resolve the immutable route ID within its owning scope.
-    const record = (await collection.list({identityId})).find(item => item.id === id);
+    const record = (await collection.list(options)).find(item => item.id === id);
     if (!record) throw new Error("Vault resource not found.");
     return record;
 }
 
 export function vaultResourceOptions(record) {
     // Pass the observed identity and revision to the Service's transactional checks.
-    return {identityId:record.identityId, expectedId:record.id, expectedRevision:record.revision};
+    return {expectedId:record.id, expectedRevision:record.revision};
 }
 
-export async function vaultIdentityOptions(identities, required = false) {
-    // Keep UI selection values separate from the ownership options used by the Service.
-    const items = await identities.list();
-    return [...(required ? [] : [{value:"unassociated", label:"Unassociated"}]),
-        ...items.map(item => ({value:item.id, label:ownerLabel(item), icon:"x-profile", description:item.description}))];
-}
+export async function vaultEditorAccess(vault, identities, collection, id, lifetime) {
+    // Bind the editor to the Vault session that admitted its draft.
+    const signal = AbortSignal.any([lifetime, vault.generationSignal, vault.sessionSignal, id === null ? null : identities.generationSignal].filter(Boolean));
+    signal.throwIfAborted();
+    if (id === null && collection !== "connections") {
+        const resources = vault[collection];
+        return {resources, write:(method, ...args) => resources[method](...args),
+            identityDisplay:"Unassociated", signal, options:(fields = {}) => ({identityId:null, ...fields})};
+    }
+    if (!isPreferenceUuid(id)) throw new Error("The resource route must include a valid Identity UUID.");
 
-export async function requireVaultIdentity(identities, id, signal) {
-    // A fixed-owner route must resolve to a live Identity in its original generation.
-    signal?.throwIfAborted();
-    if (!isPreferenceUuid(id)) throw new Error("A valid Identity UUID is required.");
-    const identity = await identities.getInfo(id);
-    signal?.throwIfAborted();
-    if (!identity) throw new Error("This Identity no longer exists.");
-    return identity;
-}
-
-export async function vaultIdentityName(identities, id) {
-    // Display the associated Identity while keeping ownership read-only.
-    if (id === null) return "Unassociated";
-    const identity = await identities.getInfo(id);
-    return identity ? ownerLabel(identity) : id;
+    // Read through the owner from the URL and submit each write through its registered provider.
+    const identity = await identities.get(id);
+    const info = await identity?.getInfo();
+    signal.throwIfAborted();
+    if (!info) throw new Error("This Identity no longer exists.");
+    if (info.provider !== manualIdentityProvider) throw new Error("Open the Identity's provider to edit this resource.");
+    return {resources:identity[collection], write:(method, ...args) => editManualIdentity(identities, id, {collection, method, args}, signal),
+        identityDisplay:ownerLabel(info) + " · " + info.provider, signal,
+        options:(fields = {}) => ({...fields, interactive:false, signal})};
 }
 
 export function passkeyEnrollmentSupported() {

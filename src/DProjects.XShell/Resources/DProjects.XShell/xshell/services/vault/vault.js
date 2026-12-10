@@ -3,6 +3,7 @@
 import {normalizeUrlPrefix} from "../../utils/urls.js";
 import {indexedDBName} from "../../utils/storage-names.js";
 import {activeProfileId} from "../profiles/startup.js";
+import {identityManagementScope} from "../identities/identities.js";
 import {vaultAuthentication} from "./authentication.js";
 import {checkConnectionArguments} from "./connections/options.js";
 import {prepareFetch, readResponse} from "./connections/transport.js";
@@ -11,7 +12,7 @@ import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, DEFAULT_SESSION_MINUTES, DISCONNECTED,
     AUTH_REQUIRED, STALE_ACCESS, STATUS_EVENT, CHANGE_EVENT, SETTINGS_EVENT, GENERATION_EVENT, RESET_EVENT, storageError, isRecord,
     record, sequence, requiresSession, checkCredentials, checkResourceOptions, checkOrphanOptions, checkPasskeyArguments, binaryView, validSnapshot, validConnectionTestResult,
-    wireError, readError, timeout, checkIdentityRemoval, REMOVE_INDEPENDENT_IDENTITY
+    wireError, readError, timeout, checkIdentityRemoval, REMOVE_INDEPENDENT_IDENTITY, DISCARD_PENDING_IDENTITY, requireResourceManagement
 } from "./protocol.js";
 
 const workerUrl = new URL("./worker.js", import.meta.url);
@@ -27,11 +28,11 @@ export async function accessIdentityResource(vault, database, method, args, acce
     return invoke(database, method, args, access);
 }
 
-export async function removeIndependentIdentity(vault, database, id, options, signal) {
+export async function removeIndependentIdentity(vault, database, id, options, signal, pending = false) {
     // The public Service surface exposes removal through the Identities Service.
     const remove = identityRemovers.get(vault);
     if (!remove) throw new Error("Identity removal requires the Vault Service.");
-    await remove(database, id, options, signal);
+    return remove(database, id, options, signal, pending);
 }
 
 function effectiveOptions(options = {}) {
@@ -59,8 +60,7 @@ const entityMethods = Object.freeze({
 });
 
 function snapshotArguments(method, args) {
-    // Validate Connection fields before clone discards descriptors, and copy caller-owned binary ranges.
-    checkConnectionArguments(method, args);
+    // Copy caller-owned binary ranges after validating the original argument descriptors.
     const indexes = method === "keys.verify" ? [1, 2] : method === "keys.sign" || method === "certificates.import" ? [1] : [];
     const transfers = [];
     for (const index of indexes) {
@@ -147,12 +147,13 @@ export default class Vault {
                 throw Object.assign(new Error("Vault and Identities do not share the same storage context."), {code:"identity-context-invalid"});
             }
         };
-        identityRemovers.set(this, (database, id, options, signal) => {
+        identityRemovers.set(this, (database, id, options, signal, pending) => {
             requireIdentityDatabase(database);
-            return this.#invoke(REMOVE_INDEPENDENT_IDENTITY, [id, options], signal);
+            return this.#invoke(pending ? DISCARD_PENDING_IDENTITY : REMOVE_INDEPENDENT_IDENTITY, [id, options], signal);
         });
         identityAccessors.set(this, (database, method, args, access) => {
             requireIdentityDatabase(database);
+            access = {...access, management:access.permit ? identityManagementScope(access.permit, database, access.identityId) : undefined};
             if (method === "connections.fetch") return this.#fetchConnection(args[0], access);
             if (method === "connections.test") return this.#testConnection(args[0], {}, access);
             return this.#invoke(method, args, access.signal, access);
@@ -360,9 +361,11 @@ export default class Vault {
         const revision = this.#state?.revision;
         if (["initialize", "unlock", "unlockWithPasskey", "changePassword", "passkeys.add"].includes(method)) checkCredentials(method, args[0]);
         checkPasskeyArguments(method, args);
-        if (method === REMOVE_INDEPENDENT_IDENTITY) checkIdentityRemoval(args);
+        if (method === REMOVE_INDEPENDENT_IDENTITY || method === DISCARD_PENDING_IDENTITY) checkIdentityRemoval(args);
         if (method === "orphans.list" || method === "orphans.remove") checkOrphanOptions(method, args);
-        const scope = checkResourceOptions(method, args);
+        const scope = checkResourceOptions(method, args) ?? checkConnectionArguments(method, args);
+        if (access?.management && scope?.identityId !== access.identityId) throw new Error("Invalid Identity management scope.");
+        requireResourceManagement(method, scope?.identityId, access?.management);
         const interactive = access?.interactive ?? (method === "secrets.get" && scope.interactive);
         const input = snapshotArguments(method, args);
         input.signal = signal;
@@ -387,6 +390,7 @@ export default class Vault {
             }
             const expected = protectedOperation ? revision ?? connection.initialRevision : undefined;
             const scoped = access?.interactive;
+            input.management = access?.management;
             const canChallenge = interactive && !(this.status === "unlocked" && this.#state?.revision === expected);
             const response = await this.#request(connection, method, input, expected, scoped, undefined, canChallenge);
             challenge = response.challenge;
@@ -421,7 +425,7 @@ export default class Vault {
         catch { this.#disconnect(connection, new Error(DISCONNECTED)); }
     }
 
-    #request(connection, method, {args, indexes = [], network, signal = network?.signal}, revision, scoped, resume, retain = false) {
+    #request(connection, method, {args, indexes = [], network, signal = network?.signal, management}, revision, scoped, resume, retain = false) {
         // Correlate results with this connection and do not replay on a timeout or transport failure.
         if (this.#connection !== connection) return Promise.reject(new Error(DISCONNECTED));
         const id = ++connection.sequence;
@@ -441,7 +445,8 @@ export default class Vault {
             signal?.addEventListener("abort", abort, {once:true});
             try {
                 connection.port.postMessage({type:"request", instance:connection.instance, id, method, args,
-                    ...(revision !== undefined && {revision}), ...(scoped !== undefined && {scoped}), ...(resume && {resume})},
+                    ...(revision !== undefined && {revision}), ...(scoped !== undefined && {scoped}), ...(resume && {resume}),
+                    ...(management && {management})},
                     retain ? [] : indexes.map(index => args[index]).filter(value => value instanceof ArrayBuffer));
             } catch (error) {
                 if (error?.name === "DataCloneError") {
@@ -647,6 +652,7 @@ export default class Vault {
             throw new TypeError("Connection test cancellation requires an AbortSignal.");
         }
         const signal = access?.signal ?? init.signal ?? new AbortController().signal;
+        checkConnectionArguments("connections.test", [options]);
         const input = {...snapshotArguments("connections.test", [options]), network:{signal}};
         signal.throwIfAborted();
         return (await this.#admit(observed, revision, "connections.test", input, access?.interactive ?? false, access)).value;

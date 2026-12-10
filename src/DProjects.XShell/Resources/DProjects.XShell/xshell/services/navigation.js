@@ -5,6 +5,7 @@ import { DEFAULT_PROFILE } from "./profiles/id.js";
 
 // consts
 const safeModeParameter = "xshell.safe";
+const stackLifecycle = Symbol();
 
 // class
 export default class Navigation {
@@ -53,6 +54,7 @@ export default class Navigation {
     #compiledRoutes = new Map();
 
     #stack = [];
+    #stackLifecycles = new WeakMap();
     #stackToDomTask = Promise.resolve();
     #browserHash = "";
     
@@ -294,7 +296,8 @@ export default class Navigation {
             scope,          // area | global
             outlet,         // target outlet for embed mode (outlet name or element)
             open = "auto",  // auto | top | stack | dialog | embed 
-            context = {},   // additional context to be passed to the page (e.g. dialog parameters)
+            context,        // in-memory Page context for stack and dialog Pages
+            waitForClose = false, // return a stacked Page's close result
             classes,        // caller presentation classes for a stacked Page
             replace = false
         }) {
@@ -335,7 +338,12 @@ export default class Navigation {
                 await this.#stackToBrowser([ this.parseUrl(hrefAbsolute) ], { replace });
             } else if (open == "stack") {
                 this.#logger.debug("Navigation: mode selected", {mode: "stack"});
-                await this.#stackToBrowser([...this.#stack, Navigation.#withStackClasses(this.parseUrl(hrefAbsolute), classes)], { replace });
+                const item = Navigation.#withStackClasses(this.parseUrl(hrefAbsolute), classes);
+                const lifecycle = context !== undefined || waitForClose ? { context, closed: Promise.withResolvers() } : undefined;
+                if (lifecycle) item[stackLifecycle] = lifecycle;
+                await this.#stackToBrowser([...this.#stack, item], { replace });
+                // A superseded request might never have acquired a host.
+                if (waitForClose && lifecycle.host) return await lifecycle.closed.promise;
             } else if (open == "dialog") {
                 this.#logger.debug("Navigation: mode selected", {mode: "dialog"});
                 const hrefFinal = this.#buildUrlFinal(this.parseUrl(hrefAbsolute));
@@ -482,6 +490,16 @@ export default class Navigation {
             }
             if (invalid > 0) return this.#stackToBrowser(stack.slice(0, invalid), { replace: true });
         }
+        // Keep context on Pages that stay mounted when history closes or opens a child.
+        // Removed entries release their context before a later history traversal can reopen them.
+        if (this.#stack.some(item => item[stackLifecycle])) {
+            for (let i = 0; i < Math.min(stack.length, this.#stack.length); i++) {
+                const previous = this.#stack[i];
+                if (!this.#sameDestination(this.#pageDestination(this.#buildUrlFinal(previous)), this.#pageDestination(this.#buildUrlFinal(stack[i])))) break;
+                const lifecycle = previous[stackLifecycle];
+                if (lifecycle?.host && !lifecycle.finished) stack[i][stackLifecycle] = lifecycle;
+            }
+        }
         this.#stack = stack;
         return this.#stackToDom();
     }
@@ -574,9 +592,10 @@ export default class Navigation {
         const domStack = xpages.map(xpage => this.#pageDestination(xpage.src));
         const destinations = sources.map(src => this.#pageDestination(src));
 
-        // Detect structural navigation, ignoring query parameters and URL fragments.
+        // Detect structural navigation, including a different lifecycle at the same address.
         const structuralChange = domStack.length !== stack.length ||
-            domStack.some((before, index) => before.identity !== destinations[index].identity);
+            domStack.some((before, index) => before.identity !== destinations[index].identity ||
+                this.#stackLifecycles.get(xpages[index]) !== stack[index][stackLifecycle]);
 
         // Close dialogs only when the navigation stack changes structurally.
         if (structuralChange) {
@@ -590,11 +609,30 @@ export default class Navigation {
 
         //process stack
         for (let i = 0; i < Math.max(stack.length, domStack.length); i++) {
-            let itemBefore = domStack[i];
-            let itemAfter = stack[i];
-            if (!itemBefore && itemAfter) {
+            const itemAfter = stack[i];
+            let host = xpages[i];
+            const previous = this.#stackLifecycles.get(host);
+            const requested = itemAfter?.[stackLifecycle];
+            const lifecycle = requested && !requested.finished && (!requested.host || requested.host === host) ? requested : undefined;
+            if (host && (!itemAfter || previous !== lifecycle || (previous && !this.#sameDestination(domStack[i], destinations[i])))) {
+                // A scoped Page is retired before a different Page can occupy its position.
+                try { await host.removePage(); }
+                finally {
+                    if (previous) {
+                        previous.finished = true;
+                        previous.closed.resolve(previous.result);
+                    }
+                }
+                host = undefined;
+            }
+            if (!host && itemAfter) {
                 //add page
                 let xpage = document.createElement("x-page");
+                if (lifecycle && !lifecycle.host) {
+                    lifecycle.host = xpage;
+                    this.#stackLifecycles.set(xpage, lifecycle);
+                    xpage.context = lifecycle.context ?? {};
+                }
                 xpage.setAttribute("src", sources[i]);
                 if (i == 0) {
                     xpage.setAttribute("layout", "main");
@@ -608,8 +646,14 @@ export default class Navigation {
                         const index = this.getXPages().indexOf(event.target);
                         const item = this.#stack[index];
                         if (!item || !this.#isPageDestination(event.target, item)) return;
+                        const closing = this.#stackLifecycles.get(event.target);
+                        const selected = item[stackLifecycle];
+                        if (closing !== (selected?.finished ? undefined : selected)) return;
+                        if (closing) closing.result = event.target.result;
                         const nextStack = [...this.#stack];
-                        nextStack.splice(index, 1);
+                        // Contextual descendants belong to the still-open workflow beneath them.
+                        if (nextStack.slice(index + 1).some(entry => entry[stackLifecycle])) nextStack.length = index;
+                        else nextStack.splice(index, 1);
                         await this.#stackToBrowser(nextStack, { replace: false }).catch(() => {
                             this.#logger.error("Navigation: stacked Page close failed", {mode: "stack"});
                         });
@@ -634,17 +678,15 @@ export default class Navigation {
                         id: event.detail.page.id
                     });
                 }, { once: true });
-                //add page to container
-                this.#container.appendChild(xpage);
-            } else if (itemBefore && !itemAfter) {
-                //remove page
-                // use the original host for this position and await its final cleanup
-                await xpages[i].removePage();
-            } else {
+                // Insert before the original following Page when replacing a stack position.
+                const following = xpages[i + 1];
+                if (following?.parentNode === this.#container) this.#container.insertBefore(xpage, following);
+                else this.#container.appendChild(xpage);
+            } else if (host) {
                 // Apply presentation updates even when the existing Page can stay mounted.
-                const xpage = xpages[i];
+                const xpage = host;
                 if (i > 0) xpage.stackClasses = itemAfter.classes;
-                if (!this.#sameDestination(itemBefore, destinations[i])) {
+                if (!this.#sameDestination(domStack[i], destinations[i])) {
                     xpage.src = sources[i];
                     //emit event navigation-start
                     if (i == 0) {

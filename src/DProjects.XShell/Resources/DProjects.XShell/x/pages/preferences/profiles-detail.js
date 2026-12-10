@@ -16,7 +16,7 @@ export default {
                 <x-datafield type="picker" label="Icon" placeholder="x-profile" x-model="state.icon" domain="query:x.icons" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield type="radios" class="palette cno-border cno-padding" label="Color" x-prop:domain="state.colors" x-model="state.color" x-attr:disabled="state.busy"></x-datafield>
             </x-datafields>            
-            <x-details label="Advanced">
+            <x-details label="Advanced" class="datafield">
                 <x-datafields columns="2">
                     <x-datafield type="text" label="Created at" readonly x-prop:value="state.createdDisplay"></x-datafield>
                     <x-datafield type="text" label="Modified at" readonly x-prop:value="state.modifiedDisplay"></x-datafield>

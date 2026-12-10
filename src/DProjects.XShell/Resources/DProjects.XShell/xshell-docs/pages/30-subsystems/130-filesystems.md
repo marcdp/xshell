@@ -161,9 +161,10 @@ Optional providers offer **None**. Identity-only routing is available while Vaul
 explicit choices. Connections are listed within each Identity, so unrelated orphaned Connections do not hide healthy choices.
 The current reference remains visible when metadata is unavailable or the Identity or Connection is missing.
 
-The add action opens the existing Vault Connection editor and suggests the Connection name from the selected qualified reference or a slug
-based on the Filesystem name. It prefills the owning Identity and canonical HTTP realm when available. If the selected Identity is missing,
-the action opens the Identity editor with the referenced name. With no Identity and no selected reference, it opens a blank Identity editor.
+The add action opens the owning Identity's [provider workflow](70-identity.md#provider-implementation). It suggests the Connection name from the
+selected qualified reference or a slug based on the Filesystem name, and the canonical HTTP realm when available. The Manual provider opens
+the scoped Vault Connection editor. If there is no suitable Identity, select an Identity Provider and create one. A missing referenced Identity
+provides a suggested name for creation.
 The Filesystem draft stays open underneath, and the selector refreshes after committed changes. Entities created
 in either editor persist independently of the Filesystem. Changing the provider, its options, or the Connection clears the prior Test result.
 The read-only **URL** and **Reference** fields show the canonical URL and the named reference. Save works without a successful Test.
@@ -174,7 +175,7 @@ Authenticated HTTP Filesystems reject `getReadUrl()` because a direct URL cannot
 `loadReadStream()` work. Direct image preview and printing, PDF iframe preview, and the Explorer's direct single-file download are
 unavailable when they require `getReadUrl()`. Image filters that read bytes through the Filesystem API can still produce their own preview.
 Ordinary HTTP Filesystems continue to provide direct URLs.
-Stack navigation is not a request/response dialog: the manager does not wait for a child close result. After `saveDefinition()` or `removeDefinition()` commits,
+The manager opens the definition editor without waiting for a close result. After `saveDefinition()` or `removeDefinition()` commits,
 Filesystems emits `filesystems:definitions-changed`; the manager refreshes from that domain event. Save and Cancel close the detail Page normally, revealing the
 already refreshed Preferences manager underneath. Deletion confirmation remains a modal dialog.
 

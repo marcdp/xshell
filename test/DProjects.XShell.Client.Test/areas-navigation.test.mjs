@@ -7,7 +7,7 @@ import Loader from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
 import Navigation from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/navigation.js";
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
-import { base64UrlEncode } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/base64.js";
+import { base64UrlDecode, base64UrlEncode } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/base64.js";
 import {createThrowingLogger} from "./fixtures/throwing-logger.mjs";
 
 test("Areas rejects malformed global prefixes and segment collisions with Areas or assets", () => {
@@ -402,7 +402,7 @@ for (const mode of ["hash", "path"]) {
             /Default Area home is not a resolvable Page/);
     });
 
-    test(`Navigation restores independent stack classes through ${mode} history and reload`, async t => {
+    test(`Navigation restores stack classes and retires Page contexts through ${mode} history`, async t => {
         // Exercise the history listeners and DOM reconciliation against a browser-shaped location.
         const previousGlobals = { document: globalThis.document, window: globalThis.window, location: globalThis.location, history: globalThis.history };
         t.after(() => {
@@ -436,7 +436,7 @@ for (const mode of ["hash", "path"]) {
                 setAttribute(name, value) { attributes[name] = value; if (name === "src") this.src = value; },
                 getAttribute(name) { return attributes[name]; },
                 addEventListener(name, listener) { events[name] = listener; },
-                close() { return events.close({ target: this }); },
+                close(result) { this.result = result; return events.close({ target: this }); },
                 async removePage() { mounted.splice(mounted.indexOf(this), 1); }
             };
         };
@@ -510,6 +510,38 @@ for (const mode of ["hash", "path"]) {
         await restored.navigate({ href: origin.src, page: origin, open: "top", classes: ["size-full"] });
         assert.equal(restored.stack.length, 1);
         assert.equal(Object.hasOwn(restored.stack[0], "classes"), false);
+
+        // Keep a live parent workflow through child navigation and discard closed contexts on Forward.
+        const context = { privateValue: "in-memory-only", handle: () => {} };
+        const editor = { href, open: "stack", waitForClose: true, context };
+        const editorResult = restored.navigate(editor);
+        await new Promise(setImmediate);
+        const parent = mounted.at(-1);
+        assert.strictEqual(parent.context, context);
+        const childResult = restored.navigate({ ...editor, context: { owner: context.handle } });
+        await new Promise(setImmediate);
+        const child = mounted.at(-1);
+        assert.strictEqual(child.context.owner, context.handle);
+        const address = mode === "hash" ? new URL(urls[position].hash.slice(2), urls[position]) : urls[position];
+        const historyStack = JSON.parse(base64UrlDecode(address.searchParams.get("nav"))).stack;
+        assert.equal(historyStack.length, 2);
+        assert.ok(historyStack.every(item => !Object.hasOwn(item, "context")));
+        assert.ok(restored.stack.slice(1).every(item => !Object.hasOwn(item, "context")));
+        await go(-1);
+        assert.equal(await childResult, undefined);
+        assert.equal(mounted.at(-1), parent);
+        assert.strictEqual(parent.context, context);
+        await go(1);
+        assert.notEqual(mounted.at(-1), child);
+        assert.equal(mounted.at(-1).context, undefined);
+        await go(-1);
+        const submitted = { saved: true };
+        await parent.close(submitted);
+        assert.strictEqual(await editorResult, submitted);
+        assert.equal(mounted.includes(parent), false);
+        await go(-1);
+        assert.equal(mounted.at(-1).context, undefined);
+        await restored.navigate({ href: origin.src, open: "top" });
 
         // Invalid requests leave the existing Page, stack, and history entry intact.
         const before = { position, url: urls[position].href, stack: restored.stack, src: mounted[0].src };

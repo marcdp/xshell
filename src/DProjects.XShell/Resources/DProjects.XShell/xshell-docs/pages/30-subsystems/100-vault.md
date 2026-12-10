@@ -74,14 +74,14 @@ metadata edits, cryptographic operations, and usage updates preserve ownership.
 | Keys | `create(name, options?)`, `has(name, options?)`, `getInfo(name, options?)`, `list(options?)`, `update(name, metadata, options?)`, `sign(name, data, options?)`, `verify(name, data, signature, options?)`, `remove(name, options?)` |
 | Certificates | `import(name, data, options)`, `has(name, options?)`, `getInfo(name, options?)`, `list(options?)`, `update(name, metadata, options?)`, `remove(name, options?)` |
 
-Pass `{identityId}` in options to select an independent Identity. Omit the option or pass `{identityId:null}` for the unassociated scope.
-Named operations search exactly this scope. Secret `set()` upserts within that scope. Key and Certificate edits accept ownership only in the
-separate selector. Secret `get()` accepts `interactive:false` to disable authentication prompting and retains the original selector on resume.
+Pass `{identityId}` to select an Identity for reads or operational use. Omit the option or pass `{identityId:null}` for the unassociated
+scope. Direct Vault writes are limited to unassociated resources. Associated resource creation, updates, and removal require the Identity
+Provider's [management handle](70-identity.md#provider-implementation), which already binds its owner. Secret `get()` accepts `interactive:false`
+to disable authentication prompting and retains the original selector on resume.
 
 ```js
-await vault.secrets.set("token", token, {identityId, label:"API token"});
+await vault.secrets.set("token", token, {label:"Local API token"});
 await vault.secrets.get("token", {identityId, interactive:false});
-await vault.keys.update("signing-key", {description:"Deployment key"}, {identityId});
 await vault.certificates.list({all:true});
 ```
 
@@ -92,7 +92,7 @@ integrity validation before the record can be treated as an orphan.
 
 Unassociated `has()` checks the exact index entry even while locked. Identity-scoped `has()` requires an unlocked Vault and verifies both the
 owner and the resource's authenticated name. The worker uses the authoritative registry and holds shared lifecycle admission through protected
-work. Independent Identity deletion uses [exclusive lifecycle admission](70-identity.md#restricted-removal). Vault Preferences manages all scopes.
+work. Independent Identity deletion uses [exclusive lifecycle admission](70-identity.md#restricted-removal). Vault Preferences inventories all scopes.
 Associated resources are also available through [Identity handles](70-identity.md#scoped-vault-resources).
 Looking up an Identity by name returns a UUID-bound handle. Fetch may also resolve a name at admission; persisted ownership and authenticated
 data still bind to the Identity UUID, not its name.
@@ -526,17 +526,17 @@ normalized realm are each unique within that owner. The provider account and des
 
 | Method on `vault.connections` | Behavior |
 | --- | --- |
-| `create(name, { identityId, realm, authType, authInfo, label?, description? })` | Creates a Connection and returns detached metadata. |
+| `identity.connections.create(name, { realm, authType, authInfo, label?, description? })` | Creates a Connection and returns detached metadata. |
 | `has(name, { identityId })` | Checks the exact name within the authenticated owner scope. |
 | `getInfo(name, { identityId })` | Returns metadata, or `undefined` if absent. |
 | `list({ identityId })` or `list({ all:true })` | Lists metadata by name. Use exactly one selector. All-owner inventory rejects with `vault-orphaned-resource` if an authenticated owner is missing. |
-| `update(name, metadata, { identityId, expectedId?, expectedRevision? })` | Edits label or description and optionally replaces the entire confidential configuration. |
-| `remove(name, { identityId, expectedId?, expectedRevision? })` | Removes only the selected Connection if present. |
+| `identity.connections.update(name, metadata, { expectedId?, expectedRevision? })` | Edits label or description and optionally replaces the entire confidential configuration. |
+| `identity.connections.remove(name, { expectedId?, expectedRevision? })` | Removes only the selected Connection if present. |
 | `listProviders()` | Returns detached provider schemas. Available while Vault is locked. |
 | `fetch(input, init?)` | Executes authenticated Fetch with automatic routing or a qualified Connection reference. May prompt for Vault authentication. |
 | `test(options, { signal }?)` | Tests a saved Connection or draft selected with `identityId`, using a GET within its realm. |
 
-All methods are asynchronous. Management and tests require an unlocked Vault. Connection metadata contains `id`, `identityId`, `name`, `label`,
+All methods are asynchronous. Connection writes use the provider's managed Identity handle. Management and tests require an unlocked Vault. Connection metadata contains `id`, `identityId`, `name`, `label`,
 `description`, `authType`, `realm`, `createdAt`, `modifiedAt`, `lastUsedAt`, `lastTestedAt`, `lastTestSucceeded`, and `revision`.
 The worker keeps saved `authInfo` confidential.
 Committed mutations publish `vault:changed` with `kind:"connection"` and `action:"saved"` or `"removed"`.
@@ -598,15 +598,8 @@ The worker uses three short shared lifecycle admissions:
    awaiting response headers. Upload reads, provider signing, remote challenges, and response streaming run outside lifecycle admission.
 
 ```js
-const personal = await identities.create({name:"personal", label:"Personal", subject:"personal"});
-const work = await identities.create({name:"work", label:"Work", subject:"work", issuer:"https://login.example/"});
+// Configure the personal and work Connections using their Identity Providers.
 const realm = "https://api.example/";
-
-await vault.connections.create("api", {identityId:personal.id, realm, authType:"httpBearer", authInfo:{token:personalToken}});
-await vault.connections.create("api", {identityId:work.id, realm, authType:"httpBearer", authInfo:{token:workToken}});
-await vault.connections.create("reports", {
-    identityId:work.id, realm:realm + "reports/", authType:"httpBearer", authInfo:{token:reportToken}
-});
 
 const reports = await authenticatedFetch(realm + "reports/latest");
 const workProfile = await authenticatedFetch(realm + "profile", {connection:"work:api"});
@@ -620,8 +613,8 @@ and generation shutdown invalidate affected operations. Profile maintenance drai
 #### HTTP Authorization
 
 ```js
-await vault.connections.create("custom-api", {
-    identityId:work.id,
+// In the Identity Provider management workflow.
+await identity.connections.create("custom-api", {
     authType: "httpAuthorization", realm: "https://api.example/custom/", authInfo: {scheme: "Token", token: customToken}
 });
 ```
@@ -634,8 +627,8 @@ and performs no challenge negotiation.
 #### HTTP Message Signature
 
 ```js
-await vault.connections.create("signed-api", {
-    identityId:work.id,
+// In the Identity Provider management workflow.
+await identity.connections.create("signed-api", {
     authType: "httpSignature",
     realm: "https://api.example.com/",
     authInfo: {
@@ -687,8 +680,8 @@ The transport follows the HTTPS and development-localhost policy above. It omits
 #### HTTP Digest
 
 ```js
-await vault.connections.create("digest-api", {
-    identityId:work.id,
+// In the Identity Provider management workflow.
+await identity.connections.create("digest-api", {
     authType: "httpDigest", realm: "https://api.example/digest/", authInfo: {username: "admin", password: digestPassword}
 });
 ```
@@ -818,7 +811,8 @@ side effects.
 
 **Preferences → Vault** shows the Session and resource tables for Secrets, Keys, Certificates, and Connections.
 **Advanced** contains session duration, master password, Passkeys, Verified orphans, and Vault reset. Open [Preferences → Identities](70-identity.md#identities-in-preferences) for public metadata, claims, and the Vault resources of a single Identity.
-Resource editors opened from an Identity detail show its owner read-only and use that UUID for creation. The Vault Page still offers its usual owner selection.
+Rows identify the owning Identity and its provider. For the Manual provider, each stacked editor loads by UUID and submits its own changes.
+The provider applies the changes through the Identity's management workflow.
 The **Identity** filter offers **All**, **Unassociated**, and particular Identities. Names and passkey IDs are programmatic identifiers.
 Resource tables show the identifier as the primary text and a distinct, nonempty label as secondary text. Labels do not affect lookup, ownership,
 authentication, or routing. The Connections table is hidden in the Unassociated view. Passkeys have no Identity.
@@ -836,9 +830,9 @@ under **Advanced**. The verified orphan table shows all collections independentl
 | `x/pages/preferences/vault-passkey.js` | Edits by `passkey-id` or enrolls a Passkey with master-password reauthentication. |
 | `x/pages/preferences/vault-unlock.js` | Creates or unlocks Vault and may offer initial Passkey enrollment. It returns `{unlocked:true}`; callers still check session admission. |
 
-The Vault inventory opens stacked resource editors. The current filter preselects the Identity on creation. Secrets, Keys, and Certificates can
-also be Unassociated. Editing resolves the immutable resource UUID in its associated scope and displays Identity read-only. Query values contain
-only identifiers. The Advanced section in each editor holds secondary metadata.
+The Vault inventory opens stacked editors for unassociated Secrets, Keys, Certificates, and Passkeys. The Manual Identity Provider opens the
+Secret, Key, Certificate, and Connection editors as stacked Pages with its short-lived scope in Page context. Editing resolves the immutable resource
+UUID in that scope and displays its owner read-only. Page URLs carry identifiers. The Advanced section holds secondary metadata.
 
 Locking hides the manager's resource tables. **Vault reset** under **Advanced** is available while locked and clears Vault storage for the admitted Profile.
 Independent Identities remain available.
@@ -916,7 +910,8 @@ The handshake checks the mount and profile ID against the worker name. An exclus
 distinct URLs from owning the same Vault database
 in the browser storage partition. Different application mounts and profiles get independent workers and databases.
 Incompatible script or protocol generations fail closed. Protocol 24 accepts empty Identity and Passkey labels. Upgrade open tabs before
-using unlabeled records because older code rejects them. Protocol 29 requires a worker that records saved Connection test metadata.
+using unlabeled records because older code rejects them. Protocol 29 added saved Connection test metadata. Protocol 30 coordinates provider-scoped
+resource management with Identity schema 3. Vault database and encrypted record formats are unchanged by this migration.
 Existing records and storage formats are preserved.
 
 [Profile removal](170-profiles.md#removing-a-profile) uses the database ownership lock. The worker stops admitting requests, cancels client

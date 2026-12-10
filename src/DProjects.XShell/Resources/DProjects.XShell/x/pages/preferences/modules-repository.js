@@ -17,22 +17,22 @@ export default {
         <x-notice x-if="state.error" type="error" x-attr:message="state.error"></x-notice>
         <x-datafields x-if="state.repository" columns="2">
             <x-datafield label="Repository ID">{{ state.repository.id }}</x-datafield>
-            <x-datafield label="Label">{{ state.repository.label || '—' }}</x-datafield>
-            <x-datafield label="Description" columns="2">{{ state.repository.description || '—' }}</x-datafield>
-            <x-datafield label="Author">{{ state.repository.author || '—' }}</x-datafield>
+            <x-datafield label="Label">{{ state.repository.label || '' }}</x-datafield>
+            <x-datafield label="Description" columns="2">{{ state.repository.description || '' }}</x-datafield>
+            <x-datafield label="Author">{{ state.repository.author || ' ' }}</x-datafield>
             <x-datafield label="Icon">
                 <x-icon x-if="state.repository.icon" x-attr:icon="state.repository.icon"></x-icon>
-                {{ state.repository.icon || '—' }}
+                {{ state.repository.icon || '' }}
             </x-datafield>
             <x-datafield label="Website" columns="2">
                 <x-anchor x-if="state.repository.websiteUrl" x-attr:href="state.repository.websiteUrl" target="_blank" rel="noopener" class="plain">
                     {{ state.repository.website }} <x-icon icon="x-open-in-new"></x-icon>
                 </x-anchor>
-                <span x-else>{{ state.repository.website || '—' }}</span>
+                <span x-else>{{ state.repository.website || '' }}</span>
             </x-datafield>
             <x-datafield label="Tags" columns="2" class="no-padding no-border">
                 <x-chip x-for="tag in state.repository.tags" x-attr:label="tag"></x-chip>
-                <span x-if="!state.repository.tags.length">—</span>
+                <span x-if="!state.repository.tags.length"></span>
             </x-datafield>
             <x-datafield label="Repository index" columns="2">
                 <x-anchor x-attr:href="state.repository.url" target="_blank" rel="noopener" class="plain">
@@ -54,13 +54,13 @@ export default {
                     </x-listview-head>
                     <x-listview-body>
                         <x-listview-item x-for="module in state.catalog.modules" x-attr:key="module.id" x-prop:value="module.id" x-attr:label="module.id" icon="x-module">
-                            <span>{{ module.version || '—' }}</span>
+                            <span>{{ module.version || '' }}</span>
                             <span><x-chip x-attr:label="module.active ? 'Active' : 'Not loaded'"></x-chip></span>
                             <x-anchor x-if="module.manifestUrl" class="plain" x-attr:href="module.manifestUrl" target="_blank" rel="noopener"
                                 tooltip="Open module manifest in a new tab" x-on:keydown.enter="stopManifestLinkPropagation" x-on:dblclick="stopManifestLinkPropagation">
                                 <x-icon icon="x-open-in-new"></x-icon>
                             </x-anchor>
-                            <span x-else>—</span>
+                            <span x-else></span>
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>

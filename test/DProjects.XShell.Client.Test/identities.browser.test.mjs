@@ -7,12 +7,16 @@ import {join} from "node:path";
 import test from "node:test";
 import {chromiumOnly, withChromiumPage} from "./helpers/chromium.mjs";
 import {firefoxOnly, withFirefoxPage} from "./helpers/firefox.mjs";
+import {managedFixtureHandle, managedVaultFixture, withTestIdentityProvider} from "./fixtures/identity-provider.mjs";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
 const fixture = `<!doctype html><script type="module">
     import Identities from "/services/identities/identities.js";
     import Vault from "/services/vault/vault.js";
     import {indexedDBName} from "/utils/storage-names.js";
+    const withTestIdentityProvider = (${withTestIdentityProvider});
+    const managedVaultFixture = (${managedVaultFixture});
+    const managedFixtureHandle = (${managedFixtureHandle});
     window.fixture = (mount, initialProfile = "default", authenticate) => {
         let scope = initialProfile, vault, resolutions = 0;
         const events = [];
@@ -21,7 +25,7 @@ const fixture = `<!doctype html><script type="module">
         const getVault = () => vault ??= new Vault({config, dialog:authenticate && {open:authenticate}, services:{
             has:name => name === "profiles", resolve:() => ({current:{id:initialProfile}})
         }}, authenticate && {pageUnlock:"/unlock.js"});
-        const service = new Identities({
+        const {service, manage} = withTestIdentityProvider(Identities, {
             config,
             bus:{emit(event, detail) { events.push({event, ...detail}); }},
             services:{
@@ -33,7 +37,22 @@ const fixture = `<!doctype html><script type="module">
                 }
             }
         });
-        return {service, events, getVault, dispose:() => service.dispose(), resolutions:() => resolutions,
+        const update = (id, fields, options) => manage(id, identity => identity.update(fields, options));
+        for (const method of ["create", "get", "getByName"]) {
+            const read = service[method].bind(service);
+            service[method] = async (...args) => managedFixtureHandle(await read(...args), manage);
+        }
+        service.update = update;
+        const open = () => managedVaultFixture(getVault(), manage);
+        const workflows = [];
+        const hold = async id => {
+            const ready = Promise.withResolvers(), end = Promise.withResolvers();
+            workflows.push(end.resolve);
+            void manage(id, async identity => { ready.resolve(identity); await end.promise; }).catch(ready.reject);
+            return ready.promise;
+        };
+        const dispose = () => { service.dispose(); workflows.forEach(end => end()); };
+        return {service, events, getVault:open, hold, dispose, resolutions:() => resolutions,
             select:id => { scope = id; }, name:indexedDBName("identities", mount, initialProfile)};
     };
 </script>`;
@@ -126,9 +145,9 @@ async function exerciseIdentities() {
     equal(id, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.exec(id)?.[0]);
     equal(first, {id, name:"beta", description:"", issuer:null, subject:null,
         claims:[{type:"team",value:"A"}, {type:" team ",value:""}, {type:"team",value:"B"}], label:"Beta",
-        createdAt:first.createdAt, modifiedAt:first.createdAt, lastUsedAt:null, revision:1});
+        provider:"manual", createdAt:first.createdAt, modifiedAt:first.createdAt, lastUsedAt:null, revision:1});
     equal((await raw(name, "readonly", (store, db) => {
-        equal([db.version, [...db.objectStoreNames], store.keyPath, store.autoIncrement, store.indexNames.length], [2, ["identities"], "id", false, 1]);
+        equal([db.version, [...db.objectStoreNames], store.keyPath, store.autoIncrement, store.indexNames.length], [3, ["identities"], "id", false, 1]);
         const index = store.index("name");
         equal([index.name, index.keyPath, index.unique, index.multiEntry], ["name", "name", true, false]);
         return index.get("beta");
@@ -269,7 +288,7 @@ async function exerciseIdentities() {
     await rejects(peer.service.update(second.id, peerInput({label:"Overflow"})), /revision limit/);
     for (const [path, version, storeName, keyPath, indexes = []] of [
         ["/version-one", 1, "identities", "id"], ["/wrong-store", 2, "unexpected", null], ["/wrong-key", 2, "identities", "unexpected"],
-        ["/newer", 3, "identities", "id"], ["/missing-index", 2, "identities", "id"],
+        ["/newer", 4, "identities", "id"], ["/missing-index", 2, "identities", "id"],
         ["/wrong-index-name", 2, "identities", "id", [["other", "name", {unique:true}]]],
         ["/wrong-index-key", 2, "identities", "id", [["name", ["name"], {unique:true}]]],
         ["/nonunique-index", 2, "identities", "id", [["name", "name", {}]]],
@@ -407,9 +426,10 @@ async function exerciseVaultOwnership() {
 
     // Force both orderings with actual registry and lifecycle locks across two documents.
     const createFirst = await service.create({name:"creation-first", label:"Creation first"});
+    const creationScope = await runtime.hold(createFirst.id);
     let gate = holdDatabase(name);
     await gate.entered;
-    const creating = vault.secrets.set("race", "saved", {identityId:createFirst.id});
+    const creating = creationScope.secrets.set("race", "saved", {interactive:false});
     try {
         await lockState("held", lifecycle, "shared");
         const removing = rejects(peer.service.remove(createFirst.id), /identity-owned-resources/);
@@ -418,23 +438,25 @@ async function exerciseVaultOwnership() {
         await Promise.all([creating, removing, gate.done]);
     } finally { gate.release(); }
     const removeFirst = await service.create({name:"removal-first", label:"Removal first"});
+    const removalScope = await runtime.hold(removeFirst.id);
     gate = holdDatabase(name);
     await gate.entered;
     const removing = peer.service.remove(removeFirst.id);
     try {
         await lockState("held", lifecycle, "exclusive");
-        const missingOwner = rejects(vault.secrets.set("race", "cannot commit", {identityId:removeFirst.id}), /identity-not-found/);
+        const missingOwner = rejects(removalScope.secrets.set("race", "cannot commit", {interactive:false}), /identity-not-found/);
         await lockState("pending", lifecycle, "shared");
         gate.release();
         await Promise.all([removing, missingOwner, gate.done]);
     } finally { gate.release(); }
 
     // Stop the worker while it waits on Identity storage, and observe the Vault restart barrier before releasing that storage.
+    const stoppedScope = await runtime.hold(second.id);
     gate = holdDatabase(name);
     const maintenanceEntered = Promise.withResolvers(), completeMaintenance = Promise.withResolvers();
     const preparing = new AbortController();
     await gate.entered;
-    const cancelled = rejects(vault.secrets.set("pending", "cannot commit", scopes[1]), /connection was lost|cancelled/);
+    const cancelled = rejects(stoppedScope.secrets.set("pending", "cannot commit", {interactive:false}), /connection was lost|cancelled/);
     let maintenance;
     try {
         await lockState("pending", name, "shared");
@@ -652,7 +674,8 @@ async function exercisePhaseFour() {
     const peer = frame.contentWindow.fixture(mount);
     const peerOptions = fields => Object.assign(new frame.contentWindow.Object(), fields);
     try {
-        const owner = await runtime.service.create({name:"phase-4", label:"Phase 4"});
+        const created = await runtime.service.create({name:"phase-4", label:"Phase 4"});
+        const owner = await runtime.hold(created.id);
         const other = await peer.service.get(owner.id);
         await owner.getInfo();
         assert(Object.isFrozen(owner.keys) && Object.isFrozen(owner) && runtime.resolutions() === 0, "Facades are not lazy and immutable.");
@@ -1003,7 +1026,7 @@ async function exerciseReplacementOwnership() {
             assert(await restart(restoredVault) === "locked", "A session survived restoration");
             await restoredVault.unlock({password});
             assert(await vaultBytes() === before, "Owner restoration rewrote encrypted Vault records");
-            const handle = await restored.service.get(owner.id);
+            const handle = await restored.hold(owner.id);
             for (const collection of collections) assert((await handle[collection].list()).length === 1, "Restored owner was not eligible: " + collection);
             assert((await restoredVault.orphans.list()).length === 0, "Restored owner was still an orphan");
             assert((await handle.connections.fetch(realm)).status === 204, "Restored Connection did not route");

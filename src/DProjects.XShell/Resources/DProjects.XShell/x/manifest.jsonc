@@ -122,6 +122,18 @@
                     "page": "/pages/workspace.js?menu-name=preferences"
                 }
             },
+            "identities": {
+                "options": {
+                    "providers": {
+                        "manual": {
+                            "label": "Manual",
+                            "description": "Create an Identity and manage its details and Vault resources.",
+                            "icon": "x-profile",
+                            "implementation": "/providers/identity-manual.js"
+                        }
+                    }
+                }
+            },
             "vault": {
                 "options": {
                     "pageUnlock": "/pages/preferences/vault-unlock.js",

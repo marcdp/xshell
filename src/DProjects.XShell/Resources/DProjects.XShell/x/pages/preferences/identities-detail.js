@@ -1,4 +1,4 @@
-import {displayDate, identityError, isPreferenceUuid} from "../../utils/identity.js";
+import {displayDate, displayDateTime, editManualIdentity, identityError, isPreferenceUuid, manualIdentityProvider} from "../../utils/identity.js";
 import {connectionTestDisplay} from "../../utils/vault.js";
 
 const resources = {connections:"connection", secrets:"secret", keys:"key", certificates:"certificate"};
@@ -23,18 +23,18 @@ export default {
 
             <x-datafields>
                 <x-datafield label="Name" type="slug" x-model="state.name" required x-attr:disabled="!!state.persistedId || state.busy"></x-datafield>
-                <x-datafield label="Issuer" type="text" x-model="state.issuer" x-attr:disabled="state.busy"></x-datafield>
-                <x-datafield label="Subject" type="text" x-model="state.subject" x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield label="Issuer" type="text" x-model="state.issuer" x-attr:readonly="state.readOnly" x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield label="Subject" type="text" x-model="state.subject" x-attr:readonly="state.readOnly" x-attr:disabled="state.busy"></x-datafield>
             </x-datafields>
 
             <x-datafields>
                 <x-datafield type="list" label="Claims" description="Ordered informational attributes. Types may repeat, and values may be empty." collapsible
-                    x-model="state.claims" item-default='{"type":"","value":""}' x-attr:add="!state.busy"
+                    x-model="state.claims" item-default='{"type":"","value":""}' x-attr:add="!state.busy && !state.readOnly"
                     x-attr:label-suffix="(state.claims.length > 0 ? state.claims.length : '')"
                     >
-                    <x-datafields x-for="claim in state.claims" class="grid" columns="2" x-attr:move="!state.busy" x-attr:remove="!state.busy">
-                        <x-datafield type="text" label="Type" required x-model="claim.type" x-attr:disabled="state.busy"></x-datafield>
-                        <x-datafield type="text" label="Value" x-model="claim.value" x-attr:disabled="state.busy" style="flex:1"></x-datafield>
+                    <x-datafields x-for="claim in state.claims" class="grid" columns="2" x-attr:move="!state.busy && !state.readOnly" x-attr:remove="!state.busy && !state.readOnly">
+                        <x-datafield type="text" label="Type" required x-model="claim.type" x-attr:readonly="state.readOnly" x-attr:disabled="state.busy"></x-datafield>
+                        <x-datafield type="text" label="Value" x-model="claim.value" x-attr:readonly="state.readOnly" x-attr:disabled="state.busy" style="flex:1"></x-datafield>
                     </x-datafields>
                 </x-datafield>
             </x-datafields>
@@ -65,10 +65,8 @@ export default {
                             <x-listview-column label="Realm" width="minmax(8em, 1fr)"></x-listview-column>
                             <x-listview-column label="Created" width="6em"></x-listview-column>
                             <x-listview-column label="Last used" width="8em"></x-listview-column>
-                            <x-listview-column label="Last tested" width="8em"></x-listview-column>
-                            <x-listview-column label="Test result" width="8em"></x-listview-column>
                             <x-listview-column width="5em" style="text-align:right">
-                                <x-button class="anchor" icon="x-add" tooltip="Add connection" data-collection="connections" x-on:click="addResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.connections"></x-button>
+                                <x-button x-if="!state.readOnly" class="anchor" icon="x-add" tooltip="Add connection" data-collection="connections" x-on:click="addResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.connections"></x-button>
                             </x-listview-column>
                         </x-listview-head>
                         <x-listview-body>
@@ -78,15 +76,9 @@ export default {
                                 <span x-text="item.realm"></span>
                                 <span x-text="item.created"></span>
                                 <span x-text="item.lastUsed"></span>
-                                <span x-text="item.lastTested"></span>
-                                <span>
-                                    <x-icon x-if="item.lastTestSucceeded == true" icon="x-success" style="color:var(--x-notice-color-success)"></x-icon>
-                                    <x-icon x-if="item.lastTestSucceeded == false" icon="x-error" style="color:var(--x-notice-color-error)"></x-icon>
-                                    <span x-text="item.lastTestResult"></span>
-                                </span>
                                 <div style="text-align:right">
-                                    <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="connections" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.connections"></x-button>
-                                    <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="connections" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.connections"></x-button>
+                                    <x-button x-if="!state.readOnly" class="anchor" icon="x-edit" tooltip="Edit" data-collection="connections" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.connections"></x-button>
+                                    <x-button x-if="!state.readOnly" class="anchor" icon="x-close" tooltip="Remove" data-collection="connections" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.connections"></x-button>
                                 </div>
                             </x-listview-item>
                         </x-listview-body>
@@ -103,7 +95,7 @@ export default {
                             <x-listview-column label="Created" width="6em"></x-listview-column>
                             <x-listview-column label="Last used" width="8em"></x-listview-column>
                             <x-listview-column width="5em" style="text-align:right">
-                                <x-button class="anchor" icon="x-add" tooltip="Add secret" data-collection="secrets" x-on:click="addResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.secrets"></x-button>
+                                <x-button x-if="!state.readOnly" class="anchor" icon="x-add" tooltip="Add secret" data-collection="secrets" x-on:click="addResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.secrets"></x-button>
                             </x-listview-column>
                         </x-listview-head>
                         <x-listview-body>
@@ -112,8 +104,8 @@ export default {
                                 <span x-text="item.created"></span>
                                 <span x-text="item.lastUsed"></span>
                                 <div style="text-align:right">
-                                    <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="secrets" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.secrets"></x-button>
-                                    <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="secrets" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.secrets"></x-button>
+                                    <x-button x-if="!state.readOnly" class="anchor" icon="x-edit" tooltip="Edit" data-collection="secrets" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.secrets"></x-button>
+                                    <x-button x-if="!state.readOnly" class="anchor" icon="x-close" tooltip="Remove" data-collection="secrets" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.secrets"></x-button>
                                 </div>
                             </x-listview-item>
                         </x-listview-body>
@@ -131,7 +123,7 @@ export default {
                             <x-listview-column label="Created" width="6em"></x-listview-column>
                             <x-listview-column label="Last used" width="8em"></x-listview-column>
                             <x-listview-column width="5em" style="text-align:right">
-                                <x-button class="anchor" icon="x-add" tooltip="Add key" data-collection="keys" x-on:click="addResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.keys"></x-button>
+                                <x-button x-if="!state.readOnly" class="anchor" icon="x-add" tooltip="Add key" data-collection="keys" x-on:click="addResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.keys"></x-button>
                             </x-listview-column>
                         </x-listview-head>
                         <x-listview-body>
@@ -141,8 +133,8 @@ export default {
                                 <span x-text="item.created"></span>
                                 <span x-text="item.lastUsed"></span>
                                 <div style="text-align:right">
-                                    <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="keys" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.keys"></x-button>
-                                    <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="keys" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.keys"></x-button>
+                                    <x-button x-if="!state.readOnly" class="anchor" icon="x-edit" tooltip="Edit" data-collection="keys" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.keys"></x-button>
+                                    <x-button x-if="!state.readOnly" class="anchor" icon="x-close" tooltip="Remove" data-collection="keys" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.keys"></x-button>
                                 </div>
                             </x-listview-item>
                         </x-listview-body>
@@ -162,7 +154,7 @@ export default {
                             <x-listview-column label="Created" width="6em"></x-listview-column>
                             <x-listview-column label="Last used" width="8em"></x-listview-column>
                             <x-listview-column width="5em" style="text-align:right">
-                                <x-button class="anchor" icon="x-add" tooltip="Add certificate" data-collection="certificates" x-on:click="addResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.certificates"></x-button>
+                                <x-button x-if="!state.readOnly" class="anchor" icon="x-add" tooltip="Add certificate" data-collection="certificates" x-on:click="addResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.certificates"></x-button>
                             </x-listview-column>
                         </x-listview-head>
                         <x-listview-body>
@@ -174,8 +166,8 @@ export default {
                                 <span x-text="item.created"></span>
                                 <span x-text="item.lastUsed"></span>
                                 <div style="text-align:right">
-                                    <x-button class="anchor" icon="x-edit" tooltip="Edit" data-collection="certificates" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.certificates"></x-button>
-                                    <x-button class="anchor" icon="x-close" tooltip="Remove" data-collection="certificates" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.certificates"></x-button>
+                                    <x-button x-if="!state.readOnly" class="anchor" icon="x-edit" tooltip="Edit" data-collection="certificates" x-attr:data-id="item.id" x-on:click="editResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.certificates"></x-button>
+                                    <x-button x-if="!state.readOnly" class="anchor" icon="x-close" tooltip="Remove" data-collection="certificates" x-attr:data-id="item.id" x-on:click="removeResource" x-attr:disabled="state.resourceBusy || !!state.inventoryErrors.certificates"></x-button>
                                 </div>
                             </x-listview-item>
                         </x-listview-body>
@@ -184,10 +176,13 @@ export default {
                 </x-datafield>
             </x-datafields>
 
-            <x-details x-if="state.persistedId" label="Advanced" description="Advanced details for this identity">
+            <x-details label="Advanced" description="Additional Identity details" class="datafield">
                 <x-datafields columns="2" >
-                    <x-datafield label="Label" type="text" x-model="state.label" x-attr:disabled="state.busy" columns="2"></x-datafield>
-                    <x-datafield label="Description" type="textarea" x-model="state.description" x-attr:disabled="state.busy" columns="2"></x-datafield>
+                    <x-datafield label="Label" type="text" x-model="state.label" x-attr:readonly="state.readOnly" x-attr:disabled="state.busy" columns="2"></x-datafield>
+                    <x-datafield label="Description" type="textarea" x-model="state.description" x-attr:readonly="state.readOnly" x-attr:disabled="state.busy" columns="2"></x-datafield>
+                </x-datafields>
+                <x-datafields x-if="state.persistedId" columns="2">
+                    <x-datafield type="text" label="Identity Provider" readonly x-prop:value="state.provider" columns="2"></x-datafield>
                     <x-datafield type="text" label="UUID" readonly x-prop:value="state.persistedId" columns="2"></x-datafield>
                     <x-datafield type="text" label="Created" readonly x-prop:value="state.createdDisplay"></x-datafield>
                     <x-datafield type="text" label="Modified" readonly x-prop:value="state.modifiedDisplay"></x-datafield>
@@ -195,8 +190,8 @@ export default {
                 </x-datafields>
             </x-details>
 
-            <x-button slot="cancel" class="cancel" label="Cancel" command="cancel"></x-button>
-            <x-button slot="footer" class="submit" label="Save" command="submit" x-attr:disabled="state.busy"></x-button>
+            <x-button slot="cancel" class="cancel" x-attr:label="state.readOnly ? 'Close' : 'Cancel'" command="cancel"></x-button>
+            <x-button x-if="!state.readOnly" slot="footer" class="submit" label="Save" command="submit" x-attr:disabled="state.busy"></x-button>
         </x-form>
 
         
@@ -216,11 +211,11 @@ export default {
         createdDisplay:"", 
         modifiedDisplay:"", 
         revision:null,
-        identityRemoved:false, vaultStatus:"", vaultError:"", resourceBusy:false, resourceError:"",
+        identityRemoved:false, readOnly:true, provider:"", vaultStatus:"", vaultError:"", resourceBusy:false, resourceError:"",
         connections:[], secrets:[], keys:[], certificates:[], inventoryErrors:{}, inventoryLoading:{}
     },
 
-    controller({state, identities, page, services, bus, events, navigation, dialog}) {
+    controller({state, identities, page, services, bus, events, navigation, dialog, context = {}}) {
         let id = null, original, vault, session, refreshVersion = 0;
         const lifetime = new AbortController();
         const generation = identities.generationSignal;
@@ -228,6 +223,7 @@ export default {
             async load() {
                 // Capture the route once; an explicitly empty or invalid UUID must not become a create operation.
                 id = state.identityId ?? null;
+                state.readOnly = id !== null || typeof context.stage !== "function";
                 events.on(bus, "identities:changed", event => this.identityChanged(event.detail));
                 events.on(bus, "vault:changed", event => {
                     // Change events identify a resource kind; they do not carry the owning UUID.
@@ -243,6 +239,7 @@ export default {
                     // A standalone create draft also belongs to the generation active when its editor opens.
                     try {
                         await identities.ready?.();
+                        if (state.readOnly) throw new Error("Select an Identity Provider to create an Identity.");
                         if (lifetime.signal.aborted) return;
                         Object.assign(state, {name:state.initialName || "", loading:false, ready:true});
                     } catch (error) {
@@ -251,10 +248,10 @@ export default {
                 }
             },
 
-            apply(info) {
+            apply(info, editable) {
                 // Establish the draft and revision from the stored Identity.
                 original = info;
-                Object.assign(state, {ready:true, error:"", persistedId:info.id,
+                Object.assign(state, {ready:true, readOnly:!editable, error:"", persistedId:info.id, provider:info.provider,
                     name:info.name, label:info.label, description:info.description, issuer:info.issuer ?? "", subject:info.subject ?? "",
                     claims:info.claims.map(claim => ({...claim})),
                     createdDisplay:displayDate(info.createdAt), modifiedDisplay:displayDate(info.modifiedAt),
@@ -271,7 +268,9 @@ export default {
                 try {
                     const info = await identities.getInfo(id);
                     if (!info) throw Object.assign(new Error(), {code:"identity-not-found"});
-                    if (!lifetime.signal.aborted && !state.identityRemoved) this.apply(info);
+                    const editable = info.provider === manualIdentityProvider &&
+                        (await identities.listProviders()).some(provider => provider.id === info.provider);
+                    if (!lifetime.signal.aborted && !state.identityRemoved) this.apply(info, editable);
                 } catch (error) {
                     if (!lifetime.signal.aborted) state.error = identityError(error, "Unable to load Identity metadata.");
                 } finally {
@@ -280,8 +279,8 @@ export default {
             },
 
             async save() {
-                // Keep a successful creation open as a persisted detail. Existing edits still close on Save.
-                if (lifetime.signal.aborted || state.busy || !state.ready) return;
+                // Return the staged draft for creation, or submit the revision-bound changes to the provider.
+                if (lifetime.signal.aborted || state.busy || !state.ready || state.readOnly) return;
                 if (state.identityRemoved) return void (state.error = "This Identity no longer exists.");
                 const {name, description, issuer, subject} = state;
                 const label = state.label.trim();
@@ -293,27 +292,15 @@ export default {
                 state.error = "";
                 try {
                     if (id === null) {
-                        const identity = await identities.create({name, ...fields});
-                        id = identity.id;
-                        // Reflect the committed UUID before any further reads, so retries cannot create another Identity.
-                        if (lifetime.signal.aborted) return;
-                        state.identityId = id;
-                        const info = await identity.getInfo();
-                        if (!info) throw Object.assign(new Error(), {code:"identity-not-found"});
-                        if (lifetime.signal.aborted || state.identityRemoved) return;
-                        this.apply(info);
-                        void this.refreshResources();
-                        return;
+                        const plan = context.stage({name, ...fields});
+                        if (await identities.getByName(name)) throw new Error("Identity name is already in use. Choose a different name.");
+                        if (!lifetime.signal.aborted) return await page.close(plan);
                     } else {
-                        if (!original) {
-                            // Creation committed but its metadata read failed. Recover the revision before accepting edits.
-                            await this.loadIdentity();
-                            void this.refreshResources();
-                            return;
-                        }
                         const changes = Object.fromEntries(Object.entries(fields).filter(([key, value]) => key === "claims"
                             ? JSON.stringify(value) !== JSON.stringify(original.claims) : value !== original[key]));
-                        if (Object.keys(changes).length) original = await identities.update(id, changes, {expectedRevision:original.revision});
+                        if (Object.keys(changes).length) await editManualIdentity(identities, id, {
+                            method:"update", args:[changes, {expectedRevision:original.revision}]
+                        }, lifetime.signal);
                     }
                     if (!lifetime.signal.aborted) await page.close();
                 } catch (error) {
@@ -423,7 +410,7 @@ export default {
             present(record, collection, providerNames) {
                 // Keep the same table fields as Vault, omitting the owner column.
                 const {id, name, label, revision, createdAt, lastUsedAt} = record;
-                const formatDate = value => displayDate(value, {dateStyle:"short", timeStyle:"short"});
+                const formatDate = value => displayDateTime(value, {dateStyle:"short", timeStyle:"short"});
                 const row = {id, name, label:label === name ? "" : label, revision,
                     created:new Date(createdAt).toLocaleDateString(),
                     lastUsed:formatDate(lastUsedAt)};
@@ -451,13 +438,12 @@ export default {
             async requireOwner(signal) {
                 // Recheck the live owner before an action, including after a confirmation dialog.
                 signal.throwIfAborted();
-                const identity = await identities.get(id);
+                const info = await identities.getInfo(id);
                 signal.throwIfAborted();
-                if (!identity || state.identityRemoved) {
+                if (!info || state.identityRemoved) {
                     this.identityChanged({id, action:"removed"});
                     throw Object.assign(new Error(), {code:"identity-not-found"});
                 }
-                return identity;
             },
 
             openUnlock() {
@@ -474,13 +460,13 @@ export default {
             },
 
             openResource(collection, item) {
-                if (state.vaultStatus !== "unlocked" || !Object.hasOwn(resources, collection) || state.inventoryErrors[collection]) return;
+                if (state.readOnly || state.vaultStatus !== "unlocked" || !Object.hasOwn(resources, collection) || state.inventoryErrors[collection]) return;
                 const {signal} = session;
                 const kind = resources[collection];
                 return this.runResourceAction(async () => {
                     await this.requireOwner(signal);
                     signal.throwIfAborted();
-                    const params = {"identity-id":id, "fixed-owner":true, ...(item && {[kind + "-id"]:item.id})};
+                    const params = {"identity-id":id, ...(item && {[kind + "-id"]:item.id})};
                     await navigation.navigate({href:"page:x:/pages/preferences/vault-" + kind + ".js", page, open:"stack", params});
                 });
             },
@@ -496,9 +482,9 @@ export default {
             },
 
             removeResource({event}) {
-                const {collection, id} = event.currentTarget.dataset;
-                if (state.vaultStatus !== "unlocked" || !Object.hasOwn(resources, collection)) return;
-                const item = state[collection].find(row => row.id === id);
+                const {collection, id:resourceId} = event.currentTarget.dataset;
+                if (state.readOnly || state.vaultStatus !== "unlocked" || !Object.hasOwn(resources, collection)) return;
+                const item = state[collection].find(row => row.id === resourceId);
                 if (!item) return;
                 const {signal} = session;
                 const kind = resources[collection];
@@ -507,10 +493,9 @@ export default {
                     const result = await dialog.confirm({title:"Remove " + kind + "?", variant:"yesno",
                         message:"Permanently remove " + kind + " '" + item.name + "'?"});
                     if (result !== "yes") return;
-                    const identity = await this.requireOwner(signal);
-                    signal.throwIfAborted();
-                    await identity[collection].remove(item.name, {interactive:false, expectedId:item.id, expectedRevision:item.revision});
-                    await this.refreshResources();
+                    await editManualIdentity(identities, id, {collection, method:"remove", args:[
+                        item.name, {interactive:false, signal, expectedId:item.id, expectedRevision:item.revision}
+                    ]}, signal);
                 });
             }
         };

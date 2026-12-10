@@ -8,6 +8,10 @@ export function identityLifecycleName(databaseName) {
     return `xshell:identity-lifecycle:${databaseName}`;
 }
 
+export function identityProvisioningName(databaseName, id) {
+    return `xshell:identity-provisioning:${databaseName}:${id}`;
+}
+
 export async function withIdentityLifecycle(databaseName, mode, signal, operation) {
     // Shared owners and exclusive removal hold admission through their commit or confirmed abort.
     const locks = globalThis.navigator?.locks;

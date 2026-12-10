@@ -322,6 +322,10 @@ The default `auto` requires the originating `page`: it updates that Page's stack
 Supply `open: "top"` when navigating without an originating Page.
 Current embed handling accepts an outlet name string and looks for `x-page[outlet="name"]` under `page.host`; passing an element is not implemented.
 
+For a stacked workflow, pass `context` to supply Page inputs in memory. Add `waitForClose: true` to await the result passed to `page.close(result)`.
+If navigation removes or replaces the Page, the call resolves to `undefined`. A parent that remains mounted while a child closes keeps its context.
+The browser URL stores the Page address and public parameters. Reloading or reopening a closed Page through history starts it with an empty context.
+
 With `open: "embed"`, an explicit canonical resource path becomes the outlet's `x-page.src` without an added Area prefix. This also applies to
 `page:` references after Resolver returns their canonical asset path. Query parameters, fragments, and any explicit Area prefix are preserved.
 Relative links, friendly paths, and other opening modes use the usual Area-aware resolution. `x-anchor` still uses `Navigation.buildUrlAbsolute()`

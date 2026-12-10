@@ -3,11 +3,12 @@ import {setImmediate as flush} from "node:timers/promises";
 import {afterEach, test} from "node:test";
 
 import {createIndexedDB, controlledPorts, createWorkerEnvironment, Identities, Vault, withIdentityDatabase} from "./fixtures/vault.mjs";
+import {managedFixtureHandle, managedVaultFixture, withTestIdentityProvider} from "./fixtures/identity-provider.mjs";
 import {signingCredentials} from "./fixtures/vault-http.mjs";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import {VaultWorkerHost} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/worker.js";
 import {VERSION, DISCONNECTED, INCOMPATIBLE, INTERACTION_TIMEOUT, REQUEST_TIMEOUT, STALE_SESSION, SETTINGS_EVENT, requiresSession,
-    REMOVE_INDEPENDENT_IDENTITY} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
+    REMOVE_INDEPENDENT_IDENTITY, isResourceMutation, resourceOptionSpecs} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
 import IdentitiesRegistry, {identityChangeChannelName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/identities/registry.js";
 import {identityLifecycleName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/identity.js";
 
@@ -54,7 +55,11 @@ function rawPort(host, receive) {
     const post = data => left.postMessage({instance, ...data});
     const invoke = (method, args = [], extra) => {
         const id = ++sequence;
-        const request = {type:"request", id, method, args, ...(requiresSession(method, args[1]) && {revision}), ...extra};
+        const index = resourceOptionSpecs[method]?.[0] ?? (method === "connections.update" ? 2 : 1);
+        const owner = args[index]?.identityId;
+        const management = isResourceMutation(method) && owner && {id:owner, provider:"manual", pending:false};
+        const request = {type:"request", id, method, args, ...(requiresSession(method, args[1]) && {revision}),
+            ...(management && {scoped:false, management}), ...extra};
         if (request.revision === undefined) delete request.revision;
         post(request);
         return {id, result:next(message => message.id === id && ["result", "failure"].includes(message.type))};
@@ -72,7 +77,7 @@ function host(database = createIndexedDB()) {
 async function insertOwner() {
     const id = crypto.randomUUID(), now = new Date().toISOString();
     const registry = new IdentitiesRegistry("xshell-identities", new AbortController().signal, () => {});
-    await registry.insert({id, name:"fixture", label:"Fixture", description:"", issuer:null, subject:"fixture", claims:[],
+    await registry.insert({id, name:"fixture", label:"Fixture", description:"", issuer:null, subject:"fixture", claims:[], provider:"manual",
         createdAt:now, modifiedAt:now, lastUsedAt:null, revision:1});
     return id;
 }
@@ -80,11 +85,11 @@ async function insertOwner() {
 function ownershipDatabases() {
     // Keep the worker's two databases distinct and seed only the independent registry via the fixture.
     const now = new Date().toISOString();
-    const owner = (name, label) => ({id:crypto.randomUUID(), name, label, description:"", issuer:null, subject:null, claims:[],
+    const owner = (name, label) => ({id:crypto.randomUUID(), name, label, description:"", issuer:null, subject:null, claims:[], provider:"manual",
         createdAt:now, modifiedAt:now, lastUsedAt:null, revision:1});
     const first = owner("first", "First"), second = owner("second", "Second"), spare = owner("spare", "Spare");
     const vault = createIndexedDB();
-    const identities = createIndexedDB({version:2, stores:{identities:{indexes:[{name:"name", keyPath:"name", unique:true}], records:[first, second, spare]}}});
+    const identities = createIndexedDB({version:3, stores:{identities:{indexes:[{name:"name", keyPath:"name", unique:true}], records:[first, second, spare]}}});
     const worker = host(vault);
     setGlobal("indexedDB", {open(name, ...args) {
         if (name === "xshell-vault") return vault.indexedDB.open(name, ...args);
@@ -97,11 +102,22 @@ function ownershipDatabases() {
 function identityRuntime(resolve) {
     let resolutions = 0;
     const events = [];
-    const service = new Identities({config:{app:{}}, bus:{emit:(...args) => events.push(args)}, services:{
+    const {service, manage} = withTestIdentityProvider(Identities, {config:{app:{}}, bus:{emit:(...args) => events.push(args)}, services:{
         resolve(name) { assert.equal(name, "vault"); resolutions++; return resolve(); }
     }});
+    for (const method of ["get", "getByName", "create"]) {
+        const call = service[method].bind(service);
+        service[method] = async (...args) => managedFixtureHandle(await call(...args), manage);
+    }
+    service.update = (id, fields, options) => manage(id, identity => identity.update(fields, options));
     dispose.push(() => service.dispose());
-    return {service, events, resolutions:() => resolutions, dispose:() => service.dispose()};
+    const hold = async id => {
+        const handle = Promise.withResolvers(), end = Promise.withResolvers();
+        dispose.push(end.resolve);
+        void manage(id, async identity => { handle.resolve(identity); await end.promise; }).catch(handle.reject);
+        return handle.promise;
+    };
+    return {service, manage, hold, events, resolutions:() => resolutions, dispose:() => service.dispose()};
 }
 
 test("Vault survives child disposal and page suspension, then disconnects permanently on root disposal", async () => {
@@ -139,6 +155,26 @@ test("Vault survives child disposal and page suspension, then disconnects perman
         await assert.rejects(vault.ready(), {code:"vault-context-invalid"});
         assert.equal(environment.connections.length, 2);
     } finally { await root.dispose(); }
+});
+
+test("the worker rejects missing or mismatched Identity management scope", async () => {
+    const {worker, first, vault} = ownershipDatabases();
+    const port = rawPort(worker);
+    await port.open();
+    await port.invoke("initialize", [{password}]).result;
+    const method = "secrets.set", args = ["token", "synthetic", {identityId:first.id}];
+    port.post({type:"request", id:2, method, args, revision:port.revision()});
+    const missing = await port.next(message => message.type === "failure" && message.id === 2);
+    assert.equal(missing.error.code, "identity-management-required");
+    const next = rawPort(worker);
+    await next.open();
+    for (const mismatch of [{id:first.id, provider:"different", pending:false}, {id:first.id, provider:first.provider, pending:true}]) {
+        const {error} = await next.invoke(method, args, {management:mismatch}).result;
+        assert.ok(["identity-management-required", "identity-not-found"].includes(error.code));
+    }
+    const {error} = await next.invoke(method, args, {management:{id:crypto.randomUUID(), provider:first.provider, pending:false}}).result;
+    assert.equal(error.name, "TypeError");
+    assert.deepEqual(vault.records("secrets"), []);
 });
 
 test("frozen Identity facades lazily delegate every operation in their exact scope", async () => {
@@ -239,7 +275,7 @@ test("scoped authentication shares the dialog, preserves mutation inputs and nev
     dispose.push(() => environment.close());
     let dialog = Promise.withResolvers(), opened = Promise.withResolvers(), prompts = 0;
     const vault = new Vault({dialog:{open() { prompts++; opened.resolve(); return dialog.promise; }}}, {pageUnlock:"/unlock.js"});
-    const runtime = identityRuntime(() => vault), one = await runtime.service.get(first.id), two = await runtime.service.get(second.id);
+    const runtime = identityRuntime(() => vault), one = await runtime.hold(first.id), two = await runtime.hold(second.id);
     const wait = () => { dialog = Promise.withResolvers(); opened = Promise.withResolvers(); return opened.promise; };
     const metadata = {label:"Original"};
     const value = {counter:1};
@@ -254,7 +290,7 @@ test("scoped authentication shares the dialog, preserves mutation inputs and nev
     connectionOptions.authInfo.token = "after";
     await opened.promise;
     await assert.rejects(one.keys.list({interactive:false}), /locked/);
-    await assert.rejects(vault.keys.create("no-prompt", {identityId:first.id}), /locked/);
+    await assert.rejects(vault.keys.create("no-prompt", {identityId:first.id}), {code:"identity-management-required"});
     assert.equal(prompts, 1);
     assert.equal(storage.records("secrets").length, 0);
     assert.equal(storage.records("certificates").length, 0);
@@ -453,7 +489,7 @@ test("scoped Fetch waits for authenticated handoff and a scoped mutation is neve
     const opened = Promise.withResolvers(), dialog = Promise.withResolvers();
     let prompts = 0;
     const vault = new Vault({dialog:{open() { prompts++; opened.resolve(); return dialog.promise; }}}, {pageUnlock:"/unlock.js"});
-    const runtime = identityRuntime(() => vault), identity = await runtime.service.get(first.id);
+    const runtime = identityRuntime(() => vault), identity = await runtime.hold(first.id);
     const url = "https://example.test/team/";
     await vault.initialize({password});
     await identity.connections.create("endpoint", {realm:url, authType:"httpBearer", authInfo:{token:"fixture"}});
@@ -499,7 +535,8 @@ test("verified orphan administration inspects primary stores and deletes only an
     const environment = createWorkerEnvironment(setGlobal);
     dispose.push(() => environment.close());
     const notifications = [];
-    const vault = new Vault({bus:{emit: (...args) => notifications.push(args)}});
+    const proxy = new Vault({bus:{emit: (...args) => notifications.push(args)}});
+    const vault = managedVaultFixture(proxy, identityRuntime(() => proxy).manage);
     await assert.rejects(vault.orphans.list(), /locked/i);
     await vault.initialize({password});
     const scope = owner => ({identityId:owner});
@@ -834,8 +871,9 @@ test("explicit Identity cascade deletes resources by UUID and invalidates their 
             ({prf:{enabled:true, results:{first:new Uint8Array(32).fill(42).buffer}}})};
     }}});
     const events = [];
-    const vault = new Vault({bus:{emit:(event, detail) => { if (event === "vault:changed") events.push(detail); }}});
-    const runtime = identityRuntime(() => vault), service = runtime.service;
+    const proxy = new Vault({bus:{emit:(event, detail) => { if (event === "vault:changed") events.push(detail); }}});
+    const runtime = identityRuntime(() => proxy), service = runtime.service;
+    const vault = managedVaultFixture(proxy, runtime.manage);
     assert.equal(await vault.ready(), "uninitialized");
     await service.remove(spare.id, {cascade:true});
     assert.equal(await vault.ready(), "uninitialized");
@@ -1010,7 +1048,7 @@ for (const cascade of [false, true]) test("Identity removal rechecks the revisio
     const deleting = port.invoke(REMOVE_INDEPENDENT_IDENTITY, [first.id, {cascade, expectedRevision:1}]).result;
     await entered.promise;
     const registry = new IdentitiesRegistry("xshell-identities", new AbortController().signal, () => {});
-    try { assert.equal((await registry.update(first.id, {label:"Edited"}, 1)).info.revision, 2); }
+    try { assert.equal((await registry.update(first.id, {label:"Edited"}, 1, "manual")).info.revision, 2); }
     finally { proceed.resolve(); }
     assert.equal((await deleting).error.code, "identity-conflict");
     assert.deepEqual(vault.records("secrets"), original);
@@ -1854,7 +1892,8 @@ test("Secret authentication resumes the captured owner scope and revalidates the
     const dialogs = [];
     const vault = new Vault({dialog:{open() { return new Promise(resolve => dialogs.push(resolve)); }}}, {pageUnlock:"/unlock.js"});
     await vault.initialize({password});
-    for (const owner of [first, second]) await vault.secrets.set("token", owner.label, {identityId:owner.id});
+    const {manage} = identityRuntime(() => vault);
+    for (const owner of [first, second]) await manage(owner.id, identity => identity.secrets.set("token", owner.label));
     await vault.secrets.set("token", "unassociated");
     await vault.lock();
     let read = false;

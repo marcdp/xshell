@@ -20,6 +20,7 @@ This section records significant XShell design decisions, their context, and imp
 - [ADR-0012: Declarative charts with native SVG](0012-native-svg-charts.md) — Plot composition, shared scales, and distributed SVG drawing.
 - [ADR-0013: First-class Identities and Vault resource ownership](0013-first-class-identities-and-vault-ownership.md) — Accepted and implemented.
   Independent Identities own Vault resources. Profile-scoped generations protect internal replacement.
+- [ADR-0014: Identity Providers](0014-identity-providers.md) — Provider registration, scoped workflows, and recoverable provisioning.
 
 ## Conventions
 

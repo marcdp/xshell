@@ -12,6 +12,7 @@ import test from "node:test";
 import {chromiumOnly, withChromiumPage} from "./helpers/chromium.mjs";
 import {firefoxOnly, withFirefoxPage} from "./helpers/firefox.mjs";
 import {signingCredentials, verifyDigest, verifySignature} from "./fixtures/vault-http.mjs";
+import {managedFixtureHandle, managedVaultFixture, withTestIdentityProvider} from "./fixtures/identity-provider.mjs";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
 const version = "1.0.0.dev";
@@ -58,12 +59,14 @@ async function setup(page, origin, {reload = false, generation = version, probeE
             try { vault = new Vault({bus}); }
             finally { globalThis.SharedWorker = NativeWorker; }
         } else vault = new Vault({bus});
-        const identities = new Identities({bus, config:{app:{}}, services:{resolve:name => name === "vault" ? vault : undefined}});
+        const {service:identities, manage} = (${withTestIdentityProvider})(Identities,
+            {bus, config:{app:{}}, services:{resolve:name => name === "vault" ? vault : undefined}});
+        const editor = (${managedVaultFixture})(vault, manage);
         const forOwner = identityId => ({
             id:identityId, connections:{
-                create:(name, options) => vault.connections.create(name, {...options, identityId}),
-                update:(name, options, expected) => vault.connections.update(name, options, {...expected, identityId}),
-                remove:(name, expected) => vault.connections.remove(name, {...expected, identityId}),
+                create:(name, options) => editor.connections.create(name, {...options, identityId}),
+                update:(name, options, expected) => editor.connections.update(name, options, {...expected, identityId}),
+                remove:(name, expected) => editor.connections.remove(name, {...expected, identityId}),
                 list:() => vault.connections.list({identityId}),
                 has:name => vault.connections.has(name, {identityId}),
                 getInfo:name => vault.connections.getInfo(name, {identityId}),
@@ -1025,14 +1028,18 @@ test("Chromium drains a shared Vault, rejects duplicate resets, and preserves ot
                 const services = {has:name => name === "profiles", resolve:name => name === "profiles" ? {current:profile} : vault};
                 const events = [], bus = {emit(event, detail) { events.push({event, ...detail}); }};
                 const vault = new Vault({config, services, bus});
-                const identities = new Identities({config, services, bus});
+                const {service:identities, manage} = (${withTestIdentityProvider})(Identities, {config, services, bus});
+                for (const method of ["create", "get"]) {
+                    const read = identities[method].bind(identities);
+                    identities[method] = async (...args) => (${managedFixtureHandle})(await read(...args), manage);
+                }
                 const open = (name, version, setup) => new Promise((resolve, reject) => {
                     const request = version ? indexedDB.open(name, version) : indexedDB.open(name);
                     request.onupgradeneeded = () => setup?.(request.result);
                     request.onsuccess = () => resolve(request.result);
                     request.onerror = () => reject(request.error);
                 });
-                Object.assign(window, {vault, identities, open, events});
+                Object.assign(window, {vault, identities, manage, open, events});
                 return vault.ready();
             })()`);
         };
@@ -1077,6 +1084,10 @@ test("Chromium drains a shared Vault, rejects duplicate resets, and preserves ot
         assert.equal(await install(b), "unlocked");
         assert.equal(await b.evaluate(`(async () => {
             window.handle = await identities.get(${literal(original.id)});
+            const ready = Promise.withResolvers(), end = Promise.withResolvers();
+            window.endManagement = end.resolve;
+            void manage(handle.id, async scoped => { ready.resolve(scoped); await end.promise; }).catch(ready.reject);
+            window.scopedHandle = await ready.promise;
             window.blocker = await open(${literal(database)});
             return handle.secrets.get("token");
         })()`), "original");
@@ -1089,7 +1100,7 @@ test("Chromium drains a shared Vault, rejects duplicate resets, and preserves ot
                 return release.promise;
             });
             await entered.promise;
-            window.oldWrite = handle.secrets.set("pending", "obsolete").then(() => "committed", error => error.message);
+            window.oldWrite = scopedHandle.secrets.set("pending", "obsolete", {interactive:false}).then(() => "committed", error => error.message);
         })()`);
         await eventually(() => a.evaluate(`navigator.locks.query().then(({pending}) =>
             pending.some(lock => lock.name === ${literal(identityDatabase)} && lock.mode === "shared"))`),
@@ -1111,6 +1122,7 @@ test("Chromium drains a shared Vault, rejects duplicate resets, and preserves ot
         await eventually(() => a.evaluate("outcome"), "Deletion did not settle");
         assert.equal(await a.evaluate("outcome"), "completed");
         assert.match(await b.evaluate("oldWrite"), /connection was lost|cancelled/);
+        await b.evaluate("(endManagement(), true)");
         await b.evaluate("(releaseIdentityStorage.resolve(), identityStorage)");
         assert.deepEqual(await a.evaluate("events.filter(event => event.event === 'vault:reset-changed').map(event => event.phase)"),
             ["preparing", "deleting", "blocked", "completed"]);

@@ -16,6 +16,7 @@ export default {
             <x-listview view="details" aria-label="Identities" x-on:activate="edit">
                 <x-listview-head>
                     <x-listview-column label="Identity"></x-listview-column>
+                    <x-listview-column label="Provider"></x-listview-column>
                     <x-listview-column label="Created" width="7em"></x-listview-column>
                     <x-listview-column label="Last used" width="10em"></x-listview-column>
                     <x-listview-column width="5em" style="text-align:right">
@@ -24,12 +25,13 @@ export default {
                 </x-listview-head>
                 <x-listview-body>
                     <x-listview-item x-for="item in state.items" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
-                        x-attr:description="item.label != item.name ? item.label : ''" icon="x-profile">
+                        x-attr:description="item.label != item.name ? item.label : ''" x-attr:icon="item.providerIcon">
                         <span slot="bottom" x-if="item.summary" x-text="item.summary"></span>
+                        <span x-text="item.providerLabel"></span>
                         <span x-text="item.createdDisplay"></span>
                         <span x-text="item.lastUsedDisplay"></span>
                         <div style="text-align:right">
-                            <x-button class="anchor" icon="x-edit" tooltip="Edit" x-attr:data-id="item.id" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
+                            <x-button class="anchor" icon="x-edit" x-attr:tooltip="item.providerAvailable ? 'Manage Identity' : 'Inspect Identity'" x-attr:data-id="item.id" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
                             <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="item.id" x-on:click="remove" x-attr:disabled="state.busy"></x-button>
                         </div>
                     </x-listview-item>
@@ -49,7 +51,7 @@ export default {
         error:""
     },
 
-    controller({state, identities, bus, events, dialog, navigation, page}) {
+    controller({state, identities, bus, events, navigation, page, dialog}) {
         return {
             async load() {
                 // Refresh the inventory when the registry reports a change.
@@ -61,9 +63,13 @@ export default {
                 // Read the current Identity rows from the registry.
                 state.loading = true;
                 try {
-                    const items = await identities.list();
+                    const [items, providers] = await Promise.all([identities.list(), identities.listProviders()]);
+                    const available = new Map(providers.map(provider => [provider.id, provider]));
                     state.items = items.map(item => ({
                         ...item,
+                        providerAvailable:available.has(item.provider),
+                        providerLabel:available.get(item.provider)?.label ?? item.provider + " (unavailable)",
+                        providerIcon:available.get(item.provider)?.icon ?? "x-profile",
                         createdDisplay:new Date(item.createdAt).toLocaleDateString(),
                         lastUsedDisplay:displayDate(item.lastUsedAt),
                         summary:[item.description, item.issuer && `Issuer: ${item.issuer}`, item.subject && `Subject: ${item.subject}`].filter(Boolean).join(" · ")
@@ -77,18 +83,35 @@ export default {
                 }
             },
 
-            async open(params = {}) {
-                try { await navigation.navigate({href:identityHref, page, open:"stack", params}); }
-                catch (error) { state.error = identityError(error, "Unable to open the Identity editor."); }
+            async runWorkflow(workflow) {
+                if (state.busy) return;
+                state.busy = true;
+                state.error = "";
+                try { if (await workflow()) await this.refresh(); }
+                catch (error) { state.error = identityError(error, "The Identity workflow failed."); }
+                finally { state.busy = false; }
             },
 
-            add() { 
-                return this.open(); 
+            add() {
+                return this.runWorkflow(async () => {
+                    // Display every available provider through the standard selection dialog.
+                    const providers = await identities.listProviders();
+                    if (!providers.length) throw new Error("No Identity Providers are available.");
+                    const domain = providers.map(({id, ...metadata}) => ({value:id, ...metadata}));
+                    const provider = await dialog.picker({title:"Add Identity", message:"Identity Provider", inputType:"radios", domain, required:true});
+                    return provider ? identities.createWithProvider(provider) : undefined;
+                });
             },
 
             edit({event}) {
                 const id = event.detail?.value ?? event.currentTarget.dataset.id;
-                if (!state.busy && state.items.some(item => item.id === id)) return this.open({"identity-id":id});
+                const item = state.items.find(item => item.id === id);
+                if (!item) return;
+                return this.runWorkflow(async () => {
+                    if (item.providerAvailable) await identities.manage(id);
+                    else await navigation.navigate({href:identityHref, page, open:"stack", nav:{title:"Inspect Identity"}, params:{"identity-id":id}});
+                    return true;
+                });
             },
 
             async remove({event}) {

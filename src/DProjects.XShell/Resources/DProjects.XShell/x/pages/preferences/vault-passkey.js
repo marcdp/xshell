@@ -26,7 +26,7 @@ export default {
                 <x-datafield x-if="!state.editing" type="password" label="Master password" autocomplete="current-password" required x-model="state.password" description="The master password reauthenticates enrollment and remains the recovery method." x-attr:disabled="state.busy"></x-datafield>
             </x-datafields>
 
-            <x-details label="Advanced">
+            <x-details label="Advanced" class="datafield">
                 <x-datafields columns="2">
                     <x-datafield type="text" label="Label" x-model="state.label" x-attr:autofocus="state.editing" x-attr:disabled="state.busy" ></x-datafield>
                     <x-datafield type="textarea" label="Description" x-model="state.description" x-attr:disabled="state.busy" description="Passkey descriptions are stored as plaintext local metadata. Do not put secrets in this field." columns="2"></x-datafield>

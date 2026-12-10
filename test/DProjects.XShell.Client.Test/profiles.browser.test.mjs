@@ -8,6 +8,7 @@ import {setTimeout as delay} from "node:timers/promises";
 import test from "node:test";
 
 import {chromiumOnly, withChromiumPage} from "./helpers/chromium.mjs";
+import {managedVaultFixture, withTestIdentityProvider} from "./fixtures/identity-provider.mjs";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
 const fixture = `<!doctype html><script type="module">
@@ -20,6 +21,8 @@ const fixture = `<!doctype html><script type="module">
     import ProfilesRegistry from "/resources/xshell/services/profiles/registry.js";
     import * as storageNames from "/resources/xshell/utils/storage-names.js";
     import {VERSION} from "/resources/xshell/services/vault/protocol.js";
+    const withTestIdentityProvider = (${withTestIdentityProvider});
+    const managedVaultFixture = (${managedVaultFixture});
     // Detect even an open of a legacy database that already exists.
     const openedLegacy = [];
     const nativeOpen = indexedDB.open;
@@ -39,7 +42,7 @@ const fixture = `<!doctype html><script type="module">
     const profiles = new Profiles({config, bus});
     const resolver = {resolve: key => ({url:key.slice("esm:".length)})};
     const dependencies = {config, resolver, bus, logger};
-    dependencies.services = {has:id => id === "profiles", resolve:id => id === "profiles" ? profiles : id === "vault" ? fixture.vault : dependencies[id]};
+    dependencies.services = {has:id => id === "profiles", resolve:id => id === "profiles" ? profiles : id === "vault" ? getVault() : dependencies[id]};
     const request = req => new Promise((resolve, reject) => {
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
@@ -47,10 +50,12 @@ const fixture = `<!doctype html><script type="module">
     const capture = promise => promise.then(() => "unexpected success", error => error.message);
     const nativeRead = Storage.prototype.getItem;
     const obsoleteReads = [];
-    let vault, identities;
+    let vault, editor, identityRuntime;
+    const getVault = () => vault ??= new Vault(dependencies);
+    const getIdentities = () => identityRuntime ??= withTestIdentityProvider(Identities, dependencies);
     window.fixture = {profiles, key, lastKey, obsoleteReads, storageNames, config, bus, signals, request, capture, VERSION, openedLegacy,
-        get vault() { return vault ??= new Vault(dependencies); },
-        get identities() { return identities ??= new Identities(dependencies); }};
+        get vault() { return editor ??= managedVaultFixture(getVault(), getIdentities().manage); },
+        get identities() { return getIdentities().service; }};
     fixture.seedHistoricalLog = async (name, text, owner) => {
         // Seed the previous schema and optional exact ownership without using current providers.
         if (owner) {
@@ -368,7 +373,8 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
             await entered.promise;
             window.retainedResult = new Promise(resolve => { retained.port.onmessage = ({data}) => resolve(data.type); });
             retained.port.postMessage({type:"request", instance:retainedSession.instance, revision:retainedSession.state.revision,
-                id:1, method:"secrets.set", args:["pending", "synthetic", {identityId:${JSON.stringify(workIdentity)}}]});
+                id:1, method:"secrets.set", args:["pending", "synthetic", {identityId:${JSON.stringify(workIdentity)}}],
+                scoped:false, management:{id:${JSON.stringify(workIdentity)}, provider:"manual", pending:false}});
         })()`);
         await eventually(root, `navigator.locks.query().then(({pending}) => pending.some(lock =>
             lock.name === ${JSON.stringify(workIdentities)} && lock.mode === "shared"))`);

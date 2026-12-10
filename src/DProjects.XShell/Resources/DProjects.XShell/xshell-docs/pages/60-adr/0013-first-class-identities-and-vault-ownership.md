@@ -4,6 +4,8 @@
 
 Accepted — Implemented.
 
+[ADR-0014](0014-identity-providers.md) extends Identity ownership with provider-scoped creation and management.
+
 ## Implementation summary
 
 - The independent Identities Service owns the single registry, public metadata, ordered informational claims, and best-effort operational usage.

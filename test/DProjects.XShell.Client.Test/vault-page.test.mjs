@@ -96,7 +96,7 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
     const page = {id:"vault-manager"};
     const navigation = {async navigate(options) { calls.navigate.push(options); }};
     controller = VaultPage.controller({
-        state, vault, dialog, bus, navigation, page, identities:{async list() { return []; }},
+        state, vault, dialog, bus, navigation, page, identities:{async list() { return []; }, async listProviders() { return []; }},
         events:{on(target, event, listener) {
             assert.equal(target, bus);
             calls.subscriptions.push({event, listener});
@@ -119,8 +119,8 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
 
 test("Vault Pages satisfy the Page schema and expose query-backed editor identities", () => {
     for (const [definition, properties] of [
-        [VaultPage, []], [PasswordPage, []], [SecretPage, ["identityId", "fixedOwner", "secretId"]], [PasskeyPage, ["passkeyId"]],
-        [KeyPage, ["identityId", "fixedOwner", "keyId"]], [CertificatePage, ["identityId", "fixedOwner", "certificateId"]], [ConnectionPage, ["identityId", "fixedOwner", "connectionId", "initialName", "initialRealm"]]
+        [VaultPage, []], [PasswordPage, []], [SecretPage, ["identityId", "secretId"]], [PasskeyPage, ["passkeyId"]],
+        [KeyPage, ["identityId", "keyId"]], [CertificatePage, ["identityId", "certificateId"]], [ConnectionPage, ["identityId", "connectionId", "initialName", "initialRealm"]]
     ]) {
         const result = new JsonValidator().validate({...definition, controller:{}}, PageSchema, {"./contract.schema.json":ContractSchema});
         assert.equal(result.valid, true, JSON.stringify(result.errors));
@@ -171,7 +171,7 @@ test("Vault reset requires confirmation and is available when discovery fails", 
     assert.match(state.error, /Unsupported Vault format/u);
     await controller.resetVault();
     assert.equal(resets, 0);
-    assert.match(calls.confirm[0].message, /Profile 'default'.*Independent Identities/u);
+    assert.match(calls.confirm[0].message, /Independent Identities and other Profile data are preserved/u);
     dialog.confirm = async () => "yes";
     await controller.resetVault();
     assert.equal(resets, 1);

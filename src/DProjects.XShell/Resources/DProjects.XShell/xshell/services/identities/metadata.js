@@ -2,7 +2,8 @@ import {isSlug} from "../../utils/slugs.js";
 
 const editable = ["label", "description", "issuer", "subject", "claims"];
 const creation = ["name", ...editable];
-const fields = ["id", ...creation, "createdAt", "modifiedAt", "lastUsedAt", "revision"];
+export const MANUAL_PROVIDER = "manual";
+const fields = ["id", ...creation, "provider", "createdAt", "modifiedAt", "lastUsedAt", "revision"];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const utc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
 
@@ -98,12 +99,12 @@ export function identitySnapshot(record) {
     // Project the whole record, rejecting corruption rather than defaulting or repairing persisted data.
     try {
         if (!hasOnlyIdentityFields(record, fields) || !fields.every(key => Object.hasOwn(record, key))) throw new Error();
-        const {id, name, label, description, issuer, subject, claims, createdAt, modifiedAt, lastUsedAt, revision} = record;
+        const {id, name, label, description, issuer, subject, claims, provider, createdAt, modifiedAt, lastUsedAt, revision} = record;
         const metadata = identityMetadata({name, label, description, issuer, subject, claims}, true);
-        if (!validIdentityId(id) || label !== metadata.label || !validRevision(revision) ||
+        if (!validIdentityId(id) || !isSlug(provider) || label !== metadata.label || !validRevision(revision) ||
             !validTimestamp(createdAt) || !validTimestamp(modifiedAt) || modifiedAt < createdAt ||
             (lastUsedAt !== null && (!validTimestamp(lastUsedAt) || lastUsedAt < createdAt))) throw new Error();
-        return {id, ...metadata, createdAt, modifiedAt, lastUsedAt, revision};
+        return {id, ...metadata, provider, createdAt, modifiedAt, lastUsedAt, revision};
     } catch {
         throw Object.assign(new Error("The Identity registry contains an invalid record."), {code:"identity-record-invalid"});
     }

@@ -10,7 +10,7 @@ import {CERTIFICATE_STORE, CONNECTION_STORE, KEY_STORE, META_STORE, PASSKEY_STOR
 import {isSlug} from "../../utils/slugs.js";
 import {AUTH_RECORD_VERSION, RESOURCE_RECORD_VERSION, CONNECTION_RECORD_VERSION, UUID_PATTERN, MAX_CERTIFICATE_SIZE,
     STORES, RESOURCE_OWNER_INDEX, validResourceScope} from "./storage-schema.js";
-import {withIdentityLifecycle} from "../../utils/identity.js";
+import {identityProvisioningName, withIdentityLifecycle} from "../../utils/identity.js";
 import {checkResourceName, binaryView, checkCredentials, checkPasskeyArguments, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes, checkIdentityId, routingError, storageError} from "./protocol.js";
 import {getProvider, listProviders, validateData} from "./connections/registry.js";
 import {checkRealmTransport, matchesRealm, normalizeRealm, requestTarget} from "./connections/realm.js";
@@ -535,15 +535,33 @@ export default class VaultCore {
         const context = {...request, scope, signal};
         return withIdentityLifecycle(this.#identityDatabase, "shared", signal, async () => {
             this.assertSession(context);
-            if (!scope.all && !await this.#ownerRegistry.get(scope.identityId, signal)) {
-                throw routingError("identity-not-found");
+            if (!scope.all) {
+                const management = request.management;
+                const identity = await this.#ownerRegistry.get(scope.identityId, signal, management?.pending);
+                if (!identity || Boolean(identity.pending) !== Boolean(management?.pending)) throw routingError("identity-not-found");
+                if (management && identity.provider !== management.provider) throw routingError("identity-management-required");
             }
             this.assertSession(context);
             return operation(context);
         });
     }
 
-    async removeIndependentIdentity(id, {cascade, expectedRevision}, request) {
+    async recoverProvisioning(signal) {
+        // A live provisioning workflow keeps its UUID lock until publication or rollback has settled.
+        const owners = await this.#ownerRegistry.listExisting(signal);
+        for (const {id, pending} of owners) {
+            if (!pending) continue;
+            signal.throwIfAborted();
+            await navigator.locks.request(identityProvisioningName(this.#identityDatabase, id), {ifAvailable:true}, async lock => {
+                const epoch = this.sessionEpoch();
+                if (!lock || epoch === null || signal.aborted) return;
+                try { await this.removeIndependentIdentity(id, {cascade:true}, {epoch, signal}, true); }
+                catch { /* Retry in a later unlocked session. */ }
+            });
+        }
+    }
+
+    async removeIndependentIdentity(id, {cascade, expectedRevision}, request, pending = false) {
         // Require authentication for an initialized Vault before taking exclusive lifecycle admission.
         await this.ready();
         const signal = AbortSignal.any([request.signal, this.#ownershipSession.signal]);
@@ -561,11 +579,11 @@ export default class VaultCore {
             throw Object.assign(new Error("Vault is locked."), {code:"identity-removal-locked"});
         }
         check();
-        await withIdentityLifecycle(this.#identityDatabase, "exclusive", signal, async () => {
+        return withIdentityLifecycle(this.#identityDatabase, "exclusive", signal, async () => {
             check();
-            const identity = await this.#ownerRegistry.get(id, signal);
+            const identity = await this.#ownerRegistry.get(id, signal, pending);
             check();
-            if (!identity) throw routingError("identity-not-found");
+            if (!identity || Boolean(identity.pending) !== pending) throw routingError("identity-not-found");
             if (expectedRevision !== undefined && identity.revision !== expectedRevision) throw routingError("identity-conflict");
 
             // Prove absence using the primary stores, including records omitted by damaged ownership indexes.
@@ -590,7 +608,7 @@ export default class VaultCore {
                 if (affected.length && !cascade) throw routingError("identity-owned-resources");
                 if (affected.length) {
                     // A metadata edit during the ownership scan must fail before committing Vault deletions.
-                    const current = await this.#ownerRegistry.get(id, signal);
+                    const current = await this.#ownerRegistry.get(id, signal, pending);
                     check();
                     if (!current) throw routingError("identity-not-found");
                     if (current.revision !== identity.revision) throw routingError("identity-conflict");
@@ -602,13 +620,14 @@ export default class VaultCore {
             // The Identity transaction follows the Vault commit while exclusive admission is still held.
             try {
                 check();
-                await this.#ownerRegistry.remove(id, identity.revision, signal, check);
+                await this.#ownerRegistry.remove(id, identity.revision, signal, check, pending);
             } catch (error) {
                 if (removedResources) throw routingError("identity-removal-partial");
                 throw error;
             }
             for (const abort of this.#connectionOperations.get(`identity:${id}`) ?? []) abort();
-            this.#notifyIdentityRemoved(id);
+            if (!pending) this.#notifyIdentityRemoved(id);
+            return pending ? undefined : identity;
         });
     }
 
@@ -1328,9 +1347,9 @@ export default class VaultCore {
             if (result.status === "rejected") throw result.reason;
             return result.value;
         });
-        await this.#assertInventoryOwners(records, session);
+        const pending = await this.#inventoryPendingOwners(records, session);
         this.assertSession(session);
-        return items.sort((left, right) => left.name.localeCompare(right.name));
+        return items.filter(item => !pending?.has(item.identityId)).sort((left, right) => left.name.localeCompare(right.name));
     }
 
     async #updateConnection(name, options, request) {
@@ -2009,18 +2028,20 @@ export default class VaultCore {
             if (result.status === "rejected") throw result.reason;
             return result.value;
         });
-        await this.#assertInventoryOwners(records, session);
-        return items.sort((left, right) => left.name.localeCompare(right.name));
+        const pending = await this.#inventoryPendingOwners(records, session);
+        return items.filter(item => !pending?.has(item.identityId)).sort((left, right) => left.name.localeCompare(right.name));
     }
 
-    async #assertInventoryOwners(records, session) {
+    async #inventoryPendingOwners(records, session) {
         // Take the owner snapshot after reading Vault so a concurrent new Identity cannot look orphaned.
         this.assertSession(session);
         if (!session.scope.all) return;
-        const owners = await this.#readOwnerIds(session);
+        const owners = new Map((await this.#ownerRegistry.listExisting(session.signal)).map(owner => [owner.id, owner]));
+        this.assertSession(session);
         if (records.some(record => record.identityId !== null && !owners.has(record.identityId))) {
             throw routingError("vault-orphaned-resource");
         }
+        return new Set([...owners.values()].filter(owner => owner.pending).map(owner => owner.id));
     }
 
     async #hasNamedRecord(storeName, name, kind, request) {

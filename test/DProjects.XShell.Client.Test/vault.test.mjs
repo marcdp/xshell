@@ -12,6 +12,7 @@ import VaultCore from "../../src/DProjects.XShell/Resources/DProjects.XShell/xsh
 import VaultStorage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage.js";
 import {indexedDBName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
 import {createIndexedDB, createWorkerEnvironment, rewrapTestPassword, Vault, withIdentityDatabase, Identities} from "./fixtures/vault.mjs";
+import {withTestIdentityProvider} from "./fixtures/identity-provider.mjs";
 import {mlDsaPublicKey, mlDsaVectors} from "./fixtures/vault-http.mjs";
 import {vaultAuthentication} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/authentication.js";
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
@@ -3044,10 +3045,11 @@ test("password changes preserve stronger KDF settings, the same DEK, all stored 
     const {indexedDB} = withIdentityDatabase(database);
     setGlobal("indexedDB", indexedDB);
     setGlobal("navigator", {credentials:webauthn.credentialsContainer, locks:nativeLocks});
-    const identities = new Identities({bus:{emit() {}}, config:{app:{}}});
+    const {service:identities, manage} = withTestIdentityProvider(Identities,
+        {bus:{emit() {}}, config:{app:{}}, services:{resolve:() => vault}});
     t.after(() => identities.dispose());
     const {id:identityId} = await identities.create({name:"service", label:"Service", subject:"account"});
-    await vault.connections.create("service", {identityId, authType:"httpBearer", realm:"https://service.test/", authInfo:{token:"synthetic"}});
+    await manage(identityId, identity => identity.connections.create("service", {authType:"httpBearer", realm:"https://service.test/", authInfo:{token:"synthetic"}}));
     const [original] = database.records("metadata");
     database.putRecord("metadata", await rewrapTestPassword(original, currentPassword, 1_200_000));
     const derivations = [];

@@ -1,5 +1,5 @@
-import {displayDate, ownerLabel} from "../../utils/identity.js";
-import {readVaultResource, requireVaultIdentity, vaultIdentityName, vaultIdentityOptions, vaultResourceOptions} from "../../utils/vault.js";
+import {displayDateTime} from "../../utils/identity.js";
+import {readVaultResource, vaultEditorAccess, vaultResourceOptions} from "../../utils/vault.js";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
@@ -8,7 +8,6 @@ export default {
         description: "Import an original certificate file or edit its descriptive metadata.",
         properties: {
             identityId:{type:"string", default:null, state:true, query:true, description:"Identity UUID for the resource scope."},
-            fixedOwner:{type:"boolean", default:false, state:true, query:true, description:"Require the Identity UUID as the read-only resource owner."},
             certificateId:{type:"string", default:null, state:true, query:true, description:"Immutable resource UUID."}
         }
     },
@@ -26,9 +25,7 @@ export default {
         <x-form x-if="state.ready" command="save">
             <x-datafields columns="2">
                 <x-datafield type="slug" label="Name" columns="2" required autofocus x-model="state.name" x-attr:disabled="state.busy" x-attr:readonly="state.editing"></x-datafield>
-                <x-datafield x-if="!state.editing && !state.ownerFixed" type="select" label="Identity" required x-model="state.identitySelection"
-                    x-prop:domain="state.identityOptions" columns="2" x-attr:disabled="state.busy"></x-datafield>
-                <x-datafield x-else type="text" label="Identity" readonly columns="2" x-prop:value="state.identityDisplay"></x-datafield>
+                <x-datafield type="text" label="Identity" readonly columns="2" x-prop:value="state.identityDisplay"></x-datafield>
                 <x-datafield x-if="!state.editing" type="select" label="Certificate type" x-prop:domain="state.types" x-model="state.type" required x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-if="!state.editing && state.type == 'public'" type="select" label="File format" x-prop:domain="state.formats" x-model="state.format" required x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-if="!state.editing && state.type == 'personal'" type="text" label="File format" value="PKCS#12" readonly></x-datafield>
@@ -39,7 +36,7 @@ export default {
                 <x-datafield x-if="state.editing" type="text" label="Certificate type" x-prop:value="state.typeDisplay" readonly></x-datafield>
                 <x-datafield x-if="state.editing" type="text" label="File format" x-prop:value="state.formatDisplay" readonly></x-datafield>
             </x-datafields>
-            <x-details label="Advanced">
+            <x-details label="Advanced" class="datafield">
                 <x-datafields columns="2">
                     <x-datafield type="text" label="Label" columns="2" x-model="state.label" x-attr:disabled="state.busy"></x-datafield>
                     <x-datafield type="textarea" label="Description" columns="2" x-model="state.description" x-attr:disabled="state.busy"></x-datafield>
@@ -60,7 +57,7 @@ export default {
     `,
 
     state: {
-        ownerFixed:false, identitySelection:"", identityOptions:[], identityDisplay:"", uuid:"",
+        identityDisplay:"", uuid:"",
         ready:false,
         busy:false,
         editing:false,
@@ -72,41 +69,33 @@ export default {
     },
 
     controller({state, page, vault, identities}) {
-        let original, fixedIdentity, ownerSignal;
+        let original, certificates, write, ownerSignal, resourceOptions;
         const lifetime = new AbortController();
         let selectedFile;
 
         return {
             async load() {
-                // Load metadata by immutable UUID, or populate the creation selector.
+                // Bind this editor to its admitted resource scope before reading any values.
                 try {
                     await vault.ready();
                     if (vault.status !== "unlocked") throw new Error("Unlock Vault to open this editor.");
                     const id = state.certificateId ?? null;
                     const identityId = state.identityId ?? null;
                     state.editing = id !== null;
-                    if (state.fixedOwner === true) {
-                        ownerSignal = AbortSignal.any([lifetime.signal, identities.generationSignal, vault.generationSignal, vault.sessionSignal].filter(Boolean));
-                        fixedIdentity = await requireVaultIdentity(identities, identityId, ownerSignal);
-                        state.ownerFixed = true;
-                    }
+                    const access = await vaultEditorAccess(vault, identities, "certificates", identityId, lifetime.signal);
+                    certificates = access.resources;
+                    ownerSignal = access.signal;
+                    write = access.write;
+                    resourceOptions = access.options;
+                    state.identityDisplay = access.identityDisplay;
                     if (state.editing) {
-                        original = await readVaultResource(vault.certificates, id, identityId);
+                        original = await readVaultResource(certificates, id, resourceOptions());
                         const {name, label, description, createdAt, modifiedAt, lastUsedAt, revision} = original;
                         Object.assign(state, {uuid:id, name, label, description, revision,
-                            createdDisplay:displayDate(createdAt), modifiedDisplay:displayDate(modifiedAt), lastUsedDisplay:displayDate(lastUsedAt),
-                            identityDisplay:fixedIdentity ? ownerLabel(fixedIdentity) : await vaultIdentityName(identities, identityId), identitySelection:identityId});
+                            createdDisplay:displayDateTime(createdAt), modifiedDisplay:displayDateTime(modifiedAt), lastUsedDisplay:displayDateTime(lastUsedAt)});
                         const {type, format, fileName, size, fingerprint} = original;
                         Object.assign(state, {typeDisplay:type === "personal" ? "Personal" : "Public",
                             formatDisplay:format === "pkcs12" ? "PKCS#12" : format.toUpperCase(), fileName, size, fingerprint});
-                    } else {
-                        if (fixedIdentity) {
-                            state.identityDisplay = ownerLabel(fixedIdentity);
-                            state.identitySelection = fixedIdentity.id;
-                        } else {
-                            state.identityOptions = await vaultIdentityOptions(identities);
-                            state.identitySelection = state.identityOptions.some(option => option.value === identityId) ? identityId : "unassociated";
-                        }
                     }
                     ownerSignal?.throwIfAborted();
                     state.ready = true;
@@ -127,9 +116,9 @@ export default {
                 const {type, format} = state;
                 const bytes = new Uint8Array(await file.arrayBuffer());
                 try {
-                    if (fixedIdentity) await requireVaultIdentity(identities, options.identityId, ownerSignal);
+
                     ownerSignal?.throwIfAborted();
-                    await vault.certificates.import(name, bytes, {...options, type, format:type === "personal" ? "pkcs12" : format, fileName:file.name});
+                    await write("import", name, bytes, resourceOptions({...options, type, format:type === "personal" ? "pkcs12" : format, fileName:file.name}));
                 } finally {
                     bytes.fill(0);
                 }
@@ -138,20 +127,19 @@ export default {
             async save() {
                 // Validate the form and let the Service enforce record and ownership preconditions.
                 if (!state.ready || state.busy) return;
-                const {name, label, description, identitySelection} = state;
+                const {name, label, description} = state;
                 if (!original && !name.trim()) return void (state.error = "Enter a certificate name.");
-                const identityId = original ? original.identityId : fixedIdentity?.id ?? (identitySelection === "unassociated" ? null : identitySelection);
                 state.error = "";
                 state.busy = true;
                 try {
                     ownerSignal?.throwIfAborted();
                     if (!original) {
-                        await this.importFile(name, {identityId, label, description});
+                        await this.importFile(name, {label, description});
                     } else {
                         const metadata = {};
                         if (label !== original.label) metadata.label = label;
                         if (description !== original.description) metadata.description = description;
-                        if (Object.keys(metadata).length) await vault.certificates.update(original.name, metadata, vaultResourceOptions(original));
+                        if (Object.keys(metadata).length) await write("update", original.name, metadata, resourceOptions(vaultResourceOptions(original)));
                     }
                     await this.cancel();
                 } catch (error) {

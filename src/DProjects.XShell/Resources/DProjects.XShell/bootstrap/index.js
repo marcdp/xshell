@@ -693,7 +693,17 @@ function mergeManifests(order) {
         }
         return target;
     };
-    const config = order.reduce((result, module) => merge(result, module.manifest), {});
+    // Identity Provider identifiers own records. A second declaration would silently change that ownership.
+    const identityProviders = new Set();
+    const config = order.reduce((result, module) => {
+        const providers = module.manifest.xshell?.services?.identities?.options?.providers;
+        if (providers !== undefined && !isObject(providers)) throw new Error("Identity Provider registrations must be an object.");
+        for (const id of Object.keys(providers ?? {})) {
+            if (identityProviders.has(id)) throw new Error(`Duplicate Identity Provider registration '${id}'.`);
+            identityProviders.add(id);
+        }
+        return merge(result, module.manifest);
+    }, {});
 
     // Restore fields owned by the selected framework, including absent optional metadata.
     const frameworkDefinition = framework.manifest.xshell;
@@ -827,9 +837,10 @@ async function main() {
                     // Search prefixes are literal text even when an alias looks like a URL.
                     const searchPrefixes = key === "prefixes" && manifestPath.length === 6 && manifestPath[0] === "xshell" &&
                         manifestPath[1] === "services" && manifestPath[2] === "search" && manifestPath[3] === "options" && manifestPath[4] === "providers";
-                    // Filesystem provider labels and descriptions are literal display text.
-                    const filesystemProviderText = (key === "label" || key === "description") && manifestPath.length === 6 && manifestPath[0] === "xshell" &&
-                        manifestPath[1] === "services" && manifestPath[2] === "filesystems" && manifestPath[3] === "options" && manifestPath[4] === "providers";
+                    // Provider labels and descriptions are literal display text.
+                    const providerText = (key === "label" || key === "description") && manifestPath.length === 6 && manifestPath[0] === "xshell" &&
+                        manifestPath[1] === "services" && ["filesystems", "identities"].includes(manifestPath[2]) &&
+                        manifestPath[3] === "options" && manifestPath[4] === "providers";
                     // The global navigation prefix belongs to the application URL, independent of the declaring module.
                     const globalPrefix = key === "globalPrefix" && manifestPath.length === 4 && manifestPath[0] === "xshell" &&
                         manifestPath[1] === "services" && manifestPath[2] === "navigation" && manifestPath[3] === "options";
@@ -840,7 +851,7 @@ async function main() {
                     // Logger selection is a literal dictionary key even when it looks like a URL.
                     const loggerProvider = key === "provider" && manifestPath.length === 4 && manifestPath[0] === "xshell" &&
                         manifestPath[1] === "services" && manifestPath[2] === "logger" && manifestPath[3] === "options";
-                    return [key, frameworkText || moduleDefaults || inventoryResource || searchPrefixes || filesystemProviderText || globalPrefix || inventoryPrefix || loggerProvider
+                    return [key, frameworkText || moduleDefaults || inventoryResource || searchPrefixes || providerText || globalPrefix || inventoryPrefix || loggerProvider
                         ? item : normalizeManifest(item, module, declaringPath, [...manifestPath, key])];
                 }));
             }

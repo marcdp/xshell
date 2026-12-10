@@ -132,7 +132,7 @@ test("invalid metadata and preconditions reject before any persistence admission
             assert.ok(validator.validate(name, identityName.schema).valid);
         }
         const time = "2026-01-01T00:00:00.000Z";
-        const record = {id, label:"", description:"", issuer:null, subject:null, claims:[], createdAt:time, modifiedAt:time,
+        const record = {id, provider:"manual", label:"", description:"", issuer:null, subject:null, claims:[], createdAt:time, modifiedAt:time,
             lastUsedAt:null, revision:1};
         for (const schema of [identityInfo.schema, contract.methods.list.returns.schema.items]) {
             assert.equal(validator.validate(record, schema).valid, false);
@@ -149,30 +149,26 @@ test("invalid metadata and preconditions reject before any persistence admission
             await assert.rejects(identities.create(options), TypeError);
         }
         assert.ok(validator.validate({label:""}, updateOptions.schema).valid);
-        for (const options of [{id}, {name:"work"}, {label:null}, {label:1}, {description:null}, {claims:[{type:null,value:""}]}]) {
+        assert.equal(identities.update, undefined);
+        for (const options of [{id}, {name:"work"}, {provider:"other"}, {label:null}, {label:1}, {description:null}, {claims:[{type:null,value:""}]}]) {
             assert.equal(validator.validate(options, updateOptions.schema).valid, false);
-            await assert.rejects(identities.update(id, options), TypeError);
         }
         for (const options of [null, {expectedRevision:0}, {expectedRevision:1.5}, {expectedRevision:Number.MAX_SAFE_INTEGER + 1},
             {expectedRevision:1, extra:1}, {expectedId:id}]) {
             assert.equal(validator.validate(options, revisionPreconditions.schema).valid, false);
-            await assert.rejects(identities.update(id, {}, options), TypeError);
             assert.equal(validator.validate(options, removalOptions.schema).valid, false);
             await assert.rejects(identities.remove(id, options), TypeError);
         }
         assert.ok(validator.validate({cascade:true, expectedRevision:1}, removalOptions.schema).valid);
         assert.ok(validator.validate({cascade:false}, removalOptions.schema).valid);
-        await assert.rejects(identities.update(id, {}, {}), TypeError);
         for (const cascade of [1, "true", null, undefined, {}, []]) await assert.rejects(identities.remove(id, {cascade}), TypeError);
-        await assert.rejects(identities.update(id, {}, {cascade:true}), TypeError);
         for (const descriptor of [{value:1}, {enumerable:true, get:getter}]) {
             const options = Object.defineProperty({}, "expectedRevision", descriptor);
-            await assert.rejects(identities.update(id, {}, options), TypeError);
             await assert.rejects(identities.remove(id, options), TypeError);
         }
         for (const value of ["", "invalid", null, id + "\n"]) {
             assert.equal(validator.validate(value, identityId.schema).valid, false);
-            for (const method of ["get", "getInfo", "has", "update", "remove"]) {
+            for (const method of ["get", "getInfo", "has", "manage", "remove"]) {
                 await assert.rejects(identities[method](value, {}), /UUID/);
             }
         }

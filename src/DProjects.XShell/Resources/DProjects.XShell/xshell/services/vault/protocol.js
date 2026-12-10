@@ -6,7 +6,7 @@ import {UUID_PATTERN} from "./storage-schema.js";
 import {identityRemovalOptions, validIdentityId, validRevision} from "../identities/metadata.js";
 
 // Connection metadata includes saved test results and emits a change event on commit.
-export const VERSION = 29;
+export const VERSION = 30;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;
@@ -26,6 +26,7 @@ export const SETTINGS_EVENT = "vault:settings-changed";
 export const GENERATION_EVENT = "vault:generation-invalidated";
 export const RESET_EVENT = "vault:reset-changed";
 export const REMOVE_INDEPENDENT_IDENTITY = "independentIdentity.remove";
+export const DISCARD_PENDING_IDENTITY = "independentIdentity.discardPending";
 
 const routingMessages = Object.freeze({
     "identity-removal-locked":"Vault is locked.",
@@ -36,6 +37,7 @@ const routingMessages = Object.freeze({
     "identity-record-invalid":"The Identity registry contains an invalid record.",
     "identity-schema-unsupported":"Unsupported Identity database schema.",
     "identity-registry-unavailable":"The authoritative Identity registry is unavailable.",
+    "identity-management-required":"Identity Provider management is required.",
     "vault-resource-conflict":"The selected Vault resource changed. Reopen it or refresh the inventory.",
     "vault-passkey-conflict":"The selected Vault passkey registration changed. Reopen it or refresh the inventory.",
     "vault-orphaned-resource":"Vault inventory contains a resource whose owning Identity is missing.",
@@ -243,6 +245,15 @@ export function scopedOperationOwner(method, args, scope) {
         ["connections.create", "connections.has", "connections.getInfo", "connections.list", "connections.update", "connections.remove"].includes(method)) {
         return scope?.identityId;
     }
+}
+
+const resourceMutations = new Set(["secrets.set", "secrets.remove", "keys.create", "keys.update", "keys.remove",
+    "certificates.import", "certificates.update", "certificates.remove", "connections.create", "connections.update", "connections.remove"]);
+
+export function isResourceMutation(method) { return resourceMutations.has(method); }
+
+export function requireResourceManagement(method, owner, management) {
+    if (owner && isResourceMutation(method) && !management) throw routingError("identity-management-required");
 }
 
 const orphanCollections = ["secrets", "keys", "certificates", "connections"];

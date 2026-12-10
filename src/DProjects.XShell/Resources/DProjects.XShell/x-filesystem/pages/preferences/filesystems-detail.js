@@ -94,7 +94,7 @@ export default {
         canUnlock: false
     },
 
-    controller({state, filesystems, page, events, navigation, dialog, identities, vault, bus, config, resolver}) {
+    controller({state, filesystems, page, events, dialog, identities, vault, bus, config, resolver}) {
         let alive = true;
         let urlRevision = 0;
         let activeTest = null;
@@ -285,26 +285,36 @@ export default {
             },
 
             async addConnection() {
-                // Stack the existing editors so this Page and its draft stay in place.
+                // Invoke the provider workflow while keeping the Filesystem draft open.
+                if (!alive || state.busy) return;
+                state.busy = true;
+                state.error = "";
                 try {
                     const owners = await identities.list();
-                    const open = (editor, params = {}) => navigation.navigate({href:`page:x:/pages/preferences/${editor}.js`, page, open:"stack", params});
                     const selected = this.connectionReference();
                     const reference = selected === null ? null : await readConnectionReference(selected, config, resolver);
                     const owner = reference ? owners.find(item => item.name === reference.identity) : owners.length === 1 ? owners[0] : null;
-                    if (reference && !owner) return await open("identities-detail", {"initial-name":reference.identity});
-                    if (!owners.length) return await open("identities-detail");
-                    await vault.ready();
-                    if (vault.status !== "unlocked") await this.unlockVault();
-                    if (vault.status !== "unlocked") return;
+                    if ((reference && !owner) || !owners.length) {
+                        const providers = await identities.listProviders();
+                        const domain = providers.map(({id, ...metadata}) => ({value:id, ...metadata}));
+                        if (!domain.length) throw new Error("No Identity Providers are available.");
+                        const provider = await dialog.picker({title:"Add Identity", message:"Identity Provider", inputType:"radios", domain, required:true});
+                        if (provider && alive) await identities.createWithProvider(provider, {initialName:reference?.identity});
+                        return this.refreshConnections();
+                    }
 
                     // Prefill from this draft without selecting a provider or creating a Connection.
-                    const name = reference?.connection ?? state.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-                    const realm = /^https?:/.test(state.url) ? state.url.replace(/\/$/, "") + "/" : "";
-                    await open("vault-connection", {...(owner && {"identity-id":owner.id}), ...(name && {"initial-name":name}),
-                        ...(realm && {"initial-realm":realm})});
+                    const domain = owners.map(({id, name, label}) => ({value:id, label:label || name}));
+                    const id = owner?.id ?? await dialog.picker({title:"Add Connection", message:"Identity", inputType:"radios", domain, required:true});
+                    if (!id || !alive) return;
+                    const initialName = reference?.connection ?? state.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+                    const initialRealm = /^https?:/.test(state.url) ? state.url.replace(/\/$/, "") + "/" : "";
+                    await identities.manage(id, {resource:"connection", initialName, initialRealm});
+                    await this.refreshConnections();
                 } catch (error) {
-                    state.error = error?.message || "Unable to open the Connection editor.";
+                    if (alive) state.error = error?.message || "Unable to open the Connection editor.";
+                } finally {
+                    if (alive) state.busy = false;
                 }
             },
 

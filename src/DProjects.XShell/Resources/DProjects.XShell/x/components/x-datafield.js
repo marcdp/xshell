@@ -174,6 +174,8 @@ export default {
         :host label span.label {font-weight:600; }
         :host label span.required {}
         :host label .icon-collapsible {display:none; }
+        :host label .caption x-icon:first-child {vertical-align:text-bottom;}
+        :host label .caption span {} 
 
         :host .label-suffix {font-weight:normal; color:var(--x-datafield-color-placeholder);}
         :host .label-suffix::before { content: '('; }
@@ -190,6 +192,7 @@ export default {
         .input {
             width:100%; 
             box-sizing:border-box; 
+            min-height:2.05em;
             border:none;
             background:var(--x-datafield-background);
             border-radius: var(--x-datafield-border-radius);
@@ -214,8 +217,7 @@ export default {
             font:inherit; border-radius:var(--x-datafield-border-radius);
         }
         .daterange input:focus-visible {outline:1px solid var(--x-datafield-border-focus);}
-        x-tags {height:2.1em;}
-
+        
         /* password visibility */
         .native-input {display:contents;}
         :host(.revealable) .native-input:has(.password-toggle) {display:block; position:relative;}

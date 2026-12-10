@@ -1,6 +1,6 @@
 import {hasOnlyIdentityFields} from "./metadata.js";
 import {accessIdentityResource} from "../vault/vault.js";
-import {resourceOptionSpecs} from "../vault/protocol.js";
+import {isResourceMutation, resourceOptionSpecs} from "../vault/protocol.js";
 import {prepareFetch} from "../vault/connections/transport.js";
 
 const connectionOptions = Object.freeze({
@@ -19,38 +19,43 @@ function scopedOptions(options, fields) {
     return options;
 }
 
-export function identityResources(resolve, database, id, signal) {
+export function identityResources(resolve, database, id, signal, permit, provisioning) {
     let vault;
     const binding = {};
     const invoke = async (method, args, interactive, cancellation = signal) => {
         // Pin the original Service on first use and never resolve it during metadata operations.
         cancellation.throwIfAborted();
         vault ??= resolve();
-        const result = await accessIdentityResource(vault, database, method, args, {interactive, signal:cancellation, binding, identityId:id});
+        provisioning?.check?.();
+        const result = await accessIdentityResource(vault, database, method, args, {interactive, signal:cancellation, binding, identityId:id, permit});
         cancellation.throwIfAborted();
+        provisioning?.observe(vault);
         return result;
     };
 
     // Only named methods with explicit option positions and fields can enter Vault.
     const groups = {secrets:{}, keys:{}, certificates:{}, connections:{}};
     for (const [operation, [index, fields = []]] of Object.entries({...resourceOptionSpecs, ...connectionOptions})) {
+        if (!permit && isResourceMutation(operation)) continue;
         const [collection, method] = operation.split(".");
-        const allowed = [...fields.filter(field => field !== "all" && field !== "interactive"), "interactive"];
+        const allowed = [...fields.filter(field => field !== "all" && field !== "interactive"), "interactive", "signal"];
         groups[collection][method] = async (...args) => {
             if (args.length < index || args.length > index + 1) throw new TypeError("Invalid Identity resource arguments.");
-            const {interactive = true, ...options} = scopedOptions(args[index] === undefined ? {} : args[index], allowed);
+            const {interactive = true, signal:caller, ...options} = scopedOptions(args[index] === undefined ? {} : args[index], allowed);
+            if (caller !== undefined && !(caller instanceof AbortSignal)) throw new TypeError("Identity resource cancellation requires an AbortSignal.");
             args[index] = {...options, identityId:id};
-            return invoke(operation, args, interactive);
+            const work = invoke(operation, args, interactive, caller ? AbortSignal.any([signal, caller]) : signal);
+            return provisioning ? provisioning.track(work) : work;
         };
     }
 
     // Fetch keeps the native body handoff; tests keep their separate saved and draft envelopes.
-    groups.connections.fetch = async (...args) => {
+    if (!provisioning) groups.connections.fetch = async (...args) => {
         if (args.length < 1 || args.length > 2) throw new TypeError("Invalid Identity Connection Fetch arguments.");
         const network = prepareFetch(args[0], args[1], true);
         return invoke("connections.fetch", [network], network.metadata.interactive);
     };
-    groups.connections.test = async (...args) => {
+    if (!provisioning) groups.connections.test = async (...args) => {
         if (args.length < 1 || args.length > 2) throw new TypeError("Invalid Identity Connection test arguments.");
         const [options, init = {}] = args;
         const definition = scopedOptions(options, ["name", "url", "expectedId", "expectedRevision", "realm", "authType", "authInfo"]);

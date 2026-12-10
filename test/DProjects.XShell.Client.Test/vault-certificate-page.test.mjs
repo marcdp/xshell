@@ -10,11 +10,12 @@ const original = {
 
 const expected = {identityId:null, expectedId:original.id, expectedRevision:original.revision};
 
-function createEditor(certificateName = "", identities = {async list() { return []; }}) {
+function createEditor(certificateName = "", {identityId = null, identity, signal} = {}) {
     // Record calls at the local file, Vault, and Page boundaries.
-    const state = {...structuredClone(CertificatePage.state), certificateId:certificateName ? original.id : null};
+    const state = {...structuredClone(CertificatePage.state), identityId, certificateId:certificateName ? original.id : null};
     const calls = {getInfo:[], import:[], update:[], close:0};
     const vault = {
+        sessionSignal:signal,
         status:"unlocked",
         async ready() { return this.status; },
         certificates:{
@@ -22,6 +23,16 @@ function createEditor(certificateName = "", identities = {async list() { return 
             async import(name, data, options) { calls.import.push({name, data:data.slice(), options}); },
             async update(name, metadata, scope) { calls.update.push({name, metadata, scope}); },
             async export() { assert.fail("Editing must not export file data."); }
+        }
+    };
+    const identities = {
+        async get(id) { return id === identity?.id ? identity : undefined; },
+        async manage(id, {edit}, {provider, signal}) {
+            assert.equal(id, identity.id);
+            assert.equal(provider, "manual");
+            signal.throwIfAborted();
+            await identity[edit.collection][edit.method](...edit.args);
+            return {ok:true};
         }
     };
     let onStatusChanged;
@@ -160,29 +171,35 @@ for (const interruption of ["lock", "unload"]) {
 }
 
 
-test("Fixed-owner certificate creation uses only the route Identity and revalidates it before writing", async () => {
+test("The certificate editor saves through the route's Manual provider and observes Vault session expiry", async () => {
     const owner = "6a3b965f-7c11-4dcc-aec8-ad4c41bb3524";
-    let exists = true;
-    const identities = {
-        async list() { assert.fail("Fixed-owner mode should use the UUID directly"); },
-        async getInfo(id) { return id === owner && exists ? {id, name:"owner", label:"Owner"} : undefined; }
-    };
-    const f = createEditor("", identities);
-    Object.assign(f.state, {fixedOwner:true, identityId:owner});
+    const direct = createEditor("", {identityId:owner});
+    await direct.controller.load();
+    assert.equal(direct.state.ready, false);
+    assert.match(direct.state.error, /Identity no longer exists/u);
+    await direct.controller.save();
+    assert.deepEqual(direct.calls.import, []);
+
+    const workflow = new AbortController(), writes = [];
+    const identity = {id:owner, async getInfo() { return {id:owner, name:"owner", label:"Owner", provider:"manual"}; },
+        certificates:{async import(...args) { writes.push(args); }}};
+    const f = createEditor("", {identityId:owner, identity, signal:workflow.signal});
     await f.controller.load();
-    assert.equal(CertificatePage.contract.properties.fixedOwner.default, false);
-    assert.equal(f.state.ownerFixed, true);
-    assert.deepEqual(f.state.identityOptions, []);
-    assert.match(f.state.identityDisplay, /Owner/u);
-    f.state.name = "owned";
+    assert.match(f.state.identityDisplay, /Owner.*manual/u);
+    Object.assign(f.state, {name:"owned", identityId:crypto.randomUUID()});
     pickFile(f.controller, new File([Uint8Array.of(48, 1, 0)], "test.pem"));
-    f.state.identitySelection = "unassociated";
-    f.state.identityId = "aa2e4e63-181d-4abe-8751-fe8887863b75";
-    exists = false;
     await f.controller.save();
-    assert.match(f.state.error, /Identity no longer exists/u);
-    assert.deepEqual(f.calls.import.map(call => call.options.identityId), []);
-    exists = true;
-    await f.controller.save();
-    assert.deepEqual(f.calls.import.map(call => call.options.identityId), [owner]);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].at(-1).identityId, undefined);
+    assert.equal(writes[0].at(-1).interactive, false);
+    assert.ok(writes[0].at(-1).signal instanceof AbortSignal);
+    assert.deepEqual(f.calls.import, []);
+
+    const closed = createEditor("", {identityId:owner, identity, signal:workflow.signal});
+    await closed.controller.load();
+    Object.assign(closed.state, {name:"owned"});
+    workflow.abort(new Error("Vault session ended."));
+    await closed.controller.save();
+    assert.match(closed.state.error, /Vault session ended/u);
+    assert.equal(writes.length, 1);
 });
