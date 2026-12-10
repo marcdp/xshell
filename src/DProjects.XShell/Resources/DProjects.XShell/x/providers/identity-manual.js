@@ -17,12 +17,13 @@ export default class ManualIdentityProvider {
     }
 
     // methods
-    async create({input, stage, signal}) {
-        // Use the existing editor for interactive creation and stage API input through the same validation.
-        if (input?.metadata !== undefined) return stage(input.metadata);
+    async create({input, signal}) {
+        // Submit the same local metadata from the API or the stacked form.
+        if (input?.metadata !== undefined) return {metadata:input.metadata};
         const params = typeof input?.initialName === "string" ? {"initial-name":input.initialName} : {};
-        return this.#services.resolve("navigation").navigate({href:identityHref, open:"stack", waitForClose:true,
-            nav:{title:"Add Identity"}, params, context:{stage, signal}});
+        const metadata = await this.#services.resolve("navigation").navigate({href:identityHref, open:"stack", waitForClose:true,
+            nav:{title:"Add Identity"}, params, context:{creationSignal:signal}});
+        if (metadata != null) return {metadata};
     }
 
     async manage(identity, {signal, input}) {

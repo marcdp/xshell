@@ -13,6 +13,7 @@ const changed = IDENTITIES_CHANGED;
 const actions = ["created", "updated", "removed"];
 const contexts = new WeakMap();
 const managementPermits = new WeakMap();
+const provisionFailure = "The Identity Provider could not provision resources.";
 
 export function identityManagementScope(permit, database, id) {
     // Only the Identities orchestrator mints authority. The Vault proxy authenticates this object before crossing the worker boundary.
@@ -45,17 +46,29 @@ function expectedRevision(value) {
     return revision;
 }
 
-async function runWorkflow(signal, operation, failure) {
-    // Drop provider exceptions at the boundary and retire the scope even if provider code is slow to cancel.
+async function runWorkflow(parentSignal, operation, failure) {
+    // Keep cancellation and scope retirement together for every provider call.
+    const lifetime = new AbortController();
+    const signal = AbortSignal.any([parentSignal, lifetime.signal]);
     const stopped = Promise.withResolvers();
     const abort = () => stopped.reject(signal.reason);
     signal.throwIfAborted();
     signal.addEventListener("abort", abort, {once:true});
-    try { return await Promise.race([operation(), stopped.promise]); }
-    catch {
+    try {
+        const result = await Promise.race([stopped.promise, Promise.resolve().then(() => {
+            signal.throwIfAborted();
+            return operation(signal);
+        })]);
+        signal.throwIfAborted();
+        return result;
+    } catch {
+        // Provider exceptions may contain credentials. Expose only cancellation or the workflow failure.
         signal.throwIfAborted();
         throw new Error(failure);
-    } finally { signal.removeEventListener("abort", abort); }
+    } finally {
+        signal.removeEventListener("abort", abort);
+        lifetime.abort();
+    }
 }
 
 // class
@@ -131,29 +144,21 @@ export default class Identities {
     }
 
     async createWithProvider(provider, input) {
+        // Creation returns a local draft. Validate it before admitting any storage writes.
         const instance = await this.#provider(provider);
         await this.ready();
-        const lifetime = new AbortController();
-        const signal = AbortSignal.any([this.generationSignal, lifetime.signal]);
-        const plans = new WeakMap();
-        const context = Object.freeze({signal, input, stage(metadata, provision) {
-            // Validate and detach metadata before any storage or confidential work begins.
-            signal.throwIfAborted();
-            if (provision !== undefined && typeof provision !== "function") throw new TypeError("Identity provisioning requires a function.");
-            const plan = Object.freeze({});
-            plans.set(plan, {fields:identityMetadata(metadata, true), provision});
-            return plan;
-        }});
-        let plan;
-        try { plan = await runWorkflow(signal, () => instance.create(context), "The Identity Provider could not complete creation."); }
-        finally { lifetime.abort(); }
+        const draft = await runWorkflow(this.generationSignal, signal => instance.create(Object.freeze({signal, input})),
+            "The Identity Provider could not complete creation.");
         this.generationSignal.throwIfAborted();
-        if (plan === undefined || plan === null) return;
-        const staged = plans.get(plan);
-        if (!staged) throw new TypeError("The Identity Provider must return its staged creation plan.");
+        if (draft === undefined || draft === null) return;
+        if (!hasOnlyIdentityFields(draft, ["metadata", "provision"]) || !Object.hasOwn(draft, "metadata") ||
+            (draft.provision !== undefined && typeof draft.provision !== "function")) {
+            throw new TypeError("The Identity Provider must return metadata and may supply a provisioning function.");
+        }
+        const fields = identityMetadata(draft.metadata, true), {provision} = draft;
         const id = identityId(crypto.randomUUID()), now = new Date().toISOString();
-        const record = {id, ...staged.fields, provider, createdAt:now, modifiedAt:now, lastUsedAt:null, revision:1};
-        if (staged.provision) await this.#provision(record, staged.provision);
+        const record = {id, ...fields, provider, createdAt:now, modifiedAt:now, lastUsedAt:null, revision:1};
+        if (provision) await this.#provision(record, provision);
         else await this.#write(id, "created", async () => {
             await this.#registry.insert(record);
             return {changed:true};
@@ -163,8 +168,7 @@ export default class Identities {
 
     async manage(id, input, {provider, signal:callerSignal} = {}) {
         // Resolve the authoritative provider before issuing a permit bound to this exact record.
-        const lifetime = new AbortController();
-        const signal = AbortSignal.any([this.generationSignal, lifetime.signal, ...(callerSignal === undefined ? [] : [callerSignal])]);
+        const signal = callerSignal === undefined ? this.generationSignal : AbortSignal.any([this.generationSignal, callerSignal]);
         signal.throwIfAborted();
         const info = await this.getInfo(id);
         signal.throwIfAborted();
@@ -173,13 +177,8 @@ export default class Identities {
             throw new Error(`The Identity belongs to provider '${info.provider}'.`);
         }
         const instance = await this.#provider(info.provider);
-        signal.throwIfAborted();
-        const identity = this.#managedHandle(info, signal);
-        try {
-            const result = await runWorkflow(signal, () => instance.manage(identity, Object.freeze({signal, input})), "The Identity Provider could not complete management.");
-            signal.throwIfAborted();
-            return result;
-        } finally { lifetime.abort(); }
+        return runWorkflow(signal, workflowSignal => instance.manage(this.#handle(id, {signal:workflowSignal, info}),
+            Object.freeze({signal:workflowSignal, input})), "The Identity Provider could not complete management.");
     }
 
     async get(id) {
@@ -223,10 +222,7 @@ export default class Identities {
         await this.#generation.admit();
         signal.throwIfAborted();
         // The worker owns admission, both database checks, and the post-commit notification.
-        const info = await removeIndependentIdentity(this.#services?.resolve?.("vault"), this.#name, id, removal, signal);
-        // Remote cleanup receives the removed snapshot and cannot delay or undo the local commit.
-        if (info) void this.#providers.get(info.provider)?.load().then(instance =>
-            instance.remove?.(info, Object.freeze({signal}))).catch(() => {});
+        await removeIndependentIdentity(this.#services?.resolve?.("vault"), this.#name, id, removal, signal);
     }
 
     // methods private
@@ -251,11 +247,10 @@ export default class Identities {
         await navigator.locks.request(lock, {signal:generation}, async () => {
             // A pending record is never exposed to ordinary reads or resource consumption.
             await this.#run(() => this.#registry.insert(record, true));
-            const lifetime = new AbortController(), signal = AbortSignal.any([generation, lifetime.signal]);
             const work = [];
             let session;
             const track = operation => {
-                work.push(operation.then(() => undefined, error => ({error})));
+                work.push(operation.then(() => true, () => false));
                 return operation;
             };
             const observe = vault => {
@@ -263,20 +258,16 @@ export default class Identities {
                 session.throwIfAborted();
             };
             try {
-                const handle = this.#managedHandle(record, signal, {track, observe, check:() => session?.throwIfAborted(), pending:true});
-                await runWorkflow(signal, () => provision(handle, Object.freeze({signal})), "The Identity Provider could not provision resources.");
-                // Seal the resource scope, then verify every admitted operation and the original Vault session.
-                lifetime.abort();
-                const results = await Promise.all(work);
-                const failure = results.find(Boolean);
-                if (failure) throw new Error("The Identity Provider could not provision resources.");
+                await runWorkflow(generation, signal => provision(this.#handle(id, {signal, info:record,
+                    provisioning:{track, observe, check:() => session?.throwIfAborted()}}), Object.freeze({signal})), provisionFailure);
+                // Verify all admitted operations and the original Vault session before publishing.
+                if (!(await Promise.all(work)).every(Boolean)) throw new Error(provisionFailure);
                 await this.#write(id, "created", async () => {
                     await withIdentityLifecycle(this.#name, "exclusive", generation, () =>
                         this.#registry.publish(id, provider, generation, () => session?.throwIfAborted()));
                     return {changed:true};
                 });
             } catch (error) {
-                lifetime.abort();
                 await Promise.all(work);
                 // If Vault is unavailable, the next unlock retries the cascade while the record remains hidden.
                 try { await removeIndependentIdentity(this.#services?.resolve?.("vault"), this.#name, id, {cascade:true}, generation, true); }
@@ -286,28 +277,27 @@ export default class Identities {
         });
     }
 
-    #managedHandle(info, signal, provisioning) {
-        const {id, provider} = info, pending = provisioning?.pending ?? false;
-        const permit = {};
-        managementPermits.set(permit, {database:this.#name, id, provider, pending, signal});
-        const handle = this.#handle(id, signal, permit, provisioning);
-        if (pending) return Object.freeze({...handle, getInfo:async () => { signal.throwIfAborted(); return structuredClone(info); }});
-        return Object.freeze({...handle, update:async (options, preconditions) => {
+    #handle(id, {signal = this.generationSignal, info, provisioning} = {}) {
+        // Extend the same Identity handle only when a provider workflow supplies the owner record.
+        const provider = info?.provider, pending = Boolean(provisioning);
+        const permit = info ? {} : undefined;
+        if (permit) managementPermits.set(permit, {database:this.#name, id, provider, pending, signal});
+        const handle = {id, getInfo:async () => {
+            signal.throwIfAborted();
+            if (pending) return structuredClone(info);
+            const current = await this.getInfo(id);
+            signal.throwIfAborted();
+            return current;
+        }, ...identityResources(() => this.#services?.resolve?.("vault"), this.#name, id, signal, permit, provisioning)};
+
+        // Publish metadata changes only after checking owner and revision in the write transaction.
+        if (permit && !pending) handle.update = async (options, preconditions) => {
             const fields = identityMetadata(options, false), revision = expectedRevision(preconditions);
             signal.throwIfAborted();
             return this.#write(id, "updated", () => withIdentityLifecycle(this.#name, "shared", signal,
                 () => this.#registry.update(id, fields, revision, provider, signal)));
-        }});
-    }
-
-    #handle(id, signal = this.#generation.signal, permit, provisioning) {
-        // Each handle retains its original Service and reads live metadata within that generation.
-        return Object.freeze({id, getInfo:async () => {
-            signal.throwIfAborted();
-            const info = await this.getInfo(id);
-            signal.throwIfAborted();
-            return info;
-        }, ...identityResources(() => this.#services?.resolve?.("vault"), this.#name, id, signal, permit, provisioning)});
+        };
+        return Object.freeze(handle);
     }
 
     async #write(id, action, operation) {

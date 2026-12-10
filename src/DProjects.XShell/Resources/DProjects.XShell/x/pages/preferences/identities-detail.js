@@ -219,11 +219,12 @@ export default {
         let id = null, original, vault, session, refreshVersion = 0;
         const lifetime = new AbortController();
         const generation = identities.generationSignal;
+        const {creationSignal} = context;
         return {
             async load() {
                 // Capture the route once; an explicitly empty or invalid UUID must not become a create operation.
                 id = state.identityId ?? null;
-                state.readOnly = id !== null || typeof context.stage !== "function";
+                state.readOnly = id !== null || !(creationSignal instanceof AbortSignal);
                 events.on(bus, "identities:changed", event => this.identityChanged(event.detail));
                 events.on(bus, "vault:changed", event => {
                     // Change events identify a resource kind; they do not carry the owning UUID.
@@ -240,6 +241,7 @@ export default {
                     try {
                         await identities.ready?.();
                         if (state.readOnly) throw new Error("Select an Identity Provider to create an Identity.");
+                        creationSignal.throwIfAborted();
                         if (lifetime.signal.aborted) return;
                         Object.assign(state, {name:state.initialName || "", loading:false, ready:true});
                     } catch (error) {
@@ -279,7 +281,7 @@ export default {
             },
 
             async save() {
-                // Return the staged draft for creation, or submit the revision-bound changes to the provider.
+                // Return the local draft for creation, or submit revision-bound changes to the provider.
                 if (lifetime.signal.aborted || state.busy || !state.ready || state.readOnly) return;
                 if (state.identityRemoved) return void (state.error = "This Identity no longer exists.");
                 const {name, description, issuer, subject} = state;
@@ -292,9 +294,10 @@ export default {
                 state.error = "";
                 try {
                     if (id === null) {
-                        const plan = context.stage({name, ...fields});
+                        creationSignal.throwIfAborted();
                         if (await identities.getByName(name)) throw new Error("Identity name is already in use. Choose a different name.");
-                        if (!lifetime.signal.aborted) return await page.close(plan);
+                        creationSignal.throwIfAborted();
+                        if (!lifetime.signal.aborted) return await page.close({name, ...fields});
                     } else {
                         const changes = Object.fromEntries(Object.entries(fields).filter(([key, value]) => key === "claims"
                             ? JSON.stringify(value) !== JSON.stringify(original.claims) : value !== original[key]));

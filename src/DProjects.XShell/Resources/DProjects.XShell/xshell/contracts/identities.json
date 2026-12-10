@@ -974,7 +974,7 @@
         "required":["id", "label"], "properties":{"id":{"type":"string"}, "label":{"type":"string"}, "description":{"type":"string"}, "icon":{"type":"string"}}}}}
     },
     "createWithProvider": {
-      "description": "Run the selected Provider's creation workflow. An empty result cancels creation. A returned Identity handle represents a completed workflow.",
+      "description": "Run the selected Provider's local creation workflow. Validate its returned metadata and publish the Identity after any associated Vault writes complete. An empty result cancels creation.",
       "parameters": [
         {"name":"providerId", "ref":"identityName", "required":true},
         {"name":"input", "type":"any", "required":false, "description":"Optional transient workflow input understood by the selected Provider."}
@@ -985,8 +985,8 @@
       "description": "Run the Identity's registered Provider workflow with a short-lived management handle. Reject if the Provider is unavailable.",
       "parameters": [
         {"name":"id", "ref":"identityId", "required":true},
-          {"name":"input", "type":"any", "required":false, "description":"Optional transient workflow input understood by the registered Provider."},
-          {"name":"options", "type":"object", "required":false, "description":"Optional expected provider identifier (provider) and native AbortSignal (signal). The Service verifies ownership against the stored record."}
+        {"name":"input", "type":"any", "required":false, "description":"Optional transient workflow input understood by the registered Provider."},
+        {"name":"options", "type":"object", "required":false, "description":"Optional expected provider identifier (provider) and native AbortSignal (signal). The Service verifies ownership against the stored record."}
       ],
         "returns": {"type":"any", "description":"The registered Provider's workflow result, if supplied."}
     },
@@ -1075,7 +1075,7 @@
       "returns": {"type": "boolean"}
     },
     "remove": {
-      "description": "Remove an independent Identity. Restricted deletion is the default and rejects if it owns Vault resources. Cascade true explicitly authorizes one Vault transaction to delete all associated Secrets, Keys, Certificates, and Connections before the separate Identity registry deletion. If the registry deletion fails after the Vault commit, identity-removal-partial is reported and the Identity remains. An initialized Vault must be unlocked. Removal does not prompt automatically. An optional expectedRevision must match the Identity record. Optional Provider cleanup runs after local removal.",
+      "description": "Remove a local Identity. Restricted deletion is the default and rejects if it owns Vault resources. Cascade true explicitly authorizes one Vault transaction to delete all associated Secrets, Keys, Certificates, and Connections before the separate Identity registry deletion. If the registry deletion fails after the Vault commit, identity-removal-partial is reported and the Identity remains. An initialized Vault must be unlocked. Removal does not prompt automatically. An optional expectedRevision must match the Identity record.",
       "parameters": [
         {"name": "id", "ref": "identityId", "required": true},
         {"name": "options", "ref": "removalOptions", "required": false}

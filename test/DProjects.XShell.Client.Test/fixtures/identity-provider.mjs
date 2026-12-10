@@ -3,7 +3,7 @@ export function withTestIdentityProvider(Identities, dependencies) {
     const waiting = new Map();
     class FixtureProvider {
         static optionsSchema = {type:"object", additionalProperties:false};
-        create({input, stage}) { return stage(input.metadata ?? input); }
+        create({input}) { return {metadata:input.metadata ?? input}; }
         async manage(identity) {
             const queue = waiting.get(identity.id);
             const {operation, result} = queue.shift();

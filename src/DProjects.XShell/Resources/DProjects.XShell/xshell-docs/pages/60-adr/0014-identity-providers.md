@@ -6,27 +6,30 @@ Accepted and implemented.
 
 ## Decision
 
-Every Identity records an immutable provider identifier. Ordinary modules contribute providers through Identities service options. A provider
-implements a creation workflow and a management workflow, with optional cleanup after local removal. The built-in Manual provider uses
-the stacked Identity and Vault Preferences editors. Each editor loads by UUID and submits its changes to the provider when the user saves.
-Connection authentication mechanisms remain independently selectable.
+Every Identity records an immutable local provider identifier. Ordinary modules configure providers through Identities service options.
+A provider implements `create({input, signal})` and `manage(identity, {input, signal})`. Creation returns a local metadata draft and may
+include a callback for associated Vault writes. The Manual provider uses the stacked Identity and Vault editors. Existing editors load by UUID
+and submit their own changes when the user saves.
 
-The Identities service validates creation plans and issues short-lived handles that bind management authority to an Identity UUID and its
-authoritative provider. The Vault proxy and worker require that scope for associated resource mutations. The worker preserves authenticated
-ownership, Vault session admission, and exact-record preconditions. Ordinary handles retain consumption. The application ownership rules
-assume trusted installed modules and cooperative same-origin code.
+The Identities Service validates and publishes local records, dispatches management to the recorded provider, and coordinates local deletion
+with Vault. Workflow handles bind writes to the original generation, UUID, and provider. The Vault proxy and worker verify that scope and enforce
+session and record preconditions. These are cooperative ownership checks for trusted, installed same-origin application code. Vault stores
+confidential resources and performs cryptography. Each Connection selects its own HTTP authentication provider.
 
 Metadata-only creation commits directly. Creation with resources reserves a pending UUID and name, provisions through that scope, and publishes
 the Identity after the Vault operations complete. Pending records remain unavailable to ordinary consumers. An authenticated cascade cleans up
 failure or abandonment. The application retries interrupted cleanup when the Vault worker next admits an unlocked session or document.
 
-Identity schema 3 adds the stable provider identifier to v2 records using `manual` and preserves their UUIDs, names, timestamps, revisions, and
-Vault associations. Exclusive Identity lifecycle admission drains older ownership operations before migration. Worker protocol 30 introduces
-provider management scope while retaining the existing Vault storage and encryption formats.
+Schema 3 migrates v2 records to `manual` and preserves their UUIDs, metadata, revisions, and Vault associations. Worker protocol 30 carries the
+management scope and pending-owner state. Both remain compatible with the original Identity Provider implementation's stored data and wire format.
 
 ## Consequences
 
-Provider-controlled edits now use the management workflow. Local removal and valid resource consumption remain available when a provider
-is missing. A module replacing its implementation keeps the ownership of its existing registration identifier.
+Local inspection, removal, and valid resource consumption remain available when a provider is missing. A replacement implementation keeps
+ownership under its existing registration identifier. Local metadata and claims remain informational and unencrypted.
+
+Interactive sign-in, authentication factors, protocol state, token handling, and remote sessions belong to external authorities and standard
+clients. A future XShell provider can use an OIDC client and map selected validated claims into a local draft after sign-in. The same
+implementation can serve multiple independently configured authorities. The current runtime ships the Manual provider.
 
 See [Identity](../30-subsystems/70-identity.md) for the contract, configuration, and lifecycle.

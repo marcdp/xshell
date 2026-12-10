@@ -18,7 +18,7 @@ const fromRow = (id, collection) => ({event:{currentTarget:{dataset:{id, collect
 
 function fixture(definition, settings = {}) {
     // Mocks record dependency resolution; asynchronous gates control exactly when an operation can complete.
-    const listeners = new Map(), calls = {resolved:[], confirm:[], open:[], navigate:[], list:[], remove:[], update:[], create:[], close:0,
+    const listeners = new Map(), calls = {resolved:[], confirm:[], open:[], navigate:[], list:[], remove:[], update:[], close:0,
         manage:[], picker:[], workflows:[]};
     const state = {...structuredClone(definition.state), ...settings.state};
     let records = new Map([first, second].map(item => [item.id, structuredClone(item)]));
@@ -96,10 +96,7 @@ function fixture(definition, settings = {}) {
         await Promise.all((listeners.get(type) ?? []).map(listener => typeof listener === "string" ? controller[listener]({detail}) : listener({detail})));
     };
     const services = {resolve(name) { calls.resolved.push(name); return vault; }};
-    const context = settings.context ?? (definition === IdentityPage && state.identityId == null ? {stage(options) {
-        calls.create.push(options);
-        return options;
-    }} : {});
+    const context = settings.context ?? (definition === IdentityPage && state.identityId == null ? {creationSignal:new AbortController().signal} : {});
     const params = {state, vault, getVault:() => services.resolve("vault"), identities, dialog, services, navigation, page, bus, events, context};
     controller = definition.controller(params);
     return {state, calls, vault, identities, dialog, controller, records, emit, page,
@@ -177,7 +174,7 @@ test("Identity inventory is independent, uniquely keyed and refreshes on registr
     assert.equal(f.state.loadError, "");
 });
 
-test("Identity creation stages the exact public fields and management respects the observed revision", async () => {
+test("Identity creation returns the exact public fields and management respects the observed revision", async () => {
     const f = fixture(IdentityPage);
     await f.controller.load();
     assert.equal(f.state.persistedId, null);
@@ -187,11 +184,10 @@ test("Identity creation stages the exact public fields and management respects t
     f.state.claims = [{type:"", value:"first"}];
     await f.controller.save();
     assert.match(f.state.error, /nonblank type/u);
-    assert.deepEqual(f.calls.create, []);
     assert.equal(f.calls.close, 0);
     f.state.claims = [{type:"department", value:""}, {type:"department", value:"first"}];
     await f.controller.save();
-    assert.deepEqual(f.calls.create[0], {name:"new-principal", label:"", description:"", issuer:"  ExTernal issuer  ", subject:" CaseSensitive ",
+    assert.deepEqual(f.calls.result, {name:"new-principal", label:"", description:"", issuer:"  ExTernal issuer  ", subject:" CaseSensitive ",
         claims:[{type:"department", value:""}, {type:"department", value:"first"}]});
     assert.equal(f.calls.close, 1);
     assert.equal(f.state.persistedId, null);
@@ -225,7 +221,7 @@ test("Identity creation stages the exact public fields and management respects t
         assert.equal(invalid.state.ready, false);
         assert.match(invalid.state.error, /valid Identity UUID|no longer exists/u);
         await invalid.controller.save();
-        assert.deepEqual(invalid.calls.create, []);
+        assert.equal(invalid.calls.close, 0);
     }
 });
 
@@ -235,7 +231,8 @@ test("An initial Identity read failure reports a load error and leaves editing u
     await f.controller.load();
     assert.deepEqual([f.state.persistedId, f.state.ready, f.state.error], [null, false, "Registry unavailable"]);
     await f.controller.save();
-    assert.deepEqual([f.calls.create, f.calls.update], [[], []]);
+    assert.deepEqual(f.calls.update, []);
+    assert.equal(f.calls.close, 0);
 });
 
 test("Obsolete Identity operations report the usual errors in the inventory and editor", async () => {
@@ -302,7 +299,6 @@ test("The Identity editor reads metadata on open and reports stale or missing re
     assert.equal(f.calls.update.length, 1);
     assert.equal(f.state.error, "This Identity no longer exists.");
     assert.equal(f.state.label, "Keep this draft");
-    assert.deepEqual(f.calls.create, []);
     assert.equal(f.calls.close, 0);
     assert.deepEqual(f.calls.resolved, ["vault"]);
     assert.equal(reads, 1);

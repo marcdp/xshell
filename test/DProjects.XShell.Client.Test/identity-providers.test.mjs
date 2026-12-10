@@ -51,6 +51,8 @@ test("Identity Provider discovery validates distinct registrations and returns d
     for (const invalid of [{providers:{"Not-slug":settings.providers.manual}}, {providers:{manual:{...settings.providers.manual, credentials:{}}}}, {unknown:true}]) {
         assert.equal(jsonValidator.validate(invalid, Identities.optionsSchema).valid, false);
     }
+    assert.throws(() => new Identities({bus, config, loader, jsonValidator}, {providers:{manual:{...settings.providers.manual, options:[]}}}),
+        /Invalid Identity Provider registration/u);
     const service = new Identities({bus, config, loader, jsonValidator}, settings);
     try {
         const options = await service.listProviders();
@@ -100,28 +102,26 @@ test("providers enforce native Identity and Vault ownership and recover incomple
         class Fixture {
             static optionsSchema = {type:"object", additionalProperties:false, required:["id"], properties:{id:{type:"string"}}};
             constructor(services, {id}) { this.id = id; }
-            async create({input, stage}) {
+            async create({input}) {
                 if (!input) return;
-                if (input === "abort-before") {
-                    stage({name:input});
-                    return;
-                }
-                return stage({name:input}, async identity => {
+                if (typeof input !== "string") return input;
+                return {metadata:{name:input}, provision:async identity => {
                     observed.pending = identity.id;
                     await identity.secrets.set("token", "synthetic-only", {createOnly:true});
                     check(!(await identities.has(identity.id)), "Pending metadata leaked");
                     check(!(await vault.secrets.list({all:true})).some(row => row.identityId === identity.id), "Pending inventory leaked");
                     await rejects(vault.secrets.get("token", {identityId:identity.id}), /identity-not-found/);
                     if (input === "failure") throw new Error("sensitive fixture error");
+                    if (input === "failed-write") await identity.secrets.set("token", "duplicate", {createOnly:true}).catch(() => {});
                     if (input === "session-loss") await vault.lock();
-                });
+                }};
             }
             async manage(identity) {
                 observed.handle = identity;
                 observed.registration = this.id;
                 if (observed.work) await observed.work(identity);
             }
-            remove() { observed.removed = this.id; throw new Error("cleanup failure"); }
+            get remove() { observed.removalHookRead = true; throw new Error("obsolete hook"); }
         }
         let manualAction;
         const services = {resolve:key => key === "vault" ? vault : {navigate:args => {
@@ -141,7 +141,11 @@ test("providers enforce native Identity and Vault ownership and recover incomple
         try { (await request(obsolete)).close(); throw new Error("The old schema reopened"); }
         catch (error) { check(error.name === "VersionError", error.message); }
 
-        manualAction = ({context}) => context.stage({name:"local"});
+        manualAction = ({context}) => {
+            check(context.creationSignal instanceof AbortSignal && !context.creationSignal.aborted && Object.keys(context).length === 1,
+                "The Manual creation form was not admitted with a workflow signal");
+            return {name:"local"};
+        };
         const local = await identities.createWithProvider("manual");
         check((await local.getInfo()).provider === "manual", "Manual creation did not set ownership");
         manualAction = ({context, params}) => {
@@ -161,7 +165,9 @@ test("providers enforce native Identity and Vault ownership and recover incomple
         await vault.initialize({password});
 
         check(await identities.createWithProvider("first") === undefined, "Provider cancellation persisted");
-        check(await identities.createWithProvider("first", "abort-before") === undefined, "Unused plan persisted");
+        await rejects(identities.createWithProvider("first", {metadata:{name:"invalid", provider:"second"}}), /unknown fields/);
+        await rejects(identities.createWithProvider("first", {metadata:{name:"invalid"}, provision:"invalid"}), /provisioning function/);
+        check(!await identities.getByName("invalid"), "Invalid drafts were written");
         const item = await identities.createWithProvider("first", "successful");
         await rejects(edit(item.id, "update", [{label:"Wrong provider"}]), /belongs to provider/);
         const second = await identities.createWithProvider("second", "second");
@@ -206,6 +212,8 @@ test("providers enforce native Identity and Vault ownership and recover incomple
 
         await rejects(identities.createWithProvider("first", "failure"), /could not provision resources/);
         check(!await identities.getByName("failure"), "Partial provisioning became visible");
+        await rejects(identities.createWithProvider("first", "failed-write"), /could not provision resources/);
+        check(!await identities.getByName("failed-write"), "A failed Vault write was ignored");
         check((await vault.orphans.list()).length === 0, "Provisioning rollback created an orphan");
         const retry = await identities.createWithProvider("first", "failure-ok");
         check(await retry.secrets.get("token") === "synthetic-only", "Rollback disrupted later provisioning");
@@ -238,7 +246,7 @@ test("providers enforce native Identity and Vault ownership and recover incomple
         resume.resolve();
         await managing;
         await identities.remove(item.id, {cascade:true});
-        check(!await identities.has(item.id), "Failed provider cleanup blocked removal");
+        check(!await identities.has(item.id) && !observed.removalHookRead, "Local removal reached a provider hook");
         check(!((await vault.keys.list({all:true})).some(row => row.identityId === item.id)), "Cascade left a managed resource behind");
 
         // Recreate a historical registry around a real encrypted Vault record in this isolated browser.

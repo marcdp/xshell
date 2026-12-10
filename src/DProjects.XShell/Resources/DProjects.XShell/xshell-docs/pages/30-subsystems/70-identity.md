@@ -4,9 +4,14 @@ The core `identities` Service is the sole registry for local principals and thei
 ordinary [dependency injection](../10-architecture/100-services.md). Each instance binds to the Profile admitted at startup. Consumers can select
 an Identity UUID for their own application context while Vault is locked, uninitialized, or unavailable for confidential operations.
 
-Every Identity belongs to one Identity Provider. The provider implements its creation and management workflows. The Service owns registration,
-metadata validation, and local lifecycle. [Vault](100-vault.md) protects confidential resources. Connection providers authenticate HTTP requests
-independently of the owning Identity's provider. Any Identity Provider can configure any Connection authentication mechanism supported by Vault.
+Every Identity belongs to one XShell Identity Provider. That provider supplies local creation and management workflows. The Identities Service owns
+the registry, validation, and deletion. An Identity carries informational metadata and claims. [Vault](100-vault.md) protects confidential
+resources and performs cryptographic operations. A Connection configures authenticated HTTP communication, and its Connection Provider
+authenticates individual requests independently of the Identity Provider.
+
+An external OpenID Connect (OIDC) provider authenticates users and identifies their remote accounts. A future XShell provider can integrate
+that account into a local Identity. External authorities and standard OIDC clients own sign-in, authentication factors, protocol state,
+sessions, token handling, and remote sign-out. The built-in Manual provider manages Identities entirely within XShell.
 
 ## Provider registration
 
@@ -48,22 +53,39 @@ The constructor receives the owning Services container and a private copy of tha
 
 | Member | Behavior |
 | --- | --- |
-| `create({signal, input, stage})` | Runs the creation interaction. Return `stage(metadata)` or `stage(metadata, provision)` to submit the result. Return `undefined` or `null` to cancel. |
+| `create({signal, input})` | Return `{metadata}` or `{metadata, provision}` for local creation. Return `undefined` or `null` to cancel. |
 | `manage(identity, {signal, input})` | Manages the supplied Identity and may return a workflow result. Keep the workflow pending while it uses the handle. |
-| `remove(info, {signal})` | Optional cleanup with the snapshot of the removed Identity. It runs after local removal, and cleanup failures do not affect that outcome. |
 
-`stage` validates and detaches the public metadata without writing to either database. An optional async `provision(identity, {signal})`
-callback receives a handle for the new Identity's Vault resources after the provider returns the plan. Await resource operations before
-returning. During provisioning, Connection execution and tests are unavailable and the Identity remains hidden from ordinary consumers.
+The Service validates and copies the returned metadata and sets the UUID and provider. An optional async `provision(identity, {signal})`
+callback uses the usual Vault resource APIs on the pending Identity. Await each operation before returning. During provisioning, Connection
+execution and tests are unavailable, and the Identity remains hidden from ordinary consumers. Local removal runs entirely through the
+Identities Service and Vault, including when a registration is unavailable.
 
 The management handle extends the ordinary consumption handle with `update(changes, {expectedRevision}?)` and resource writes.
 Its authority is bound to the exact UUID, provider registration, and original Identity generation. Vault verifies the provider of the
 authoritative owner and preserves its own session, generation, and exact-record checks. Workflow handles expire when their workflow settles.
 
-These are cooperative application-level ownership rules. Installed executable providers are trusted application code. The rules do not
-sandbox hostile same-origin JavaScript. Providers can compose Pages or dialogs, use local input, or coordinate an external interaction.
-Future redirect, device authorization, and remote sign-in workflows can implement this contract without adding authentication methods to
-the Identity service. The manual provider is the available built-in implementation.
+These are cooperative application-level ownership rules. Installed same-origin JavaScript providers are trusted application code and run
+with the application's privileges. The management scope guards against accidental cross-owner and stale writes.
+
+### Future OpenID Connect integration
+
+The current runtime supplies the Manual provider. A future module can register a single OIDC implementation under multiple provider
+identifiers, with an independent authority, client ID, and scope per registration. That implementation can use a standard OIDC client for
+Authorization Code Flow with PKCE and validate the response against the selected authority before submitting local metadata.
+[OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0-errata2.html) and
+[OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700.html) define the protocol requirements.
+
+A full-page redirect ends the original XShell workflow. The integration can let the OIDC client finish the callback in the new runtime and
+start a fresh local creation or management call for the intended mount, Profile, and provider registration.
+
+Map selected nonconfidential claims into local metadata. Use validated issuer and subject together when referring to a remote account.
+Local UUIDs continue to identify Identities and Vault ownership. Email addresses alone carry no account-linking authority, and remote claims
+carry no local authorization. Keep tokens out of Identity metadata and public configuration. Store credentials locally only when needed and
+use Vault for that storage.
+
+If a concrete provider needs extra Vault resources, it can read its authenticated provisioning endpoint and write through the scoped Vault APIs.
+Such a response is an application provisioning document separate from OIDC claims and tokens.
 
 ## Metadata and handles
 
@@ -106,8 +128,9 @@ await identities.manage(identity.id);
   expected provider must match the record, and the optional signal cancels the workflow. The handle's `update(options, preconditions?)` applies the supplied
   editable fields to the latest record and returns its snapshot. The UUID, name, and provider are immutable. An empty label clears it and a supplied
   claims array replaces the whole collection. A no-op keeps `revision` and `modifiedAt` and emits no event.
-- `remove(id, preconditions?)` deletes the independent record after the Vault worker verifies that it owns no Secret, Key, Certificate, or Connection.
-  Both writes reject missing records and accept an optional `{expectedRevision}` checked in the write transaction. Refresh on `identity-conflict`.
+- `remove(id, {cascade, expectedRevision}?)` deletes the local record after the Vault worker checks ownership. With `cascade:true`, the worker
+  also removes its associated resources. Metadata updates and deletion reject missing records and check the supplied revision. Refresh on
+  `identity-conflict`.
 
 The Service accepts enumerable own data fields and dense claim arrays. It rejects accessors, hidden or unknown fields, and caller-supplied
 UUIDs, timestamps, or revisions. The local Bus emits `identities:changed` after a
@@ -303,7 +326,8 @@ Locking Vault hides the resource inventories and preserves the metadata and clai
 Manage unassociated resources directly in Vault.
 
 Removal requires confirmation. Select **Remove all associated Vault resources** to authorize cascade deletion. The checkbox starts unchecked.
-If Vault is locked, unlock it in Vault Preferences before retrying removal. Any provider cleanup runs separately after the local removal.
+If Vault is locked, unlock it in Vault Preferences before retrying removal. Remote sign-out, credential revocation, and account disconnection
+belong to the concrete provider's management workflow.
 
 The inventory refreshes after committed changes from another tab. The detail Page loads metadata on open and closes after a successful save of an existing Identity.
 Saving a draft based on an older revision or a missing record reports an error and keeps the draft. Reopen the detail Page to load the current version.

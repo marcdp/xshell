@@ -8,11 +8,10 @@ export default {
     },
     template:`
         <x-notice x-if="state.error" type="error" label="Identity management" x-attr:message="state.error"></x-notice>
-        <x-notice x-if="state.loading" type="working" label="Loading Identities"></x-notice>
 
         <x-notice x-elseif="state.loadError" type="error" label="Unable to load Identities" x-attr:message="state.loadError"></x-notice>
 
-        <x-datafield x-if="!state.loading && !state.loadError" label="Identities" class="no-padding">
+        <x-datafield x-if="!state.loadError" label="Identities" class="no-padding">
             <x-listview view="details" aria-label="Identities" x-on:activate="edit">
                 <x-listview-head>
                     <x-listview-column label="Identity"></x-listview-column>
@@ -45,7 +44,6 @@ export default {
     `,
     state:{
         items:[],
-        loading:true,
         loadError:"",
         busy:false,
         error:""
@@ -61,7 +59,6 @@ export default {
 
             async refresh() {
                 // Read the current Identity rows from the registry.
-                state.loading = true;
                 try {
                     const [items, providers] = await Promise.all([identities.list(), identities.listProviders()]);
                     const available = new Map(providers.map(provider => [provider.id, provider]));
@@ -78,8 +75,6 @@ export default {
                 } catch (error) {
                     state.items = [];
                     state.loadError = identityError(error, "Unable to read the Identity registry.");
-                } finally {
-                    state.loading = false;
                 }
             },
 
