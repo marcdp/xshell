@@ -1,0 +1,22 @@
+{
+    "modules": {
+        "x-oidc": {
+            "label": "OpenID Connect",
+            "description": "Create XShell Identities using a configured OpenID Connect authority.",
+            "version": "0.9.0",
+            "copyright": "",
+            "icon": "x-profile",
+            "dependencies": {
+                "x": "module:x:latest"
+            }
+        }
+    },
+    "xshell": {
+        // Deployment manifests register one Identity Provider per public client in identities.options.providers.
+        "resolver": {
+            "esm": {
+                "x-oidc:identity-provider": {"src": "/providers/identity-oidc.js", "loader": "esm-js", "cache": true}
+            }
+        }
+    }
+}

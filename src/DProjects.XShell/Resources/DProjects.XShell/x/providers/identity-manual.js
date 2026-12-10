@@ -1,7 +1,12 @@
 import {identityHref} from "../utils/identity.js";
 
-const resourceWrites = Object.freeze({secrets:["set", "remove"], keys:["create", "update", "remove"],
-    certificates:["import", "update", "remove"], connections:["create", "update", "remove"]});
+// consts
+const resourceWrites = Object.freeze({
+    secrets:["set", "remove"], 
+    keys:["create", "update", "remove"], 
+    certificates:["import", "update", "remove"], 
+    connections:["create", "update", "remove"]
+});
 
 // class
 export default class ManualIdentityProvider {

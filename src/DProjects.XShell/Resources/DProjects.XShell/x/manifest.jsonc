@@ -68,41 +68,6 @@
                     }
                 }
             },
-            // i18n
-            "i18n": {
-                "options": {
-                    "lang": "en",
-                    "langs": [
-                        { "id": "en", "label": "English" },
-                        { "id": "es", "label": "Spanish" },
-                        { "id": "fr", "label": "French" },
-                        { "id": "de", "label": "German" }
-                    ],
-                    "datetime": {
-                        "options": {
-                            "year": "numeric",
-                            "month": "2-digit",
-                            "day": "2-digit",
-                            "hour": "2-digit",
-                            "minute": "2-digit",
-                            "second": "2-digit"
-                        },
-                        "formats": {
-                            "time": {
-                                "timeStyle": "short"
-                            },
-                            "date": {
-                                "dateStyle": "short"
-                            },
-                            "datetime": {
-                                "timeStyle": "short",
-                                "dateStyle": "short"
-                            }
-                        }
-                    },
-                    "strings": {}
-                }
-            },
             "dialog": {
                 "options": {
                     "confirm": "/pages/dialog-confirm.js",
@@ -111,7 +76,6 @@
                     "picker": "/pages/dialog-picker.js"
                 }
             },
-
             "markdown": {
                 "contract": "markdown",
                 "implementation": "/services/markdown.js",
@@ -143,45 +107,11 @@
             "search": {
                 "options": {
                     "providers": {
-                        "areas": {
-                            "label": "Pages",
-                            "description": "Search effective Area navigation Pages",
-                            "icon": "x-page",
-                            "implementation": "/providers/search-areas.js",
-                            "mode": "default",
-                            "prefixes": ["page:"]
-                        },
-                        "modules": {
-                            "label": "Modules",
-                            "description": "Search application module metadata",
-                            "icon": "x-module",
-                            "implementation": "/providers/search-modules.js",
-                            "mode": "default",
-                            "prefixes": ["module:"]
-                        },
-                        "commands": {
-                            "label": "Commands",
-                            "description": "Search discovered Commands",
-                            "icon": "x-command",
-                            "implementation": "/providers/search-commands.js",
-                            "mode": "default",
-                            "prefixes": ["command:", "commands:", ">"]
-                        },
-                        "queries": {
-                            "label": "Queries",
-                            "description": "Search discovered Queries",
-                            "icon": "x-search",
-                            "implementation": "/providers/search-queries.js",
-                            "mode": "default",
-                            "prefixes": ["query:"]
-                        },
-                        "shortcuts": {
-                            "label": "Shortcuts",
-                            "description": "Search effective global menu destinations",
-                            "icon": "x-link",
-                            "implementation": "/providers/search-shortcuts.js",
-                            "mode": "default"
-                        }
+                        "areas": {"label": "Pages","description": "Search effective Area navigation Pages","icon": "x-page","implementation": "/providers/search-areas.js","mode": "default","prefixes": ["page:"]},
+                        "modules": {"label": "Modules","description": "Search application module metadata","icon": "x-module","implementation": "/providers/search-modules.js","mode": "default","prefixes": ["module:"]},
+                        "commands": {"label": "Commands","description": "Search discovered Commands","icon": "x-command","implementation": "/providers/search-commands.js","mode": "default","prefixes": ["command:", "commands:", ">"]},
+                        "queries": {"label": "Queries","description": "Search discovered Queries","icon": "x-search","implementation": "/providers/search-queries.js","mode": "default","prefixes": ["query:"]},
+                        "shortcuts": {"label": "Shortcuts","description": "Search effective global menu destinations","icon": "x-link","implementation": "/providers/search-shortcuts.js","mode": "default"}
                     }
                 }
             },

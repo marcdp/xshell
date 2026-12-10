@@ -175,6 +175,29 @@ function assertPackage(path, id, version = "1.0.0") {
     return { published, canonical, archive };
 }
 
+test("the optional OIDC package preserves its native callback and pinned local browser modules", t => {
+    const root = fixture(t), output = join(root, "repository");
+    const source = fileURLToPath(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-oidc/", import.meta.url));
+    const [path] = successfulPack(source, output);
+    assertCatalog(output, ["x-oidc"]);
+    const {published, archive} = assertPackage(path, "x-oidc", "0.9.0");
+    assert.deepEqual(published.modules["x-oidc"].dependencies, {x:"module:x:latest"});
+    assert.equal(published.xshell.resolver.esm["x-oidc:identity-provider"].src, "/providers/identity-oidc.js");
+    assert.equal(published.xshell.services?.identities, undefined);
+    assert.ok(archive.has("pages/identity-oidc.js"));
+    assert.match(archive.get("callback/return.htm").toString(), /script-src 'self'.*\n(?:.*\n)*.*src="\.\/return\.js"/u);
+    assert.ok(archive.has("callback/return.js"));
+    for (const [file, hash] of Object.entries({
+        "oidc-client-ts/oidc-client-ts.js":"c291b5d41f5ec79bb2860c8235adeb6c9aa60a6f49e367b5ffa3bea3a840f302",
+        "oidc-client-ts/LICENSE":"24ac7cd1e3c72b3f1c3b6d6d2d1c54ad6192facac96537fb004fcf3a995a319f",
+        "oidc-client-ts/LICENSE.jwt-decode":"2144eb6894cb440fde6b2b3aaae3b617c8f1dc9bb19813079dcf62ec6c517042",
+        "jose/jose.js":"d74fe64b362ded8880686d5ba244b01a5f43a655dea77185045f3dacbc0557ce",
+        "jose/LICENSE.md":"8078b0829d6c3e9ecde2f003e1966e4cad3efc6e7a640efbab0313cc166b1af1"
+    })) {
+        assert.equal(createHash("sha256").update(archive.get("vendor/" + file)).digest("hex"), hash);
+    }
+});
+
 test("full canonical hashes retain the baseline module and framework prefixes", t => {
     const root = fixture(t);
     const source = join(root, "sources");

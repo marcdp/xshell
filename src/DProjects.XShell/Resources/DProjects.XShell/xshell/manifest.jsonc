@@ -83,6 +83,38 @@
             "i18n": {
                 "contract": "i18n",
                 "implementation": "/services/i18n.js",
+                "options": {
+                    "lang": "en",
+                    "langs": [
+                        { "id": "en", "label": "English" },
+                        { "id": "es", "label": "Spanish" },
+                        { "id": "fr", "label": "French" },
+                        { "id": "de", "label": "German" }
+                    ],
+                    "datetime": {
+                        "options": {
+                            "year": "numeric",
+                            "month": "2-digit",
+                            "day": "2-digit",
+                            "hour": "2-digit",
+                            "minute": "2-digit",
+                            "second": "2-digit"
+                        },
+                        "formats": {
+                            "time": {
+                                "timeStyle": "short"
+                            },
+                            "date": {
+                                "dateStyle": "short"
+                            },
+                            "datetime": {
+                                "timeStyle": "short",
+                                "dateStyle": "short"
+                            }
+                        }
+                    },
+                    "strings": {}
+                },
                 "lifetime": "singleton"
             },
             "identities": {

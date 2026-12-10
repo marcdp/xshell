@@ -9,9 +9,9 @@ the registry, validation, and deletion. An Identity carries informational metada
 resources and performs cryptographic operations. A Connection configures authenticated HTTP communication, and its Connection Provider
 authenticates individual requests independently of the Identity Provider.
 
-An external OpenID Connect (OIDC) provider authenticates users and identifies their remote accounts. A future XShell provider can integrate
-that account into a local Identity. External authorities and standard OIDC clients own sign-in, authentication factors, protocol state,
-sessions, token handling, and remote sign-out. The built-in Manual provider manages Identities entirely within XShell.
+An external OpenID Connect (OIDC) authority authenticates users and identifies their remote accounts. The optional [OpenID Connect
+module](../40-extensions/x-oidc.md) can create a local Identity from that account. The built-in Manual provider manages Identities entirely
+within XShell.
 
 ## Provider registration
 
@@ -68,24 +68,11 @@ authoritative owner and preserves its own session, generation, and exact-record 
 These are cooperative application-level ownership rules. Installed same-origin JavaScript providers are trusted application code and run
 with the application's privileges. The management scope guards against accidental cross-owner and stale writes.
 
-### Future OpenID Connect integration
+### OpenID Connect integration
 
-The current runtime supplies the Manual provider. A future module can register a single OIDC implementation under multiple provider
-identifiers, with an independent authority, client ID, and scope per registration. That implementation can use a standard OIDC client for
-Authorization Code Flow with PKCE and validate the response against the selected authority before submitting local metadata.
-[OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0-errata2.html) and
-[OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700.html) define the protocol requirements.
-
-A full-page redirect ends the original XShell workflow. The integration can let the OIDC client finish the callback in the new runtime and
-start a fresh local creation or management call for the intended mount, Profile, and provider registration.
-
-Map selected nonconfidential claims into local metadata. Use validated issuer and subject together when referring to a remote account.
-Local UUIDs continue to identify Identities and Vault ownership. Email addresses alone carry no account-linking authority, and remote claims
-carry no local authorization. Keep tokens out of Identity metadata and public configuration. Store credentials locally only when needed and
-use Vault for that storage.
-
-If a concrete provider needs extra Vault resources, it can read its authenticated provisioning endpoint and write through the scoped Vault APIs.
-Such a response is an application provisioning document separate from OIDC claims and tokens.
+The [optional `x-oidc` module](../40-extensions/x-oidc.md) uses Authorization Code Flow with PKCE in a popup. Deployments register an issuer
+and public client ID for each available provider. The module maps selected informational claims after validating the external account and can
+provision Vault resources from a configured endpoint. Local Identity UUIDs continue to identify Vault owners.
 
 ## Metadata and handles
 

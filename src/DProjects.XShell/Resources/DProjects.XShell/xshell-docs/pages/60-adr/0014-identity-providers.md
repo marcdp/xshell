@@ -29,7 +29,7 @@ Local inspection, removal, and valid resource consumption remain available when 
 ownership under its existing registration identifier. Local metadata and claims remain informational and unencrypted.
 
 Interactive sign-in, authentication factors, protocol state, token handling, and remote sessions belong to external authorities and standard
-clients. A future XShell provider can use an OIDC client and map selected validated claims into a local draft after sign-in. The same
-implementation can serve multiple independently configured authorities. The current runtime ships the Manual provider.
+clients. The optional [OpenID Connect module](../40-extensions/x-oidc.md) uses those clients and maps selected validated claims into a local
+draft. Its implementation can serve multiple independently configured authorities. The core `x` module supplies the Manual provider.
 
 See [Identity](../30-subsystems/70-identity.md) for the contract, configuration, and lifecycle.
