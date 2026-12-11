@@ -46,8 +46,7 @@
         {
             "path": "/api/auth/me",
             "handler": "DProjects.XShell.Middlewares.MeMiddleware",
-            "authorization": "authenticated",
-            // "authorization": "admin-only",
+            "authorization": "admin-only",
             "options": {"claims": ["name", "role"]}
         },
         {
