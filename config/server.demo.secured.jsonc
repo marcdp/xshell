@@ -3,6 +3,7 @@
         "environment": "Development"
     },
 
+    // Authentication configuration for the demo server
     "authentication": {
         "schemes": {
             "api-key": {
@@ -25,6 +26,7 @@
         }
     },
 
+    // Authorization configuration for the demo server
     "authorization": {
         "policies": {
             "authenticated": {
@@ -34,6 +36,7 @@
         }
     },
 
+    // Middleware configuration for the demo server
     "middlewares": [
         {
             "path": "/api/auth/me",
