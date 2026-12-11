@@ -153,8 +153,8 @@ if (expanded) {
                     sampledArrayBufferMiB:Number((sampledArrayBuffers / 2 ** 20).toFixed(3))});
             };
             await measure("Restricted deletion", target => identities.remove(target.id));
-            await measure("Parallel all-owner inventories", () => Promise.all([
-                vault.secrets.list({all:true}), vault.keys.list({all:true}), vault.certificates.list({all:true}), vault.connections.list({all:true})
+            await measure("Parallel Identity inventories", () => Promise.all([
+                owner.secrets.list(), owner.keys.list(), owner.certificates.list(), owner.connections.list()
             ]));
             database.identities.deleteRecord("identities", owner.id);
             await measure("Verified orphan inventory", () => vault.orphans.list());

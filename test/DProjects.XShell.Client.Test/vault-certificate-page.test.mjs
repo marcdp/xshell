@@ -3,14 +3,16 @@ import test from "node:test";
 
 import CertificatePage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-certificate.js";
 
+const fixtureOwner = "8d454a88-1834-4a81-b1f2-4c3627e62fd5";
+
 const original = {
-    id:"b1be49d5-0013-40c2-b9dd-f838b3d975f5", identityId:null, name:"company", label:"CA", description:"Original details", type:"public", format:"der", fileName:"original.cer",
+    id:"b1be49d5-0013-40c2-b9dd-f838b3d975f5", identityId:fixtureOwner, name:"company", label:"CA", description:"Original details", type:"public", format:"der", fileName:"original.cer",
     size:4, fingerprint:"a".repeat(64), createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T00:00:00.000Z", revision:2
 };
 
-const expected = {identityId:null, expectedId:original.id, expectedRevision:original.revision};
+const expected = {expectedId:original.id, expectedRevision:original.revision};
 
-function createEditor(certificateName = "", {identityId = null, identity, signal} = {}) {
+function createEditor(certificateName = "", {identityId = fixtureOwner, identity, signal} = {}) {
     // Record calls at the local file, Vault, and Page boundaries.
     const state = {...structuredClone(CertificatePage.state), identityId, certificateId:certificateName ? original.id : null};
     const calls = {getInfo:[], import:[], update:[], close:0};
@@ -25,6 +27,16 @@ function createEditor(certificateName = "", {identityId = null, identity, signal
             async export() { assert.fail("Editing must not export file data."); }
         }
     };
+    if (!identity && identityId === fixtureOwner) {
+        const methods = Object.fromEntries(Object.entries(vault.certificates).map(([name]) => [name, (...args) => {
+            const {signal, interactive, ...fields} = args.at(-1);
+            assert.ok(signal instanceof AbortSignal);
+            assert.equal(interactive, false);
+            args[args.length - 1] = fields;
+            return vault.certificates[name](...args);
+        }]));
+        identity = {id:fixtureOwner, getInfo:async () => ({id:fixtureOwner, name:"owner", label:"Owner", provider:"manual"}), certificates:methods};
+    }
     const identities = {
         async get(id) { return id === identity?.id ? identity : undefined; },
         async manage(id, {edit}, {provider, signal}) {
@@ -78,7 +90,7 @@ test("certificate editor imports a local personal file on Save and clears the or
     assert.equal(reads, 1);
     assert.deepEqual(calls.import, [{
         name:"signing", data:Uint8Array.of(255, 0, 3, 5),
-        options:{identityId:null, type:"personal", format:"pkcs12", fileName:"original.pfx", label:"Work", description:"Local copy"}
+        options:{type:"personal", format:"pkcs12", fileName:"original.pfx", label:"Work", description:"Local copy"}
     }]);
     assert.deepEqual(bytes, new Uint8Array(4));
     assert.equal(calls.close, 1);
@@ -109,7 +121,7 @@ test("certificate editor validates size before reading and can retry a failed pu
     vault.certificates.import = importFile;
     await controller.save();
     assert.deepEqual(calls.import, [{
-        name:"ca", data:bytes, options:{identityId:null, type:"public", format:"der", fileName:"local.cer", label:"", description:""}
+        name:"ca", data:bytes, options:{type:"public", format:"der", fileName:"local.cer", label:"", description:""}
     }]);
     assert.equal(calls.close, 1);
 });
@@ -118,7 +130,7 @@ test("certificate editor displays immutable metadata and updates descriptive fie
     const {state, calls, controller} = createEditor(original.name);
     await controller.load();
     assert.equal(state.editing, true);
-    assert.deepEqual(calls.getInfo, [{identityId:null}]);
+    assert.deepEqual(calls.getInfo, [{}]);
     for (const field of ["fileName", "size", "fingerprint", "revision"]) assert.equal(state[field], original[field]);
     assert.equal(state.typeDisplay, "Public");
     assert.equal(state.formatDisplay, "DER");

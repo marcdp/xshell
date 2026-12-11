@@ -3,14 +3,16 @@ import test from "node:test";
 
 import SecretPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-secret.js";
 
+const fixtureOwner = "8d454a88-1834-4a81-b1f2-4c3627e62fd5";
+
 const metadata = {
-    id:"455afbd3-18a3-4f06-8c11-bb18acca3da4", identityId:null, name:"token", label:"API token", description:"API credential",
+    id:"455afbd3-18a3-4f06-8c11-bb18acca3da4", identityId:fixtureOwner, name:"token", label:"API token", description:"API credential",
     createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T00:00:00.000Z", revision:2
 };
 
-const expected = {identityId:null, expectedId:metadata.id, expectedRevision:metadata.revision};
+const expected = {expectedId:metadata.id, expectedRevision:metadata.revision};
 
-function createPage({secretName = "", identityId = null, identity, signal, value = "decrypted value", status = "unlocked"} = {}) {
+function createPage({secretName = "", identityId = fixtureOwner, identity, signal, value = "decrypted value", status = "unlocked"} = {}) {
     // Record service calls and deliver status events to the Page's subscription.
     const state = {...structuredClone(SecretPage.state), secretId:secretName ? metadata.id : null, identityId};
     const calls = {get:[], getInfo:[], set:[], close:[]};
@@ -27,6 +29,16 @@ function createPage({secretName = "", identityId = null, identity, signal, value
             },
         }
     };
+    if (!identity && identityId === fixtureOwner) {
+        const methods = Object.fromEntries(Object.entries(vault.secrets).map(([name]) => [name, (...args) => {
+            const {signal, interactive, ...fields} = args.at(-1);
+            assert.ok(signal instanceof AbortSignal);
+            assert.equal(interactive, false);
+            args[args.length - 1] = fields;
+            return vault.secrets[name](...args);
+        }]));
+        identity = {id:fixtureOwner, getInfo:async () => ({id:fixtureOwner, name:"owner", label:"Owner", provider:"manual"}), secrets:methods};
+    }
     const identities = {
         async get(id) { return id === identity?.id ? identity : undefined; },
         async manage(id, {edit}, {provider, signal}) {
@@ -69,7 +81,7 @@ test("secret editor creates Text and JSON secrets with optional metadata", async
 
         assert.deepEqual(calls.get, []);
         assert.deepEqual(calls.getInfo, []);
-        assert.deepEqual(calls.set, [["github-token", value, {identityId:null, createOnly:true, label:"GitHub token", description:"API authentication"}]]);
+        assert.deepEqual(calls.set, [["github-token", value, {createOnly:true, label:"GitHub token", description:"API authentication"}]]);
         assert.deepEqual(calls.close, [undefined]);
         assert.equal(state.editorValue, "");
     }
@@ -93,8 +105,8 @@ test.skip("Secret editor discards a late read and cannot write to a replacement 
 test("secret editor loads and updates a JSON value and its metadata", async () => {
     const {state, calls, controller} = createPage({secretName:"token", value:{scope:"read"}});
     await controller.load();
-    assert.deepEqual(calls.get, [["token", {...expected, interactive:false}]]);
-    assert.deepEqual(calls.getInfo, [{identityId:null}]);
+    assert.deepEqual(calls.get, [["token", expected]]);
+    assert.deepEqual(calls.getInfo, [{}]);
     assert.equal(state.name, "token");
     assert.equal(state.label, "API token");
     assert.equal(state.description, "API credential");
@@ -147,7 +159,7 @@ test("secret editor rejects blank names, empty Text, invalid JSON, and duplicate
     await controller.save();
     assert.match(state.error, /already exists/u);
     assert.deepEqual(calls.getInfo, []);
-    assert.deepEqual(calls.set, [["token", 42, {identityId:null, createOnly:true, label:"", description:""}]]);
+    assert.deepEqual(calls.set, [["token", 42, {createOnly:true, label:"", description:""}]]);
     assert.deepEqual(calls.close, []);
 });
 

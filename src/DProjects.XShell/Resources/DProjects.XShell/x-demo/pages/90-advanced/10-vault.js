@@ -20,8 +20,8 @@ export default {
 
     template: `
         <p>The <code>vault</code> service provides encrypted browser-local
-        storage. When the vault is locked or uninitialized, calling
-        <code>vault.secrets.get()</code> automatically opens the authentication Page.</p>
+        storage. Choose an Identity by name. When Vault is locked or uninitialized,
+        <code>identity.secrets.get()</code> opens the authentication Page.</p>
 
         <h2>Vault status</h2>
         <p>Set the duration for future Vault sessions in Preferences. When automatic locking is enabled, unlocking sets a fixed deadline.</p>
@@ -42,17 +42,14 @@ export default {
             x-attr:message="state.message"></x-notice>
 
         <h2>Secret operations</h2>
-        <p>All operations below request authentication automatically when
-        required. This example only modifies its own sample secret.</p>
+        <p>Use your Identity Provider in Preferences to create a Secret named <code>x-demo-vault-example</code>
+        with the JSON value shown below, then enter that Identity’s name.</p>
+        <x-datafield label="Identity name" type="text" x-model="state.identityName"></x-datafield>
 
         <p>
-            <x-button label="Save example" command="save"
-                x-attr:disabled="state.busy"></x-button>
             <x-button label="Read example" command="read"
                 x-attr:disabled="state.busy"></x-button>
             <x-button label="List example" command="list"
-                x-attr:disabled="state.busy"></x-button>
-            <x-button label="Delete example" command="remove"
                 x-attr:disabled="state.busy"></x-button>
         </p>
 
@@ -68,21 +65,15 @@ export default {
         <p>The first call to <code>get()</code> prompts for initialization or
         unlocking if necessary. The other operations then use the unlocked vault.</p>
 
-        <x-code language="javascript" x-pre>// Automatically authenticate when needed
-const value = await vault.secrets.get("x-demo-vault-example");
+        <x-code language="javascript" x-pre>// Resolve the owner explicitly.
+const identity = await identities.getByName("office");
+const value = await identity.secrets.get("x-demo-vault-example");
+const entries = await identity.secrets.list();
 
-// These methods require an unlocked vault
-await vault.secrets.set("x-demo-vault-example", {
-    message: "Hello from XShell"
-}, {
-    label: "XShell demo secret"
-});
-
-const entries = await vault.secrets.list();
-await vault.secrets.remove("x-demo-vault-example");</x-code>
+const sampleValue = {demo:"xshell-vault-example", message:"Hello from XShell"};</x-code>
 
         <h2>Authenticated requests</h2>
-        <p>Discover provider schemas even when locked. Add a Connection to an Identity in Vault Preferences, then request a URL in the Connection realm.
+        <p>Discover provider schemas even when locked. Add a Connection through an Identity Provider in Identities Preferences, then request a URL in the Connection realm.
         This example is illustrative and does not send a request.</p>
         <p>Use an authenticated read-only endpoint with <strong>Test connection</strong> in Preferences. HTTP Message Signature signs the
         test GET and supports uploads up to 8 MiB. HTTP Digest handles a challenge before sending the authenticated GET and also supports HEAD.</p>
@@ -110,15 +101,14 @@ await vault.secrets.remove("x-demo-vault-example");</x-code>
         </x-datafields>
 
         <h2>Security</h2>
-        <p>This demo stores a harmless example value. It never displays
-        unrelated secret values or modifies an existing record that does not
-        match its sample marker.</p>
+        <p>This demo displays the Secret only if it matches the sample value.</p>
 
         <p>Locking the vault affects every connected tab of this application.
         Vault Manager handles passwords, vault administration, and passkeys. Each passkey has a unique ID and an editable display label.</p>
     `,
 
     state: {
+        identityName: "",
         status: "Loading",
         expires: "None",
         busy: false,
@@ -130,7 +120,7 @@ await vault.secrets.remove("x-demo-vault-example");</x-code>
         lastEvent: "None"
     },
 
-    controller({vault, bus, events, navigation, page, state}) {
+    controller({vault, identities, dialog, bus, events, navigation, page, state}) {
         let alive = true;
 
         const sync = () => {
@@ -152,14 +142,16 @@ await vault.secrets.remove("x-demo-vault-example");</x-code>
             state.message = "";
 
             try {
-                // Automatically opens initialization/unlock dialog.
-                const existing = await vault.secrets.get(SAMPLE_ID);
+                // Authenticate through the explicitly selected Identity.
+                const identity = await identities.getByName(state.identityName.trim());
+                if (!identity) throw new Error("Enter the name of an existing Identity.");
+                const existing = await identity.secrets.get(SAMPLE_ID);
                 if (!alive) return;
 
                 await action(existing);
                 if (!alive) return;
 
-                const entries = await vault.secrets.list();
+                const entries = await identity.secrets.list();
                 if (!alive) return;
 
                 state.exists = entries.some(item => item.name === SAMPLE_ID)
@@ -182,14 +174,6 @@ await vault.secrets.remove("x-demo-vault-example");</x-code>
                     state.busy = false;
                     page.invalidate?.();
                 }
-            }
-        };
-
-        const checkSample = existing => {
-            if (existing !== undefined && !isSample(existing)) {
-                throw new Error(
-                    "The example identifier contains unrelated data."
-                );
             }
         };
 
@@ -220,20 +204,14 @@ await vault.secrets.remove("x-demo-vault-example");</x-code>
             },
 
             async authenticate() {
-                await run(async () => {}, "Vault ready.");
-            },
-
-            async save() {
-                await run(async existing => {
-                    checkSample(existing);
-
-                    await vault.secrets.set(SAMPLE_ID, SAMPLE_VALUE, {
-                        label: "XShell demo secret",
-                        description: "XShell Cookbook example"
-                    });
-
-                    if (alive) state.value = "Not read";
-                }, "Example saved.");
+                // Open Vault authentication independently of the Identity selection.
+                try {
+                    if (!vault.options.pageUnlock) throw new Error("Vault authentication Page is not configured.");
+                    await dialog.open({href:vault.options.pageUnlock, context:{vaultGeneration:vault.generationSignal}});
+                    sync();
+                } catch (error) {
+                    if (alive) state.error = error?.message || String(error);
+                }
             },
 
             async read() {
@@ -250,18 +228,6 @@ await vault.secrets.remove("x-demo-vault-example");</x-code>
 
             async list() {
                 await run(async () => {}, "List refreshed.");
-            },
-
-            async remove() {
-                await run(async existing => {
-                    checkSample(existing);
-
-                    if (existing !== undefined) {
-                        await vault.secrets.remove(SAMPLE_ID);
-                    }
-
-                    if (alive) state.value = "Not read";
-                }, "Example deleted.");
             },
 
             async lock() {

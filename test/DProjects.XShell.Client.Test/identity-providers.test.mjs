@@ -109,8 +109,8 @@ test("providers enforce native Identity and Vault ownership and recover incomple
                     observed.pending = identity.id;
                     await identity.secrets.set("token", "synthetic-only", {createOnly:true});
                     check(!(await identities.has(identity.id)), "Pending metadata leaked");
-                    check(!(await vault.secrets.list({all:true})).some(row => row.identityId === identity.id), "Pending inventory leaked");
-                    await rejects(vault.secrets.get("token", {identityId:identity.id}), /identity-not-found/);
+                    check(!await identities.get(identity.id), "Pending resources were exposed by an ordinary Identity handle");
+                    check(!(await vault.orphans.list({collection:"secrets"})).some(row => row.identityId === identity.id), "Pending inventory leaked");
                     if (input === "failure") throw new Error("sensitive fixture error");
                     if (input === "failed-write") await identity.secrets.set("token", "duplicate", {createOnly:true}).catch(() => {});
                     if (input === "session-loss") await vault.lock();
@@ -173,10 +173,8 @@ test("providers enforce native Identity and Vault ownership and recover incomple
         const second = await identities.createWithProvider("second", "second");
         check((await item.getInfo()).provider === "first" && (await second.getInfo()).provider === "second", "Provider registration switched");
         check(item.secrets.set === undefined && await item.secrets.get("token") === "synthetic-only", "Ordinary handle authority or consumption is wrong");
-        await rejects(vault.secrets.set("token", "overwrite", {identityId:item.id}), /identity-management-required/);
-        await rejects(vault.secrets.remove("token", {identityId:item.id}), /identity-management-required/);
-        await vault.secrets.set("token", "unassociated");
-        check(await vault.secrets.get("token") === "unassociated", "Unassociated management was lost");
+        check(vault.secrets === undefined && vault.keys === undefined && vault.certificates === undefined &&
+            vault.connections.create === undefined, "Vault exposed a parallel resource management API");
         observed.work = async identity => {
             await rejects(identity.update({provider:"second"}), /unknown fields/);
             await rejects(identity.secrets.set("token", "wrong", {identityId:second.id}), /ownership selectors/);
@@ -247,7 +245,7 @@ test("providers enforce native Identity and Vault ownership and recover incomple
         await managing;
         await identities.remove(item.id, {cascade:true});
         check(!await identities.has(item.id) && !observed.removalHookRead, "Local removal reached a provider hook");
-        check(!((await vault.keys.list({all:true})).some(row => row.identityId === item.id)), "Cascade left a managed resource behind");
+        check(!((await vault.orphans.list({collection:"keys"})).some(row => row.identityId === item.id)), "Cascade left a managed resource behind");
 
         // Recreate a historical registry around a real encrypted Vault record in this isolated browser.
         await edit(uuid, "set", ["legacy-token", "persisted-vault-value"], "secrets");

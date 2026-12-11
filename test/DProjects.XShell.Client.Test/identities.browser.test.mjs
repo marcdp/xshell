@@ -12,7 +12,8 @@ import {managedFixtureHandle, managedVaultFixture, withTestIdentityProvider} fro
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
 const fixture = `<!doctype html><script type="module">
     import Identities from "/services/identities/identities.js";
-    import Vault from "/services/vault/vault.js";
+    import Vault, {accessIdentityResource} from "/services/vault/vault.js";
+    import {isResourceMutation, resourceOptionSpecs} from "/services/vault/protocol.js";
     import {indexedDBName} from "/utils/storage-names.js";
     const withTestIdentityProvider = (${withTestIdentityProvider});
     const managedVaultFixture = (${managedVaultFixture});
@@ -43,7 +44,7 @@ const fixture = `<!doctype html><script type="module">
             service[method] = async (...args) => managedFixtureHandle(await read(...args), manage);
         }
         service.update = update;
-        const open = () => managedVaultFixture(getVault(), manage);
+        const open = () => managedVaultFixture(getVault(), manage, undefined, config, initialProfile);
         const workflows = [];
         const hold = async id => {
             const ready = Promise.withResolvers(), end = Promise.withResolvers();
@@ -357,7 +358,7 @@ async function exerciseVaultOwnership() {
     const peerVault = peer.getVault(), peerOptions = id => frame.contentWindow.JSON.parse(JSON.stringify({identityId:id}));
     const first = await service.create({name:"first", label:"First"}), second = await service.create({name:"second", label:"Second"});
     const missing = crypto.randomUUID(), file = new Uint8Array([0x30, 0x00]);
-    const scopes = [null, first.id, second.id].map(identityId => ({identityId}));
+    const firstScope = {identityId:first.id}, secondScope = {identityId:second.id};
     const collections = [
         ["secrets", (name, options) => vault.secrets.set(name, options?.identityId ?? "local", options)],
         ["keys", (name, options) => vault.keys.create(name, options)],
@@ -365,36 +366,34 @@ async function exerciseVaultOwnership() {
     ];
     for (const [kind, create] of collections) {
         const api = vault[kind];
-        await create("default");
-        for (const scope of scopes) await create("shared", scope);
+        await rejects(create("default"), /Identity UUID/);
+        for (const scope of [firstScope, secondScope]) await create("shared", scope);
         equal(await peerVault[kind].has("shared", peerOptions(first.id)), true);
-        equal((await api.getInfo("shared")).identityId, null);
-        equal((await api.getInfo("shared", scopes[1])).identityId, first.id);
-        equal((await api.list()).map(({name}) => name), ["default", "shared"]);
-        equal((await api.list(scopes[2])).map(({identityId}) => identityId), [second.id]);
-        equal((await api.list({all:true})).map(({identityId}) => identityId).sort(), [null, null, first.id, second.id].sort());
+        equal((await api.getInfo("shared", firstScope)).identityId, first.id);
+        equal((await api.list(firstScope)).map(({name}) => name), ["shared"]);
+        equal((await api.list(secondScope)).map(({identityId}) => identityId), [second.id]);
         await rejects(create("missing", {identityId:missing}), /identity-not-found/);
         await rejects(create("invalid", {identityId:""}), /UUID/);
-        await rejects(api.list({all:true, identityId:null}), /single ownership selector/);
-        await rejects(api.has("shared", {all:true}), /unknown property/);
-        const original = await api.getInfo("shared", scopes[1]);
+        await rejects(api.list({all:true, identityId:null}), /Identity UUID/);
+        await rejects(api.has("shared", {all:true}), /supported properties|Identity UUID/);
+        const original = await api.getInfo("shared", firstScope);
         if (kind === "secrets") {
-            await rejects(create("shared", {...scopes[1], createOnly:true}), /already exists/);
-            await api.set("shared", 42, scopes[1]);
-            equal(await api.get("shared", scopes[1]), 42);
-            equal(await api.get("shared"), "local");
-            if (!(await api.getInfo("shared", scopes[1])).lastUsedAt) throw new Error("Secret usage was not recorded.");
+            await rejects(create("shared", {...firstScope, createOnly:true}), /already exists/);
+            await api.set("shared", 42, firstScope);
+            equal(await api.get("shared", firstScope), 42);
+            equal(await api.get("shared", secondScope), second.id);
+            if (!(await api.getInfo("shared", firstScope)).lastUsedAt) throw new Error("Secret usage was not recorded.");
         } else {
-            await rejects(create("shared", scopes[1]), /already exists/);
-            await rejects(api.update("shared", {identityId:second.id}, scopes[1]), /unknown/);
-            await api.update("shared", {label:"Edited"}, scopes[1]);
-            equal((await api.getInfo("shared", scopes[1])).label, "Edited");
+            await rejects(create("shared", firstScope), /already exists/);
+            await rejects(api.update("shared", {identityId:second.id}, firstScope), /unknown/);
+            await api.update("shared", {label:"Edited"}, firstScope);
+            equal((await api.getInfo("shared", firstScope)).label, "Edited");
         }
         equal(typeof api.rename, "undefined");
-        const edited = await api.getInfo("shared", scopes[1]);
+        const edited = await api.getInfo("shared", firstScope);
         equal([edited.id, edited.name, edited.identityId], [original.id, "shared", first.id]);
-        await create("default", scopes[1]);
-        equal((await api.getInfo("default", scopes[1])).identityId, first.id);
+        await create("default", firstScope);
+        equal((await api.getInfo("default", firstScope)).identityId, first.id);
         const soleOwner = await service.create({name:kind, label:kind});
         await create("only", {identityId:soleOwner.id});
         await rejects(service.remove(soleOwner.id), /identity-owned-resources/);
@@ -402,13 +401,14 @@ async function exerciseVaultOwnership() {
         await service.remove(soleOwner.id);
     }
     const message = new Uint8Array([1, 2, 3]);
-    const signature = await vault.keys.sign("default", message, scopes[1]);
-    equal(await vault.keys.verify("default", message, signature, scopes[1]), true);
-    equal(await vault.keys.verify("default", message, signature), false);
+    const signature = await vault.keys.sign("default", message, firstScope);
+    equal(await vault.keys.verify("default", message, signature, firstScope), true);
+    await vault.keys.create("default", secondScope);
+    equal(await vault.keys.verify("default", message, signature, secondScope), false);
     await vault.lock();
-    equal(await vault.secrets.has("shared"), true);
-    await rejects(vault.secrets.has("default", scopes[1]), /locked/);
-    await rejects(vault.secrets.get("default", {...scopes[1], interactive:false}), /locked/);
+    await rejects(vault.secrets.has("shared", secondScope), /locked/);
+    await rejects(vault.secrets.has("default", firstScope), /locked/);
+    await rejects(vault.secrets.get("default", {...firstScope, interactive:false}), /locked/);
     await rejects(service.remove(first.id), /locked/);
     await vault.unlock({password});
     await rejects(service.remove(first.id, {expectedRevision:2}), /identity-conflict/);
@@ -418,11 +418,12 @@ async function exerciseVaultOwnership() {
     await service.remove(cascaded.id, {cascade:true, expectedRevision:1});
     equal(await peer.service.has(cascaded.id), false);
     for (const [collection] of collections) {
-        const remaining = await peerVault[collection].list(frame.contentWindow.JSON.parse('{"all":true}'));
-        equal(remaining.some(record => record.identityId === cascaded.id), false);
+        await rejects(peerVault[collection].list(peerOptions(cascaded.id)), /identity-not-found/);
+        const remaining = await peerVault[collection].list(peerOptions(second.id));
+        equal((await vault.orphans.list({collection})).some(record => record.identityId === cascaded.id), false);
         equal(remaining.some(record => record.identityId === second.id && record.name === "shared"), true);
     }
-    equal(await vault.secrets.get("shared"), "local");
+    equal(await vault.secrets.get("shared", secondScope), second.id);
 
     // Force both orderings with actual registry and lifecycle locks across two documents.
     const createFirst = await service.create({name:"creation-first", label:"Creation first"});
@@ -476,7 +477,7 @@ async function exerciseVaultOwnership() {
         await maintenance;
         equal(await vault.ready(), "locked");
         await vault.unlock({password});
-        equal(await vault.secrets.has("pending", scopes[1]), false);
+        equal(await vault.secrets.has("pending", firstScope), false);
     } finally {
         gate.release();
         completeMaintenance.resolve();
@@ -500,7 +501,7 @@ async function exerciseVaultOwnership() {
         await gate.done;
         equal(await vault.ready(), "locked");
         await vault.unlock({password});
-        equal(await vault.secrets.get("shared", scopes[1]), 42);
+        equal(await vault.secrets.get("shared", firstScope), 42);
     }
     runtime.dispose();
     peer.dispose();
@@ -569,7 +570,7 @@ async function exerciseConnectionOwnership() {
         await writeOwner(store => store.delete(second.id));
         equal((await vault.connections.fetch(realm)).status, 204);
         equal(await second.connections.fetch(realm).catch(error => error.code), "identity-not-found");
-        equal(await vault.connections.list({all:true}).catch(error => error.code), "vault-orphaned-resource");
+        equal((await vault.orphans.list({collection:"connections"}))[0].identityId, second.id);
 
         // The Filesystem selector can still show healthy Connections using the real scoped metadata API.
         const {default:detail} = await import("/x-filesystem/pages/preferences/filesystems-detail.js");

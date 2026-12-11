@@ -143,61 +143,30 @@ that only understands Identity schema 1; Vault's database schema and encrypted f
 
 ## Vault resource ownership
 
-| Collection | Ownership |
-| --- | --- |
-| Secrets | `identityId: UUID \| null` |
-| Keys | `identityId: UUID \| null` |
-| Certificates | `identityId: UUID \| null` |
-| Connections | `identityId: UUID` |
-| Passkeys | Vault-wide authentication registrations with no Identity association. |
-
-An associated resource has exactly one owner. A name is unique within its collection and ownership scope, where the scope is an Identity UUID
-or the intentionally unassociated scope. Two Identities and the unassociated scope can each have a Secret named `api-token` and a Key named
-`signing-key`. Each record retains an immutable internal UUID. Ownership is immutable after creation. Normal metadata edits and supported resource
-metadata changes preserve it. Any future reassignment would require an explicit operation that preserves cryptographic integrity and lifecycle guarantees.
-
-Named resource indexes use the canonical `ownerScope` and the tuple `[ownerScope, name]`. The internal scope is an owner UUID or the empty string
-for an unassociated resource. IndexedDB does not index `null` as a valid key component. A unique compound index using
-nullable `identityId` alone would leave unassociated names outside the uniqueness check. The implementation must enforce uniqueness in both
-scopes and keep intentionally unassociated records distinct from records whose owners cannot be resolved.
+Every operational Vault resource belongs to exactly one Identity, and every Identity belongs to exactly one Identity Provider.
+Secrets, Keys, Certificates, and Connections record the immutable Identity UUID. Their lowercase slug names are unique within each
+collection and owner. Master password configuration, Vault unlock Passkeys, wrapping keys, and storage metadata belong to Vault.
 
 ### Cryptographic integrity
 
-Authenticate resource ownership using the encrypted record's additional authenticated data (AAD). The AAD binds the record UUID, collection or
-resource type, ownership scope (the Identity UUID or an explicit unassociated scope), immutable resource identity, algorithm or provider type
-where applicable, field purpose, and encrypted record format version. Preserve existing immutable field bindings, including the Connection realm.
-Index entries and plaintext storage fields are lookup inputs. Vault must verify the record under the expected scope before protected use and
-must reject integrity failures. Changing a plaintext owner or index must never make a resource usable under another Identity or in the
-unassociated scope. Exact AAD encoding and record layout are implementation decisions.
+Vault authenticates resource type, owner UUID, immutable resource identity, algorithm or provider details where applicable, field purpose,
+and record format version. The worker validates the authoritative owner and authenticates a persisted record before use. An altered
+plaintext owner or index cannot make the record usable by a different Identity.
 
 ### Direct and scoped APIs
 
-The direct and scoped contracts use explicit per-operation option envelopes. See the [complete handle API](../30-subsystems/70-identity.md#scoped-vault-resources).
+Identity handles bind the original UUID for resource consumption. Provider management handles allow creation, update, and removal for
+that same UUID under the registered provider. The worker validates ownership and management admission. These are cooperative checks
+within trusted same-origin code. See the [complete handle API](../30-subsystems/70-identity.md#scoped-vault-resources).
 
 ```js
-await vault.secrets.set("application-secret", value);
-await vault.secrets.set("api-token", token, {identityId});
-await vault.keys.create("signing-key", {identityId, algorithm:"ML-DSA-65"});
-
-const identity = await identities.get(identityId);
-const info = await identity.getInfo();
-console.log(info.claims);
-
-await identity.secrets.set("api-token", token);
-const storedToken = await identity.secrets.get("api-token", {interactive:false});
-await identity.keys.create("signing-key", {algorithm:"ML-DSA-65"});
-await identity.keys.sign("signing-key", data);
-await identity.certificates.list();
-await identity.connections.list();
+const identity = await identities.getByName("office");
+const token = await identity.secrets.get("api-token", {interactive:false});
+const signature = await identity.keys.sign("signing-key", data);
 ```
 
-Named retrieval, modification, removal, and cryptographic operations address one scope. Omitting the owner for Secrets, Keys, and Certificates
-selects the unassociated scope. Administrative inventory may explicitly span all scopes. Authenticated Fetch resolution is a separate routing
-operation. The direct Vault APIs validate associated ownership even when the caller uses no Identities Service handle.
-
-Identity handles attach their immutable UUID to authoritative Vault operations. A caller cannot override that scope. A handle can exist before
-Vault initialization or unlock and cannot grant protected access after its Identity is removed. Handles hold no confidential resource cache,
-decrypted credentials, or authentication implementation. They persist no Vault resources in the Identity database.
+Vault retains application-wide authenticated Fetch and provider discovery. Routing authorizes each selected Connection against its
+persisted owner. Verified orphan administration can remove exact authenticated records whose owner UUID is absent.
 
 ### Authentication and interaction
 
@@ -293,7 +262,7 @@ An initialized Vault must be unlocked. A reliably empty uninitialized Vault can 
 Explicit `cascade:true` extends the original restricted policy. The worker deletes associated Secrets, Keys, Certificates, and Connections
 in one Vault transaction, using authenticated ownership and resource UUIDs. It then deletes the Identity in a separate registry transaction.
 A concurrent resource creation must commit before verification or await the outcome of removal. Other Identities, their resources,
-unassociated resources, and Passkeys are preserved.
+and Vault Passkeys are preserved.
 
 The databases commit independently. When Vault deletion commits and Identity deletion fails, the worker reports `identity-removal-partial`,
 keeps the Identity, and publishes resource notifications for the committed deletions. The caller can explicitly retry Identity removal.
@@ -302,14 +271,13 @@ On successful registry deletion the worker publishes the Identity removal notifi
 ### Missing owners and administrative removal
 
 Independent restore or interrupted storage operations can leave a resource with an unresolved, authenticated owner UUID. Preserve the resource
-and the UUID. It remains distinct from an intentionally unassociated resource and is excluded from normal owner-scoped use and authenticated
-routing. An authenticated Connection with a missing owner is an orphan. A Connection whose stored ownership fails authentication is an integrity
+and the UUID. Normal Identity-scoped access and authenticated routing exclude it. An authenticated Connection with a missing owner is an orphan. A Connection whose stored ownership fails authentication is an integrity
 failure and must never be treated as an orphan, routed, or silently bypassed to make another route succeed.
 
 Authenticated Vault administration may enumerate verified orphan records and explicitly remove one by its exact collection, resource UUID, and
 original owner UUID, and observed resource revision. Recheck ownership, current owner absence, and the record in a guarded transaction under
 exclusive lifecycle admission. A missing or unreadable registry cannot establish absence. Never expose
-credentials through this workflow or automatically delete, reassign, or convert an orphan into an unassociated resource. Restoring the correct
+credentials through this workflow or automatically delete or reassign an orphan. Restoring the correct
 Identity with its original UUID can restore normal access when the record passes Vault's integrity checks. Labels, issuers, subjects, and claims
 play no role in ownership recovery.
 
@@ -354,10 +322,8 @@ updates require the observed revision; external changes preserve the local draft
 The confirmation defaults to restricted deletion and offers an unchecked cascade option. If Vault is locked, users unlock it in Vault Preferences
 before retrying removal.
 
-Associated resource sections require explicit Vault authentication. Both views reuse the same resource editors and do not show confidential
-metadata or counts while locked. The global manager filters across all owners, the unassociated scope, or one Identity. Creation selects an owner
-when applicable and requires one for Connections; an Identity-oriented Page fixes the scope. Editing cannot change ownership. Only the worker's
-verified orphan inventory supports individual orphan removal, and normal all-owner inventories never silently omit orphans.
+Operational resource sections open under the bound Identity and require Vault authentication. Provider Pages reuse the Manual editors
+with a fixed owner UUID. Vault Preferences manages Vault authentication, storage, and individual verified orphan removal.
 
 Status, generation, and reset invalidation clear protected lists, close out stale editor operations, and leave independent metadata intact.
 Committed changes refresh the relevant authoritative state; notifications are not themselves record or ownership proof.
@@ -392,14 +358,11 @@ cross-database atomicity. Remote storage, schedules, conflict resolution, archiv
 
 ## Alpha compatibility and reset
 
-XShell accepts a clean storage reset for this alpha transition. Existing Identity and Vault data and incompatible backups need not be preserved.
-New database schemas, encrypted record formats, worker protocol versions, and backup compatibility versions may be introduced as needed.
-Use a clean install or a clearly explained and explicitly authorized reset of the affected application's and Profile's storage. Detect old layouts
-and handle them deliberately. Ordinary startup must never silently delete databases, clear incompatible data, or reinterpret an old layout as empty.
-
-Exclude automatic export or conversion of old Vault Identities, re-encryption of existing resources to add ownership, migration of the old Connection
-layout, compatibility wrappers for `vault.identities`, long-term support for obsolete storage schemas, and migration journals or frameworks for
-this transition. Preserving existing alpha data is outside the acceptance criteria for implementation.
+Vault schema 5 switches named indexes to the Identity UUID. Protocol 31 rejects obsolete handshakes, and earlier worker code cannot
+open the upgraded database. After the schema transition, a password or Passkey unlock authenticates the exact legacy unassociated records
+before deleting them and the pending cleanup marker in one transaction. This preserves existing associated encrypted records, Identity UUIDs
+and provider associations, and Vault authentication. Failed authentication of a cleanup candidate preserves the data and reports an error.
+See [Vault storage](../30-subsystems/100-vault.md#vault-storage) for current compatibility.
 
 The [Vault reset](../30-subsystems/100-vault.md#resetting-the-vault) operation explicitly deletes only the Vault database at the admitted application
 mount and Profile. It is available without successful Vault authentication or a working worker handshake. The document takes shared Profile
@@ -446,7 +409,7 @@ Rejected for the initial architecture. Reconsider if a concrete requirement emer
 
 - Identities become available application-wide without Vault authentication. Other Services can select principals independently, and scoped handles
   simplify protected access using a single Vault implementation and reusable Connection providers.
-- Vault manages associated and unassociated resources within the existing session. The retired Principal and provider credential architecture
+- Vault protects Identity-owned resources within the existing session. The retired Principal and provider credential architecture
   stays retired. Ownership adds organizational and lifecycle semantics within that session and grants no separate encryption or authorization boundary.
 - Identity metadata is stored in cleartext. Separate databases require lifecycle coordination, and Identity deletion may require Vault authentication.
   Independent restoration can create orphans that require deliberate management.
@@ -456,7 +419,7 @@ Rejected for the initial architecture. Reconsider if a concrete requirement emer
 
 1. **Independent Identities Service.** Register the Service and contract, define the entity and metadata operations, add independent IndexedDB
    persistence, and establish Profile admission and foundational lifecycle coordination.
-2. **Vault resource ownership.** Add optional ownership of Secrets, Keys, and Certificates. Define scoped naming and indexes, authenticated record
+2. **Vault resource ownership.** Require Identity ownership of Secrets, Keys, Certificates, and Connections. Define scoped naming and indexes, authenticated record
    formats, and protected Vault APIs. Enforce restricted independent Identity deletion for all three collections and drain dependent Vault
    generations before maintenance acquires Identity locks.
 3. **Connections decoupling.** Expose Connections as a first-level Vault collection owned by independent Identities. Update worker-side Identity

@@ -58,44 +58,29 @@ not a guarantee. The master password remains the permanent recovery method wheth
 
 ## Lifecycle and API
 
-The Service exposes `vault.secrets`, `vault.keys`, `vault.certificates`, and `vault.connections` through getter-only properties.
-Use `vault.passkeys` to manage passkeys and `vault.orphans` to administer verified orphans.
-Each API object is stable and frozen and shares the Vault Service's authentication lifecycle. A saved API reference always uses the current session.
+The Vault Service exposes authentication, session settings, storage reset, and verified orphan administration. It also exposes
+`vault.connections.fetch()` for application-wide routing and `vault.connections.listProviders()` for Connection authentication provider discovery.
 
 ### Resource ownership
 
-Secret, Key, and Certificate names are immutable lowercase slugs, unique per collection and ownership scope. The same name can occur in the unassociated scope and under
-each independent Identity. Public metadata always contains `identityId`, with `null` for unassociated resources. Secret upserts,
-metadata edits, cryptographic operations, and usage updates preserve ownership.
+Every Secret, Key, Certificate, and Connection has exactly one existing Identity UUID. Every Identity has one Identity Provider. Resource
+names are immutable lowercase slugs, unique per collection within an Identity. Each Identity can have its own Secret named `api-token`.
+The worker validates the selected owner against the authoritative registry and holds shared lifecycle admission during protected work.
 
-| Collection | Signatures |
-| --- | --- |
-| Secrets | `set(name, value, options?)`, `get(name, options?)`, `has(name, options?)`, `getInfo(name, options?)`, `list(options?)`, `remove(name, options?)` |
-| Keys | `create(name, options?)`, `has(name, options?)`, `getInfo(name, options?)`, `list(options?)`, `update(name, metadata, options?)`, `sign(name, data, options?)`, `verify(name, data, signature, options?)`, `remove(name, options?)` |
-| Certificates | `import(name, data, options)`, `has(name, options?)`, `getInfo(name, options?)`, `list(options?)`, `update(name, metadata, options?)`, `remove(name, options?)` |
-
-Pass `{identityId}` to select an Identity for reads or operational use. Omit the option or pass `{identityId:null}` for the unassociated
-scope. Direct Vault writes are limited to unassociated resources. Associated resource creation, updates, and removal require the Identity
-Provider's [management handle](70-identity.md#provider-implementation), which already binds its owner. Secret `get()` accepts `interactive:false`
-to disable authentication prompting and retains the original selector on resume.
+Use [Identity handles](70-identity.md#scoped-vault-resources) for reads and operational use. Use the owning Identity Provider's
+[management handle](70-identity.md#provider-implementation) to create, change, or remove records. Master password configuration,
+Vault unlock Passkeys, key wrapping, and storage metadata belong to Vault.
 
 ```js
-await vault.secrets.set("token", token, {label:"Local API token"});
-await vault.secrets.get("token", {identityId, interactive:false});
-await vault.certificates.list({all:true});
+const identity = await identities.getByName("office");
+const token = await identity.secrets.get("api-token", {interactive:false});
+const signature = await identity.keys.sign("signing-key", data);
+const response = await identity.connections.fetch(url);
 ```
 
-Use `list({all:true})` to return authenticated metadata across all scopes. Combining `all:true` with an `identityId` field is invalid. All-owner
-inventories require an unlocked Vault and fail with `vault-orphaned-resource` if an authenticated owner is missing. Scoped access to a missing
-Identity fails with `identity-not-found`. The worker keeps the encrypted record and its original UUID association. Damaged ownership fails
-integrity validation before the record can be treated as an orphan.
-
-Unassociated `has()` checks the exact index entry even while locked. Identity-scoped `has()` requires an unlocked Vault and verifies both the
-owner and the resource's authenticated name. The worker uses the authoritative registry and holds shared lifecycle admission through protected
-work. Independent Identity deletion uses [exclusive lifecycle admission](70-identity.md#restricted-removal). Vault Preferences inventories all scopes.
-Associated resources are also available through [Identity handles](70-identity.md#scoped-vault-resources).
-Looking up an Identity by name returns a UUID-bound handle. Fetch may also resolve a name at admission; persisted ownership and authenticated
-data still bind to the Identity UUID, not its name.
+Protected requests authenticate indexed names and encrypted ownership. An Identity handle is bound to the exact UUID even when obtained by
+name. Scoped access to a removed Identity fails. Identity disposal and provisioning use
+[coordinated lifecycle admission](70-identity.md#restricted-removal).
 
 ### Verified orphan administration
 
@@ -103,7 +88,6 @@ In an unlocked Vault, `vault.orphans.list()` returns resources whose persisted o
 An optional `{collection}` selects `secrets`, `keys`, `certificates`, or `connections`. The worker scans the selected primary stores under shared
 Identity lifecycle admission. It authenticates ownership before looking for missing owners in the authoritative registry. An unindexed record
 cannot escape the scan. Damaged ownership, a malformed record, or an unavailable registry causes failure, not a partial inventory.
-An intentionally unassociated resource is never an orphan.
 
 ```js
 const orphans = await vault.orphans.list();
@@ -131,7 +115,7 @@ ownership, verifies the original UUID is still absent, and rechecks the persiste
 `vault-orphan-not-found` means that collection has no record with the supplied UUID; `vault-orphan-ineligible` means it is not an orphan of that
 owner; `vault-orphan-conflict` means the observation is stale. A committed deletion emits the ordinary `vault:changed` removal event.
 Removing a Connection also invalidates its routing state and cancels its active requests. No automatic cleanup, ownership change, or bulk deletion
-is supported. Normal all-owner inventories still reject with `vault-orphaned-resource`; authenticated routing still excludes verified orphans.
+is supported. Authenticated routing excludes verified orphans.
 
 ### Vault lifecycle
 
@@ -179,7 +163,7 @@ await vault.ready(); // Discover the uninitialized replacement.
 ```
 
 The only accepted option is the enumerable own data property `confirm:true`. The Service deletes the exact Vault database bound to its
-original application mount and Profile. This permanently removes associated, unassociated, and orphaned Vault resources, local Passkey
+original application mount and Profile. This permanently removes all Vault resources, local Passkey
 registrations, DEK wrappers, and persisted authentication settings. Independent Identities retain their UUIDs, claims, revisions,
 timestamps, and usage history. Preferences, logs, Filesystem definitions, optional modules, OPFS, browser permissions, and storage
 for other Profiles and mounts are preserved.
@@ -306,25 +290,25 @@ and ownership scope. The same name can be reused after deletion, which creates a
 ### Secrets
 
 ```js
-await vault.secrets.set("api-token", "secret", { label: "Production token", description: "Production API token" });
-const exists = await vault.secrets.has("api-token");
-const token = await vault.secrets.get("api-token");
-const tokenWithoutPrompt = await vault.secrets.get("api-token", { interactive: false });
-const info = await vault.secrets.getInfo("api-token"); // includes immutable id, name, label, timestamps, and revision
-const entries = await vault.secrets.list(); // unassociated Secret metadata
-await vault.secrets.remove("api-token");
+// In an Identity Provider workflow with its management handle.
+await management.secrets.set("api-token", "secret", { label: "Production token", description: "Production API token" });
+const exists = await identity.secrets.has("api-token");
+const token = await identity.secrets.get("api-token");
+const tokenWithoutPrompt = await identity.secrets.get("api-token", { interactive: false });
+const info = await identity.secrets.getInfo("api-token"); // includes immutable id, name, label, timestamps, and revision
+const entries = await identity.secrets.list();
+await management.secrets.remove("api-token");
 ```
 
-Reading Secret values or metadata and changing Secrets require an unlocked vault. `vault.secrets.get()` can authenticate transparently.
+Reading Secret values or metadata and changing Secrets require an unlocked vault. `identity.secrets.get()` can authenticate transparently.
 The Service opens the configured Page when the vault is locked or uninitialized, waits for initialization or unlocking, confirms the active
 session, and continues the original lookup. A missing secret
 still returns `undefined`, including after creating an empty vault. Cancellation rejects with an `AbortError`; it is never represented by
-`undefined`. Pass `{ interactive: false }` in automated Tasks, background work, or any call path where UI must not appear. Other methods retain their
-existing non-interactive unlock requirement.
+`undefined`. Pass `{ interactive: false }` in automated Tasks, background work, or any call path where UI must not appear. Identity handle methods accept the same interaction option.
 
-`vault.secrets.has(name)` checks the plaintext index for the exact Secret name, including while locked. It does not authenticate the name or prompt.
+`identity.secrets.has(name)` authenticates the exact Secret name in the selected Identity. Use `{interactive:false}` for a non-interactive check.
 
-Concurrent interactive `vault.secrets.get()` calls in one tab share its authentication dialog, then resume independently against the resulting
+Concurrent interactive `identity.secrets.get()` calls in one tab share its authentication dialog, then resume independently against the resulting
 shared session. An unlock in another tab can satisfy the authentication Page; a global lock invalidates pending retrievals. Cancellation rejects
 every caller waiting on that dialog, and a dialog load error is propagated. A non-interactive caller neither opens nor waits for a dialog.
 Only a worker response saying that authentication is required *before* lookup can prompt. An interrupted lookup is never automatically retried.
@@ -339,16 +323,16 @@ Each Secret has an immutable UUID generated with `crypto.randomUUID()` as its In
 `identityId` selects the immutable ownership scope. The immutable `name` is used for lookup within that scope.
 The optional `label` can repeat. An unset label is reported as an empty string.
 
-`vault.secrets.getInfo()` and `vault.secrets.list()` return `id`, `identityId`, `name`, decrypted `label`, decrypted `description`, `createdAt`, `modifiedAt`,
+`identity.secrets.getInfo()` and `identity.secrets.list()` return `id`, `identityId`, `name`, decrypted `label`, decrypted `description`, `createdAt`, `modifiedAt`,
 nullable `lastUsedAt`, and current `revision`, without secret values. A new secret receives one timestamp for both `createdAt` and `modifiedAt` and starts at revision `1`.
-Every successful `vault.secrets.set()` update preserves `id`, `name`, ownership, and `createdAt`. It sets `modifiedAt` and increments
+Every successful `management.secrets.set()` update preserves `id`, `name`, ownership, and `createdAt`. It sets `modifiedAt` and increments
 the revision exactly once, even when the value is unchanged.
 
-Descriptions default to an empty string. Passing `{ description }` or `{ label }` to `vault.secrets.set()` changes that encrypted field; omitting a field
+Descriptions default to an empty string. Passing `{ description }` or `{ label }` to `management.secrets.set()` changes that encrypted field; omitting a field
 preserves it. An empty string clears the corresponding field.
 
 Revisions are current metadata, not stored historical versions. The Vault Service provides no revision history, rollback, or optimistic-
-concurrency guarantee. Callers cannot supply ids, timestamps, or revisions through `vault.secrets.set()` options.
+concurrency guarantee. Callers cannot supply ids, timestamps, or revisions through `management.secrets.set()` options.
 
 ### Keys
 
@@ -373,28 +357,29 @@ PKCS#8 and SPKI export in the SharedWorker. Signing requires PKCS#8 import and s
 When a required operation is unavailable, the worker reports the selected algorithm. Existing ML-DSA Keys remain readable and manageable.
 
 ```js
-await vault.keys.create("default-key");
-await vault.keys.create("document-signing", { algorithm: "ECDSA", namedCurve: "P-384", label: "Document signing" });
-await vault.keys.create("ed25519-signing", { algorithm: "Ed25519" });
-await vault.keys.create("pss-signing", { algorithm: "RSA-PSS" }); // 3072 bits and SHA-256
-await vault.keys.create("rsa-signing", { algorithm: "RSASSA-PKCS1-v1_5", modulusLength: 4096, hash: "SHA-512" });
-const exists = await vault.keys.has("document-signing");
-const info = await vault.keys.getInfo("document-signing");
-const keys = await vault.keys.list();
-await vault.keys.update("document-signing", { label: "Production signing" });
-await vault.keys.remove("document-signing");
+// In an Identity Provider workflow with its management handle.
+await management.keys.create("default-key");
+await management.keys.create("document-signing", { algorithm: "ECDSA", namedCurve: "P-384", label: "Document signing" });
+await management.keys.create("ed25519-signing", { algorithm: "Ed25519" });
+await management.keys.create("pss-signing", { algorithm: "RSA-PSS" }); // 3072 bits and SHA-256
+await management.keys.create("rsa-signing", { algorithm: "RSASSA-PKCS1-v1_5", modulusLength: 4096, hash: "SHA-512" });
+const exists = await identity.keys.has("document-signing");
+const info = await identity.keys.getInfo("document-signing");
+const keys = await identity.keys.list();
+await management.keys.update("document-signing", { label: "Production signing" });
+await management.keys.remove("document-signing");
 ```
 
 | Method | Behavior |
 | --- | --- |
-| `vault.keys.create(name, options?)` | Generates a new pair and returns its metadata with effective parameters. A duplicate name rejects without changing the existing Key. |
-| `vault.keys.has(name)` | Checks the exact name in the index without reading metadata. It works while the vault is locked. |
-| `vault.keys.getInfo(name)` | Returns metadata for one Key, or `undefined` if absent. |
-| `vault.keys.list()` | Lists Key metadata in the same name order as `vault.secrets.list()`. |
-| `vault.keys.update(name, metadata, options?)` | Updates the label, description, or both. Omitted fields keep their values. An empty string clears its field, and an empty object leaves the record unchanged. |
-| `vault.keys.remove(name)` | Removes the Key and its encrypted private material if present. |
-| `vault.keys.sign(name, data)` | Signs the data with the selected private key and returns a fresh `ArrayBuffer` containing the signature. |
-| `vault.keys.verify(name, data, signature)` | Uses the selected public key and returns `true` for a valid signature or `false` for an invalid signature. |
+| `management.keys.create(name, options?)` | Generates a new pair and returns its metadata with effective parameters. A duplicate name rejects without changing the existing Key. |
+| `identity.keys.has(name)` | Authenticates the exact name without returning descriptive metadata. |
+| `identity.keys.getInfo(name)` | Returns metadata for one Key, or `undefined` if absent. |
+| `identity.keys.list()` | Lists Key metadata in the same name order as `identity.secrets.list()`. |
+| `management.keys.update(name, metadata, options?)` | Updates the label, description, or both. Omitted fields keep their values. An empty string clears its field, and an empty object leaves the record unchanged. |
+| `management.keys.remove(name)` | Removes the Key and its encrypted private material if present. |
+| `identity.keys.sign(name, data)` | Signs the data with the selected private key and returns a fresh `ArrayBuffer` containing the signature. |
+| `identity.keys.verify(name, data, signature)` | Uses the selected public key and returns `true` for a valid signature or `false` for an invalid signature. |
 
 Returned metadata includes the immutable UUID `id`, `identityId`, `name`, display `label` and `description`, `algorithm`,
 `usages`, `publicKey`, `fingerprint`, UTC `createdAt` and `modifiedAt` timestamps, nullable `lastUsedAt`, and `revision`. The public key is standard Base64-encoded
@@ -404,7 +389,7 @@ ECDSA metadata includes `namedCurve`. RSA metadata includes `modulusLength` and 
 Irrelevant parameters are omitted from storage and returned metadata. Edits preserve the UUID, algorithm and its effective parameters, key pair,
 public key, fingerprint, and creation time.
 
-Key operations use the current session, authenticated by password or Passkey. Unassociated `vault.keys.has()` also works while Vault is locked.
+Key operations use the current session, authenticated by password or Passkey.
 None opens the authentication Page. Lock or expiration invalidates in-flight Key operations and aborts active writes. Committed Key mutations
 emit `vault:changed` with `kind: "key"` and action `"saved"` or `"removed"`.
 
@@ -426,10 +411,10 @@ External certification and trust are outside the scope of this result.
 ```js
 const data = new TextEncoder().encode("Hello XShell");
 
-await vault.keys.create("document-signing");
+await management.keys.create("document-signing");
 
-const signature = await vault.keys.sign("document-signing", data);
-const valid = await vault.keys.verify("document-signing", data, signature);
+const signature = await identity.keys.sign("document-signing", data);
+const valid = await identity.keys.verify("document-signing", data, signature);
 ```
 
 ML-DSA follows [NIST FIPS 204](https://csrc.nist.gov/pubs/fips/204/final). Its private PKCS#8 and public SPKI encodings follow
@@ -440,11 +425,11 @@ authentication providers have their own security properties.
 ```js
 try {
     const name = "post-quantum-signing";
-    await vault.keys.create(name, {algorithm:"ML-DSA-65"});
+    await management.keys.create(name, {algorithm:"ML-DSA-65"});
     const data = new TextEncoder().encode("Hello XShell");
-    const signature = await vault.keys.sign(name, data);
-    const valid = await vault.keys.verify(name, data, signature);
-    const {publicKey, fingerprint} = await vault.keys.getInfo(name);
+    const signature = await identity.keys.sign(name, data);
+    const valid = await identity.keys.verify(name, data, signature);
+    const {publicKey, fingerprint} = await identity.keys.getInfo(name);
     showVerificationResult({valid, publicKey, fingerprint});
 } catch (error) {
     showVaultError(error.message);
@@ -496,17 +481,18 @@ only metadata for both classifications and provides no way to retrieve the store
 typed-array view of 1 byte to 10 MiB and requires a safe original filename. It copies the supplied bytes and rejects duplicate names within the ownership scope.
 
 ```js
-await vault.certificates.import("company-ca", bytes, {
+// In an Identity Provider workflow with its management handle.
+await management.certificates.import("company-ca", bytes, {
     type: "public", format: "pem", fileName: "company-ca.pem", label: "Company CA"
 });
-const exists = await vault.certificates.has("company-ca");
-const info = await vault.certificates.getInfo("company-ca");
-const entries = await vault.certificates.list();
-await vault.certificates.update("company-ca", { description: "Internal CA file" });
-await vault.certificates.remove("company-ca");
+const exists = await identity.certificates.has("company-ca");
+const info = await identity.certificates.getInfo("company-ca");
+const entries = await identity.certificates.list();
+await management.certificates.update("company-ca", { description: "Internal CA file" });
+await management.certificates.remove("company-ca");
 ```
 
-Unassociated `has()` works while locked. The other Certificate operations require an unlocked Vault and use noninteractive authentication.
+Certificate operations require an unlocked Vault. Pass `{interactive:false}` to disable prompting.
 `getInfo()` returns `undefined` for missing names. `list()` returns metadata sorted by name.
 Metadata includes the immutable UUID and owner, original filename, type, format, size in bytes, and the lowercase hexadecimal SHA-256 digest of the complete
 file. The digest identifies the original file bytes. Label and description can be changed. Revisions start at 1 and increment on
@@ -515,7 +501,7 @@ Certificate processing and cryptographic operations may be added separately in t
 
 ### Identities
 
-The [Identities Service](70-identity.md) stores public metadata independently of Vault. Use its UUIDs to select Vault resource owners.
+The [Identities Service](70-identity.md) stores public metadata independently of Vault. Use its handles to access owned Vault resources.
 [Identity removal](70-identity.md#restricted-removal) authenticates ownership across all four Vault resource collections. Explicit cascade deletes
 associated resources in one Vault transaction before the separate Identity registry deletion.
 
@@ -524,17 +510,17 @@ associated resources in one Vault transaction before the separate Identity regis
 A Connection binds an immutable lowercase slug name, destination realm, and provider to one existing independent Identity. The name and
 normalized realm are each unique within that owner. The provider account and destination are independent of the Identity's issuer and subject.
 
-| Method on `vault.connections` | Behavior |
+| Connection API | Behavior |
 | --- | --- |
-| `identity.connections.create(name, { realm, authType, authInfo, label?, description? })` | Creates a Connection and returns detached metadata. |
-| `has(name, { identityId })` | Checks the exact name within the authenticated owner scope. |
-| `getInfo(name, { identityId })` | Returns metadata, or `undefined` if absent. |
-| `list({ identityId })` or `list({ all:true })` | Lists metadata by name. Use exactly one selector. All-owner inventory rejects with `vault-orphaned-resource` if an authenticated owner is missing. |
-| `identity.connections.update(name, metadata, { expectedId?, expectedRevision? })` | Edits label or description and optionally replaces the entire confidential configuration. |
-| `identity.connections.remove(name, { expectedId?, expectedRevision? })` | Removes only the selected Connection if present. |
-| `listProviders()` | Returns detached provider schemas. Available while Vault is locked. |
-| `fetch(input, init?)` | Executes authenticated Fetch with automatic routing or a qualified Connection reference. May prompt for Vault authentication. |
-| `test(options, { signal }?)` | Tests a saved Connection or draft selected with `identityId`, using a GET within its realm. |
+| `management.connections.create(name, { realm, authType, authInfo, label?, description? })` | Creates a Connection and returns detached metadata. |
+| `identity.connections.has(name)` | Checks the exact name within the authenticated owner scope. |
+| `identity.connections.getInfo(name)` | Returns metadata, or `undefined` if absent. |
+| `identity.connections.list()` | Lists this Identity’s Connection metadata by name. |
+| `management.connections.update(name, metadata, { expectedId?, expectedRevision? })` | Edits label or description and optionally replaces the entire confidential configuration. |
+| `management.connections.remove(name, { expectedId?, expectedRevision? })` | Removes only the selected Connection if present. |
+| `vault.connections.listProviders()` | Returns detached provider schemas. Available while Vault is locked. |
+| `vault.connections.fetch(input, init?)` | Executes authenticated Fetch with automatic routing or a qualified Connection reference. May prompt for Vault authentication. |
+| `identity.connections.test(options, { signal }?)` | Tests a saved Connection or a draft using GET within its realm. |
 
 All methods are asynchronous. Connection writes use the provider's managed Identity handle. Management and tests require an unlocked Vault. Connection metadata contains `id`, `identityId`, `name`, `label`,
 `description`, `authType`, `realm`, `createdAt`, `modifiedAt`, `lastUsedAt`, `lastTestedAt`, `lastTestSucceeded`, and `revision`.
@@ -757,18 +743,18 @@ Other providers send a single request. Connection Fetch never retries failed req
 #### Testing a Connection
 
 ```js
-const info = await vault.connections.getInfo("my-service", {identityId:work.id});
-const {status, duration} = await vault.connections.test({
-    identityId:work.id, name: info.name, expectedId: info.id, expectedRevision: info.revision,
+const info = await work.connections.getInfo("my-service");
+const {status, duration} = await work.connections.test({
+    name: info.name, expectedId: info.id, expectedRevision: info.revision,
     url: "https://myserver.example/app1/api/me"
 }, {signal: abortController.signal});
 
-const draftResult = await vault.connections.test({
-    identityId:work.id, authType: "httpBearer", realm: "https://myserver.example/app1/", authInfo: {token: draftToken}
+const draftResult = await work.connections.test({
+    authType: "httpBearer", realm: "https://myserver.example/app1/", authInfo: {token: draftToken}
 });
 ```
 
-Supply `identityId` and either `name` or `authType`, `realm`, and `authInfo`. Supply both expected-record fields or omit both. An omitted `url` uses the selected
+Resolve the owning Identity first. Supply either `name` or `authType`, `realm`, and `authInfo`. Supply both expected-record fields or omit both. An omitted `url` uses the selected
 realm. The worker authenticates and rechecks the saved record before sending a request. Tests use the selected configuration even when
 ordinary Fetch would choose a more specific realm. Saved credentials stay in the worker.
 
@@ -809,19 +795,13 @@ side effects.
 
 ## Vault Pages
 
-**Preferences → Vault** shows the Session and resource tables for Secrets, Keys, Certificates, and Connections.
-**Advanced** contains session duration, master password, Passkeys, Verified orphans, and Vault reset. Open [Preferences → Identities](70-identity.md#identities-in-preferences) for public metadata, claims, and the Vault resources of a single Identity.
-Rows identify the owning Identity and its provider. For the Manual provider, each stacked editor loads by UUID and submits its own changes.
-The provider applies the changes through the Identity's management workflow.
-The **Identity** filter offers **All**, **Unassociated**, and particular Identities. Names and passkey IDs are programmatic identifiers.
-Resource tables show the identifier as the primary text and a distinct, nonempty label as secondary text. Labels do not affect lookup, ownership,
-authentication, or routing. The Connections table is hidden in the Unassociated view. Passkeys have no Identity.
-If the worker reports an authenticated orphan, the affected collection shows an error. Select a different scope or expand **Verified orphans**
-under **Advanced**. The verified orphan table shows all collections independently of the Identity filter while Vault is unlocked.
+**Preferences → Vault** shows the session status. **Advanced** contains session duration, master password, Passkeys, verified orphan removal,
+and Vault reset. Open [Preferences → Identities](70-identity.md#identities-in-preferences) for public metadata, claims, and access to an
+Identity Provider's resource workflows.
 
 | Page | Responsibilities and context |
 | --- | --- |
-| `x/pages/preferences/vault.js` | Shows session status and countdown, provides explicit unlock and lock, and hosts authentication, resource tables, verified orphan removal, and Vault reset. |
+| `x/pages/preferences/vault.js` | Shows session status and countdown, provides explicit unlock and lock, and hosts Passkey management, verified orphan removal, and Vault reset. |
 | `x/pages/preferences/vault-password.js` | Changes the master password without passing credentials in navigation or close results. On success it returns to the locked manager. |
 | `x/pages/preferences/vault-secret.js` | Edits a Secret by `secret-id` or creates a Text or JSON Secret. An existing value is read non-interactively in its captured scope, and counts as operational usage. |
 | `x/pages/preferences/vault-key.js` | Edits a Key by `key-id`, showing immutable public metadata, or creates one with the selected algorithm and applicable parameters. |
@@ -830,11 +810,11 @@ under **Advanced**. The verified orphan table shows all collections independentl
 | `x/pages/preferences/vault-passkey.js` | Edits by `passkey-id` or enrolls a Passkey with master-password reauthentication. |
 | `x/pages/preferences/vault-unlock.js` | Creates or unlocks Vault and may offer initial Passkey enrollment. It returns `{unlocked:true}`; callers still check session admission. |
 
-The Vault inventory opens stacked editors for unassociated Secrets, Keys, Certificates, and Passkeys. The Manual Identity Provider opens the
-Secret, Key, Certificate, and Connection editors as stacked Pages with its short-lived scope in Page context. Editing resolves the immutable resource
-UUID in that scope and displays its owner read-only. Page URLs carry identifiers. The Advanced section holds secondary metadata.
+Vault Preferences opens the Passkey editor. The Manual Identity Provider opens Secret, Key, Certificate, and Connection editors as stacked
+Pages. Their routes carry the explicit owner UUID and, when editing, the resource UUID. Reads use the Identity handle and writes go through the
+registered provider.
 
-Locking hides the manager's resource tables. **Vault reset** under **Advanced** is available while locked and clears Vault storage for the admitted Profile.
+Locking hides Passkey management and verified orphan diagnostics. **Vault reset** under **Advanced** is available while locked and clears Vault storage for the admitted Profile.
 Independent Identities remain available.
 
 Management mutations check the observed resource UUID and revision in the worker's write transaction. Secret creation uses `createOnly:true` to
@@ -864,7 +844,7 @@ ownership is an error, not evidence of an orphan. If the original UUID is restor
 ```
 
 The `x` module supplies the authentication and management Pages when it participates in the application. `pageUnlock` identifies the Page opened
-by interactive `vault.secrets.get()`, `vault.connections.fetch()`, and protected Identity handle operations through the Dialog Service with an empty context. Set it to `null` to disable automatic dialogs. `pageManager`
+by interactive `identity.secrets.get()`, `vault.connections.fetch()`, and other protected Identity handle operations through the Dialog Service. Set it to `null` to disable automatic dialogs. `pageManager`
 identifies the Page for explicit management navigation. Either option may be null or a nonempty Page reference, including a path normalized from
 a module manifest. Page selection governs user interaction. Same-origin Services can use an unlocked vault directly.
 
@@ -911,8 +891,7 @@ distinct URLs from owning the same Vault database
 in the browser storage partition. Different application mounts and profiles get independent workers and databases.
 Incompatible script or protocol generations fail closed. Protocol 24 accepts empty Identity and Passkey labels. Upgrade open tabs before
 using unlabeled records because older code rejects them. Protocol 29 added saved Connection test metadata. Protocol 30 coordinates provider-scoped
-resource management with Identity schema 3. Vault database and encrypted record formats are unchanged by this migration.
-Existing records and storage formats are preserved.
+resource management with Identity schema 3. Protocol 31 requires a valid owner for every operational resource. See [Vault storage](#vault-storage) for the schema 5 transition.
 
 [Profile removal](170-profiles.md#removing-a-profile) uses the database ownership lock. The worker stops admitting requests, cancels client
 interactions, drains outstanding work, and discards the session before relinquishing the database. Reloading a tab alone is not a
@@ -968,11 +947,20 @@ credential from an authenticator, alter other registrations, or change master-pa
 For Default, `/admin` and `/admin/` both use `/admin:xshell-vault`. The root application uses `xshell-vault`.
 Other profiles append their ID, as in `/admin:xshell-vault@work`. All profiles follow the same
 [database naming rules](170-profiles.md#storage-scope-and-compatibility) and storage and encryption schemas.
-Fresh databases use schema version 4 and create six stores.
-Secrets, Keys, and Certificates each use UUID primary keys, a unique `[ownerScope, name]` index, and a nonunique `ownerScope` index.
-The internal scope is the independent Identity UUID or an empty string for unassociated resources. The worker validates its consistency
-with `identityId` and authenticates ownership before protected use. The Connection store has a nonunique `identityId` index and unique
-`[identityId, name]` and `[identityId, realm]` indexes.
+Vault uses IndexedDB schema 5 with six stores. All operational collections use UUID primary keys, a nonunique `identityId` index, and a
+unique `[identityId, name]` index. Connections also enforce uniqueness for `[identityId, realm]`. Existing associated records keep their
+UUIDs, encrypted fields, and AAD. Earlier associated rows can retain their redundant `ownerScope` field, which must agree with the UUID.
+New records use `identityId` alone.
+
+The version 4 to 5 upgrade replaces the named-resource indexes and records a cleanup marker in the same version-change transaction.
+On the first successful password or Passkey unlock, Vault verifies the name and encrypted fields of records with the exact legacy null
+owner representation. It deletes these records and clears the marker in one transaction. If a candidate fails authentication, Vault
+reports a cleanup integrity error, preserves the records, and leaves the marker for retry. Records with an unresolved UUID remain available
+to verified orphan administration. The transition preserves the Identity registry, master password and Passkey registrations, and data
+encryption key. It performs logical deletion from IndexedDB.
+
+Worker protocol 31 requires explicit resource ownership and rejects previous handshakes. Schema 5 prevents old workers from reopening the
+database after upgrade. Close documents using an old worker to release its storage admission before the new worker can upgrade.
 
 | Store | Contents |
 | --- | --- |
@@ -983,16 +971,15 @@ with `identityId` and authenticates ownership before protected use. The Connecti
 | `certificates` | UUID primary key, indexed owner and name, type, format, size, SHA-256 file fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, original bytes, original filename, label, and description. |
 | `connections` | UUID primary key, plaintext owner UUID, indexed name and normalized realm, authentication type, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, `authInfo`, label, and description. |
 
-Compatible Phase 4 storage continues to work. Startup rejects schema versions 1 through 3 and other incompatible versions, stores,
+Startup rejects schema versions 1 through 3 and other incompatible versions, stores,
 key paths, or indexes with `vault-schema-incompatible`. It rejects unsupported authentication format versions with `vault-format-unsupported`
 and damaged authentication metadata with `vault-metadata-damaged`. A supported layout with records and missing authentication metadata
 is damaged storage. During authentication, the password wrapper's KDF is checked before any derivation. IndexedDB can also report
 `vault-storage-blocked` or `vault-storage-unavailable`. Worker incompatibility, startup failure, and missing browser coordination are distinct
-diagnostics. Incorrect authentication remains an authentication error. Startup preserves incompatible storage and performs no automatic migration
-or destructive cleanup. An explicit reset can remove it.
+diagnostics. Incorrect authentication remains an authentication error. Startup preserves incompatible storage. An explicit reset can remove it.
 
 Vault authentication records and Passkeys use format 2. Secrets, Keys, and Certificates use format 4. Connections use format 5.
-The schema and encrypted record versions stay the same because the store layouts, authenticated fields, and ciphertext formats are unchanged.
+The schema upgrade preserves the encrypted record formats and their authenticated fields.
 At startup, Vault checks the indexed Secret, Key, Certificate, and Connection names and rejects an incompatible Vault with
 `vault-resource-name-incompatible`. Older versions allowed Connection names that were non-empty but not lowercase slugs.
 Existing records with valid names continue to work. Vault leaves incompatible records intact. Use a fresh Profile, or explicitly
@@ -1003,7 +990,7 @@ Storage schemas and encrypted record formats are unchanged by this wire update. 
 
 The plaintext name indexes for Secrets, Keys, Certificates, and Connections support exact lookup. Each record also has a mandatory encrypted
 `authenticatedName` field that preserves the exact string using its JSON string encoding. Protected reads, listings, mutations, and removals
-authenticate the name under the DEK before proceeding. Unassociated Secret, Key, and Certificate `has()` calls check index existence while locked. Associated checks and all Connection checks require authentication.
+authenticate the name under the DEK before proceeding. All operational existence checks require authentication.
 Removal verifies the name without decrypting the Secret value, private key, certificate file, or provider configuration.
 
 Secrets, Keys, Certificates, and Connections always store both `label` and `description` as independently encrypted strings. Omitted fields default to

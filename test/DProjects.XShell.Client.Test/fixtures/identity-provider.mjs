@@ -1,3 +1,7 @@
+import {accessIdentityResource} from "./vault.mjs";
+import {indexedDBName} from "../../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
+import {isResourceMutation, resourceOptionSpecs} from "../../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
+
 export function withTestIdentityProvider(Identities, dependencies) {
     // Let existing lifecycle and transport fixtures provide their edits through a configured workflow.
     const waiting = new Map();
@@ -32,29 +36,39 @@ export function withTestIdentityProvider(Identities, dependencies) {
     return {service, manage};
 }
 
-export function managedVaultFixture(vault, manage) {
-    // Keep malformed requests on the public proxy and route valid fixture edits to the test workflow.
-    const methods = {
-        secrets:{set:2, remove:1}, keys:{create:1, update:2, remove:1},
-        certificates:{import:2, update:2, remove:1}, connections:{create:1, update:2, remove:1}
-    };
-    const collections = Object.fromEntries(Object.entries(methods).map(([collection, operations]) => {
-        const group = {...vault[collection]};
-        for (const [method, index] of Object.entries(operations)) group[method] = async (...args) => {
-            const scope = args[index], owner = scope && Object.getOwnPropertyDescriptor(scope, "identityId");
-            if (!owner || !owner.enumerable || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(owner.value)) {
-                return vault[collection][method](...args);
+export function managedVaultFixture(vault, manage, defaultOwner, config, profileId) {
+    // Exercise the real document and worker validation with explicitly owned fixture resources.
+    const options = {...resourceOptionSpecs, "connections.create":[1], "connections.has":[1], "connections.getInfo":[1],
+        "connections.list":[0], "connections.update":[2], "connections.remove":[1], "connections.test":[0]};
+    const database = indexedDBName("identities", config?.app?.basePath ?? "", profileId);
+    const groups = {secrets:{}, keys:{}, certificates:{}, connections:{...vault.connections}};
+    for (const [operation, [index]] of Object.entries(options)) {
+        const [collection, method] = operation.split(".");
+        groups[collection][method] = async (...args) => {
+            const scope = args[index];
+            const owner = scope && Object.getOwnPropertyDescriptor(scope, "identityId");
+            const fallback = typeof defaultOwner === "function" ? defaultOwner() : defaultOwner;
+            const id = owner?.value ?? (!owner && fallback);
+            let fields = scope && typeof scope === "object" ? Object.getOwnPropertyDescriptors(scope) : undefined;
+            const interaction = fields?.interactive;
+            const interactive = interaction?.value ?? (operation === "secrets.get");
+            if (interaction && typeof interaction.value === "boolean") delete fields.interactive;
+            if (isResourceMutation(operation) && typeof id === "string" && /^[0-9a-f-]{36}$/u.test(id) && (!owner || owner.enumerable)) {
+                if (fields) delete fields.identityId;
+                args[index] = Object.defineProperties({interactive:false}, fields ?? {});
+                return manage(id, identity => identity[collection][method](...args));
             }
-            const fields = Object.getOwnPropertyDescriptors(scope);
-            delete fields.identityId;
-            fields.interactive = {value:false, enumerable:true};
-            args[index] = Object.defineProperties({}, fields);
-            return manage(owner.value, identity => identity[collection][method](...args));
+            if (fallback && !owner && (scope === undefined || fields)) {
+                fields = {...fields, identityId:{value:id, enumerable:true}};
+            }
+            args[index] = fields ? Object.defineProperties({}, fields) : scope;
+            const signal = method === "test" ? args[1]?.signal ?? new AbortController().signal : undefined;
+            if (method === "test") args.length = 1;
+            return accessIdentityResource(vault, database, operation, args, {identityId:id, binding:{}, interactive, signal});
         };
-        return [collection, group];
-    }));
+    }
     return new Proxy(vault, {get(target, key) {
-        if (Object.hasOwn(collections, key)) return collections[key];
+        if (Object.hasOwn(groups, key)) return groups[key];
         const value = Reflect.get(target, key, target);
         return typeof value === "function" ? value.bind(target) : value;
     }});

@@ -70,13 +70,14 @@ export default class Dialog {
             }
         });
     }
-    async picker({ title, message, value, inputType, placeholder, domain, multiple, required, classes }) {
+    async picker({ title, label, message, value, inputType, placeholder, domain, multiple, required, classes }) {
         const href = this.#options.picker;
         return await this.#navigation.navigate({
             href,
             open:"dialog",
             context: {
                 title,
+                label,
                 message,
                 domain,
                 value,

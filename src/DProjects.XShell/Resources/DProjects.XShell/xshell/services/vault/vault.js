@@ -51,11 +51,8 @@ function effectiveOptions(options = {}) {
 }
 
 const entityMethods = Object.freeze({
-    secrets:["set", "has", "get", "getInfo", "list", "remove"],
-    keys:["create", "has", "getInfo", "list", "update", "remove", "sign", "verify"],
-    certificates:["import", "has", "getInfo", "list", "update", "remove"],
     passkeys:["add", "list", "update", "remove"],
-    connections:["create", "has", "getInfo", "list", "update", "remove", "listProviders", "fetch", "test"],
+    connections:["listProviders", "fetch"],
     orphans:["list", "remove"]
 });
 
@@ -155,14 +152,13 @@ export default class Vault {
             requireIdentityDatabase(database);
             access = {...access, management:access.permit ? identityManagementScope(access.permit, database, access.identityId) : undefined};
             if (method === "connections.fetch") return this.#fetchConnection(args[0], access);
-            if (method === "connections.test") return this.#testConnection(args[0], {}, access);
+            if (method === "connections.test") return this.#testConnection(args[0], access);
             return this.#invoke(method, args, access.signal, access);
         });
         this.#entities = Object.fromEntries(Object.entries(entityMethods).map(([entity, methods]) => [entity,
             Object.freeze(Object.fromEntries(methods.map(method => {
                 const operation = entity + "." + method;
                 if (operation === "connections.fetch") return [method, async (input, init) => this.#fetchConnection(prepareFetch(input, init))];
-                if (operation === "connections.test") return [method, (...args) => this.#testConnection(...args)];
                 return [method, (...args) => this.#invoke(operation, args)];
             })))]));
         const lifetime = {signal:this.#lifetime.signal};
@@ -189,9 +185,6 @@ export default class Vault {
     get options() { return this.#options; }
     get sessionMinutes() { return this.#state?.sessionMinutes ?? this.#lastSessionMinutes; }
     get sessionExpiresAt() { return this.#state?.sessionExpiresAt ?? null; }
-    get secrets() { return this.#entities.secrets; }
-    get keys() { return this.#entities.keys; }
-    get certificates() { return this.#entities.certificates; }
     get passkeys() { return this.#entities.passkeys; }
     get connections() { return this.#entities.connections; }
     get orphans() { return this.#entities.orphans; }
@@ -365,11 +358,11 @@ export default class Vault {
         if (method === "orphans.list" || method === "orphans.remove") checkOrphanOptions(method, args);
         const scope = checkResourceOptions(method, args) ?? checkConnectionArguments(method, args);
         if (access?.management && scope?.identityId !== access.identityId) throw new Error("Invalid Identity management scope.");
-        requireResourceManagement(method, scope?.identityId, access?.management);
-        const interactive = access?.interactive ?? (method === "secrets.get" && scope.interactive);
+        requireResourceManagement(method, access?.management);
+        const interactive = access?.interactive ?? false;
         const input = snapshotArguments(method, args);
         input.signal = signal;
-        return (await this.#admit(observed, revision, method, input, interactive, access, requiresSession(method, scope))).value;
+        return (await this.#admit(observed, revision, method, input, interactive, access, requiresSession(method))).value;
     }
 
     async #admit(observed, revision, method, input, interactive, access, protectedOperation = true) {
@@ -640,22 +633,15 @@ export default class Vault {
             metadata.interactive, access)).value;
     }
 
-    async #testConnection(options, init = {}, access) {
-        // Snapshot the options and session at call entry. The signal stays local to the initiating document.
+    async #testConnection(options, access) {
+        // Snapshot the options and session. The bound Identity handle supplies cancellation.
         const observed = this.#connection;
         const revision = this.#state?.revision;
-        if (!record(init, [], ["signal"]) || Reflect.ownKeys(init).some(key => {
-            const field = Object.getOwnPropertyDescriptor(init, key);
-            return key !== "signal" || !field.enumerable || !Object.hasOwn(field, "value");
-        }) ||
-            (init.signal !== undefined && !(init.signal instanceof AbortSignal))) {
-            throw new TypeError("Connection test cancellation requires an AbortSignal.");
-        }
-        const signal = access?.signal ?? init.signal ?? new AbortController().signal;
+        const {signal} = access;
         checkConnectionArguments("connections.test", [options]);
         const input = {...snapshotArguments("connections.test", [options]), network:{signal}};
         signal.throwIfAborted();
-        return (await this.#admit(observed, revision, "connections.test", input, access?.interactive ?? false, access)).value;
+        return (await this.#admit(observed, revision, "connections.test", input, access.interactive, access)).value;
     }
 
     #authenticate(connection, barrier) {

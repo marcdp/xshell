@@ -29,16 +29,10 @@ export function vaultResourceOptions(record) {
 }
 
 export async function vaultEditorAccess(vault, identities, collection, id, lifetime) {
-    // Bind the editor to the Vault session that admitted its draft.
-    const signal = AbortSignal.any([lifetime, vault.generationSignal, vault.sessionSignal, id === null ? null : identities.generationSignal].filter(Boolean));
-    signal.throwIfAborted();
-    if (id === null && collection !== "connections") {
-        const resources = vault[collection];
-        return {resources, write:(method, ...args) => resources[method](...args),
-            identityDisplay:"Unassociated", signal, options:(fields = {}) => ({identityId:null, ...fields})};
-    }
+    // Require an explicit owner and bind the draft to its original Vault and Identity generations.
     if (!isPreferenceUuid(id)) throw new Error("The resource route must include a valid Identity UUID.");
-
+    const signal = AbortSignal.any([lifetime, vault.generationSignal, vault.sessionSignal, identities.generationSignal].filter(Boolean));
+    signal.throwIfAborted();
     // Read through the owner from the URL and submit each write through its registered provider.
     const identity = await identities.get(id);
     const info = await identity?.getInfo();

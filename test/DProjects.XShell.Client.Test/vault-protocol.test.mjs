@@ -18,6 +18,9 @@ const hello = {type:"hello", version:VERSION, url, basePath:"", profileId:"defau
 const password = "protocol-test master password";
 const locked = {status:"locked", sessionExpiresAt:null, sessionMinutes:60, revision:1, barrier:0};
 const unlocked = {...locked, status:"unlocked", sessionExpiresAt:"2026-12-01T10:00:00Z", revision:2};
+const fixtureOwnerId = "826a71ed-27d7-460c-a0a0-75523ea0c1d9";
+const fixtureOwner = {id:fixtureOwnerId, name:"fixture-owner", label:"Fixture owner", description:"", issuer:null, subject:null,
+    claims:[], provider:"manual", createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-01T00:00:00.000Z", lastUsedAt:null, revision:1};
 const globals = new Map();
 const dispose = [];
 function setGlobal(name, value) {
@@ -56,10 +59,20 @@ function rawPort(host, receive) {
     const invoke = (method, args = [], extra) => {
         const id = ++sequence;
         const index = resourceOptionSpecs[method]?.[0] ?? (method === "connections.update" ? 2 : 1);
+        // The raw helper gives normally admitted fixtures an explicit owner. Direct post tests malformed envelopes unchanged.
+        let interaction;
+        if (Object.hasOwn(resourceOptionSpecs, method) && args.length <= index + 1 &&
+            (args[index] === undefined || args[index] && Object.getPrototypeOf(args[index]) === Object.prototype)) {
+            const {interactive, ...options} = args[index] ?? {};
+            interaction = interactive ?? (method === "secrets.get" && args[index]?.identityId !== null);
+            args = [...args];
+            args[index] = {identityId:fixtureOwnerId, ...options};
+        }
         const owner = args[index]?.identityId;
         const management = isResourceMutation(method) && owner && {id:owner, provider:"manual", pending:false};
         const request = {type:"request", id, method, args, ...(requiresSession(method, args[1]) && {revision}),
-            ...(management && {scoped:false, management}), ...extra};
+            ...(management && {scoped:false, management}),
+            ...(owner && interaction && {scoped:interaction}), ...extra};
         if (request.revision === undefined) delete request.revision;
         post(request);
         return {id, result:next(message => message.id === id && ["result", "failure"].includes(message.type))};
@@ -69,8 +82,12 @@ function rawPort(host, receive) {
     return {left, right, queued, open, next, post, invoke, instance:() => instance, revision:() => revision};
 }
 
+function installDatabases(database = createIndexedDB()) {
+    const owners = createIndexedDB({version:3, stores:{identities:{indexes:[{name:"name", keyPath:"name", unique:true}], records:[fixtureOwner]}}});
+    setGlobal("indexedDB", withIdentityDatabase(database, owners).indexedDB);
+}
 function host(database = createIndexedDB()) {
-    setGlobal("indexedDB", withIdentityDatabase(database).indexedDB);
+    installDatabases(database);
     return new VaultWorkerHost(url, "xshell-vault", (_, start) => start());
 }
 
@@ -97,6 +114,11 @@ function ownershipDatabases() {
         return identities.indexedDB.open(name, ...args);
     }});
     return {vault, identities, worker, first, second, spare};
+}
+
+function fixtureVault(dependencies, options) {
+    const vault = new Vault(dependencies, options);
+    return managedVaultFixture(vault, identityRuntime(() => vault).manage, fixtureOwnerId);
 }
 
 function identityRuntime(resolve) {
@@ -177,6 +199,43 @@ test("the worker rejects missing or mismatched Identity management scope", async
     assert.deepEqual(vault.records("secrets"), []);
 });
 
+test("the worker rejects missing, malformed, and removed owners in all operational collections", async () => {
+    const {worker, vault, first} = ownershipDatabases();
+    const port = rawPort(worker);
+    await port.open();
+    assert.equal((await port.invoke("initialize", [{password}]).result).type, "result");
+    const operations = [
+        ["secrets.set", ["token", "synthetic"], {}],
+        ["keys.create", ["signing"], {}],
+        ["certificates.import", ["certificate", Uint8Array.of(1)], {type:"public", format:"der", fileName:"certificate.der"}],
+        ["connections.create", ["connection"], {realm:"https://owner.example/", authType:"httpBearer", authInfo:{token:"fixture"}}]
+    ];
+    let sequence = 1;
+    async function create(method, prefix, options) {
+        const id = ++sequence;
+        const args = options === undefined ? prefix : [...prefix, options];
+        const identityId = options?.identityId;
+        port.post({type:"request", id, method, args, revision:port.revision(),
+            ...(typeof identityId === "string" && {scoped:false, management:{id:identityId, provider:"manual", pending:false}})});
+        return port.next(message => message.id === id && ["result", "failure"].includes(message.type));
+    }
+    for (const [method, prefix, options] of operations) {
+        for (const invalid of [undefined, options, {...options, identityId:null}, {...options, identityId:""}, {...options, identityId:"invalid"}]) {
+            assert.equal((await create(method, prefix, invalid)).error.name, "TypeError");
+        }
+        assert.equal((await create(method, prefix, {...options, identityId:crypto.randomUUID()})).error.code, "identity-not-found");
+        assert.equal((await create(method, prefix, {...options, identityId:first.id})).type, "result");
+        assert.equal(vault.records(method.split(".")[0])[0].identityId, first.id);
+    }
+    const removed = await rawPort(worker).open();
+    port.post({type:"request", id:++sequence, method:REMOVE_INDEPENDENT_IDENTITY, args:[first.id, {cascade:true}], revision:removed.state.revision});
+    assert.equal((await port.next(message => message.id === sequence && ["result", "failure"].includes(message.type))).type, "result");
+    for (const [method, prefix, options] of operations) {
+        assert.equal((await create(method, prefix, {...options, identityId:first.id})).error.code, "identity-not-found");
+        assert.deepEqual(vault.records(method.split(".")[0]), []);
+    }
+});
+
 test("frozen Identity facades lazily delegate every operation in their exact scope", async () => {
     const {first, second, identities} = ownershipDatabases();
     const environment = createWorkerEnvironment(setGlobal);
@@ -206,16 +265,14 @@ test("frozen Identity facades lazily delegate every operation in their exact sco
     assert.equal(runtime.resolutions(), 1);
     await vault.initialize({password});
 
-    await vault.secrets.set("token", "unassociated");
     await one.secrets.set("token", {value:1}, {label:"First"});
     await two.secrets.set("token", 2);
     await one.secrets.set("token", {value:3});
     assert.equal(await one.secrets.has("token"), true);
     assert.deepEqual(await one.secrets.get("token"), {value:3});
     assert.equal(await two.secrets.get("token"), 2);
-    assert.equal(await vault.secrets.get("token"), "unassociated");
     assert.equal((await one.secrets.getInfo("token")).label, "First");
-    assert.deepEqual(await one.secrets.list(), await vault.secrets.list({identityId:first.id}));
+    assert.deepEqual((await one.secrets.list()).map(record => record.identityId), [first.id]);
     await one.secrets.remove("token");
     assert.equal(await one.secrets.get("token"), undefined);
 
@@ -224,7 +281,7 @@ test("frozen Identity facades lazily delegate every operation in their exact sco
     assert.equal(await two.keys.has("key"), false);
     assert.equal(await one.keys.has("key"), true);
     assert.deepEqual(await one.keys.getInfo("key"), key);
-    assert.deepEqual(await one.keys.list(), await vault.keys.list({identityId:first.id}));
+    assert.deepEqual((await one.keys.list()).map(record => record.identityId), [first.id]);
     await one.keys.update("key", {description:"Signing"});
     const data = Uint8Array.of(1, 2, 3), signature = await one.keys.sign("key", data);
     assert.equal(await one.keys.verify("key", data, signature), true);
@@ -236,7 +293,7 @@ test("frozen Identity facades lazily delegate every operation in their exact sco
     assert.equal(imported.identityId, first.id);
     assert.equal(await one.certificates.has("cert"), true);
     assert.deepEqual(await one.certificates.getInfo("cert"), imported);
-    assert.deepEqual(await one.certificates.list(), await vault.certificates.list({identityId:first.id}));
+    assert.deepEqual((await one.certificates.list()).map(record => record.identityId), [first.id]);
     await one.certificates.update("cert", {label:"Public"});
     assert.equal((await one.certificates.getInfo("cert")).label, "Public");
     await one.certificates.remove("cert");
@@ -249,7 +306,7 @@ test("frozen Identity facades lazily delegate every operation in their exact sco
     await two.connections.create("endpoint", credentials("two"));
     assert.equal(await one.connections.has("endpoint"), true);
     assert.equal(await one.connections.getInfo("endpoint").then(info => info.authInfo), undefined);
-    assert.deepEqual(await one.connections.list(), await vault.connections.list({identityId:first.id}));
+    assert.deepEqual((await one.connections.list()).map(record => record.identityId), [first.id]);
     const expected = {expectedId:connection.id, expectedRevision:connection.revision};
     await one.connections.update("endpoint", {authInfo:{token:"updated"}}, expected);
     await assert.rejects(one.connections.remove("endpoint", expected), /changed/i);
@@ -290,7 +347,7 @@ test("scoped authentication shares the dialog, preserves mutation inputs and nev
     connectionOptions.authInfo.token = "after";
     await opened.promise;
     await assert.rejects(one.keys.list({interactive:false}), /locked/);
-    await assert.rejects(vault.keys.create("no-prompt", {identityId:first.id}), {code:"identity-management-required"});
+    assert.equal(vault.keys, undefined);
     assert.equal(prompts, 1);
     assert.equal(storage.records("secrets").length, 0);
     assert.equal(storage.records("certificates").length, 0);
@@ -376,7 +433,8 @@ test("abandoned authentication grants are revoked by request without exhausting 
     const environment = createWorkerEnvironment(setGlobal, (_, message) => messages.push(message));
     dispose.push(() => environment.close());
     const missingPage = new Vault();
-    await assert.rejects(missingPage.secrets.get("missing"), /No Vault authentication Page/);
+    const missing = await identityRuntime(() => missingPage).service.get(first.id);
+    await assert.rejects(missing.secrets.get("missing"), /No Vault authentication Page/);
     await flush();
     const grants = () => messages.filter(message => message.error?.code === "authentication-required").map(message => message.id);
     const cancellations = () => messages.filter(message => message.type === "request-cancel").map(message => message.id);
@@ -549,7 +607,6 @@ test("verified orphan administration inspects primary stores and deletes only an
     for (const [collection, create] of Object.entries(creates)) {
         await create("same", first.id);
         await create("same", second.id);
-        if (collection !== "connections") await create("same", null);
     }
     assert.deepEqual(await vault.orphans.list(), []);
     identities.deleteRecord("identities", first.id);
@@ -565,13 +622,8 @@ test("verified orphan administration inspects primary stores and deletes only an
         const detached = await vault.orphans.list({collection:item.collection});
         detached[0].name = "modified snapshot";
         assert.deepEqual(await vault.orphans.list({collection:item.collection}), [item]);
-        await assert.rejects(vault[item.collection].list({all:true}), {code:"vault-orphaned-resource"});
         const other = await vault[item.collection].getInfo("same", scope(second.id));
         await assert.rejects(vault.orphans.remove({...exact(item), id:other.id, identityId:second.id}), {code:"vault-orphan-ineligible"});
-        if (item.collection !== "connections") {
-            const unassociated = await vault[item.collection].getInfo("same");
-            await assert.rejects(vault.orphans.remove({...exact(item), id:unassociated.id}), {code:"vault-orphan-ineligible"});
-        }
         await assert.rejects(vault.orphans.remove({...exact(item), collection:"passkeys"}), TypeError);
         await assert.rejects(vault.orphans.remove({...exact(item), id:crypto.randomUUID()}), {code:"vault-orphan-not-found"});
         await assert.rejects(vault.orphans.remove({...exact(item), identityId:second.id}), {code:"vault-orphan-ineligible"});
@@ -579,7 +631,7 @@ test("verified orphan administration inspects primary stores and deletes only an
 
         const persisted = storage.records(item.collection).find(record => record.id === item.id);
         const damaged = {...persisted, identityId:crypto.randomUUID()};
-        if (item.collection !== "connections") delete damaged.ownerScope; // The owner index no longer covers this record.
+        if (item.collection !== "connections") delete damaged.identityId; // The owner index no longer covers this record.
         storage.putRecord(item.collection, damaged);
         await assert.rejects(vault.orphans.list({collection:item.collection}), /damaged|decrypt/i);
         await assert.rejects(vault.orphans.remove(exact(item)), /damaged|decrypt/i);
@@ -695,8 +747,6 @@ test("Identity usage is transactional, independent from resource throttling, and
     const modified = await runtime.service.update(two.id, {label:"Changed"});
     assert.equal((await two.connections.test({name:"endpoint", expectedId:connection.id, expectedRevision:connection.revision})).status, 401);
     assert.deepEqual(await two.getInfo(), {...modified, lastUsedAt:new Date(now).toISOString()});
-    await vault.secrets.set("unassociated", null);
-    await vault.secrets.get("unassociated");
     await vault.lock();
     await vault.unlock({password});
     assert.deepEqual(runtime.events, [["identities:changed", {id:second.id, action:"updated"}]]);
@@ -722,26 +772,17 @@ test("the worker authenticates ownership independently of index entries and reje
         assert.equal((await create("legacy", {identityId:oldIdentity})).error.code, "identity-not-found");
         assert.equal((await create("original", selected)).type, "result");
         assert.equal((await create("same-scope", selected)).type, "result");
-        const originalScope = {identityId:null, ...(store === "secrets" && {createOnly:true})};
-        const unassociated = await create("original", originalScope);
-        assert.equal(unassociated.type, "result");
-        const originalInfo = await call(store + ".getInfo", "original", {identityId:null});
-        assert.equal((await create("original", originalScope)).type, "failure");
+        assert.equal((await create("original", {identityId:null})).type, "failure");
+        assert.equal((await create("original", {...selected, ...(store === "secrets" && {createOnly:true})})).type, "failure");
         assert.equal((await create("original", other)).type, "result");
-        assert.equal((await call(store + ".remove", "original", {identityId:null})).type, "result");
-        assert.equal((await create("original", originalScope)).type, "result");
-        const recreated = await call(store + ".getInfo", "original", {identityId:null});
-        assert.notEqual(recreated.value.id, originalInfo.value.id);
-        assert.equal((await call(store + ".remove", "original", {identityId:null})).type, "result");
         assert.equal((await call(store + ".remove", "original", other)).type, "result");
-        assert.equal((await create("unassociated", {identityId:null})).type, "result");
         const records = vault.records(store);
         const original = records.find(record => record.name === "original");
         const misplaced = [
             [{...original, identityId:second.id, ownerScope:second.id}, other, "original"],
             [{...original, identityId:null, ownerScope:""}, {identityId:null}, "original"],
-            [{...original, ownerScope:""}, {identityId:null}, "original"],
-            [{...original, identityId:second.id}, selected, "original"],
+            [{...original, ownerScope:""}, selected, "original"],
+            [{...original, identityId:second.id}, other, "original"],
             [{...original, name:"tampered"}, selected, "tampered"],
             [{...original, id:crypto.randomUUID()}, selected, "original"],
             [{...original, version:3}, selected, "original"],
@@ -766,11 +807,6 @@ test("the worker authenticates ownership independently of index entries and reje
         assert.equal((await call(REMOVE_INDEPENDENT_IDENTITY, first.id)).error.code, "vault-resource-name-incompatible");
         vault.putRecord(store, original);
 
-        const local = records.find(record => record.name === "unassociated");
-        vault.putRecord(store, {...local, identityId:first.id, ownerScope:first.id});
-        assert.equal((await call(store + ".has", local.name, selected)).type, "failure");
-        vault.putRecord(store, local);
-
         identities.putRecord("identities", {...second, label:null});
         assert.equal((await create("bad-owner", other)).error.code, "identity-record-invalid");
         identities.putRecord("identities", second);
@@ -784,7 +820,7 @@ test("the worker authenticates ownership independently of index entries and reje
     // Verify that reads report an authenticated orphan when its Identity is missing.
     identities.deleteRecord("identities", first.id);
     for (const [store] of collections) {
-        assert.equal((await call(store + ".list", {all:true})).error.code, "vault-orphaned-resource");
+        assert.equal((await call("orphans.list", {collection:store})).value[0].identityId, first.id);
         assert.equal((await call(store + ".getInfo", "original", selected)).error.code, "identity-not-found");
     }
     assert.equal((await call(REMOVE_INDEPENDENT_IDENTITY, spare.id)).type, "result");
@@ -856,7 +892,7 @@ test("owner operations fail closed when coordination or the independent registry
     setGlobal("navigator", {});
     assert.match((await call("secrets.set", "secret", "value", options)).error.message, /requires Web Locks/);
     assert.match((await call(REMOVE_INDEPENDENT_IDENTITY, first.id)).error.message, /requires Web Locks/);
-    assert.equal((await call("secrets.has", "secret")).value, false);
+    assert.equal(vault.records("secrets").length, 0);
     for (const store of ["secrets", "keys", "certificates"]) assert.deepEqual(vault.records(store), []);
     assert.ok(identities.records("identities").some(({id}) => id === first.id));
 });
@@ -893,7 +929,6 @@ test("explicit Identity cascade deletes resources by UUID and invalidates their 
         await create("same", first.id);
         await create("second-resource", first.id);
         await create("same", second.id);
-        if (collection !== "connections") await create("same", null);
     }
     const names = Object.keys(creates);
     const before = Object.fromEntries([...names, "passkeys", "metadata"].map(name => [name, storage.records(name)]));
@@ -1025,11 +1060,11 @@ test("cascade publishes committed resource removals when a later session loss ab
 });
 
 for (const cascade of [false, true]) test("Identity removal rechecks the revision after its Vault scan (cascade: " + cascade + ")", {timeout:10_000}, async () => {
-    const {vault, identities, worker, first} = ownershipDatabases();
+    const {vault, identities, worker, first, second} = ownershipDatabases();
     const port = rawPort(worker);
     await port.open();
     await port.invoke("initialize", [{password}]).result;
-    await port.invoke("secrets.set", ["token", "value", {identityId:cascade ? first.id : null}]).result;
+    await port.invoke("secrets.set", ["token", "value", {identityId:cascade ? first.id : second.id}]).result;
     const original = vault.records("secrets");
     const entered = Promise.withResolvers(), proceed = Promise.withResolvers();
     const native = crypto;
@@ -1204,7 +1239,8 @@ test("document, Identity facade, and worker reject exact invalid resource names"
     dispose.push(() => environment.close());
     const vault = new Vault();
     await vault.initialize({password});
-    const {service} = identityRuntime(() => vault);
+    const {service, manage} = identityRuntime(() => vault);
+    const scopedVault = managedVaultFixture(vault, manage, first.id);
     const identity = await service.get(first.id);
     const port = rawPort(worker);
     await port.open();
@@ -1217,12 +1253,12 @@ test("document, Identity facade, and worker reject exact invalid resource names"
         certificates:{import:[file, options], getInfo:[], has:[], update:[{label:"Edited"}], remove:[]}
     };
     for (const [collection, methods] of Object.entries(operations)) {
-        assert.equal(vault[collection].rename, undefined);
+        assert.equal(vault[collection]?.rename, undefined);
         assert.equal(identity[collection].rename, undefined);
         for (const [method, args] of Object.entries(methods)) {
             for (const name of ["", "API-Token", "api token", " api-token", "api-token ", "api_token", "api.token",
                 "/api-token", "-api-token", "api-token-", "api--token", "api-token\n"]) {
-                await assert.rejects(vault[collection][method](name, ...args), TypeError);
+                await assert.rejects(scopedVault[collection][method](name, ...args), TypeError);
                 await assert.rejects(identity[collection][method](name, ...args), TypeError);
                 const result = await port.invoke(collection + "." + method, [name, ...args]).result;
                 assert.equal(result.type, "failure");
@@ -1230,8 +1266,8 @@ test("document, Identity facade, and worker reject exact invalid resource names"
                 assert.match(result.error.message, /lowercase ASCII/u);
             }
         }
-        assert.equal(await vault[collection].has("api-token"), false);
-        assert.equal(await vault[collection].getInfo("api-token"), undefined);
+        assert.equal(await scopedVault[collection].has("api-token"), false);
+        assert.equal(await scopedVault[collection].getInfo("api-token"), undefined);
     }
 });
 
@@ -1446,7 +1482,7 @@ test("Vault worker initializes once, rejects incompatible handshakes, and allowl
     assert.deepEqual(welcomeA.state, welcomeB.state);
     assert.equal(welcomeA.state.status, "uninitialized");
     assert.equal(welcomeA.state.sessionMinutes, 60);
-    assert.deepEqual(database.opens, [{name:"xshell-vault", version:4}]);
+    assert.deepEqual(database.opens, [{name:"xshell-vault", version:5}]);
     for (const options of [{version:VERSION - 1}, {version:VERSION + 1}, {url:url.replace("generation", "old")}, {basePath:"/other"}, {maxSessionMinutes:1},
         {idleLockMinutes:-1}, {extra:true}]) {
         const rejected = await rawPort(worker).open(options);
@@ -1512,7 +1548,7 @@ test("Vault proxy tracks ordered snapshots, rejects transport failures, and reco
         }
     });
     const seen = [];
-    const vault = new Vault({bus:{emit(event, detail) { seen.push([event, detail.status, vault.status]); }}});
+    const vault = fixtureVault({bus:{emit(event, detail) { seen.push([event, detail.status, vault.status]); }}});
     assert.equal(await vault.ready(), "unlocked");
     assert.deepEqual(seen, [["vault:status-changed", "unlocked", "unlocked"]]);
     assert.equal(vault.sessionMinutes, 60);
@@ -1545,9 +1581,9 @@ test("Vault proxy tracks ordered snapshots, rejects transport failures, and reco
     await staleRejection;
     assert.equal(vault.status, "locked");
 
-    await assert.rejects(vault.secrets.set("token", () => {}), /serializable/i);
+    await assert.rejects(vault.changePassword({currentPassword:() => {}, newPassword:password}), /serializable/i);
     await assert.rejects(vault.unlock(Object.defineProperty({password}, "remember", {value:true})), /unknown property/i);
-    const pending = assert.rejects(vault.secrets.set("token", {mutated:true}), {message:DISCONNECTED});
+    const pending = assert.rejects(vault.setSessionMinutes(120), {message:DISCONNECTED});
     await flush();
     a.left.onmessageerror();
     await pending;
@@ -1717,13 +1753,13 @@ test("an abandoned WebAuthn interaction times out without locking other clients"
 
 test("global lock invalidates pending interactive reads without opening dialogs for non-interactive callers", async () => {
     const database = createIndexedDB();
-    setGlobal("indexedDB", database.indexedDB);
+    installDatabases(database);
     const environment = createWorkerEnvironment(setGlobal);
     dispose.push(() => environment.close());
     const opened = Promise.withResolvers(), dialog = Promise.withResolvers();
     let prompts = 0;
-    const a = new Vault({dialog:{open() { prompts++; opened.resolve(); return dialog.promise; }}}, {pageUnlock:"/unlock.js"});
-    const b = new Vault({});
+    const a = fixtureVault({dialog:{open() { prompts++; opened.resolve(); return dialog.promise; }}}, {pageUnlock:"/unlock.js"});
+    const b = fixtureVault({});
     await a.initialize({password});
     await a.secrets.set("token", "value");
     await b.lock();
@@ -1834,7 +1870,7 @@ test("Vault proxy captures the handshake revision and the revision at call entry
             dispose.push(() => { left.close(); right.close(); });
         }
     });
-    const vault = new Vault({});
+    const vault = fixtureVault({});
     const first = vault.keys.list();
     assert.equal(await first, true);
     const {left, requests, instance} = connections[0];
@@ -1843,26 +1879,26 @@ test("Vault proxy captures the handshake revision and the revision at call entry
         left.onmessage({data:{type:"event", instance, event:"vault:status-changed", state:{...unlocked, revision:6}}});
         return 42;
     }};
-    await assert.rejects(vault.secrets.set("token", value), /locked during access/i);
+    await assert.rejects(vault.changePassword({get currentPassword() { return value.observed; }, newPassword:password}), /locked during access/i);
     assert.equal(requests[1].revision, 5);
 
     // Reentrant disconnection during argument capture may not send the work over a replacement port.
     const disconnecting = {get observed() { left.onmessageerror(); return 42; }};
-    await assert.rejects(vault.secrets.set("never-replayed", disconnecting), {message:DISCONNECTED});
+    await assert.rejects(vault.changePassword({get currentPassword() { return disconnecting.observed; }, newPassword:password}), {message:DISCONNECTED});
     assert.equal(connections.length, 1);
     await vault.secrets.has("token");
     assert.deepEqual(connections[1].requests.map(({method}) => method), ["secrets.has"]);
 });
 
 test("remote authentication resumes a pending Secret read only in the resulting session", async () => {
-    setGlobal("indexedDB", createIndexedDB().indexedDB);
+    installDatabases();
     const environment = createWorkerEnvironment(setGlobal);
     dispose.push(() => environment.close());
     const dialogs = [];
-    const a = new Vault({dialog:{open() {
+    const a = fixtureVault({dialog:{open() {
         return new Promise(resolve => dialogs.push(resolve));
     }}}, {pageUnlock:"/unlock.js"});
-    const b = new Vault({});
+    const b = fixtureVault({});
     await a.initialize({password});
     await a.secrets.set("token", "value");
     await b.lock();
@@ -1890,11 +1926,11 @@ test("Secret authentication resumes the captured owner scope and revalidates the
     const environment = createWorkerEnvironment(setGlobal);
     dispose.push(() => environment.close());
     const dialogs = [];
-    const vault = new Vault({dialog:{open() { return new Promise(resolve => dialogs.push(resolve)); }}}, {pageUnlock:"/unlock.js"});
+    const proxy = new Vault({dialog:{open() { return new Promise(resolve => dialogs.push(resolve)); }}}, {pageUnlock:"/unlock.js"});
+    const {manage} = identityRuntime(() => proxy);
+    const vault = managedVaultFixture(proxy, manage);
     await vault.initialize({password});
-    const {manage} = identityRuntime(() => vault);
     for (const owner of [first, second]) await manage(owner.id, identity => identity.secrets.set("token", owner.label));
-    await vault.secrets.set("token", "unassociated");
     await vault.lock();
     let read = false;
     const accessor = Object.defineProperty({}, "identityId", {enumerable:true, get() { read = true; return first.id; }});
@@ -1920,7 +1956,6 @@ test("Secret authentication resumes the captured owner scope and revalidates the
     await vault.unlock({password});
     dialogs.shift()();
     await orphaned;
-    assert.equal(await vault.secrets.get("token"), "unassociated");
 });
 
 test("an explicitly owned ML-DSA Key signs and verifies only in its selected scope", async t => {
@@ -1944,11 +1979,11 @@ test("an explicitly owned ML-DSA Key signs and verifies only in its selected sco
 
 test("a disconnected port discards late encryption and signing while other clients keep their requests and session", async () => {
     const database = createIndexedDB();
-    setGlobal("indexedDB", database.indexedDB);
+    installDatabases(database);
     const messages = [];
     const environment = createWorkerEnvironment(setGlobal, (source, message) => messages.push({source, message}));
     dispose.push(() => environment.close());
-    const a = new Vault({}), b = new Vault({});
+    const a = fixtureVault({}), b = fixtureVault({});
     await a.initialize({password});
     await b.keys.create("signing");
     await b.secrets.set("token", "protected value");
@@ -2057,12 +2092,12 @@ for (const stage of ["abortable", "timeout", "committed"]) {
 
 test("ordered settings events synchronize an unchanged session and stale snapshots cannot undo them", async () => {
     const database = createIndexedDB();
-    setGlobal("indexedDB", database.indexedDB);
+    installDatabases(database);
     const environment = createWorkerEnvironment(setGlobal);
     dispose.push(() => environment.close());
     const events = [];
-    const a = new Vault({bus:{emit(event, detail) { events.push([event, detail, a.sessionMinutes]); }}});
-    const b = new Vault({});
+    const a = fixtureVault({bus:{emit(event, detail) { events.push([event, detail, a.sessionMinutes]); }}});
+    const b = fixtureVault({});
     await a.initialize({password});
     const expires = a.sessionExpiresAt;
     await a.secrets.set("token", "ready");

@@ -2,11 +2,10 @@
 
 import {isSlug} from "../../utils/slugs.js";
 import {parseConnectionReference} from "../../utils/connection.js";
-import {UUID_PATTERN} from "./storage-schema.js";
 import {identityRemovalOptions, validIdentityId, validRevision} from "../identities/metadata.js";
 
-// Connection metadata includes saved test results and emits a change event on commit.
-export const VERSION = 30;
+// Operational records require an Identity and provider management for mutations.
+export const VERSION = 31;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;
@@ -40,7 +39,6 @@ const routingMessages = Object.freeze({
     "identity-management-required":"Identity Provider management is required.",
     "vault-resource-conflict":"The selected Vault resource changed. Reopen it or refresh the inventory.",
     "vault-passkey-conflict":"The selected Vault passkey registration changed. Reopen it or refresh the inventory.",
-    "vault-orphaned-resource":"Vault inventory contains a resource whose owning Identity is missing.",
     "vault-orphan-not-found":"The selected Vault orphan record was not found.",
     "vault-orphan-ineligible":"The selected Vault record is not an orphan of that Identity.",
     "vault-orphan-conflict":"The selected Vault record changed. Refresh the orphan inventory and retry.",
@@ -53,6 +51,7 @@ const storageMessages = Object.freeze({
     "vault-schema-incompatible":"Vault database uses an incompatible storage version, store layout, or index layout.",
     "vault-format-unsupported":"Unsupported Vault format version.",
     "vault-resource-name-incompatible":"Vault contains a Secret, Key, Certificate, or Connection whose name is not a lowercase slug. Use a fresh Profile or explicitly reset Vault.",
+    "vault-ownership-cleanup-damaged":"Vault could not authenticate a legacy resource for ownership cleanup. Its records were preserved.",
     "vault-metadata-damaged":"Vault authentication metadata is damaged.",
     "vault-storage-blocked":"Opening the Vault database is blocked. Close tabs or tools holding the database open.",
     "vault-storage-unavailable":"Vault storage is unavailable. Check this site's browser storage access.",
@@ -78,7 +77,7 @@ export function checkIdentityRemoval(args) {
 
 export function checkIdentityId(id) {
     // Validate selectors before authentication or body admission.
-    if (typeof id !== "string" || !UUID_PATTERN.test(id)) throw new TypeError("Vault Identity requires a UUID.");
+    if (!validIdentityId(id)) throw new TypeError("Vault Identity requires a UUID.");
     return id;
 }
 
@@ -132,11 +131,9 @@ export function isJsonValue(value, ancestors = new Set()) {
 
 export function sequence(value) { return Number.isSafeInteger(value) && value >= 0; }
 
-const lockedEntityMethods = new Set(["secrets.has", "keys.has", "certificates.has", "passkeys.list", "connections.listProviders"]);
-
-export function requiresSession(method, scope) {
-    // Credential and settings changes, like protected entity operations, require the current session.
-    if (lockedEntityMethods.has(method)) return scope?.identityId != null;
+export function requiresSession(method) {
+    // Passkey discovery and Connection provider metadata are available while locked.
+    if (method === "passkeys.list" || method === "connections.listProviders") return false;
     return method === "changePassword" || method === "setSessionMinutes" || method.includes(".");
 }
 
@@ -183,12 +180,12 @@ export function checkPasskeyArguments(method, args) {
 const expectedRecord = ["expectedId", "expectedRevision"];
 
 export const resourceOptionSpecs = Object.freeze({
-    "secrets.set":[2, ["label", "description", "createOnly", ...expectedRecord]], "secrets.get":[1, ["interactive", ...expectedRecord]], "secrets.has":[1],
-    "secrets.getInfo":[1], "secrets.list":[0, ["all"]], "secrets.remove":[1, expectedRecord],
+    "secrets.set":[2, ["label", "description", "createOnly", ...expectedRecord]], "secrets.get":[1, expectedRecord], "secrets.has":[1],
+    "secrets.getInfo":[1], "secrets.list":[0], "secrets.remove":[1, expectedRecord],
     "keys.create":[1, ["label", "description", "algorithm", "namedCurve", "modulusLength", "hash"]], "keys.has":[1],
-    "keys.getInfo":[1], "keys.list":[0, ["all"]], "keys.update":[2, expectedRecord], "keys.remove":[1, expectedRecord], "keys.sign":[2], "keys.verify":[3],
+    "keys.getInfo":[1], "keys.list":[0], "keys.update":[2, expectedRecord], "keys.remove":[1, expectedRecord], "keys.sign":[2], "keys.verify":[3],
     "certificates.import":[2, ["label", "description", "type", "format", "fileName"]], "certificates.has":[1],
-    "certificates.getInfo":[1], "certificates.list":[0, ["all"]], "certificates.update":[2, expectedRecord], "certificates.remove":[1, expectedRecord]
+    "certificates.getInfo":[1], "certificates.list":[0], "certificates.update":[2, expectedRecord], "certificates.remove":[1, expectedRecord]
 });
 for (const spec of Object.values(resourceOptionSpecs)) {
     if (spec[1]) Object.freeze(spec[1]);
@@ -214,19 +211,12 @@ export function checkResourceOptions(method, args) {
             throw new TypeError("Resource metadata contains invalid or unknown properties.");
         }
     }
-    const options = args[index] === undefined ? {} : args[index];
-    if (!isRecord(options)) throw new TypeError("Vault resource options must be an object.");
-    if (!record(options, [], ["identityId", ...fields]) || !isJsonValue(options)) {
-        throw new TypeError("Vault resource options contain an invalid or unknown property.");
+    const options = args[index];
+    if (!isRecord(options)) throw new TypeError("Vault resource options must include an Identity UUID.");
+    if (!record(options, ["identityId"], fields) || !isJsonValue(options)) {
+        throw new TypeError("Vault resource options must include an Identity UUID and only supported properties.");
     }
-    const identityId = Object.hasOwn(options, "identityId") ? options.identityId : null;
-    const all = Object.hasOwn(options, "all") ? options.all : false;
-    const interactive = Object.hasOwn(options, "interactive") ? options.interactive : true;
-    if (identityId !== null && !validIdentityId(identityId)) throw new TypeError("Vault resource owner must be an Identity UUID or null.");
-    if (typeof interactive !== "boolean") throw new TypeError("Secret access interactive must be a boolean.");
-    if (typeof all !== "boolean" || (all && Object.hasOwn(options, "identityId"))) {
-        throw new TypeError("Vault inventory requires a single ownership selector.");
-    }
+    const identityId = checkIdentityId(options.identityId);
     // Bind conditional operations to an immutable UUID and descriptive revision, or to authoritative absence.
     const expected = Object.hasOwn(options, "expectedId") || Object.hasOwn(options, "expectedRevision");
     const createOnly = Object.hasOwn(options, "createOnly");
@@ -234,17 +224,8 @@ export function checkResourceOptions(method, args) {
         (expected && (!validIdentityId(options.expectedId) || !validRevision(options.expectedRevision)))) {
         throw new TypeError("Invalid Vault record preconditions.");
     }
-    return {identityId, ownerScope:identityId ?? "", all, interactive,
+    return {identityId,
         ...(createOnly && {createOnly:true}), ...(expected && {expectedId:options.expectedId, expectedRevision:options.expectedRevision})};
-}
-
-export function scopedOperationOwner(method, args, scope) {
-    // Only explicit, independently owned resource operations support scoped authentication and cancellation.
-    if (method === "connections.test") return args[0]?.identityId;
-    if (Object.hasOwn(resourceOptionSpecs, method) ||
-        ["connections.create", "connections.has", "connections.getInfo", "connections.list", "connections.update", "connections.remove"].includes(method)) {
-        return scope?.identityId;
-    }
 }
 
 const resourceMutations = new Set(["secrets.set", "secrets.remove", "keys.create", "keys.update", "keys.remove",
@@ -252,8 +233,8 @@ const resourceMutations = new Set(["secrets.set", "secrets.remove", "keys.create
 
 export function isResourceMutation(method) { return resourceMutations.has(method); }
 
-export function requireResourceManagement(method, owner, management) {
-    if (owner && isResourceMutation(method) && !management) throw routingError("identity-management-required");
+export function requireResourceManagement(method, management) {
+    if (isResourceMutation(method) && !management) throw routingError("identity-management-required");
 }
 
 const orphanCollections = ["secrets", "keys", "certificates", "connections"];

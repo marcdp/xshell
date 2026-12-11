@@ -1,7 +1,7 @@
 {
   "$schema": "../schemas/contract.schema.json",
   "label": "Identities",
-  "description": "Profile-local Identity metadata and informational claims, available independently of Vault authentication.",
+  "description": "Profile-local Identity metadata and informational claims, available independently of Vault authentication. Each Identity belongs to one Identity Provider and owns its operational Vault resources. Use ordinary handles for consumption and Provider management handles for changes.",
   "tags": ["identities", "storage"],
   "types": {
     "identityId": {
@@ -226,7 +226,7 @@
         "additionalProperties": false,
         "required": ["authType", "realm", "authInfo"],
         "properties": {
-          "authType": {"type": "string", "minLength": 1, "description": "A built-in provider ID returned by connections.listProviders()."},
+          "authType": {"type": "string", "minLength": 1, "description": "A built-in provider ID returned by vault.connections.listProviders()."},
           "realm": {
             "type": "string",
             "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://",
@@ -333,7 +333,7 @@
             "additionalProperties": false,
             "required": ["authType", "realm", "authInfo"],
             "properties": {
-              "authType": {"type": "string", "minLength": 1, "description": "A built-in provider ID returned by connections.listProviders()."},
+              "authType": {"type": "string", "minLength": 1, "description": "A built-in provider ID returned by vault.connections.listProviders()."},
               "realm": {
                 "type": "string",
                 "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://",
@@ -577,7 +577,7 @@
           "name": {"type": "string", "minLength": 1, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "description": "Immutable lowercase slug, unique within the owning Identity."},
           "label": {"type": "string"},
           "description": {"type": "string"},
-          "authType": {"type": "string", "minLength": 1, "description": "A built-in provider ID returned by connections.listProviders()."},
+          "authType": {"type": "string", "minLength": 1, "description": "A built-in provider ID returned by vault.connections.listProviders()."},
           "realm": {
             "type": "string",
             "pattern": "^https?://",

@@ -32,13 +32,16 @@ async function eventually(check, message) {
     assert.fail(message);
 }
 
-async function setup(page, origin, {reload = false, generation = version, probeExtendedLifetime = false} = {}) {
+async function setup(page, origin, {reload = false, generation = version, probeExtendedLifetime = false, ownedResources = false} = {}) {
     const previousDocument = reload ? await page.evaluate("performance.timeOrigin") : null;
     await page.send(reload ? "Page.reload" : "Page.navigate", reload ? {} : {url:origin + "/"});
     await eventually(() => page.evaluate(`document.querySelector("#activity") !== null && performance.timeOrigin !== ${previousDocument}`),
         "Vault document did not load");
     return page.evaluate(`(async () => {
-        const {default: Vault} = await import(${literal(`/_assets/xshell/${generation}/services/vault/vault.js`)});
+        const root = ${literal(`/_assets/xshell/${generation}`)};
+        const {default: Vault, accessIdentityResource} = await import(root + "/services/vault/vault.js");
+        const {isResourceMutation, resourceOptionSpecs} = await import(root + "/services/vault/protocol.js");
+        const {indexedDBName} = await import(root + "/utils/storage-names.js");
         const {default: Identities} = await import(${literal(`/_assets/xshell/${generation}/services/identities/identities.js`)});
         const signals = [];
         const bus = {emit(event, detail) { signals.push({event, detail, local:vault.status, sessionMinutes:vault.sessionMinutes}); }};
@@ -61,16 +64,22 @@ async function setup(page, origin, {reload = false, generation = version, probeE
         } else vault = new Vault({bus});
         const {service:identities, manage} = (${withTestIdentityProvider})(Identities,
             {bus, config:{app:{}}, services:{resolve:name => name === "vault" ? vault : undefined}});
-        const editor = (${managedVaultFixture})(vault, manage);
+        let ownerId;
+        if (${ownedResources}) ownerId = (await identities.getByName("vault-test"))?.id;
+        const createResourceOwner = async () => {
+            ownerId = (await identities.getByName("vault-test") ?? await identities.create({name:"vault-test"})).id;
+        };
+        const withVault = target => (${managedVaultFixture})(target, manage, () => ownerId);
+        const editor = withVault(vault);
         const forOwner = identityId => ({
             id:identityId, connections:{
                 create:(name, options) => editor.connections.create(name, {...options, identityId}),
                 update:(name, options, expected) => editor.connections.update(name, options, {...expected, identityId}),
                 remove:(name, expected) => editor.connections.remove(name, {...expected, identityId}),
-                list:() => vault.connections.list({identityId}),
-                has:name => vault.connections.has(name, {identityId}),
-                getInfo:name => vault.connections.getInfo(name, {identityId}),
-                test:(options, init) => vault.connections.test({...options, identityId}, init)
+                list:() => editor.connections.list({identityId}),
+                has:name => editor.connections.has(name, {identityId}),
+                getInfo:name => editor.connections.getInfo(name, {identityId}),
+                test:(options, init) => editor.connections.test({...options, identityId}, init)
             }
         });
         // Use an explicit fixture owner in the existing single-owner transport scenarios.
@@ -81,7 +90,7 @@ async function setup(page, origin, {reload = false, generation = version, probeE
             }
         ]));
         const createOwner = async (name, subject = name) => forOwner((await identities.create({name, label:subject, subject})).id);
-        window.fixture = {Vault, vault, identities, createOwner, forOwner, connections, signals, inputs:[], lifetime};
+        window.fixture = {Vault, vault:editor, identities, createOwner, createResourceOwner, withVault, forOwner, connections, signals, inputs:[], lifetime};
         document.addEventListener("pointerdown", event => fixture.inputs.push(event.isTrusted));
         return vault.ready();
     })()`);
@@ -681,14 +690,15 @@ test("Chromium commits exactly one cross-tab password change, broadcasts the loc
         const passwords = ["  first synthetic replacement 🗝️  ", "  second synthetic replacement 🔑  "];
         let winner;
         await withChromiumPage(profile, async a => {
-            assert.equal(await setup(a, origin), "uninitialized");
+            assert.equal(await setup(a, origin, {ownedResources:true}), "uninitialized");
             await a.evaluate(`(async () => {
                 await fixture.vault.initialize({password:${literal(password)}});
+                await fixture.createResourceOwner();
                 await fixture.vault.secrets.set("token", "keep");
                 await fixture.vault.setSessionMinutes(137);
             })()`);
             const b = await a.createPage();
-            assert.equal(await setup(b, origin), "unlocked");
+            assert.equal(await setup(b, origin, {ownedResources:true}), "unlocked");
 
             // Native Web Crypto must reject a distinct string that derives an equivalent credential.
             const readSession = page => page.evaluate("[fixture.vault.status, fixture.vault.sessionExpiresAt, fixture.signals.length]");
@@ -715,7 +725,7 @@ test("Chromium commits exactly one cross-tab password change, broadcasts the loc
             "The tab did not see the authoritative global lock");
         });
         await withChromiumPage(profile, async page => {
-            assert.equal(await setup(page, origin), "locked");
+            assert.equal(await setup(page, origin, {ownedResources:true}), "locked");
             for (const obsolete of [password, passwords[1 - winner], passwords[winner].trim()]) {
                 assert.equal(await page.evaluate(`fixture.vault.unlock({password:${literal(obsolete)}}).then(() => false, () => true)`), true);
             }
@@ -843,7 +853,7 @@ test("Chromium uses native Connection ownership indexes across tabs and rejects 
                 fixture.owner = fixture.forOwner(${literal(ids[1])});
                 await fixture.owner.connections.create("service", ${primary});
             })()`);
-            const counts = `fixture.vault.connections.list({all:true}).then(items => items.reduce((counts, {identityId}) => ({...counts, [identityId]:(counts[identityId] ?? 0) + 1}), {}))`;
+            const counts = `Promise.all(${literal(ids)}.map(async id => [id, (await fixture.forOwner(id).connections.list()).length])).then(Object.fromEntries)`;
             assert.deepEqual(await b.evaluate(counts), {[ids[0]]:2, [ids[1]]:1});
 
             // Read while separate tabs commit ownership changes for their respective Identities.
@@ -916,6 +926,78 @@ test("Chromium reconnects to the same Vault worker after removing an incompatibl
         });
     }));
 
+test("Chromium fences v4 Vault storage and preserves owned records during cleanup", chromiumOnly, async () =>
+    withVaultBrowserFixture(async ({origin, profile}) => withChromiumPage(profile, async a => {
+        await setup(a, origin, {ownedResources:true});
+        await a.evaluate(`(async () => {
+            const prefix = "/_assets/xshell/${version}/services/vault/";
+            const {legacyVaultStores} = await import(prefix + "storage-schema.js");
+            const {derivePasswordKey} = await import(prefix + "password-kdf.js");
+            const {decrypt, encrypt, importDek} = await import(prefix + "crypto.js");
+            const password = ${literal(password)};
+            const request = pending => new Promise((resolve, reject) => {
+                pending.onsuccess = () => resolve(pending.result);
+                pending.onerror = () => reject(pending.error);
+            });
+            await fixture.vault.initialize({password});
+            await fixture.createResourceOwner();
+            await fixture.vault.secrets.set("token", "associated");
+            const source = await request(indexedDB.open("xshell-vault"));
+            const stores = source.transaction(["metadata", "secrets"]);
+            const [metadata, [associated]] = await Promise.all([
+                request(stores.objectStore("metadata").get("vault")), request(stores.objectStore("secrets").getAll())
+            ]);
+            source.close();
+
+            // Write the original v4 layout with independently authenticated null ownership.
+            const raw = await decrypt(await derivePasswordKey(password, metadata.password.kdf), metadata.password.wrappedDek,
+                "wrapped-dek:password:" + metadata.vaultId);
+            const key = await importDek(raw);
+            raw.fill(0);
+            const legacy = {...associated, id:crypto.randomUUID(), identityId:null, ownerScope:""};
+            const cipher = (field, value) => encrypt(key, new TextEncoder().encode(value), JSON.stringify(["secret", 4, field, legacy.id, null]));
+            Object.assign(legacy, await cipher("value", '"retired"'), {authenticatedName:await cipher("name", '"token"'),
+                label:await cipher("label", ""), description:await cipher("description", "")});
+            const seed = indexedDB.open("/compatibility:xshell-vault", 4);
+            seed.onupgradeneeded = () => {
+                for (const layout of legacyVaultStores) {
+                    const store = seed.result.createObjectStore(layout.name, layout);
+                    for (const index of layout.indexes) store.createIndex(index.name, index.keyPath, index);
+                    if (layout.name === "metadata") store.add(metadata);
+                    if (layout.name === "secrets") {
+                        store.add({...associated, ownerScope:associated.identityId});
+                        store.add(legacy);
+                    }
+                }
+            };
+            (await request(seed)).close();
+            window.associated = associated;
+            window.compatibilityRecords = async () => {
+                const db = await request(indexedDB.open("/compatibility:xshell-vault"));
+                const tx = db.transaction(["metadata", "secrets"]);
+                const result = await Promise.all([request(tx.objectStore("metadata").getAllKeys()), request(tx.objectStore("secrets").getAll())]);
+                db.close();
+                return result;
+            };
+        })()`);
+        const b = await a.createPage();
+        await setup(b, origin);
+        for (const page of [a, b]) await page.evaluate('void (window.compatVault = new fixture.Vault({config:{app:{basePath:"/compatibility"}}}))');
+        assert.deepEqual(await Promise.all([a, b].map(page => page.evaluate("compatVault.ready()"))), ["locked", "locked"]);
+        assert.equal(await b.evaluate(`new Promise(resolve => {
+            const open = indexedDB.open("/compatibility:xshell-vault", 4);
+            open.onsuccess = () => { open.result.close(); resolve("opened"); };
+            open.onerror = () => resolve(open.error.name);
+        })`), "VersionError");
+        assert.equal(await a.evaluate("compatibilityRecords().then(([, secrets]) => secrets.length)"), 2);
+        await a.evaluate(`compatVault.unlock({password:${literal(password)}})`);
+        await eventually(() => b.evaluate('compatVault.status === "unlocked"'), "The peer did not observe the authenticated transition.");
+        const records = await a.evaluate(`compatibilityRecords().then(([metadata, secrets]) => [metadata, secrets.length,
+            secrets[0].id === associated.id, secrets[0].identityId === associated.identityId,
+            new Uint8Array(secrets[0].ciphertext).every((byte, i) => byte === new Uint8Array(associated.ciphertext)[i])])`);
+        assert.deepEqual(records, [["vault"], 1, true, true, true]);
+    })));
+
 test("Chromium resets historical Vault storage only after explicit authorization", {...chromiumOnly, timeout:30_000}, async () =>
     withVaultBrowserFixture(async ({origin, profile}) => withChromiumPage(profile, async page => {
         await page.send("Page.navigate", {url:origin + "/"});
@@ -925,8 +1007,8 @@ test("Chromium resets historical Vault storage only after explicit authorization
             const {vaultSchema} = await import("/_assets/xshell/${version}/services/vault/storage-schema.js");
             const results = [];
             for (const [label, schema, corruption] of [
-                ["legacy1", 1], ["legacy2", 2], ["legacy3", 3], ["future", 5],
-                ["stores", 4, "store"], ["indexes", 4, "index"], ["format", 4, "format"], ["metadata", 4, "metadata"], ["legacy-name", 4, "name"]
+                ["legacy1", 1], ["legacy2", 2], ["legacy3", 3], ["future", 6],
+                ["stores", 5, "store"], ["indexes", 5, "index"], ["format", 5, "format"], ["metadata", 5, "metadata"], ["legacy-name", 5, "name"]
             ]) {
                 const name = "/" + label + ":xshell-vault";
                 const db = await new Promise((resolve, reject) => {
@@ -943,7 +1025,7 @@ test("Chromium resets historical Vault storage only after explicit authorization
                             }
                             if (layout.name === "metadata") store.put({id:"vault", version:corruption === "metadata" ? 2 : 1});
                             if (layout.name === "secrets" && corruption === "name") {
-                                store.put({id:"legacy", ownerScope:"", name:"old:secret"});
+                                store.put({id:"legacy", identityId:crypto.randomUUID(), name:"old:secret"});
                             }
                         }
                     };
@@ -969,8 +1051,8 @@ test("Chromium resets historical Vault storage only after explicit authorization
         })()`);
         assert.deepEqual(results.map(item => item.code), [...Array(6).fill("vault-schema-incompatible"),
             "vault-format-unsupported", "vault-metadata-damaged", "vault-resource-name-incompatible"]);
-        assert.deepEqual(results.map(item => item.preserved), [1, 2, 3, 5, 4, 4, 4, 4, 4]);
-        assert.ok(results.every(item => item.deleted && item.status === "uninitialized" && item.replacement === 4 && item.prompts === 0));
+        assert.deepEqual(results.map(item => item.preserved), [1, 2, 3, 6, 5, 5, 5, 5, 5]);
+        assert.ok(results.every(item => item.deleted && item.status === "uninitialized" && item.replacement === 5 && item.prompts === 0));
     })));
 
 test("Chromium reset preparation preserves storage held by a noncooperating generation", {...chromiumOnly, timeout:20_000}, async () =>
@@ -1051,7 +1133,7 @@ test("Chromium drains a shared Vault, rejects duplicate resets, and preserves ot
             const identity = await identities.create({name:"work-principal", label:"Work principal", claims:[{type:"team", value:"Example"}]});
             await identity.secrets.set("token", "original");
             await identity.secrets.get("token");
-            await vault.secrets.set("standalone", true);
+            await identity.secrets.set("standalone", true);
             await identity.keys.create("key");
             await identity.certificates.import("certificate", Uint8Array.of(1,2), {type:"public", format:"der", fileName:"fixture.der"});
             await identity.connections.create("connection", {realm:"https://example.test/", authType:"httpBearer", authInfo:{token:"fixture"}});
@@ -1147,8 +1229,8 @@ test("Chromium drains a shared Vault, rejects duplicate resets, and preserves ot
             await fresh.secrets.set("token", "replacement");
             return fresh.secrets.get("token");
         })()`), "replacement");
-        assert.equal(await a.evaluate('vault.secrets.has("standalone")'), false);
-        assert.equal(await b.evaluate(`vault.secrets.has("pending", {identityId:${literal(original.id)}})`), false);
+        assert.equal(await a.evaluate(`identities.get(${literal(original.id)}).then(identity => identity.secrets.has("standalone"))`), false);
+        assert.equal(await b.evaluate(`identities.get(${literal(original.id)}).then(identity => identity.secrets.has("pending"))`), false);
     })));
 
 async function exerciseInterruptedReset(version, password) {
@@ -1165,7 +1247,7 @@ async function exerciseInterruptedReset(version, password) {
             if (event === "vault:reset-changed" && phase === "blocked") window.blocked?.();
         }}});
         await vault.initialize({password:${JSON.stringify(password)}});
-        await vault.secrets.set("old", "preserved unless deletion commits");
+        await vault.setSessionMinutes(45);
     })()`);
     const blocker = await new Promise((resolve, reject) => {
         const request = indexedDB.open("xshell-vault");
@@ -1196,11 +1278,11 @@ async function exerciseInterruptedReset(version, password) {
     const status = await discovered;
     if (status === "locked") {
         await fresh.unlock({password});
-        if (await fresh.secrets.get("old") !== "preserved unless deletion commits") throw new Error("Preserved Vault data changed.");
+        if (fresh.sessionMinutes !== 45) throw new Error("Preserved Vault settings changed.");
     } else if (status === "uninitialized") await fresh.initialize({password});
     else throw new Error("Unexpected authentication state " + status);
-    await fresh.secrets.set("replacement", "persistent");
-    const persisted = await fresh.secrets.get("replacement");
+    await fresh.setSessionMinutes(20);
+    const persisted = fresh.sessionMinutes;
     fresh.dispose();
     return {beforeClose, status, persisted};
 }
@@ -1254,11 +1336,12 @@ test("Chromium reset closes pending authenticated requests, active streams, and 
 test("Chromium reset invalidates a passkey interaction and a pending authentication challenge",
     {...chromiumOnly, timeout:30_000}, async () =>
     withVaultBrowserFixture(async ({origin, profile}) => withChromiumPage(profile, async a => {
-        assert.equal(await setup(a, origin), "uninitialized");
+        assert.equal(await setup(a, origin, {ownedResources:true}), "uninitialized");
         const b = await a.createPage();
         await a.evaluate(`(async () => {
             const {vault} = fixture;
             await vault.initialize({password:${literal(password)}});
+            await fixture.createResourceOwner();
             const pending = Promise.withResolvers();
             navigator.credentials.create = ({signal}) => {
                 fixture.enrollmentSignal = signal;
@@ -1269,7 +1352,7 @@ test("Chromium reset invalidates a passkey interaction and a pending authenticat
                 .then(() => false, () => true);
             await pending.promise;
         })()`);
-        assert.equal(await setup(b, origin), "unlocked");
+        assert.equal(await setup(b, origin, {ownedResources:true}), "unlocked");
         await b.evaluate("fixture.vault.reset({confirm:true})");
         assert.equal(await a.evaluate("fixture.enrollment.then(rejected => rejected && fixture.enrollmentSignal.aborted)"), true);
         await b.evaluate(`(async () => {
@@ -1284,7 +1367,7 @@ test("Chromium reset invalidates a passkey interaction and a pending authenticat
                 opened.resolve();
                 return fixture.dialog.promise;
             }}}, {pageUnlock:"/unlock.js"});
-            fixture.challenge = vault.secrets.get("old").then(() => false, () => true);
+            fixture.challenge = fixture.withVault(vault).secrets.get("old").then(() => false, () => true);
             await opened.promise;
         })()`);
         await b.evaluate("fixture.vault.reset({confirm:true})");
@@ -1303,7 +1386,7 @@ for (const [browser, options] of [["Chromium", chromiumOnly], ["Firefox", firefo
                 const result = await page.evaluate(`(${exerciseInterruptedReset})(${literal(version)}, ${literal(password)})`);
                 assert.ok(["pending", "locked"].includes(result.beforeClose));
                 assert.ok(["uninitialized", "locked"].includes(result.status));
-                assert.equal(result.persisted, "persistent");
+                assert.equal(result.persisted, 20);
             };
             if (browser === "Firefox") await withFirefoxPage(profile, origin + "/", run);
             else await withChromiumPage(profile, async page => {
@@ -1317,7 +1400,7 @@ test("Chromium shares the worker-owned Vault across tabs, not applications, gene
     withVaultBrowserFixture(async ({origin, profile}) => {
         let persistedUsage;
         await withChromiumPage(profile, async a => {
-            assert.equal(await setup(a, origin), "uninitialized");
+            assert.equal(await setup(a, origin, {ownedResources:true}), "uninitialized");
             // Initialize through the actual authentication Page controller.
             assert.equal(await a.evaluate(`(async () => {
                 const {default: UnlockPage} = await import("/_assets/x/${version}/pages/preferences/vault-unlock.js");
@@ -1329,19 +1412,20 @@ test("Chromium shares the worker-owned Vault across tabs, not applications, gene
                 state.createPasskey = false;
                 await unlock.initialize();
                 if (state.error) throw new Error(state.error);
+                await fixture.createResourceOwner();
                 await vault.secrets.set("token", "browser value");
                 return vault.status;
             })()`), "unlocked");
 
             const b = await a.createPage();
-            assert.equal(await setup(b, origin), "unlocked");
+            assert.equal(await setup(b, origin, {ownedResources:true}), "unlocked");
             assert.equal(await b.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), "browser value");
             await Promise.all([a, b].map(page => page.evaluate("fixture.signals.length = 0")));
             await b.evaluate('fixture.vault.secrets.set("tab-b", {value:2})');
             await a.evaluate('fixture.vault.secrets.set("tab-a", {value:1})');
             for (const page of [a, b]) await eventually(() => page.evaluate(
                 'fixture.signals.filter(signal => signal.event === "vault:changed").length === 2'), "No shared mutation notifications");
-            assert.equal(await setup(b, origin, {reload:true}), "unlocked");
+            assert.equal(await setup(b, origin, {ownedResources:true, reload:true}), "unlocked");
             assert.equal(await b.evaluate('fixture.vault.secrets.get("tab-a").then(item => item.value)'), 1);
 
             // Freeze wall-clock observations in the real worker, not in either document.
@@ -1364,7 +1448,7 @@ test("Chromium shares the worker-owned Vault across tabs, not applications, gene
             assert.equal(await b.evaluate("fixture.vault.sessionExpiresAt"), expires);
             assert.deepEqual(await a.evaluate('fixture.signals.filter(signal => signal.event === "vault:settings-changed").at(-1).detail'),
                 {sessionMinutes:240});
-            assert.equal(await setup(b, origin, {reload:true}), "unlocked");
+            assert.equal(await setup(b, origin, {ownedResources:true, reload:true}), "unlocked");
             assert.equal(await b.evaluate("fixture.vault.sessionMinutes"), 240);
             assert.equal(await b.evaluate("fixture.vault.sessionExpiresAt"), expires);
 
@@ -1454,7 +1538,16 @@ test("Chromium shares the worker-owned Vault across tabs, not applications, gene
                 const other = new Vault({config:{app:{basePath:"/other"}}});
                 const before = await other.ready();
                 await other.initialize({password:${literal(password)}});
-                const exists = await other.secrets.has("token");
+                const exists = await new Promise((resolve, reject) => {
+                    const open = indexedDB.open("/other:xshell-vault");
+                    open.onerror = () => reject(open.error);
+                    open.onsuccess = () => {
+                        const db = open.result;
+                        const count = db.transaction("secrets").objectStore("secrets").count();
+                        count.onsuccess = () => { db.close(); resolve(count.result > 0); };
+                        count.onerror = () => { db.close(); reject(count.error); };
+                    };
+                });
                 await other.lock();
                 return [before, exists, fixture.vault.status, other.sessionMinutes];
             })()`), ["uninitialized", false, "unlocked", 60]);
@@ -1526,7 +1619,7 @@ test("Chromium shares the worker-owned Vault across tabs, not applications, gene
         });
 
         await withChromiumPage(profile, async page => {
-            assert.equal(await setup(page, origin), "locked");
+            assert.equal(await setup(page, origin, {ownedResources:true}), "locked");
             assert.equal(await page.evaluate("fixture.vault.sessionExpiresAt"), null);
             assert.equal(await page.evaluate("fixture.vault.sessionMinutes"), 0);
             await assert.rejects(page.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), /locked/i);
@@ -1558,7 +1651,7 @@ test("Chromium extended lifetime keeps the Vault unlocked across a single-tab re
     withVaultBrowserFixture(async ({origin, profile}) => {
         let supported;
         await withChromiumPage(profile, async page => {
-            assert.equal(await setup(page, origin, {probeExtendedLifetime:true}), "uninitialized");
+            assert.equal(await setup(page, origin, {ownedResources:true, probeExtendedLifetime:true}), "uninitialized");
             const lifetime = await page.evaluate("fixture.lifetime");
             assert.equal(lifetime.requested, true);
             supported = lifetime.supported;
@@ -1572,11 +1665,12 @@ test("Chromium extended lifetime keeps the Vault unlocked across a single-tab re
             assert.deepEqual(targetInfos.filter(target => target.type === "page").map(target => target.targetId), [page.targetId]);
             const deadline = await page.evaluate(`(async () => {
                 await fixture.vault.initialize({password:${literal(password)}});
+                await fixture.createResourceOwner();
                 await fixture.vault.secrets.set("reload-token", "session preserved");
                 return fixture.vault.sessionExpiresAt;
             })()`);
             assert.equal(typeof deadline, "string");
-            assert.equal(await setup(page, origin, {reload:true}), "unlocked");
+            assert.equal(await setup(page, origin, {ownedResources:true, reload:true}), "unlocked");
             assert.equal(await page.evaluate("fixture.vault.sessionExpiresAt"), deadline);
             assert.equal(await page.evaluate('fixture.vault.secrets.get("reload-token", {interactive:false})'), "session preserved");
 
@@ -1590,7 +1684,7 @@ test("Chromium extended lifetime keeps the Vault unlocked across a single-tab re
 
         if (!supported) return;
         await withChromiumPage(profile, async page => {
-            assert.equal(await setup(page, origin), "locked");
+            assert.equal(await setup(page, origin, {ownedResources:true}), "locked");
             assert.equal(await page.evaluate("fixture.vault.sessionExpiresAt"), null);
             await assert.rejects(page.evaluate('fixture.vault.secrets.get("reload-token", {interactive:false})'), /locked/i);
             await page.evaluate(`fixture.vault.unlock({password:${literal(password)}})`);

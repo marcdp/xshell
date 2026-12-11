@@ -5,6 +5,7 @@ export default {
         events: {},
         properties: {
             title: {type:"string", default:"", state:true, description:"The title of the picker dialog.", context:true},
+            label: {type:"string", default:"", state:true, description:"The label of the picker dialog.", context:true},
             message: {type:"string", default:"", state:true, description:"The message to display in the picker dialog.", context:true},
             domain: {type:"array", default:[], state:true, description:"The list of keypairs (value and label) for the picker.", context:true},
             inputType: {type:"string", default:"select", state:true, enum:["select", "radios"], description:"The type of input for the picker.", context:true},
@@ -31,11 +32,12 @@ export default {
         ]
     },
     template: `
+    
         <x-form command="submit">            
             <x-datafields>
                 <x-datafield 
-                    label-mode="hidden"
-                    x-attr:label="state.title"     
+                    x-attr:label-mode="(state.label == state.title  ? 'hidden' : '')"
+                    x-attr:label="state.label || state.title"
                     x-attr:description="state.message"     
                     x-attr:placeholder="state.placeholder"
                     x-attr:required="state.required"
@@ -51,6 +53,7 @@ export default {
     `,    
     state: {
         title: "",
+        label: "",
         message: "",
         domain: [],
         inputType: "select",

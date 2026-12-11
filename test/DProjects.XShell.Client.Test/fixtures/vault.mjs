@@ -52,12 +52,13 @@ export function createIndexedDB(seed = {}) {
             keyPath:definition.keyPath,
             autoIncrement:false,
             indexNames: [...definition.indexes.keys()],
+            deleteIndex(name) { definition.indexes.delete(name); },
             createIndex(name, keyPath, options = {}) {
                 if (options.unique) {
                     const values = new Set();
                     for (const record of definition.records.values()) {
                         const value = indexValue(record, keyPath);
-                        if (value === undefined || (Array.isArray(value) && value.includes(undefined))) continue;
+                        if (value === undefined || (Array.isArray(value) && value.some(item => item == null))) continue;
                         const key = JSON.stringify(value);
                         if (values.has(key)) throw new DOMException("Index value already exists.", "ConstraintError");
                         values.add(key);
@@ -113,6 +114,14 @@ export function createIndexedDB(seed = {}) {
             oncomplete: null,
             onabort: null,
             onerror: null,
+            finishUpgrade() {
+                queueMicrotask(() => {
+                    if (!finished && !aborted && pending === 0 && !completionQueued) {
+                        finished = true;
+                        transaction.oncomplete?.();
+                    }
+                });
+            },
             abort() {
                 if (finished || aborted) throw new Error("Transaction is inactive.");
                 aborted = true;
@@ -183,7 +192,7 @@ export function createIndexedDB(seed = {}) {
                 const checkUniqueIndexes = (value, key) => {
                     for (const index of definition.indexes.values()) {
                         const candidate = indexValue(value, index.keyPath);
-                        if (!index.unique || candidate === undefined || (Array.isArray(candidate) && candidate.includes(undefined))) continue;
+                        if (!index.unique || candidate === undefined || (Array.isArray(candidate) && candidate.some(item => item == null))) continue;
                         if ([...definition.records].some(([existingKey, record]) => existingKey !== key && sameKey(indexValue(record, index.keyPath), candidate))) {
                             throw new DOMException("Index value already exists.", "ConstraintError");
                         }
@@ -192,6 +201,7 @@ export function createIndexedDB(seed = {}) {
                 return {
                     ...schemaStore(definition),
                     get(key) { return operation(() => copy(definition.records.get(key)), {method:"get", key}); },
+                    getKey(key) { return operation(() => definition.records.has(key) ? key : undefined, {method:"getKey", key}); },
                     getAll() { return operation(() => [...definition.records.values()].map(copy), {method:"getAll"}); },
                     getAllKeys() { return operation(() => [...definition.records.keys()], {method:"getAllKeys"}); },
                     add(value) {
@@ -299,15 +309,20 @@ export function createIndexedDB(seed = {}) {
                 if (requestedVersion > version) {
                     const oldVersion = version;
                     version = requestedVersion;
-                    let aborted = false;
-                    request.transaction = { objectStore(name) { return schemaStore(stores.get(name)); }, abort() { aborted = true; } };
-                    request.onupgradeneeded?.({oldVersion});
-                    request.transaction = null;
-                    if (aborted) {
+                    const snapshot = new Map([...stores].map(([key, value]) => [key, {...value, records:new Map(value.records), indexes:new Map(value.indexes)}]));
+                    const transaction = request.transaction = createTransaction([...stores.keys()], "versionchange");
+                    transaction.oncomplete = () => { request.transaction = null; request.onsuccess?.(); };
+                    transaction.onabort = () => {
                         version = oldVersion;
+                        stores.clear();
+                        for (const [key, value] of snapshot) stores.set(key, value);
+                        request.transaction = null;
                         request.error = new DOMException("Upgrade aborted.", "AbortError");
-                        return request.onerror?.();
-                    }
+                        request.onerror?.();
+                    };
+                    request.onupgradeneeded?.({oldVersion});
+                    transaction.finishUpgrade();
+                    return;
                 }
                 request.onsuccess?.();
             });
@@ -375,7 +390,7 @@ const hooks = registerHooks({load(url, context, next) {
     if (context.parentURL?.startsWith(origin + "/")) return {url:new URL(specifier, context.parentURL).href, shortCircuit:true};
     return next(specifier, context);
 }});
-export const {default: Vault} = await import(origin + "/_assets/xshell/generation/services/vault/vault.js");
+export const {default: Vault, accessIdentityResource} = await import(origin + "/_assets/xshell/generation/services/vault/vault.js");
 export const {default: Identities} = await import(origin + "/_assets/xshell/generation/services/identities/identities.js");
 hooks.deregister();
 

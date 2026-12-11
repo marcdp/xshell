@@ -3,15 +3,17 @@ import test from "node:test";
 
 import KeyPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/vault-key.js";
 
+const fixtureOwner = "8d454a88-1834-4a81-b1f2-4c3627e62fd5";
+
 const key = {
-    id:"b057be74-452d-40c9-8439-96118e7891fb", identityId:null, name:"Signing", label:"Document signing", description:"Document signing key", algorithm:"ECDSA", namedCurve:"P-256",
+    id:"b057be74-452d-40c9-8439-96118e7891fb", identityId:fixtureOwner, name:"Signing", label:"Document signing", description:"Document signing key", algorithm:"ECDSA", namedCurve:"P-256",
     usages:["sign", "verify"], fingerprint:"f".repeat(64), publicKey:"ZXhhbXBsZQ==",
     createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T00:00:00.000Z", revision:2
 };
 
-const recordExpected = {identityId:null, expectedId:key.id, expectedRevision:key.revision};
+const recordExpected = {expectedId:key.id, expectedRevision:key.revision};
 
-function createPage({keyName = "", status = "unlocked", keyInfo = key, identityId = null, identity, signal} = {}) {
+function createPage({keyName = "", status = "unlocked", keyInfo = key, identityId = fixtureOwner, identity, signal} = {}) {
     // Capture service and navigation calls and simulate vault status changes.
     const state = {...structuredClone(KeyPage.state), identityId, keyId:keyName ? key.id : null};
     const calls = {get:[], create:[], update:[], close:[]};
@@ -25,6 +27,16 @@ function createPage({keyName = "", status = "unlocked", keyInfo = key, identityI
             async update(...args) { calls.update.push(args); },
         }
     };
+    if (!identity && identityId === fixtureOwner) {
+        const methods = Object.fromEntries(Object.entries(vault.keys).map(([name]) => [name, (...args) => {
+            const {signal, interactive, ...fields} = args.at(-1);
+            assert.ok(signal instanceof AbortSignal);
+            assert.equal(interactive, false);
+            args[args.length - 1] = fields;
+            return vault.keys[name](...args);
+        }]));
+        identity = {id:fixtureOwner, getInfo:async () => ({id:fixtureOwner, name:"owner", label:"Owner", provider:"manual"}), keys:methods};
+    }
     const identities = {
         async get(id) { return id === identity?.id ? identity : undefined; },
         async manage(id, {edit}, {provider, signal}) {
@@ -86,7 +98,7 @@ test("Key editor generates a Key only on valid submission and closes without a r
     assert.deepEqual(calls.create, []);
     Object.assign(state, {name:"New-Signing", label:"Signing label", description:"Description"});
     await controller.save();
-    assert.deepEqual(calls.create, [["New-Signing", {identityId:null, label:"Signing label", description:"Description", algorithm:"ECDSA", namedCurve:"P-256"}]]);
+    assert.deepEqual(calls.create, [["New-Signing", {label:"Signing label", description:"Description", algorithm:"ECDSA", namedCurve:"P-256"}]]);
     assert.deepEqual(calls.close, [[]]);
 });
 
@@ -103,7 +115,7 @@ test("Key editor submits only the selected algorithm and applicable parameters",
         // Simulate switching algorithms after other parameter selectors were used.
         Object.assign(state, {name:"signing", algorithm, namedCurve:"P-521", modulusLength:"4096", hash:"SHA-384"});
         await controller.save();
-        assert.deepEqual(calls.create, [["signing", {identityId:null, label:"", description:"", algorithm, ...parameters}]]);
+        assert.deepEqual(calls.create, [["signing", {label:"", description:"", algorithm, ...parameters}]]);
     }
 });
 
@@ -159,7 +171,7 @@ test("Key editor loads the stored algorithm and shows only its immutable paramet
 test("Key editor shows public metadata and updates only the changed fields", async () => {
     const {state, calls, controller} = createPage({keyName:key.name});
     await controller.load();
-    assert.deepEqual(calls.get, [{identityId:null}]);
+    assert.deepEqual(calls.get, [{}]);
     assert.equal(state.editing, true);
     assert.equal(state.name, key.name);
     assert.equal(state.label, key.label);
@@ -282,7 +294,7 @@ test.skip("Key editor discards an in-flight create result after unload and permi
     Object.assign(state, {algorithm:"Ed25519", modulusLength:"4096", hash:"SHA-512"});
     await controller.save();
     await Promise.resolve();
-    assert.deepEqual(calls.create, [["New key", {identityId:null, label:"", description:"", algorithm:"RSA-PSS", modulusLength:3072, hash:"SHA-256"}]]);
+    assert.deepEqual(calls.create, [["New key", {label:"", description:"", algorithm:"RSA-PSS", modulusLength:3072, hash:"SHA-256"}]]);
     controller.unload();
     pending.resolve(key);
     await save;

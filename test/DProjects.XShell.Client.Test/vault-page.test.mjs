@@ -12,34 +12,17 @@ import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShel
 import PageSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/page.schema.json" with { type: "json" };
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 
-const secret = {
-    id:"455afbd3-18a3-4f06-8c11-bb18acca3da4", identityId:null, name:"token", label:"API token", description:"API credential",
-    createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T00:00:00.000Z", lastUsedAt:null, revision:2
-};
 const passkey = {id:"passkey-id", label:"Laptop", description:"Work computer",
     createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-02T00:00:00.000Z", lastUsedAt:null, revision:2, registration:"a".repeat(64)};
-const key = {id:"b057be74-452d-40c9-8439-96118e7891fb", identityId:null, revision:2, name:"Signing", label:"Signing key", algorithm:"ECDSA", namedCurve:"P-256", createdAt:"2026-01-01T00:00:00.000Z", lastUsedAt:null};
-const secretButton = {event:{currentTarget:{dataset:{collection:"secrets", id:secret.id}}}};
-const passkeyButton = {event:{currentTarget:{dataset:{collection:"passkeys", id:passkey.id}}}};
-const keyButton = {event:{currentTarget:{dataset:{collection:"keys", id:key.id}}}};
-const certificateBytes = Uint8Array.of(0xff, 1, 0, 3);
-const fingerprint = Buffer.from(await crypto.subtle.digest("SHA-256", certificateBytes)).toString("hex");
-const certificate = {
-    id:"b1be49d5-0013-40c2-b9dd-f838b3d975f5", identityId:null, revision:2, name:"container", label:"Personal container", type:"personal", format:"pkcs12", size:certificateBytes.length,
-    fileName:"original.p12", fingerprint, createdAt:"2026-01-01T00:00:00.000Z", lastUsedAt:null
-};
-const certificateButton = {event:{currentTarget:{dataset:{collection:"certificates", id:certificate.id}}}};
+const passkeyButton = {event:{currentTarget:{dataset:{id:passkey.id}}}};
 function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:x:/pages/preferences/vault-unlock.js", dialogResult = null, confirmResult = "yes"} = {}) {
     // Record calls at the Vault, Navigation, Dialog, and Bus boundaries.
     const state = structuredClone(VaultPage.state);
     const calls = {
-        list:0, listPasskeys:0, listKeys:0, listCertificates:0, get:0, lock:0, delete:[], removePasskey:[], deleteKey:[],
-        removeCertificate:[], setSessionMinutes:[], open:[], navigate:[], confirm:[], subscriptions:[]
+        listPasskeys:0, lock:0, removePasskey:[], setSessionMinutes:[], open:[], navigate:[], confirm:[], subscriptions:[]
     };
     let controller;
     const listeners = new Map();
-    let keys = [key];
-    let certificates = [certificate];
     const dispatch = async (type, detail) => {
         await Promise.all((listeners.get(type) ?? []).map(listener => typeof listener === "string" ? controller[listener]({detail}) : listener({detail})));
     };
@@ -54,34 +37,11 @@ function createPage({status = "locked", sessionMinutes = 60, pageUnlock = "page:
             this.sessionMinutes = minutes;
             await dispatch("vault:settings-changed", {sessionMinutes:minutes});
         },
-        secrets: {
-            async list() { calls.list++; return [secret]; },
-            async get() { calls.get++; throw new Error("Management must not load decrypted values."); },
-            async remove(name, scope) { calls.delete.push({name, scope}); await dispatch("vault:changed", {kind:"secret", action:"removed"}); }
-        },
         passkeys: {
             async list() { calls.listPasskeys++; return [passkey]; },
             async remove(...args) { calls.removePasskey.push(args); await dispatch("vault:changed", {kind:"passkey", action:"removed"}); }
         },
-        keys: {
-            async list() { calls.listKeys++; return keys; },
-            async remove(name, scope) {
-                calls.deleteKey.push({name, scope});
-                keys = keys.filter(item => item.name !== name);
-                await dispatch("vault:changed", {kind:"key", action:"removed"});
-            }
-        },
-        certificates: {
-            async list() { calls.listCertificates++; return certificates; },
-            async getInfo(name) { return certificates.find(item => item.name === name); },
-            async remove(name, scope) {
-                calls.removeCertificate.push({name, scope});
-                certificates = certificates.filter(item => item.name !== name);
-                await dispatch("vault:changed", {kind:"certificate", action:"removed"});
-            }
-        },
         orphans:{async list() { return []; }},
-        connections:{async listProviders() { return []; }, async list() { return []; }},
         async lock() { calls.lock++; this.status = "locked"; this.sessionExpiresAt = null; }
     };
     const dialog = {
@@ -139,10 +99,8 @@ test("Vault renders explicit details tables with header Add actions", () => {
     assert.match(advanced, /Session duration/u);
     assert.match(advanced, /Change master password/u);
     assert.match(advanced, /view="details" aria-label="Passkeys"/u);
-    for (const [collection, kind] of [["Connections","connection"], ["Certificates","certificate"], ["Keys","key"], ["Secrets","secret"]]) {
-        assert.match(VaultPage.template, new RegExp('view="details" aria-label="' + collection + '"'));
-        assert.match(VaultPage.template, new RegExp('<x-listview-head>[^]*?tooltip="Add ' + kind + '"[^]*?<\/x-listview-head>'));
-    }
+    assert.match(advanced, /tooltip="Add passkey"/u);
+    assert.doesNotMatch(VaultPage.template, /label="Identity"|tooltip="Add (connection|certificate|key|secret)"/u);
     assert.match(VaultPage.template, /slot="header-actions"/u);
     assert.match(VaultPage.template, /label="Advanced"[\s\S]*Verified orphans[\s\S]*Vault reset/u);
     const orphans = advanced.match(/<x-datafield[^>]*label="Verified orphans"[^]*?<\/x-datafield>/u)?.[0];
@@ -198,9 +156,8 @@ test("management discovers an uninitialized or locked vault without reading its 
         assert.equal(state.ready, true);
         assert.equal(state.status, status);
         assert.equal(state.sessionExpiresAt, null);
-        assert.deepEqual(state.secrets, []);
         assert.deepEqual(state.passkeys, []);
-        assert.equal(calls.list + calls.listPasskeys + calls.listKeys, 0);
+        assert.equal(calls.listPasskeys, 0);
     }
 });
 
@@ -270,7 +227,7 @@ test("management delegates creation or unlock to the configured authentication P
         assert.equal(calls.open.length, 1);
         assert.equal(calls.open[0].href, "/_assets/custom/unlock.js");
         assert.equal(state.status, "unlocked");
-        assert.equal(calls.list, 1);
+        assert.equal(calls.listPasskeys, 1);
         assert.equal(calls.listPasskeys, 1);
     }
 
@@ -284,62 +241,48 @@ test("management delegates creation or unlock to the configured authentication P
 
 const preconditions = ({id, revision, identityId}) => ({identityId, expectedId:id, expectedRevision:revision});
 
-test("Vault displays distinct metadata columns, empty lists and collection failures", async () => {
-    const {state, vault, calls, controller} = createPage({status:"unlocked"});
-    vault.sessionExpiresAt = new Date(Date.now() + 60_000).toISOString();
+test("Vault displays Passkey metadata and inventory failures", async () => {
+    const {state, vault, controller} = createPage({status:"unlocked"});
     await controller.load();
-    assert.equal(state.sessionExpiresAt, vault.sessionExpiresAt);
-    assert.deepEqual([state.secrets[0].identity, state.secrets[0].label, state.secrets[0].lastUsed], ["Unassociated", "API token", "Never"]);
-    assert.equal(state.keys[0].algorithm, "ECDSA · P-256");
-    assert.deepEqual([state.certificates[0].type, state.certificates[0].format, state.certificates[0].size], ["Personal", "PKCS#12", "4 B"]);
-    assert.deepEqual(state.connections, []);
     assert.equal(state.passkeys[0].id, passkey.id);
-    assert.equal(calls.get, 0);
-    vault.keys.list = async () => { throw new Error("Unable to read keys."); };
+    assert.equal(state.passkeys[0].label, passkey.label);
+    assert.match(state.passkeys[0].lastUsed, /Never/u);
+    vault.passkeys.list = async () => { throw new Error("Registrations unavailable"); };
     await controller.refresh();
-    assert.equal(state.inventoryErrors.keys, "Unable to read keys.");
-    assert.equal(state.secrets.length, 1);
+    assert.deepEqual(state.passkeys, []);
+    assert.equal(state.inventoryErrors.passkeys, "Registrations unavailable");
 });
 
-test("Vault opens all resource editors with exact identifiers and refreshes on the Bus", async () => {
+test("Vault opens Passkey editors using the exact registration and refreshes on the Bus", async () => {
     const {calls, controller, page, change} = createPage({status:"unlocked"});
     await controller.load();
-    for (const [kind, button, item] of [["secret",secretButton,secret], ["key",keyButton,key],
-        ["certificate",certificateButton,certificate], ["passkey",passkeyButton,passkey]]) {
-        await controller.addResource(button);
-        await controller.editResource(button);
-        const href = "page:x:/pages/preferences/vault-" + kind + ".js";
-        assert.deepEqual(calls.navigate.slice(-2), [
-            {href, page, open:"stack", params:{}},
-            {href, page, open:"stack", params:{[kind + "-id"]:item.id}}
-        ]);
-    }
-    await change("secret", "saved");
-    assert.equal(calls.list, 2);
-    assert.equal(calls.get, 0);
+    await controller.addPasskey();
+    await controller.editPasskey(passkeyButton);
+    const href = "page:x:/pages/preferences/vault-passkey.js";
+    assert.deepEqual(calls.navigate, [{href, page, open:"stack", params:{}},
+        {href, page, open:"stack", params:{"passkey-id":passkey.id}}]);
+    const before = calls.listPasskeys;
+    await change("passkey");
+    assert.equal(calls.listPasskeys, before + 1);
 });
 
-test("Vault removes resources and passkeys only after affirmative confirmation", async () => {
-    for (const confirmed of [false, true]) {
-        const {calls, controller} = createPage({status:"unlocked", confirmResult:confirmed ? "yes" : null});
+test("Vault removes Passkeys only after affirmative confirmation", async () => {
+    for (const confirmResult of ["no", "yes"]) {
+        const {calls, controller} = createPage({status:"unlocked", confirmResult});
         await controller.load();
-        for (const button of [secretButton, keyButton, certificateButton, passkeyButton]) await controller.removeResource(button);
-        for (const [records, item] of [[calls.delete, secret], [calls.deleteKey, key], [calls.removeCertificate, certificate]]) {
-            assert.deepEqual(records, confirmed ? [{name:item.name, scope:preconditions(item)}] : []);
-        }
-        assert.deepEqual(calls.removePasskey, confirmed ? [[passkey.id,
-            {expectedRegistration:passkey.registration, expectedRevision:passkey.revision}]] : []);
+        await controller.removePasskey(passkeyButton);
+        assert.equal(calls.confirm.length, 1);
+        assert.deepEqual(calls.removePasskey, confirmResult === "yes"
+            ? [[passkey.id, {expectedRegistration:passkey.registration, expectedRevision:passkey.revision}]] : []);
     }
 });
 
-test("Vault clears inventories after ordinary lock and loads them after unlock", async () => {
-    const {state, vault, controller, changeStatus} = createPage({status:"unlocked"});
+test("Vault clears Passkeys after lock and loads them after unlock", async () => {
+    const {state, controller, changeStatus} = createPage({status:"unlocked"});
     await controller.load();
-    assert.equal(state.secrets.length, 1);
+    assert.equal(state.passkeys.length, 1);
     await controller.lock();
-    assert.equal(vault.status, "locked");
-    assert.deepEqual(state.secrets, []);
     assert.deepEqual(state.passkeys, []);
     await changeStatus("unlocked");
-    assert.equal(state.secrets.length, 1);
+    assert.equal(state.passkeys.length, 1);
 });

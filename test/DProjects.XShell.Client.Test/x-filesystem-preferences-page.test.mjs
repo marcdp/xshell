@@ -83,12 +83,7 @@ function createDetail({filesystemName = "", validationErrors = [], record = defi
     const events = {on(target, type, listener) {
         target.addEventListener(type, typeof listener === "string" ? event => controller[listener]({event}) : listener);
     }};
-    const vault = {status:vaultStatus, options:{pageUnlock:"page:x:/pages/preferences/vault-unlock.js"}, async ready() {},
-        connections:{async list(scope) {
-            calls.inventory.push(scope);
-            if (unavailableOwners.includes(scope.identityId)) throw new Error("Identity inventory unavailable");
-            return structuredClone(connections.filter(item => item.identityId === scope.identityId));
-        }}};
+    const vault = {status:vaultStatus, options:{pageUnlock:"page:x:/pages/preferences/vault-unlock.js"}, async ready() {}};
     const config = {xshell:{assets:{path:"/_assets/xshell"}}};
     const resolver = {resolve(id) {
         assert.equal(id, "esm:/_assets/xshell/utils/connection.js");
@@ -97,6 +92,15 @@ function createDetail({filesystemName = "", validationErrors = [], record = defi
     const dialog = {async open(args) { calls.unlock.push(args); vault.status = "unlocked"; },
         async picker(args) { calls.picker.push(args); return args.domain[0]?.value; }};
     const identities = {async list() { return structuredClone(owners); },
+        async get(id) {
+            if (!owners.some(owner => owner.id === id)) return;
+            return {connections:{async list(options) {
+                assert.deepEqual(options, {interactive:false});
+                calls.inventory.push({identityId:id});
+                if (unavailableOwners.includes(id)) throw new Error("Identity inventory unavailable");
+                return structuredClone(connections.filter(item => item.identityId === id));
+            }}};
+        },
         async listProviders() { return [{id:"manual", label:"Manual", icon:"x-profile"}]; },
         async createWithProvider(...args) { calls.createIdentity.push(args); },
         async manage(...args) { calls.manageIdentity.push(args); vault.status = "unlocked"; }};

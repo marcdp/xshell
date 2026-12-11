@@ -245,7 +245,7 @@ export default {
                 const sortedOwners = [...(owners ?? [])].sort((a, b) => a.name.localeCompare(b.name));
                 const inventory = await Promise.all(sortedOwners.map(async owner => ({
                     owner,
-                    connections: unlocked ? await vault.connections.list({identityId:owner.id}).catch(() => null) : null
+                    connections: unlocked ? await identities.get(owner.id).then(identity => identity?.connections.list({interactive:false})).catch(() => null) : null
                 })));
                 if (!alive || state.authentication === "none") return;
                 const domain = [];
@@ -298,7 +298,7 @@ export default {
                         const providers = await identities.listProviders();
                         const domain = providers.map(({id, ...metadata}) => ({value:id, ...metadata}));
                         if (!domain.length) throw new Error("No Identity Providers are available.");
-                        const provider = await dialog.picker({title:"Add Identity", message:"Identity Provider", inputType:"radios", domain, required:true});
+                        const provider = await dialog.picker({title:"Add Identity", label:"Provider", message:"Select Identity Provider", inputType:"radios", domain, required:true});
                         if (provider && alive) await identities.createWithProvider(provider, {initialName:reference?.identity});
                         return this.refreshConnections();
                     }

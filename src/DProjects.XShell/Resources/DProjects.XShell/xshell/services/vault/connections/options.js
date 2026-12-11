@@ -56,7 +56,7 @@ export function checkConnectionArguments(method, args) {
         return;
     }
 
-    // Management always has exactly one scope, with all-owner access available only for inventory.
+    // Resolve every record operation within its explicit owning Identity.
     const list = method === "connections.list";
     const create = method === "connections.create";
     const update = method === "connections.update";
@@ -65,11 +65,6 @@ export function checkConnectionArguments(method, args) {
     if (args.length !== index + 1) throw new TypeError("Invalid Connection request arguments.");
     if (!list) checkResourceName(args[0], "Connection");
     const options = args[index];
-    if (list && record(options, ["all"])) {
-        checkOptions(options, ["all"]);
-        if (options.all !== true) throw new TypeError("Connection inventory requires an Identity UUID or all:true.");
-        return {all:true};
-    }
     checkOptions(options, create ? ["identityId", ...credentials] : ["identityId"],
         create ? metadata : update || remove ? preconditions : []);
     const identityId = checkIdentityId(options.identityId);

@@ -4,6 +4,9 @@ import {readFileSync} from "node:fs";
 import { afterEach, test } from "node:test";
 
 import contract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/vault.json" with { type: "json" };
+import identityContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/identities.json" with { type: "json" };
+import {resourceOptionSpecs} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
+import {LEGACY_CLEANUP_ID, legacyVaultStores} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage-schema.js";
 import commonSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
 import serviceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/service.schema.json" with { type: "json" };
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
@@ -12,7 +15,7 @@ import VaultCore from "../../src/DProjects.XShell/Resources/DProjects.XShell/xsh
 import VaultStorage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage.js";
 import {indexedDBName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
 import {createIndexedDB, createWorkerEnvironment, rewrapTestPassword, Vault, withIdentityDatabase, Identities} from "./fixtures/vault.mjs";
-import {withTestIdentityProvider} from "./fixtures/identity-provider.mjs";
+import {managedVaultFixture, withTestIdentityProvider} from "./fixtures/identity-provider.mjs";
 import {mlDsaPublicKey, mlDsaVectors} from "./fixtures/vault-http.mjs";
 import {vaultAuthentication} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/authentication.js";
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
@@ -21,11 +24,30 @@ import {createThrowingLogger} from "./fixtures/throwing-logger.mjs";
 const nativeLocks = navigator.locks;
 const logger = new Logger({});
 let workers;
+const dispose = [];
+const ownerId = "02d9f93d-707d-4cfd-a9d5-dc8f649e7702";
+const owner = {id:ownerId, name:"vault-fixture", label:"Vault fixture", description:"", issuer:null, subject:null,
+    claims:[], provider:"manual", createdAt:"2026-01-01T00:00:00.000Z", modifiedAt:"2026-01-01T00:00:00.000Z", lastUsedAt:null, revision:1};
 
 function makeCore({bus, config}) {
     // Exercise the confidential implementation with its internal dependencies.
-    return new VaultCore({storage:new VaultStorage(indexedDBName("vault", config?.app?.basePath ?? "")),
+    const core = new VaultCore({storage:new VaultStorage(indexedDBName("vault", config?.app?.basePath ?? "")),
         authentication:vaultAuthentication, notify:(type, detail) => bus?.emit(type, detail)});
+    // Bind crypto and storage unit tests to the scope normally admitted by the worker.
+    const groups = {secrets:{}, keys:{}, certificates:{}};
+    for (const [operation, [index]] of Object.entries(resourceOptionSpecs)) {
+        const [collection, method] = operation.split(".");
+        const requestIndex = ["secrets.set", "keys.create", "certificates.import"].includes(operation) ? index + 1 : index;
+        groups[collection][method] = (...args) => {
+            args[requestIndex] = {epoch:core.sessionEpoch(), ...args[requestIndex], scope:{identityId:ownerId, ...args[requestIndex]?.scope}};
+            return core[collection][method](...args);
+        };
+    }
+    return new Proxy(core, {get(target, key) {
+        if (Object.hasOwn(groups, key)) return groups[key];
+        const value = Reflect.get(target, key, target);
+        return typeof value === "function" ? value.bind(target) : value;
+    }});
 }
 
 const originalDescriptors = new Map();
@@ -39,6 +61,7 @@ function setGlobal(name, value) {
 afterEach(() => {
     workers?.close();
     workers = null;
+    for (const resource of dispose.splice(0)) resource.dispose();
     for (const [name, descriptor] of originalDescriptors) {
         if (descriptor) Object.defineProperty(globalThis, name, descriptor);
         else delete globalThis[name];
@@ -54,8 +77,12 @@ function vaultConfig(pageUnlock = null, pageManager = null) {
     return {xshell:{services:{vault:{options:{pageUnlock, pageManager}}}}};
 }
 
-function createVault(config, dependencies = { config }) {
-    return new Vault({logger, ...dependencies}, config?.xshell?.services?.vault?.options);
+function createVault(config, dependencies = {config}, options = config?.xshell?.services?.vault?.options) {
+    // Use a registered provider for browser-side resource writes.
+    const vault = new Vault({logger, ...dependencies}, options);
+    const {service, manage} = withTestIdentityProvider(Identities, {config:{app:{}, ...config}, services:{resolve:() => vault}});
+    dispose.push(service);
+    return managedVaultFixture(vault, manage, ownerId, config);
 }
 
 function createConfiguredCore(config, dependencies = { config }) {
@@ -154,9 +181,16 @@ function createWebAuthn({ registrationEnabled = true, registrationResult = false
 function installEnvironment(database, webauthn = createWebAuthn()) {
     workers?.close();
     workers = createWorkerEnvironment(setGlobal);
-    setGlobal("indexedDB", database.indexedDB);
+    const identities = new Map();
+    setGlobal("indexedDB", {open(name, ...args) {
+        if (!name.endsWith("xshell-identities")) return database.indexedDB.open(name, ...args);
+        if (!identities.has(name)) identities.set(name, createIndexedDB({version:3, stores:{
+            identities:{indexes:[{name:"name", keyPath:"name", unique:true}], records:[owner]}
+        }}));
+        return identities.get(name).indexedDB.open(name, ...args);
+    }});
     setGlobal("isSecureContext", true);
-    setGlobal("navigator", { credentials: webauthn.credentialsContainer });
+    setGlobal("navigator", {credentials:webauthn.credentialsContainer, locks:nativeLocks});
     return webauthn;
 }
 
@@ -176,8 +210,8 @@ test("Vault contract validates and exposes only the declared Service and entity 
 
     // Match the exact public Service surface and reject assignment through read-only getters.
     const lifecycle = ["changePassword", "initialize", "lock", "ready", "reset", "setSessionMinutes", "unlock", "unlockWithPasskey"];
-    const properties = ["certificates", "connections", "generationSignal", "keys", "options", "orphans", "passkeys", "resetProgress",
-        "secrets", "sessionExpiresAt", "sessionMinutes", "sessionSignal", "status"];
+    const properties = ["connections", "generationSignal", "options", "orphans", "passkeys", "resetProgress",
+        "sessionExpiresAt", "sessionMinutes", "sessionSignal", "status"];
     const descriptors = Object.getOwnPropertyDescriptors(Vault.prototype);
     assert.deepEqual(Object.keys(contract.methods).sort(), lifecycle);
     for (const method of lifecycle) assert.equal(descriptors[method].value.constructor.name, "AsyncFunction");
@@ -200,12 +234,9 @@ test("Vault contract validates and exposes only the declared Service and entity 
 
     // Verify the named type metadata against the actual frozen, stable API objects.
     for (const [property, methods] of Object.entries({
-        secrets:["get", "getInfo", "has", "list", "remove", "set"],
-        keys:["create", "getInfo", "has", "list", "remove", "sign", "update", "verify"],
-        certificates:["getInfo", "has", "import", "list", "remove", "update"],
         orphans:["list", "remove"],
         passkeys:["add", "list", "remove", "update"],
-        connections:["create", "fetch", "getInfo", "has", "list", "listProviders", "remove", "test", "update"]
+        connections:["fetch", "listProviders"]
     })) {
         const api = vault[property];
         const type = contract.types[contract.properties[property].ref];
@@ -216,10 +247,10 @@ test("Vault contract validates and exposes only the declared Service and entity 
         assert.equal(vault[property], api);
         assert.ok(Object.isFrozen(api));
         for (const method of methods) assert.equal(typeof api[method], "function");
-        assert.throws(() => { api.list = () => []; }, TypeError);
+        assert.throws(() => { api[methods[0]] = () => {}; }, TypeError);
     }
-    assert.equal("export" in vault.certificates, false);
-    assert.equal(Object.hasOwn(contract.types.certificatesApi.methods, "export"), false);
+    for (const collection of ["secrets", "keys", "certificates"]) assert.equal(collection in vault, false);
+    assert.equal(Object.hasOwn(identityContract.types.certificatesApi.methods, "export"), false);
     assert.equal(Object.hasOwn(contract.types, "certificateExport"), false);
     for (const name of [
         "setSecret", "hasSecret", "getSecret", "getSecretInfo", "listSecrets", "renameSecret", "deleteSecret",
@@ -232,28 +263,23 @@ test("Vault contract validates and exposes only the declared Service and entity 
     const validator = new JsonValidator();
     for (const [type, api] of [["secretInfo", "secretsApi"], ["keyInfo", "keysApi"], ["certificateInfo", "certificatesApi"],
         ["passkeyInfo", "passkeysApi"], ["connectionInfo", "connectionsApi"]]) {
-        const {required, properties} = contract.types[type].schema;
+        const {required, properties} = (type === "passkeyInfo" ? contract : identityContract).types[type].schema;
         assert.ok(required.includes("lastUsedAt"), type);
         for (const [value, valid] of [[null, true], ["2026-12-04T15:31:00.002Z", true], ["invalid", false], [1, false]]) {
             assert.equal(validator.validate(value, properties.lastUsedAt).valid, valid, type);
         }
-        const items = contract.types[api].methods.list.returns.schema.items;
-        assert.ok(items.required.includes("lastUsedAt"), api);
-        assert.deepEqual(items.properties.lastUsedAt, properties.lastUsedAt);
+        assert.ok((type === "passkeyInfo" ? contract : identityContract).types[api].methods.list);
     }
 
     // Connection ownership is mandatory and immutable.
-    const {schema:connectionSchema} = contract.types.connectionInfo;
+    const {schema:connectionSchema} = identityContract.types.connectionInfo;
     assert.ok(connectionSchema.required.includes("identityId"));
     assert.equal(connectionSchema.properties.identityId.readOnly, true);
     assert.equal(validator.validate(null, connectionSchema.properties.identityId).valid, false);
     assert.equal("authInfo" in connectionSchema.properties, false);
     assert.equal("identities" in vault, false);
-    const connectionList = contract.types.connectionsApi.methods.list.returns.schema.items;
     for (const [field, valid, invalid] of [["lastTestedAt", "2026-12-04T15:31:00.002Z", "invalid"], ["lastTestSucceeded", false, 1]]) {
         assert.ok(connectionSchema.required.includes(field));
-        assert.ok(connectionList.required.includes(field));
-        assert.deepEqual(connectionList.properties[field], connectionSchema.properties[field]);
         const schema = connectionSchema.properties[field];
         assert.equal(schema.readOnly, true);
         for (const value of [valid, null]) assert.equal(validator.validate(value, schema).valid, true);
@@ -266,46 +292,19 @@ test("Vault contract validates and exposes only the declared Service and entity 
     assert.deepEqual(contract.events["vault:changed"].detail.action.schema.enum, ["saved", "removed", "tested"]);
 });
 
-test("Detached entity methods stay bound to their Vault and follow its current session", async () => {
-    // Store records in only one of two independent Vault instances.
+test("Detached Passkey methods stay bound to the Vault and follow its current session", async () => {
     installEnvironment(createIndexedDB());
     const password = "synthetic master passphrase";
-    let dialogCalls = 0;
-    const vault = new Vault({logger, dialog:{async open() { dialogCalls++; return null; }}},
-        {pageUnlock:"page:x:/pages/preferences/vault-unlock.js"});
-    await vault.ready();
-    setGlobal("indexedDB", createIndexedDB().indexedDB);
-    const other = new Vault({logger, config:{app:{basePath:"/other"}}});
-    const {secrets, keys, passkeys} = vault;
-    assert.notEqual(secrets, other.secrets);
-    assert.notEqual(keys, other.keys);
-    assert.notEqual(passkeys, other.passkeys);
-    assert.equal(new Set([secrets, keys, passkeys]).size, 3);
+    const vault = new Vault({logger});
+    const {add, list} = vault.passkeys;
     await vault.initialize({password});
-    await other.initialize({password});
-    const {set, get, has} = secrets;
-    const {create, list: listKeys} = keys;
-    const {add, list: listPasskeys} = passkeys;
-    await set("token", "value");
-    await create("signing");
     await add({id:"laptop", label:"Laptop", password});
-    assert.equal(await get("token"), "value");
-    assert.equal(await other.secrets.get("token"), undefined);
-    assert.deepEqual((await listKeys()).map(key => key.name), ["signing"]);
-    assert.deepEqual(await other.keys.list(), []);
-    assert.deepEqual(await other.passkeys.list(), []);
-
-    // Cached references enforce the locked policy and resume once their owner unlocks.
     await vault.lock();
-    assert.equal(await has("token"), true);
-    assert.equal(await keys.has("signing"), true);
-    assert.deepEqual((await listPasskeys()).map(passkey => passkey.id), ["laptop"]);
-    await assert.rejects(get("token", {interactive:false}), /locked/u);
-    await assert.rejects(listKeys(), /locked/u);
-    assert.equal(dialogCalls, 0);
-    assert.equal(other.status, "unlocked");
+    assert.deepEqual((await list()).map(entry => entry.id), ["laptop"]);
+    await assert.rejects(add({id:"desk", password}), /locked/u);
     await vault.unlock({password});
-    assert.equal(await get("token", {interactive:false}), "value");
+    await add({id:"desk", password});
+    assert.equal((await list()).length, 2);
 });
 
 test("framework registration and Core defaults point to the Vault resources", () => {
@@ -339,9 +338,9 @@ test("Vault creates the current database schema and preserves JSON CRUD across p
     const vault = makeCore({ logger, bus: { emit(name, detail) { events.push({ name, detail }); } } });
 
     assert.equal(await vault.ready(), "uninitialized");
-    const namedStore = {keyPath:"id", indexes:{name:{keyPath:["ownerScope", "name"], unique:true}, ownerScope:{keyPath:"ownerScope", unique:false}}};
+    const namedStore = {keyPath:"id", indexes:{name:{keyPath:["identityId", "name"], unique:true}, identityId:{keyPath:"identityId", unique:false}}};
     const store = {keyPath:"id", indexes:{}};
-    assert.deepEqual(database.opens, [{name:"xshell-vault", version:4}]);
+    assert.deepEqual(database.opens, [{name:"xshell-vault", version:5}]);
     assert.deepEqual(database.schema(), {metadata:store, secrets:namedStore, passkeys:store, keys:namedStore, certificates:namedStore,
         connections:{keyPath:"id", indexes:{identityId:{keyPath:"identityId", unique:false},
             name:{keyPath:["identityId", "name"], unique:true}, realm:{keyPath:["identityId", "realm"], unique:true}}}});
@@ -368,8 +367,8 @@ test("Vault creates the current database schema and preserves JSON CRUD across p
         { name: "text", label:"", description: "" }
     ]);
     const validator = new JsonValidator();
-    assert.equal(validator.validate(listed, contract.types.secretsApi.methods.list.returns.schema).valid, true);
-    assert.equal(validator.validate(await vault.secrets.getInfo("text"), contract.types.secretInfo.schema).valid, true);
+    assert.equal(validator.validate(listed, {type:"array", items:identityContract.types.secretInfo.schema}).valid, true);
+    assert.equal(validator.validate(await vault.secrets.getInfo("text"), identityContract.types.secretInfo.schema).valid, true);
     assert.ok(listed.every(item => UUID_PATTERN.test(item.id)));
     assert.equal(new Set(listed.map(item => item.id)).size, 2);
     assert.ok(listed.every(item => typeof item.createdAt === "string"));
@@ -380,7 +379,7 @@ test("Vault creates the current database schema and preserves JSON CRUD across p
 
     const storedSecrets = database.records("secrets");
     assert.equal(storedSecrets.length, 2);
-    assert.ok(storedSecrets.every(record => record.version === 4 && record.identityId === null && record.ownerScope === "" && record.iv.byteLength === 12 && record.description.iv.byteLength === 12));
+    assert.ok(storedSecrets.every(record => record.version === 4 && record.identityId === ownerId && !Object.hasOwn(record, "ownerScope") && record.iv.byteLength === 12 && record.description.iv.byteLength === 12));
     assert.ok(storedSecrets.every(record => record.label.iv.byteLength === 12 && record.label.ciphertext.byteLength === 16));
     assert.equal(storedSecrets.some(record => JSON.stringify(record).includes("sensitive value")), false);
     assert.notDeepEqual([...storedSecrets[0].iv], [...storedSecrets[1].iv]);
@@ -410,7 +409,7 @@ test("Vault mutation notifications and diagnostics cannot turn committed writes 
     const database = createIndexedDB();
     installEnvironment(database);
     const {logger: recordingLogger, calls: {warn: warning}} = await createThrowingLogger(t);
-    const vault = new Vault({logger: recordingLogger, bus:{emit(name) {
+    const vault = createVault(undefined, {logger: recordingLogger, bus:{emit(name) {
         if (name === "vault:changed") throw new Error("private vault identifier");
     }}});
     await vault.ready();
@@ -426,7 +425,7 @@ test("Vault mutation notifications and diagnostics cannot turn committed writes 
     assert.deepEqual(warning.mock.calls.map(call => call.arguments), Array(4).fill(["Vault: change notification failed"]));
 });
 
-test("secrets.has checks exact Secret names without decrypting, unlocking, or authenticating", async () => {
+test("secrets.has authenticates the exact name within an unlocked Identity scope", async () => {
     // Store one Secret, then verify boolean-only indexed lookup in every vault state.
     const database = createIndexedDB();
     installEnvironment(database);
@@ -434,7 +433,7 @@ test("secrets.has checks exact Secret names without decrypting, unlocking, or au
     const config = vaultConfig("page:x:/pages/preferences/vault-unlock.js");
     const vault = createVault(config, {config, dialog:{async open() { dialogCalls++; throw new Error("must not authenticate"); }}});
 
-    assert.equal(await vault.secrets.has("stored"), false);
+    await assert.rejects(vault.secrets.has("stored"), /locked/u);
     assert.equal(vault.status, "uninitialized");
     await vault.initialize({password:"synthetic master passphrase"});
     await vault.secrets.set("stored", {token:"private-value"});
@@ -442,8 +441,7 @@ test("secrets.has checks exact Secret names without decrypting, unlocking, or au
     assert.strictEqual(await vault.secrets.has("missing"), false);
 
     await vault.lock();
-    assert.strictEqual(await vault.secrets.has("stored"), true);
-    assert.strictEqual(await vault.secrets.has("missing"), false);
+    await assert.rejects(vault.secrets.has("stored"), /locked/u);
     assert.equal(vault.status, "locked");
     assert.equal(dialogCalls, 0);
     await assert.rejects(() => vault.secrets.has(" "), /Secret name is required/u);
@@ -465,7 +463,7 @@ test("Vault namespaces independent databases by normalized application base path
         installEnvironment(database);
         const vault = makeCore({logger, config:{app:{basePath}}});
         assert.equal(await vault.ready(), "uninitialized");
-        assert.deepEqual(database.opens, [{name, version:4}]);
+        assert.deepEqual(database.opens, [{name, version:5}]);
         assert.equal(database.hasIndex("secrets", "name"), true);
     }
     assert.notEqual(cases[1][1], cases[3][1]);
@@ -588,7 +586,7 @@ test("secret metadata tracks timestamps, revisions, and encrypted descriptions",
     const originalRecord = database.records("secrets")[0];
     assert.deepEqual(originalInfo, {
         id:originalRecord.id,
-        identityId:null,
+        identityId:ownerId,
         name:"api-token",
         label:"Production token",
         description:"Production API token",
@@ -601,7 +599,7 @@ test("secret metadata tracks timestamps, revisions, and encrypted descriptions",
     assert.equal(await vault.secrets.get("api-token"), "first", "secrets.get() continues to return only the decrypted value");
     assert.equal(JSON.stringify(originalRecord).includes("Production API token"), false);
     assert.equal(JSON.stringify(originalRecord).includes("Production token"), false);
-    assert.deepEqual(Object.keys(originalRecord).sort(), ["authenticatedName", "ciphertext", "createdAt", "description", "id", "identityId", "iv", "label", "lastUsedAt", "modifiedAt", "name", "ownerScope", "revision", "version"]);
+    assert.deepEqual(Object.keys(originalRecord).sort(), ["authenticatedName", "ciphertext", "createdAt", "description", "id", "identityId", "iv", "label", "lastUsedAt", "modifiedAt", "name", "revision", "version"]);
 
     now = Date.parse("2026-11-17T10:05:00.000Z");
     await vault.secrets.set("api-token", "first");
@@ -647,7 +645,7 @@ test("secret metadata tracks timestamps, revisions, and encrypted descriptions",
     const recreated = await vault.secrets.getInfo("api-token");
     assert.deepEqual(recreated, {
         id:recreated.id,
-        identityId:null,
+        identityId:ownerId,
         name:"api-token",
         label:"",
         description:"",
@@ -723,7 +721,7 @@ test("Secret updates preserve the immutable name, UUID, and authenticated name",
 test("Vault reports legacy resource names without rewriting or deleting records", async () => {
     const database = createIndexedDB();
     installEnvironment(database);
-    const vault = new Vault();
+    const vault = createVault();
     const password = "synthetic master passphrase";
     await vault.initialize({password});
     await vault.secrets.set("token-2", "value");
@@ -743,13 +741,13 @@ test("Vault reports legacy resource names without rewriting or deleting records"
         const incompatible = {...original, name:legacyNames[index]};
         database.putRecord(store, incompatible);
         installEnvironment(database);
-        const restarted = new Vault();
+        const restarted = createVault();
         await assert.rejects(restarted.ready(), {code:"vault-resource-name-incompatible"});
         assert.deepEqual(database.records(store), [incompatible]);
         assert.deepEqual(database.records("metadata"), metadata);
         database.putRecord(store, original);
     }
-    const compatible = new Vault();
+    const compatible = createVault();
     await compatible.ready();
     await compatible.unlock({password});
     for (const [index, store] of stores.entries()) {
@@ -1278,6 +1276,105 @@ async function unwrapTestDek(database, password) {
     finally { raw.fill(0); }
 }
 
+async function legacyOwnershipFixture() {
+    // Reproduce the v4 layout and authenticate legacy fixtures independently of the cleanup code.
+    const database = createIndexedDB();
+    const webauthn = installEnvironment(database);
+    const vault = createVault();
+    const password = "legacy ownership synthetic passphrase";
+    const name = "same-name";
+    await vault.initialize({password});
+    await vault.secrets.set(name, {value:"preserved"});
+    await vault.keys.create(name);
+    await vault.certificates.import(name, Uint8Array.of(1, 2), {type:"public", format:"der", fileName:"example.der"});
+    await vault.passkeys.add({id:"laptop", password});
+    await vault.connections.create("endpoint", {identityId:ownerId, realm:"https://migration.test/", authType:"httpBearer",
+        authInfo:{token:"fixture"}});
+    const dek = await unwrapTestDek(database, password);
+    const layouts = Object.fromEntries(legacyVaultStores.map(layout => [layout.name, {...layout, records:database.records(layout.name)}]));
+    const owned = [["connections", layouts.connections.records[0]]], legacy = [];
+    for (const [collection, purpose, payloads] of [
+        ["secrets", (row, field) => JSON.stringify(["secret", 4, field, row.id, row.identityId]), [[null, "value"]]],
+        ["keys", keyRecordPurpose, [["privateKey", "private"]]],
+        ["certificates", (row, field) => JSON.stringify(["certificate", 4, field, row.id, row.identityId, row.type,
+            row.format, row.size, row.fingerprint]), [["data", "data"], ["fileName", "fileName"]]]
+    ]) {
+        const original = {...layouts[collection].records[0], ownerScope:ownerId};
+        const old = {...original, id:crypto.randomUUID(), identityId:null, ownerScope:""};
+        for (const [field, context] of [["authenticatedName", "name"], ["label", "label"], ["description", "description"], ...payloads]) {
+            const source = field === null ? original : original[field];
+            const plaintext = new Uint8Array(await crypto.subtle.decrypt(vaultCipher(source, purpose(original, context)), dek, source.ciphertext));
+            try {
+                const iv = crypto.getRandomValues(new Uint8Array(12));
+                const ciphertext = await crypto.subtle.encrypt(vaultCipher({iv}, purpose(old, context)), dek, plaintext);
+                if (field === null) Object.assign(old, {iv, ciphertext});
+                else old[field] = {iv, ciphertext};
+            } finally { plaintext.fill(0); }
+        }
+        layouts[collection].records = [original, old];
+        owned.push([collection, original]);
+        legacy.push([collection, old]);
+    }
+    const upgraded = createIndexedDB({version:4, stores:layouts});
+    return {upgraded, webauthn, name, password, owned, legacy, metadata:layouts.metadata.records[0], passkeys:layouts.passkeys.records};
+}
+
+test("v4 ownership cleanup is atomic and preserves owned ciphertext, password, and Passkey authentication", async () => {
+    const {upgraded, webauthn, name, password, owned, legacy, metadata, passkeys} = await legacyOwnershipFixture();
+    installEnvironment(upgraded, webauthn);
+    const vault = createVault();
+    assert.equal(await vault.ready(), "locked");
+    assert.deepEqual(upgraded.records("metadata"), [metadata, {id:LEGACY_CLEANUP_ID}]);
+    assert.deepEqual(upgraded.records("passkeys"), passkeys);
+    for (const [collection, record] of legacy) assert.ok(upgraded.records(collection).some(({id}) => id === record.id));
+
+    // Force a write failure after cleanup queues multiple deletes. A restarted worker must retry the same transition.
+    upgraded.failNextDelete("keys");
+    await assert.rejects(vault.unlock({password}));
+    assert.equal(vault.status, "locked");
+    assert.deepEqual(upgraded.records("metadata"), [metadata, {id:LEGACY_CLEANUP_ID}]);
+    for (const [collection, record] of legacy) assert.ok(upgraded.records(collection).some(({id}) => id === record.id));
+    installEnvironment(upgraded, webauthn);
+    const restarted = createVault();
+    await restarted.unlockWithPasskey({id:"laptop"});
+    assert.deepEqual(upgraded.records("metadata"), [metadata]);
+    for (const [collection, record] of owned) assert.deepEqual(upgraded.records(collection), [record]);
+    assert.deepEqual(await restarted.secrets.get(name), {value:"preserved"});
+    const payload = Uint8Array.of(42);
+    assert.ok(await restarted.keys.verify(name, payload, await restarted.keys.sign(name, payload)));
+    assert.equal((await restarted.certificates.getInfo(name)).identityId, ownerId);
+    setGlobal("fetch", async request => new Response(request.headers.get("authorization")));
+    assert.equal(await (await restarted.connections.fetch("https://migration.test/endpoint")).text(), "Bearer fixture");
+    await restarted.lock();
+    assert.equal(await restarted.unlock({password}), undefined);
+
+    // An older worker cannot reopen the upgraded database at its original version.
+    const outcome = await new Promise(resolve => {
+        const request = upgraded.indexedDB.open("xshell-vault", 4);
+        request.onerror = () => resolve(request.error.name);
+        request.onsuccess = () => resolve("success");
+    });
+    assert.equal(outcome, "VersionError");
+});
+
+test("v4 ownership cleanup preserves candidates with damaged ownership or ciphertext", async () => {
+    const {upgraded, webauthn, password, owned, legacy} = await legacyOwnershipFixture();
+    const original = owned.find(([collection]) => collection === "keys")[1];
+    const validLegacy = legacy.find(([collection]) => collection === "keys")[1];
+    const forged = {...validLegacy, authenticatedName:original.authenticatedName};
+    const damaged = {...validLegacy, privateKey:{...validLegacy.privateKey, ciphertext:validLegacy.label.ciphertext}};
+    for (const record of [forged, damaged]) {
+        upgraded.putRecord("keys", record);
+        installEnvironment(upgraded, webauthn);
+        const vault = createVault();
+        await assert.rejects(vault.unlock({password}), {code:"vault-ownership-cleanup-damaged"});
+        assert.equal(vault.status, "locked");
+        assert.ok(upgraded.records("metadata").some(({id}) => id === LEGACY_CLEANUP_ID));
+        for (const [collection, item] of legacy) assert.ok(upgraded.records(collection).some(({id}) => id === item.id));
+        assert.deepEqual(upgraded.records("keys"), [original, record]);
+    }
+});
+
 test("Keys use the vault DEK to store valid native signing pairs and authenticated metadata", async () => {
     installClock(Date.parse("2026-11-17T10:05:01.153Z"));
     const database = createIndexedDB();
@@ -1320,7 +1417,7 @@ test("Keys use the vault DEK to store valid native signing pairs and authenticat
         privateBuffer = undefined;
         const info = await vault.keys.create(name, {...options, label:"Signing label", description:"Signing description"});
         const {algorithm, namedCurve, modulusLength, hash, ...metadata} = info;
-        assert.deepEqual(Object.keys(metadata).sort(), contract.types.keyInfo.schema.required.filter(field => field !== "algorithm").sort());
+        assert.deepEqual(Object.keys(metadata).sort(), identityContract.types.keyInfo.schema.required.filter(field => field !== "algorithm").sort());
         const record = database.records("keys").find(record => record.name === name);
         for (const field of ["algorithm", "namedCurve", "modulusLength", "hash"]) {
             for (const value of [info, record]) {
@@ -1328,7 +1425,7 @@ test("Keys use the vault DEK to store valid native signing pairs and authenticat
                 assert.equal(value[field], effective[field], name + " " + field);
             }
         }
-        assert.equal(validator.validate(info, contract.types.keyInfo.schema).valid, true, name);
+        assert.equal(validator.validate(info, identityContract.types.keyInfo.schema).valid, true, name);
         assert.match(info.id, UUID_PATTERN);
         assert.equal(record.id, info.id);
         assert.deepEqual(info.usages, ["sign", "verify"]);
@@ -1389,13 +1486,12 @@ test("Keys use the vault DEK to store valid native signing pairs and authenticat
 
     // Reopen the mixed collection and verify the version, ordering, and list contract.
     assert.equal(database.hasIndex("keys", "name"), true);
-    assert.deepEqual(database.opens, [{name:"xshell-vault", version:4}]);
+    assert.deepEqual(database.opens, [{name:"xshell-vault", version:5}]);
     await vault.lock();
     await vault.unlock({password});
     const listed = await vault.keys.list();
     assert.deepEqual(listed, infos.sort((left, right) => left.name.localeCompare(right.name)));
-    assert.equal(validator.validate(listed, contract.types.keysApi.methods.list.returns.schema).valid, true);
-    assert.deepEqual(contract.types.keysApi.methods.list.returns.schema.items, contract.types.keyInfo.schema);
+    assert.equal(validator.validate(listed, {type:"array", items:identityContract.types.keyInfo.schema}).valid, true);
 });
 
 for (const {name, signatureLength} of mlDsaVectors) test(`${name} Keys persist RFC 9881 keys and interoperate`, async t => {
@@ -1430,8 +1526,8 @@ for (const {name, signatureLength} of mlDsaVectors) test(`${name} Keys persist R
     }
     assert.equal(signature.byteLength, signatureLength);
     const validator = new JsonValidator();
-    assert.equal(validator.validate(info, contract.types.keyInfo.schema).valid, true);
-    assert.deepEqual(Object.keys(info).sort(), contract.types.keyInfo.schema.required.slice().sort());
+    assert.equal(validator.validate(info, identityContract.types.keyInfo.schema).valid, true);
+    assert.deepEqual(Object.keys(info).sort(), identityContract.types.keyInfo.schema.required.slice().sort());
     assert.deepEqual(info.usages, ["sign", "verify"]);
     const spki = Buffer.from(info.publicKey, "base64");
     assert.equal(createHash("sha256").update(spki).digest("hex"), info.fingerprint);
@@ -1531,7 +1627,7 @@ test("unsupported ML-DSA operations leave authenticated Keys manageable", async 
     assert.deepEqual((await vault.keys.list()).map(({algorithm}) => algorithm), ["ECDSA", record.algorithm]);
     for (const bad of [{algorithm:"ml-dsa-44"}, {algorithm:"ML-DSA-99"}, {algorithm:"Dilithium2"}, {algorithm, namedCurve:"P-256"},
         {algorithm, modulusLength:3072}, {algorithm, hash:"SHA-256"}, {algorithm, publicExponent:65537}, {algorithm, saltLength:32}]) {
-        assert.equal(validator.validate(bad, contract.types.keyCreation.schema).valid, false);
+        assert.equal(validator.validate(bad, identityContract.types.keyCreation.schema).valid, false);
         await assert.rejects(vault.keys.create("invalid", bad), TypeError);
     }
     const data = Uint8Array.of(1);
@@ -1864,7 +1960,7 @@ test("ECDSA P-256 records use the documented authenticated identity", async () =
     const spki = await crypto.subtle.exportKey("spki", publicKey);
     const timestamp = new Date().toISOString();
     const record = {
-        id:crypto.randomUUID(), name:"previous", version:4, identityId:null, ownerScope:"", algorithm:"ECDSA", namedCurve:"P-256",
+        id:crypto.randomUUID(), name:"previous", version:4, identityId:ownerId, algorithm:"ECDSA", namedCurve:"P-256",
         publicKey:Buffer.from(spki).toString("base64"), fingerprint:Buffer.from(await crypto.subtle.digest("SHA-256", spki)).toString("hex"),
         createdAt:timestamp, modifiedAt:timestamp, lastUsedAt:null, revision:1
     };
@@ -1974,14 +2070,14 @@ test("Keys persist across explicit password and passkey authentication", async (
     const config = vaultConfig("page:x:/pages/preferences/vault-unlock.js");
     const dependencies = {config, dialog:{open() { assert.fail("Key operations must never prompt for authentication."); }}};
     const vault = createConfiguredCore(config, dependencies);
-    assert.equal(await vault.keys.has("persisted"), false);
+    await assert.rejects(vault.keys.has("persisted"), /locked/u);
     await assert.rejects(vault.keys.create("persisted"), /locked/u);
     await vault.initialize({password:"synthetic master passphrase"});
     const original = await vault.keys.create("persisted");
     await vault.passkeys.add({id:"work-laptop", password:"synthetic master passphrase", label:"Work laptop"});
     await vault.lock();
 
-    assert.equal(await vault.keys.has("persisted"), true);
+    await assert.rejects(vault.keys.has("persisted"), /locked/u);
     await assert.rejects(vault.keys.getInfo("persisted"), /locked/u);
     await assert.rejects(vault.keys.list(), /locked/u);
     await assert.rejects(vault.keys.update("persisted", {label:"Updated"}), /locked/u);
@@ -2018,7 +2114,7 @@ test("Keys reject invalid options, immutable properties, and invalid names", asy
     const validator = new JsonValidator();
     for (const options of invalidJson) {
         await assert.rejects(vault.keys.create("valid", options), TypeError);
-        assert.equal(validator.validate(options, contract.types.keyCreation.schema).valid, false, JSON.stringify(options));
+        assert.equal(validator.validate(options, identityContract.types.keyCreation.schema).valid, false, JSON.stringify(options));
     }
     for (const options of [new Date(), {algorithm:undefined}, {namedCurve:undefined}, {label:undefined},
         {algorithm:"RSA-PSS", modulusLength:undefined}, {algorithm:"RSA-PSS", hash:undefined}]) {
@@ -2061,7 +2157,7 @@ test("Key contracts require effective parameters, and unsupported browser genera
         const sizes = [2048, 3072, 4096];
         const hashes = ["SHA-256", "SHA-384", "SHA-512"];
         for (const options of [{algorithm}, ...sizes.flatMap(modulusLength => hashes.map(hash => ({algorithm, modulusLength, hash})))]) {
-            assert.equal(validator.validate(options, contract.types.keyCreation.schema).valid, true);
+            assert.equal(validator.validate(options, identityContract.types.keyCreation.schema).valid, true);
             await assert.rejects(vault.keys.create("unsupported", options), error => error.message.includes(algorithm));
             assert.deepEqual(generation, {
                 algorithm:{name:algorithm, modulusLength:options.modulusLength ?? 3072, hash:options.hash ?? "SHA-256", publicExponent:new Uint8Array([1, 0, 1])},
@@ -2079,11 +2175,11 @@ test("Key contracts require effective parameters, and unsupported browser genera
     const {namedCurve, ...base} = ecdsa;
     const ed25519 = {...base, algorithm:"Ed25519"};
     const rsa = {...base, algorithm:"RSA-PSS", modulusLength:3072, hash:"SHA-384"};
-    for (const info of [ecdsa, ed25519, rsa]) assert.equal(validator.validate(info, contract.types.keyInfo.schema).valid, true);
+    for (const info of [ecdsa, ed25519, rsa]) assert.equal(validator.validate(info, identityContract.types.keyInfo.schema).valid, true);
     for (const info of [base, {...ecdsa, hash:"SHA-256"}, {...ed25519, namedCurve}, {...ed25519, hash:"SHA-256"},
         {...base, algorithm:"RSA-PSS", hash:"SHA-384"}, {...base, algorithm:"RSASSA-PKCS1-v1_5", modulusLength:3072}, {...rsa, namedCurve}]) {
-        assert.equal(validator.validate(info, contract.types.keyInfo.schema).valid, false, JSON.stringify(info));
-        assert.equal(validator.validate([info], contract.types.keysApi.methods.list.returns.schema).valid, false);
+        assert.equal(validator.validate(info, identityContract.types.keyInfo.schema).valid, false, JSON.stringify(info));
+        assert.equal(validator.validate([info], {type:"array", items:identityContract.types.keyInfo.schema}).valid, false);
     }
     assert.deepEqual(events, [{kind:"key", action:"saved"}]);
 });
@@ -2132,7 +2228,7 @@ test("Key storage failures and aborted writes leave no partial records or mutati
 
     database.onNextAdd("keys", () => vault.lock());
     await assert.rejects(vault.keys.create("aborted"), /aborted/u);
-    assert.equal(await vault.keys.has("aborted"), false);
+    await assert.rejects(vault.keys.has("aborted"), /locked/u);
     assert.deepEqual(events, [{kind:"key", action:"saved"}]);
 });
 
@@ -2181,7 +2277,7 @@ test("Key operations reject late generation and metadata from a locked or expire
     resumeReading.resolve();
     await assert.rejects(read, /locked/u);
     assert.equal(vault.status, "locked");
-    assert.equal(await vault.keys.has("stored"), true);
+    await assert.rejects(vault.keys.has("stored"), /locked/u);
 
     // Expiration during a different algorithm's generation also prevents persistence.
     await vault.unlock({password:"synthetic master passphrase"});
@@ -2201,7 +2297,8 @@ test("Key operations reject late generation and metadata from a locked or expire
     clock.advance(60 * 60_000, {runTimers:false});
     resumeEd.resolve();
     await assert.rejects(edCreation, /locked/u);
-    assert.equal(await vault.keys.has("expired-ed"), false);
+    await assert.rejects(vault.keys.has("expired-ed"), /locked/u);
+    assert.equal(database.records("keys").some(({name}) => name === "expired-ed"), false);
     assert.equal(exported, 0);
 });
 
@@ -2251,7 +2348,7 @@ test("Named records always encrypt both metadata fields and merge independent ed
             const damaged = {...cleared};
             delete damaged[field];
             database.putRecord(store, damaged);
-            assert.equal(await api.has(name), true);
+            await assert.rejects(api.has(name), /metadata is damaged/u);
             await assert.rejects(api.getInfo(name), /metadata is damaged/u);
             await assert.rejects(api.remove(name), /metadata is damaged/u);
             assert.deepEqual(database.records(store), [damaged]);
@@ -2288,7 +2385,7 @@ test("Certificates accept opaque PEM, DER, and password-free PKCS#12 imports and
         assert.equal(info.createdAt, info.modifiedAt);
         assert.equal(info.lastUsedAt, null);
         assert.equal(info.revision, 1);
-        assert.equal(validator.validate(info, contract.types.certificateInfo.schema).valid, true);
+        assert.equal(validator.validate(info, identityContract.types.certificateInfo.schema).valid, true);
         const record = records.find(item => item.id === info.id);
         assert.equal(record.data.iv.byteLength, 12);
         const plaintext = await crypto.subtle.decrypt(vaultCipher(record.data, certificatePurpose(record, "data")), dek, record.data.ciphertext);
@@ -2314,13 +2411,12 @@ test("Certificates accept opaque PEM, DER, and password-free PKCS#12 imports and
     assert.equal(ivs.size, 4);
     const listed = await api.list();
     assert.deepEqual(listed, [der, pem, personal]);
-    assert.deepEqual(contract.types.certificatesApi.methods.list.returns.schema.items, contract.types.certificateInfo.schema);
-    assert.ok(validator.validate(listed, contract.types.certificatesApi.methods.list.returns.schema).valid);
-    assert.equal(validator.validate([{...personal, format:"pem"}], contract.types.certificatesApi.methods.list.returns.schema).valid, false);
-    assert.equal(validator.validate({...pemOptions, format:"pkcs12"}, contract.types.certificateImport.schema).valid, false);
+    assert.ok(validator.validate(listed, {type:"array", items:identityContract.types.certificateInfo.schema}).valid);
+    assert.equal(validator.validate([{...personal, format:"pem"}], {type:"array", items:identityContract.types.certificateInfo.schema}).valid, false);
+    assert.equal(validator.validate({...pemOptions, format:"pkcs12"}, identityContract.types.certificateImport.schema).valid, false);
 });
 
-test("Certificate options validate before writing and only has works while locked", async () => {
+test("Certificate options validate before writing and require authentication", async () => {
     const database = createIndexedDB();
     installEnvironment(database);
     const vault = makeCore({logger, dialog:{open() { assert.fail("Certificates must never prompt."); }}});
@@ -2350,7 +2446,7 @@ test("Certificate options validate before writing and only has works while locke
     }
 
     await vault.lock();
-    assert.equal(await has("stored"), true);
+    await assert.rejects(has("stored"), /locked/u);
     await assert.rejects(has("Stored"), TypeError);
     for (const operation of [
         () => importFile("late", opaqueFile, pemOptions), () => getInfo("stored"), list,
@@ -2451,11 +2547,11 @@ test("Certificate write failures and aborted transactions preserve existing reco
     assert.deepEqual(await api.getInfo("stored"), original);
     database.onNextAdd("certificates", () => vault.lock());
     await assert.rejects(api.import("aborted", opaqueFile, pemOptions), /aborted|locked/u);
-    assert.equal(await api.has("aborted"), false);
+    await assert.rejects(api.has("aborted"), /locked/u);
     await vault.unlock({password:"synthetic master passphrase"});
     database.onNextAdd("certificates", () => clock.advance(60 * 60_000, {runTimers:false}));
     await assert.rejects(api.import("expired-on-write", opaqueFile, pemOptions), /locked/u);
-    assert.equal(await api.has("expired-on-write"), false);
+    await assert.rejects(api.has("expired-on-write"), /locked/u);
     assert.deepEqual(events, [{kind:"certificate", action:"saved"}]);
 });
 
@@ -2492,6 +2588,7 @@ for (const interruption of ["lock", "expiration"]) {
         await assert.rejects(importing, /locked/u);
         assert.deepEqual(ownedImportBytes, new Uint8Array(opaqueFile.length));
         assert.deepEqual(opaqueFile, Uint8Array.of(0xff, 0x00, 0x42, 0x13));
+        if (vault.status === "locked") await vault.unlock({password});
         assert.equal(await api.has("late"), false);
 
     });
@@ -2904,7 +3001,7 @@ test("Secrets, Keys, and Certificates authenticate exact names for every protect
         assert.equal(original.authenticatedName.iv.byteLength, 12);
         const tamperedName = "tampered";
         database.putRecord(store, {...original, name:tamperedName});
-        assert.equal(await api.has(tamperedName), true);
+        await assert.rejects(api.has(tamperedName), /authenticated name/u);
         for (const operation of [
             () => read(tamperedName), () => api.getInfo(tamperedName), () => api.list(), () => change(tamperedName),
             () => api.remove(tamperedName)
@@ -2923,7 +3020,7 @@ test("Secrets, Keys, and Certificates authenticate exact names for every protect
     }
 
     await vault.lock();
-    for (const {store} of collections) assert.equal(await vault[store].has(oldName), true);
+    for (const {store} of collections) await assert.rejects(vault[store].has(oldName), /locked/u);
     await vault.unlock({password});
     const purposes = [];
     interceptCrypto({
@@ -3033,7 +3130,7 @@ test("initialization and unlock reject unknown authentication properties", async
 test("password changes preserve stronger KDF settings, the same DEK, all stored entities, and passkeys", async t => {
     const database = createIndexedDB();
     const webauthn = installEnvironment(database);
-    const vault = new Vault({logger});
+    const vault = createVault();
     const currentPassword = "  original synthetic 🔑  ";
     const newPassword = "  e\u0301 🗝️🗝️🗝️  ";
     const options = {currentPassword, newPassword};
@@ -3042,14 +3139,9 @@ test("password changes preserve stronger KDF settings, the same DEK, all stored 
     await vault.secrets.set("token", {value:"synthetic"});
     await vault.keys.create("signature");
     await vault.certificates.import("certificate", Uint8Array.of(1, 2), {type:"public", format:"der", fileName:"certificate.der"});
-    const {indexedDB} = withIdentityDatabase(database);
-    setGlobal("indexedDB", indexedDB);
-    setGlobal("navigator", {credentials:webauthn.credentialsContainer, locks:nativeLocks});
-    const {service:identities, manage} = withTestIdentityProvider(Identities,
-        {bus:{emit() {}}, config:{app:{}}, services:{resolve:() => vault}});
-    t.after(() => identities.dispose());
-    const {id:identityId} = await identities.create({name:"service", label:"Service", subject:"account"});
-    await manage(identityId, identity => identity.connections.create("service", {authType:"httpBearer", realm:"https://service.test/", authInfo:{token:"synthetic"}}));
+    const indexedDB = globalThis.indexedDB;
+    const identityId = ownerId;
+    await vault.connections.create("service", {identityId, authType:"httpBearer", realm:"https://service.test/", authInfo:{token:"synthetic"}});
     const [original] = database.records("metadata");
     database.putRecord("metadata", await rewrapTestPassword(original, currentPassword, 1_200_000));
     const derivations = [];
@@ -3103,9 +3195,9 @@ test("password changes preserve stronger KDF settings, the same DEK, all stored 
     assert.deepEqual(await proof(newDek), await proof(oldDek));
 
     // Rediscover the persisted Vault in a new worker, then authenticate with both remaining credentials.
-    installEnvironment({indexedDB}, webauthn);
-    setGlobal("navigator", {credentials:webauthn.credentialsContainer, locks:nativeLocks});
-    const restarted = new Vault({logger});
+    installEnvironment(database, webauthn);
+    setGlobal("indexedDB", indexedDB);
+    const restarted = createVault();
     assert.equal(await restarted.ready(), "locked");
     for (const password of [currentPassword, newPassword.trim(), newPassword.normalize()]) {
         await assert.rejects(restarted.unlock({password}), /Invalid master password/u);
@@ -3381,7 +3473,7 @@ test("Secret usage counts decoded null, preserves value updates, and rejects dam
     // Restart the core, then record a new use just across the calendar-minute boundary.
     vault.lock();
     installEnvironment(database);
-    const restarted = new Vault();
+    const restarted = createVault();
     await restarted.ready();
     await restarted.unlock({password});
     assert.equal(await restarted.secrets.get("token"), null);

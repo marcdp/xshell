@@ -15,12 +15,13 @@ const fixture = `<!doctype html><script type="module">
     import Identities from "/resources/xshell/services/identities/identities.js";
     import Profiles from "/resources/xshell/services/profiles/profiles.js";
     import Preferences from "/resources/xshell/services/preferences/preferences.js";
-    import Vault from "/resources/xshell/services/vault/vault.js";
+    import Vault, {accessIdentityResource} from "/resources/xshell/services/vault/vault.js";
     import Writer from "/resources/x-logs/providers/logger-indexeddb.js";
     import Reader from "/resources/x-logs/providers/log-reader-indexeddb.js";
     import ProfilesRegistry from "/resources/xshell/services/profiles/registry.js";
     import * as storageNames from "/resources/xshell/utils/storage-names.js";
-    import {VERSION} from "/resources/xshell/services/vault/protocol.js";
+    import {VERSION, isResourceMutation, resourceOptionSpecs} from "/resources/xshell/services/vault/protocol.js";
+    const {indexedDBName} = storageNames;
     const withTestIdentityProvider = (${withTestIdentityProvider});
     const managedVaultFixture = (${managedVaultFixture});
     // Detect even an open of a legacy database that already exists.
@@ -54,7 +55,16 @@ const fixture = `<!doctype html><script type="module">
     const getVault = () => vault ??= new Vault(dependencies);
     const getIdentities = () => identityRuntime ??= withTestIdentityProvider(Identities, dependencies);
     window.fixture = {profiles, key, lastKey, obsoleteReads, storageNames, config, bus, signals, request, capture, VERSION, openedLegacy,
-        get vault() { return editor ??= managedVaultFixture(getVault(), getIdentities().manage); },
+        get vault() { return editor ??= managedVaultFixture(getVault(), getIdentities().manage, undefined, config, profiles.current?.id); },
+        async saveSecret(owner, name, value) {
+            const {service, manage} = getIdentities();
+            const identity = await service.getByName(owner);
+            return manage(identity.id, handle => handle.secrets.set(name, value));
+        },
+        async readSecret(owner, name) {
+            const identity = await getIdentities().service.getByName(owner);
+            return identity.secrets.get(name, {interactive:false});
+        },
         get identities() { return getIdentities().service; }};
     fixture.seedHistoricalLog = async (name, text, owner) => {
         // Seed the previous schema and optional exact ownership without using current providers.
@@ -83,7 +93,9 @@ const fixture = `<!doctype html><script type="module">
             vault = new Vault(legacy);
             await preferences.set("legacy-theme", "dark");
             await vault.initialize({password:"pre-profiles test passphrase"});
-            await vault.secrets.set("legacy-token", "legacy value");
+            const legacyIdentity = withTestIdentityProvider(Identities, {...legacy, services:{resolve:() => vault}});
+            const owner = await legacyIdentity.service.create({name:"legacy-identity"});
+            await legacyIdentity.manage(owner.id, identity => identity.secrets.set("legacy-token", "legacy value"));
             await vault.lock();
             new Writer(legacy).log("info", "legacy", "original log");
         } else {
@@ -217,7 +229,7 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         await root.evaluate(`(async () => {
             await fixture.preferences.set("theme", "default value");
             await fixture.vault.initialize(${JSON.stringify(defaultPassword)});
-            await fixture.vault.secrets.set("token", "default secret");
+            await fixture.saveSecret("default-identity", "token", "default secret");
             fixture.writer.log("info", "profiles-test", "default log");
             await fixture.seedHistoricalLog("custom logs", "historical Default log");
             await (await caches.open("shared-packages")).put("/app.zip", new Response("package"));
@@ -268,7 +280,8 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
             await fixture.preferences.set("theme", "work value");
             await fixture.preferences.set("work-only", true);
             await fixture.vault.initialize(${JSON.stringify(workPassword)});
-            await fixture.vault.secrets.set("token", "work secret");
+            await fixture.identities.create({name:"work-identity", label:"Work Identity"});
+            await fixture.saveSecret("work-identity", "token", "work secret");
             await fixture.vault.setSessionMinutes(1);
             fixture.writer.log("info", "profiles-test", "work log");
             await fixture.seedHistoricalLog(":logs:/apps/demo:xshell-logs:custom logs@work", "historical Work log",
@@ -281,8 +294,8 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.equal(await workPeer.evaluate("fixture.activeAtBootstrap"), "work");
         assert.equal(await workPeer.evaluate("fixture.vault.ready()"), "unlocked");
         assert.equal(await workPeer.evaluate("fixture.vault.sessionMinutes"), 1);
-        assert.equal(await workPeer.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), "work secret");
-        assert.equal(await root.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), "default secret");
+        assert.equal(await workPeer.evaluate('fixture.readSecret("work-identity", "token")'), "work secret");
+        assert.equal(await root.evaluate('fixture.readSecret("default-identity", "token")'), "default secret");
         assert.equal(await root.evaluate('fixture.preferences.get("theme")'), "default value");
         assert.equal(await root.evaluate('fixture.preferences.get("work-only", null)'), null);
         assert.deepEqual(await workPeer.evaluate("fixture.openedLegacy"), []);
@@ -291,9 +304,7 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.equal(await root.evaluate('fixture.preferences.get("theme")'), "default value");
         await workPeer.evaluate('fixture.vault.lock()');
         await eventually(sibling, 'fixture.vault.status === "locked"');
-        assert.deepEqual(await workPeer.evaluate("fixture.identities.list()"), []);
-        const workIdentity = await sibling.evaluate('fixture.identities.create({name:"work-identity", label:"Work Identity"}).then(handle => handle.id)');
-        await eventually(workPeer, 'fixture.signals.includes("identities:changed")');
+        const workIdentity = await sibling.evaluate('fixture.identities.getByName("work-identity").then(handle => handle.id)');
         assert.equal(await workPeer.evaluate(`fixture.identities.has(${JSON.stringify(workIdentity)})`), true);
         const temporary = await sibling.evaluate('fixture.identities.create({name:"temporary", label:"Temporary"}).then(handle => handle.id)');
         assert.match(await sibling.evaluate(`fixture.capture(fixture.identities.remove(${JSON.stringify(temporary)}, {expectedRevision:1}))`), /locked/);
@@ -309,9 +320,9 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
             assert.equal(await tab.evaluate(`fixture.vault.connections.create("service", ${JSON.stringify({...connection, identityId:other})})
                 .catch(error => error.code)`), "identity-not-found");
             await tab.evaluate(`fixture.vault.connections.create("service", ${JSON.stringify({...connection, identityId:owner})})`);
-            assert.deepEqual(await tab.evaluate('fixture.vault.connections.list({all:true}).then(items => items.map(item => item.identityId))'), [owner]);
+            assert.deepEqual(await tab.evaluate(`fixture.vault.connections.list({identityId:${JSON.stringify(owner)}}).then(items => items.map(item => item.identityId))`), [owner]);
         }
-        assert.equal(await workPeer.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), "work secret");
+        assert.equal(await workPeer.evaluate('fixture.readSecret("work-identity", "token")'), "work secret");
         for (const [tab, prefix] of [[root, "default"], [workPeer, "work"]]) {
             assert.deepEqual(await eventually(tab, `(async () => {
                 const {items} = await fixture.reader.query();
@@ -413,7 +424,7 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.equal(await root.evaluate(`fixture.identities.has(${JSON.stringify(defaultIdentity)})`), true);
         assert.equal(await otherWork.evaluate("fixture.vault.ready()"), "unlocked");
         assert.equal(await root.evaluate('caches.match("/app.zip").then(response => response.text())'), "package");
-        assert.equal(await root.evaluate('fixture.vault.secrets.get("token", {interactive:false})'), "default secret");
+        assert.equal(await root.evaluate('fixture.readSecret("default-identity", "token")'), "default secret");
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.create({id:"work",label:"Another"}))'), /cannot be reused/);
     });
 });
@@ -541,10 +552,10 @@ test("Chromium opens legacy Preferences, logs, and password-protected Vault reco
         assert.equal(await current.evaluate('fixture.preferences.get("legacy-theme")'), "dark");
         assert.equal(await current.evaluate("fixture.vault.ready()"), "locked");
         await current.evaluate('fixture.vault.unlock({password:"pre-profiles test passphrase"})');
-        assert.equal(await current.evaluate('fixture.vault.secrets.get("legacy-token", {interactive:false})'), "legacy value");
+        assert.equal(await current.evaluate('fixture.readSecret("legacy-identity", "legacy-token")'), "legacy value");
         assert.equal(await eventually(current, 'fixture.reader.query().then(({items}) => items[0]?.args[0])'), "original log");
         assert.deepEqual(await current.evaluate("indexedDB.databases().then(dbs => dbs.map(db => db.name).sort())"),
-            ["xshell-logs", "xshell-preferences", "xshell-profiles", "xshell-vault"]);
+            ["xshell-identities", "xshell-logs", "xshell-preferences", "xshell-profiles", "xshell-vault"]);
     });
 });
 
@@ -1378,7 +1389,8 @@ test("Chromium estimates exact profile-owned Preferences, locked Vault, log data
         assert.ok(preferencesOnly.complete && preferencesOnly.bytes > 0);
         await root.evaluate(`(async () => {
             await fixture.vault.initialize({password:"storage estimate passphrase"});
-            await fixture.vault.secrets.set("token", "stored encrypted value");
+            await fixture.identities.create({name:"storage-estimate"});
+            await fixture.saveSecret("storage-estimate", "token", "stored encrypted value");
             await fixture.vault.lock();
         })()`);
         const withVault = await estimate(root, "default");

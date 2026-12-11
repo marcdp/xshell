@@ -168,7 +168,7 @@ test("Identity inventory is independent, uniquely keyed and refreshes on registr
     f.identities.list = async () => { throw code("identity-record-invalid"); };
     await f.controller.refresh();
     assert.equal(f.state.loadError, "identity-record-invalid");
-    assert.equal(f.state.loading, false);
+    assert.equal(f.state.busy, false);
     f.identities.list = list;
     await f.emit("identities:changed", {id:second.id, action:"updated"});
     assert.equal(f.state.loadError, "");
@@ -355,42 +355,14 @@ test("Identity removal uses the observed revision and selected scope without unl
 });
 
 
-test("Vault displays distinct providers and routes owned changes to the Identity workflow", async () => {
+test("Vault Preferences does not enumerate Identities or offer operational resource management", async () => {
     const f = fixture(VaultPage);
-    const items = [first, second].map(({id, revision, createdAt}, index) => ({id:crypto.randomUUID(), identityId:id, revision,
-        name:"same-token", label:index ? "Other token" : "First token", createdAt}));
-    f.vault.connections.listProviders = async () => [];
-    for (const collection of ["secrets", "connections"]) {
-        f.vault[collection].list = async scope => {
-            f.calls.list.push({collection, scope});
-            return items.filter(item => scope.all || scope.identityId === item.identityId);
-        };
-    }
+    f.identities.list = () => assert.fail("Vault Preferences must not load the Identity inventory.");
     await f.changeSession("unlocked");
-    f.records.set(first.id, {...first, label:first.name});
-    f.records.set(second.id, {...second, label:""});
     await f.controller.load();
-    assert.deepEqual(f.state.identityOptions.map(option => option.label), ["All", "Unassociated", "first", "second"]);
-    assert.deepEqual(f.state.secrets.map(item => item.id), items.map(item => item.id));
-    assert.deepEqual(f.state.secrets.map(({identity, label}) => [identity, label]), [["first · Manual", "First token"], ["second · Corporate", "Other token"]]);
-    await f.controller.editResource(fromRow(items[1].id, "secrets"));
-    assert.deepEqual(f.calls.manage, [second.id]);
-    await f.controller.removeResource(fromRow(items[1].id, "secrets"));
-    assert.deepEqual(f.calls.remove, []);
-
-    const select = value => f.controller.changeIdentity({event:{detail:{newValue:value}}});
-    await select(first.id);
-    assert.deepEqual(f.state.secrets.map(item => item.id), [items[0].id]);
-    await f.controller.addResource(fromRow(undefined, "secrets"));
-    assert.deepEqual(f.calls.manage, [second.id, first.id]);
-    await select("unassociated");
-    assert.deepEqual(f.state.connections, []);
-    assert.deepEqual(f.state.secrets, []);
-    assert.equal(f.calls.list.some(item => item.collection === "connections" && item.scope.identityId === null), false);
-
-    f.vault.secrets.list = async () => { throw code("vault-orphaned-resource"); };
-    await select("all");
-    assert.match(f.state.inventoryErrors.secrets, /verified orphans/u);
+    assert.deepEqual(f.calls.list, []);
+    assert.equal("identityOptions" in f.state, false);
+    assert.doesNotMatch(VaultPage.template, /Unassociated|label="Identity"|tooltip="Add secret"/u);
 });
 
 test("The Vault lists verified orphans independently and refreshes after confirmed removal", async () => {
@@ -413,21 +385,17 @@ test("The Vault lists verified orphans independently and refreshes after confirm
     assert.equal(orphanReads, 1);
     assert.deepEqual(f.state.orphans[0], {...orphan, rowId:"keys:" + orphan.id, kind:"key", icon:"x-key", lastUsed:"Never"});
 
-    await f.controller.changeIdentity({event:{detail:{newValue:"unassociated"}}});
-    assert.equal(f.state.orphans[0].id, orphan.id);
-    assert.equal(orphanReads, 1);
     f.dialog.confirm = async () => "no";
     await f.controller.removeOrphan(row);
     assert.deepEqual(f.calls.remove, []);
     assert.equal(f.state.orphans.length, 1);
 
     f.dialog.confirm = async () => "yes";
-    const listCalls = f.calls.list.length;
     await f.controller.removeOrphan(row);
     assert.deepEqual(f.calls.remove, [{collection:"keys", id:orphan.id, identityId:first.id, expectedRevision:3}]);
     assert.deepEqual(f.state.orphans, []);
     assert.equal(orphanReads, 2);
-    assert.ok(f.calls.list.length > listCalls);
+    assert.equal(orphanReads, 2);
 
     f.vault.orphans.list = async () => { throw new Error("Identity registry unavailable."); };
     await f.controller.refresh();

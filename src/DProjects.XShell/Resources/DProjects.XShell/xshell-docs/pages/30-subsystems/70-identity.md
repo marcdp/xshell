@@ -187,7 +187,7 @@ revoked for its original request while other waiters can still use the same dial
 Vault records Identity usage after successful associated Secret retrieval (including stored JSON `null`), Key signing, Key verification that returns
 `true`, a qualifying authenticated HTTP response, or a qualifying saved Connection test. Missing Secrets, failed verification, draft tests,
 Certificate management, resource and metadata management, and unlocking Vault do not qualify. An HTTP error can qualify; this is not evidence that
-remote authentication succeeded. Unassociated resources have no Identity to update.
+remote authentication succeeded.
 
 The first use in a newer UTC calendar minute may update only `lastUsedAt`. The worker updates the latest existing Identity in a separate,
 bounded, best-effort transaction. It will not recreate an absent owner, move usage backward, bump `revision`, change `modifiedAt`, or emit
@@ -266,8 +266,7 @@ an uninitialized Vault requires proving its stores are empty and does not initia
 The Vault worker holds exclusive lifecycle admission from the authoritative Identity lookup through registry deletion. It reads the primary
 Secret, Key, Certificate, and Connection stores and authenticates resource names and ownership before classifying them by Identity UUID.
 Restricted removal rejects when the Identity owns resources. Cascade deletes the associated resources together in one Vault transaction.
-The Identity registry deletion follows that commit and rechecks the Identity revision. Other Identities, their resources, unassociated
-resources, and Passkeys are preserved.
+The Identity registry deletion follows that commit and rechecks the Identity revision. Other Identities, their resources, and Vault Passkeys are preserved.
 
 If the Vault transaction aborts, both the resources and the Identity remain. If it commits and the registry deletion fails,
 `identity-removal-partial` reports that the associated resources were removed. Refresh Identities and explicitly retry removal.
@@ -310,7 +309,7 @@ Manual creation accepts an optional `{initialName}` suggestion. The Filesystem e
 Resource inventories require an unlocked Vault. Use **Unlock vault** or **Create vault** from the detail Page when prompted by its status.
 Locking Vault hides the resource inventories and preserves the metadata and claims draft.
 [Preferences → Vault](100-vault.md#vault-pages) shows associated resources and routes their changes through the owning Identity's provider.
-Manage unassociated resources directly in Vault.
+Vault Preferences administers authentication, storage, and verified orphans.
 
 Removal requires confirmation. Select **Remove all associated Vault resources** to authorize cascade deletion. The checkbox starts unchecked.
 If Vault is locked, unlock it in Vault Preferences before retrying removal. Remote sign-out, credential revocation, and account disconnection

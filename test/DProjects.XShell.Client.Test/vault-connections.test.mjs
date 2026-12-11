@@ -105,8 +105,8 @@ test("first-level Connections require explicit ownership and expose only authent
     await vault.connections.remove("missing", scope);
     assert.equal((await second.connections.create("api", draft)).identityId, second.id);
     assert.deepEqual(await vault.connections.list(scope), [created]);
-    assert.equal((await vault.connections.list({all:true})).length, 2);
-    for (const options of [undefined, {}, {all:false}, {all:true, ...scope}, {identityId:null}]) {
+    assert.equal((await second.connections.list()).length, 1);
+    for (const options of [undefined, {}, {all:false}, {all:true}, {all:true, ...scope}, {identityId:null}]) {
         await assert.rejects(vault.connections.list(options), TypeError);
     }
     await assert.rejects(vault.connections.update("api", {identityId:second.id}, scope), TypeError);
@@ -161,7 +161,7 @@ test("routing excludes authenticated orphans and resumes eligibility when the ex
     setGlobal("fetch", async request => new Response(request.headers.get("authorization")));
     assert.equal(await (await vault.connections.fetch(root)).text(), "Bearer second");
     await assert.rejects(first.connections.fetch(root, {connection:"first:api"}), {code:"identity-not-found"});
-    await assert.rejects(vault.connections.list({all:true}), {code:"vault-orphaned-resource"});
+    assert.deepEqual((await vault.orphans.list({collection:"connections"})).map(({identityId}) => identityId), [first.id]);
     identities.putRecord("identities", owner);
     assert.equal(await (await first.connections.fetch(root)).text(), "Bearer first");
     await assert.rejects(vault.connections.fetch(root), {code:"connection-ambiguous"});
@@ -2286,7 +2286,7 @@ test("an incompatible five-store database is not migrated, and a lock can abort 
 
     const incorrect = createIndexedDB({version:4, stores:{metadata:{}, keys:{}, certificates:{}, passkeys:{}, secrets:{}, connections:{}}});
     setGlobal("indexedDB", incorrect.indexedDB);
-    await assert.rejects(new VaultCore({storage:new VaultStorage("wrong-indexes")}).ready(), /incompatible store or index layout/);
+    await assert.rejects(new VaultCore({storage:new VaultStorage("wrong-indexes")}).ready(), /incompatible storage version/);
 
     const {database, make} = fixture();
     const vault = make();
@@ -2306,12 +2306,14 @@ test("Secret ciphertext failures are wrapped only while the admitted session rem
     const {database, make} = fixture();
     const vault = make();
     await vault.initialize({password});
-    await vault.secrets.set("token", "synthetic secret");
+    const {id} = await createOwner(vault, "secret-owner");
+    const scope = {identityId:id};
+    await vault.secrets.set("token", "synthetic secret", scope);
     const [record] = database.records("secrets");
     const ciphertext = new Uint8Array(record.ciphertext);
     ciphertext[0] ^= 1;
     database.putRecord("secrets", {...record, ciphertext});
-    await assert.rejects(vault.secrets.get("token", {interactive:false}), /Secret cannot be decrypted or is damaged/);
+    await assert.rejects(vault.secrets.get("token", {...scope, interactive:false}), /Secret cannot be decrypted or is damaged/);
 });
 
 test("Connection usage: 600 responses in one UTC minute write once and skip redundant transactions", async t => {

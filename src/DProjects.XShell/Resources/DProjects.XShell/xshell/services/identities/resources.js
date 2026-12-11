@@ -38,7 +38,7 @@ export function identityResources(resolve, database, id, signal, permit, provisi
     for (const [operation, [index, fields = []]] of Object.entries({...resourceOptionSpecs, ...connectionOptions})) {
         if (!permit && isResourceMutation(operation)) continue;
         const [collection, method] = operation.split(".");
-        const allowed = [...fields.filter(field => field !== "all" && field !== "interactive"), "interactive", "signal"];
+        const allowed = [...fields, "interactive", "signal"];
         groups[collection][method] = async (...args) => {
             if (args.length < index || args.length > index + 1) throw new TypeError("Invalid Identity resource arguments.");
             const {interactive = true, signal:caller, ...options} = scopedOptions(args[index] === undefined ? {} : args[index], allowed);

@@ -15,7 +15,7 @@ import {checkFetchMetadata, readBody, transferResponse} from "./connections/tran
 import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, INTERACTION_TIMEOUT, DISCONNECTED, AUTH_REQUIRED, STALE_SESSION, STALE_ACCESS, storageError,
     STATUS_EVENT, FETCH_BODY_TIMEOUT, CONNECTION_TEST_TIMEOUT, record, sequence, requiresSession, checkResourceOptions, binaryView, wireError, readError, timeout,
-    REMOVE_INDEPENDENT_IDENTITY, DISCARD_PENDING_IDENTITY, checkIdentityRemoval, checkOrphanOptions, checkPasskeyArguments, scopedOperationOwner,
+    REMOVE_INDEPENDENT_IDENTITY, DISCARD_PENDING_IDENTITY, checkIdentityRemoval, checkOrphanOptions, checkPasskeyArguments,
     checkFetchSelection, requireResourceManagement
 } from "./protocol.js";
 
@@ -28,26 +28,26 @@ const operations = Object.freeze({
     changePassword: [1, 1, (c, a, r) => c.changePassword(a[0], r)],
     lock: [0, 0, c => c.lock()],
     setSessionMinutes: [1, 1, (c, a, r) => c.setSessionMinutes(a[0], r)],
-    "secrets.set": [2, 3, (c, a, r) => c.secrets.set(a[0], a[1], creationOptions(a[2]), r)],
-    "secrets.has": [1, 2, (c, a, r) => c.secrets.has(a[0], r)],
-    "secrets.get": [1, 2, (c, a, r) => c.secrets.get(a[0], r)],
-    "secrets.getInfo": [1, 2, (c, a, r) => c.secrets.getInfo(a[0], r)],
-    "secrets.list": [0, 1, (c, a, r) => c.secrets.list(r)],
-    "secrets.remove": [1, 2, (c, a, r) => c.secrets.remove(a[0], r)],
-    "keys.create": [1, 2, (c, a, r) => c.keys.create(a[0], creationOptions(a[1]), r)],
-    "keys.has": [1, 2, (c, a, r) => c.keys.has(a[0], r)],
-    "keys.getInfo": [1, 2, (c, a, r) => c.keys.getInfo(a[0], r)],
-    "keys.list": [0, 1, (c, a, r) => c.keys.list(r)],
-    "keys.update": [2, 3, (c, a, r) => c.keys.update(a[0], a[1], r)],
-    "keys.remove": [1, 2, (c, a, r) => c.keys.remove(a[0], r)],
-    "keys.sign": [2, 3, (c, a, r) => c.keys.sign(a[0], a[1], r)],
-    "keys.verify": [3, 4, (c, a, r) => c.keys.verify(a[0], a[1], a[2], r)],
+    "secrets.set": [3, 3, (c, a, r) => c.secrets.set(a[0], a[1], creationOptions(a[2]), r)],
+    "secrets.has": [2, 2, (c, a, r) => c.secrets.has(a[0], r)],
+    "secrets.get": [2, 2, (c, a, r) => c.secrets.get(a[0], r)],
+    "secrets.getInfo": [2, 2, (c, a, r) => c.secrets.getInfo(a[0], r)],
+    "secrets.list": [1, 1, (c, a, r) => c.secrets.list(r)],
+    "secrets.remove": [2, 2, (c, a, r) => c.secrets.remove(a[0], r)],
+    "keys.create": [2, 2, (c, a, r) => c.keys.create(a[0], creationOptions(a[1]), r)],
+    "keys.has": [2, 2, (c, a, r) => c.keys.has(a[0], r)],
+    "keys.getInfo": [2, 2, (c, a, r) => c.keys.getInfo(a[0], r)],
+    "keys.list": [1, 1, (c, a, r) => c.keys.list(r)],
+    "keys.update": [3, 3, (c, a, r) => c.keys.update(a[0], a[1], r)],
+    "keys.remove": [2, 2, (c, a, r) => c.keys.remove(a[0], r)],
+    "keys.sign": [3, 3, (c, a, r) => c.keys.sign(a[0], a[1], r)],
+    "keys.verify": [4, 4, (c, a, r) => c.keys.verify(a[0], a[1], a[2], r)],
     "certificates.import": [3, 3, (c, a, r) => c.certificates.import(a[0], a[1], creationOptions(a[2]), r)],
-    "certificates.has": [1, 2, (c, a, r) => c.certificates.has(a[0], r)],
-    "certificates.getInfo": [1, 2, (c, a, r) => c.certificates.getInfo(a[0], r)],
-    "certificates.list": [0, 1, (c, a, r) => c.certificates.list(r)],
-    "certificates.update": [2, 3, (c, a, r) => c.certificates.update(a[0], a[1], r)],
-    "certificates.remove": [1, 2, (c, a, r) => c.certificates.remove(a[0], r)],
+    "certificates.has": [2, 2, (c, a, r) => c.certificates.has(a[0], r)],
+    "certificates.getInfo": [2, 2, (c, a, r) => c.certificates.getInfo(a[0], r)],
+    "certificates.list": [1, 1, (c, a, r) => c.certificates.list(r)],
+    "certificates.update": [3, 3, (c, a, r) => c.certificates.update(a[0], a[1], r)],
+    "certificates.remove": [2, 2, (c, a, r) => c.certificates.remove(a[0], r)],
     [REMOVE_INDEPENDENT_IDENTITY]: [1, 2, (c, a, r) => c.removeIndependentIdentity(a[0], checkIdentityRemoval(a), r)],
     [DISCARD_PENDING_IDENTITY]: [1, 2, (c, a, r) => c.removeIndependentIdentity(a[0], {...checkIdentityRemoval(a), cascade:true}, r, true)],
     "passkeys.add": [1, 1, (c, a, r) => c.passkeys.add(a[0], r)],
@@ -320,7 +320,7 @@ export class VaultWorkerHost {
                 throw new TypeError("Invalid Vault request arguments.");
             }
             const scope = checkResourceOptions(method, args) ?? checkConnectionArguments(method, args);
-            const protectedOperation = requiresSession(method, scope);
+            const protectedOperation = requiresSession(method);
             if (protectedOperation ? !sequence(revision) : Object.hasOwn(message, "revision")) {
                 throw new TypeError("Invalid Vault request session revision.");
             }
@@ -330,15 +330,15 @@ export class VaultWorkerHost {
             const selection = fetch ? checkFetchSelection(args[1], scoped !== undefined) : undefined;
             if (fetch) checkFetchMetadata(args[0]);
             if (method === "orphans.list" || method === "orphans.remove") checkOrphanOptions(method, args);
-            const owner = fetch ? selection.identityId : scopedOperationOwner(method, args, scope);
+            const owner = fetch ? selection.identityId : (scope?.identityId ?? (method === "connections.test" ? args[0].identityId : undefined));
             if (scoped !== undefined && (!protectedOperation || !owner)) throw new TypeError("Unsupported scoped Vault operation.");
             if (Object.hasOwn(message, "management") && (scoped === undefined || !owner ||
                 !record(management, ["id", "provider", "pending"]) || management.id !== owner || !isSlug(management.provider) ||
                 typeof management.pending !== "boolean" || (management.pending && !scope))) {
                 throw new TypeError("Invalid Identity management scope.");
             }
-            requireResourceManagement(method, owner, management);
-            const interactive = scoped ?? (method === "secrets.get" ? scope.interactive : fetch && args[0].interactive);
+            requireResourceManagement(method, management);
+            const interactive = scoped ?? (fetch && args[0].interactive);
 
             // Expiration can advance the revision. A resume is single-use, scoped to this port, owner and barrier.
             const epoch = protectedOperation ? this.#core.sessionEpoch() : null;
@@ -376,7 +376,7 @@ export class VaultWorkerHost {
                 get: options => this.#interact(client, id, controller, "get", options)
             } : undefined;
             const orphanOperation = method === "orphans.list" || method === "orphans.remove";
-            if (owner || scope?.all || removal || fetch || orphanOperation) await this.#ownerRegistry.prepare(!orphanOperation);
+            if (owner || removal || fetch || orphanOperation) await this.#ownerRegistry.prepare(!orphanOperation);
             const request = {epoch, authentication, management, signal:controller.signal, ...(network && {
                 abort:() => controller.abort(), onFinish:dispose => cleanup.add(dispose)
             }), ...(fetch && {body:() => this.#requestBody(client, id, pending, revision)})};

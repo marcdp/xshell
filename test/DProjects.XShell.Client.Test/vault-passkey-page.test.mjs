@@ -87,8 +87,8 @@ test("passkey editor loads the immutable ID and updates the label and descriptio
     assert.equal(state.id, registration.id);
     assert.equal(state.label, "Laptop");
     assert.equal(state.description, "Work computer");
-    assert.equal(state.createdDisplay, new Date(registration.createdAt).toLocaleString());
-    assert.equal(state.modifiedDisplay, new Date(registration.modifiedAt).toLocaleString());
+    assert.equal(state.createdDisplay, new Date(registration.createdAt).toLocaleDateString());
+    assert.equal(state.modifiedDisplay, new Date(registration.modifiedAt).toLocaleDateString());
     assert.equal(state.revision, registration.revision);
     for (const label of ["Created", "Modified", "Revision"]) {
         assert.match(PasskeyPage.template, new RegExp(`<x-datafield x-if="state.editing"[^>]+label="${label}" readonly`));

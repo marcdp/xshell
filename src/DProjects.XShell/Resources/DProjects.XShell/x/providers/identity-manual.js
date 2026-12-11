@@ -26,8 +26,15 @@ export default class ManualIdentityProvider {
         // Submit the same local metadata from the API or the stacked form.
         if (input?.metadata !== undefined) return {metadata:input.metadata};
         const params = typeof input?.initialName === "string" ? {"initial-name":input.initialName} : {};
-        const metadata = await this.#services.resolve("navigation").navigate({href:identityHref, open:"stack", waitForClose:true,
-            nav:{title:"Add Identity"}, params, context:{creationSignal:signal}});
+        const metadata = await this.#services.resolve("navigation").navigate(
+            {
+                href:identityHref, 
+                open:"stack", 
+                waitForClose:true,
+                nav:{title:"Add Identity"}, 
+                params, 
+                context:{creationSignal:signal}
+            });
         if (metadata != null) return {metadata};
     }
 
