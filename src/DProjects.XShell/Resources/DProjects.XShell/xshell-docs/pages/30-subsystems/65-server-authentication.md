@@ -7,16 +7,14 @@ Vault unlock, local Identity IDs, and local Identity claims have no role in the 
 
 ## Run the localhost demo
 
-Run the following PowerShell commands from the repository root. The demo reads the SHA-256 verifier and the configured demo issuer from
-environment variables. The API key stays in the calling PowerShell session.
+Run the following PowerShell commands from the repository root. `server.demo.secured.jsonc` contains the verifier for the fixed demo key.
+Use this key only for the localhost demo. `XSHELL_DEMO_ORIGIN` sets the demo issuer and HTTPS address.
 
 ```powershell
 dotnet dev-certs https --trust
 $env:XSHELL_DEMO_ORIGIN = 'https://localhost:7443'
 $env:ASPNETCORE_URLS = $env:XSHELL_DEMO_ORIGIN
-$demoApiKey = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$env:XSHELL_DEMO_API_KEY_HASH = [Convert]::ToBase64String(
-    [Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($demoApiKey)))
+$demoApiKey = 'xshell-security-demo-key'
 
 $demoServer = Start-Job -WorkingDirectory (Get-Location).Path -ScriptBlock {
     dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- server --config config/server.demo.secured.jsonc
