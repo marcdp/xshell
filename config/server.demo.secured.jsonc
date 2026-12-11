@@ -3,7 +3,7 @@
         "environment": "Development"
     },
 
-    // Authentication configuration for the demo server
+    // authentication schemes available
     "authentication": {
         "schemes": {
             "api-key": {
@@ -26,22 +26,28 @@
         }
     },
 
-    // Authorization configuration for the demo server
+    // authorization configuration for the demo server
     "authorization": {
         "policies": {
             "authenticated": {
                 "schemes": ["api-key"],
                 "requireAuthenticatedUser": true
+            },
+            "admin-only": {
+                "schemes": ["api-key"],
+                "requireAuthenticatedUser": true,
+                "roles": ["admin"]
             }
         }
     },
 
-    // Middleware configuration for the demo server
+    // middleware configuration for the demo server
     "middlewares": [
         {
             "path": "/api/auth/me",
             "handler": "DProjects.XShell.Middlewares.MeMiddleware",
             "authorization": "authenticated",
+            // "authorization": "admin-only",
             "options": {"claims": ["name", "role"]}
         },
         {
