@@ -200,7 +200,7 @@ The Service stores cleartext metadata in the Profile's `xshell-identities` Index
 `indexedDBName("identities", basePath, profileId)`. Schema version 3 has one `identities` store keyed by `id` and a unique, non-multiEntry index
 on `name`. IndexedDB enforces uniqueness across tabs. The v2 upgrade adds `provider:"manual"` in one versionchange transaction and preserves every
 other field. Exclusive Identity lifecycle admission drains old ownership operations before the upgrade. Old contexts cannot reopen the upgraded
-registry. Vault protocol 30 coordinates the worker and document changes while keeping the existing encrypted records and storage formats.
+registry. See [Vault storage](100-vault.md#vault-storage) for the independent Vault schema and compatibility policy.
 Incompatible schemas, including v1, and damaged records reject without repair.
 Explicit [Profile removal](170-profiles.md#removing-a-profile) includes the exact owned database.
 

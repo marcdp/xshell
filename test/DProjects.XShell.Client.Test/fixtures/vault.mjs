@@ -52,7 +52,6 @@ export function createIndexedDB(seed = {}) {
             keyPath:definition.keyPath,
             autoIncrement:false,
             indexNames: [...definition.indexes.keys()],
-            deleteIndex(name) { definition.indexes.delete(name); },
             createIndex(name, keyPath, options = {}) {
                 if (options.unique) {
                     const values = new Set();
@@ -114,14 +113,6 @@ export function createIndexedDB(seed = {}) {
             oncomplete: null,
             onabort: null,
             onerror: null,
-            finishUpgrade() {
-                queueMicrotask(() => {
-                    if (!finished && !aborted && pending === 0 && !completionQueued) {
-                        finished = true;
-                        transaction.oncomplete?.();
-                    }
-                });
-            },
             abort() {
                 if (finished || aborted) throw new Error("Transaction is inactive.");
                 aborted = true;
@@ -201,7 +192,6 @@ export function createIndexedDB(seed = {}) {
                 return {
                     ...schemaStore(definition),
                     get(key) { return operation(() => copy(definition.records.get(key)), {method:"get", key}); },
-                    getKey(key) { return operation(() => definition.records.has(key) ? key : undefined, {method:"getKey", key}); },
                     getAll() { return operation(() => [...definition.records.values()].map(copy), {method:"getAll"}); },
                     getAllKeys() { return operation(() => [...definition.records.keys()], {method:"getAllKeys"}); },
                     add(value) {
@@ -309,20 +299,15 @@ export function createIndexedDB(seed = {}) {
                 if (requestedVersion > version) {
                     const oldVersion = version;
                     version = requestedVersion;
-                    const snapshot = new Map([...stores].map(([key, value]) => [key, {...value, records:new Map(value.records), indexes:new Map(value.indexes)}]));
-                    const transaction = request.transaction = createTransaction([...stores.keys()], "versionchange");
-                    transaction.oncomplete = () => { request.transaction = null; request.onsuccess?.(); };
-                    transaction.onabort = () => {
-                        version = oldVersion;
-                        stores.clear();
-                        for (const [key, value] of snapshot) stores.set(key, value);
-                        request.transaction = null;
-                        request.error = new DOMException("Upgrade aborted.", "AbortError");
-                        request.onerror?.();
-                    };
+                    let aborted = false;
+                    request.transaction = { objectStore(name) { return schemaStore(stores.get(name)); }, abort() { aborted = true; } };
                     request.onupgradeneeded?.({oldVersion});
-                    transaction.finishUpgrade();
-                    return;
+                    request.transaction = null;
+                    if (aborted) {
+                        version = oldVersion;
+                        request.error = new DOMException("Upgrade aborted.", "AbortError");
+                        return request.onerror?.();
+                    }
                 }
                 request.onsuccess?.();
             });

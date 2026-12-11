@@ -9,7 +9,7 @@ import {createPasswordKdf, validatePasswordKdf, derivePasswordKey, samePasswordK
 import {CERTIFICATE_STORE, CONNECTION_STORE, KEY_STORE, META_STORE, PASSKEY_STORE, SECRET_STORE, NAME_INDEX, OWNER_INDEX} from "./storage.js";
 import {isSlug} from "../../utils/slugs.js";
 import {AUTH_RECORD_VERSION, RESOURCE_RECORD_VERSION, CONNECTION_RECORD_VERSION, UUID_PATTERN, MAX_CERTIFICATE_SIZE,
-    STORES, NAMED_STORES, VAULT_ID, LEGACY_CLEANUP_ID} from "./storage-schema.js";
+    STORES, VAULT_ID} from "./storage-schema.js";
 import {identityProvisioningName, withIdentityLifecycle} from "../../utils/identity.js";
 import {checkResourceName, binaryView, checkCredentials, checkPasskeyArguments, DEFAULT_SESSION_MINUTES, SETTINGS_EVENT, validSessionMinutes, checkIdentityId, routingError, storageError} from "./protocol.js";
 import {getProvider, listProviders, validateData} from "./connections/registry.js";
@@ -720,13 +720,13 @@ export default class VaultCore {
         return new Set(owners.map(owner => owner.id));
     }
 
-    #validateOrphanCandidate(collection, item, legacy = false) {
+    #validateOrphanCandidate(collection, item) {
         // Check the encrypted payload envelope without decrypting credentials, keys, or file contents.
         const [, kind] = ORPHAN_COLLECTIONS[collection];
         if (collection === "connections") this.#validateConnectionRecord(item);
-        else if (collection === "keys") this.#validateKeyRecord(item, legacy);
-        else if (collection === "certificates") this.#validateCertificateRecord(item, legacy);
-        else this.#validateNamedRecord(item, kind, RESOURCE_RECORD_VERSION, legacy);
+        else if (collection === "keys") this.#validateKeyRecord(item);
+        else if (collection === "certificates") this.#validateCertificateRecord(item);
+        else this.#validateNamedRecord(item, kind);
         const payload = collection === "secrets" ? item : item[{keys:"privateKey", certificates:"data", connections:"authInfo"}[collection]];
         if (!bytes(payload?.iv, 12) || !(bytes(payload?.ciphertext)?.length > 16) ||
             (collection === "certificates" && payload.ciphertext.byteLength !== item.size + 16) ||
@@ -886,7 +886,11 @@ export default class VaultCore {
         }
         await this.#storage.open(() => this.#lock());
         try {
-            const metadata = await this.#storage.read(META_STORE, store => store.get(VAULT_ID));
+            // The metadata store permits one authentication record and no other entries.
+            const [metadata, metadataKeys] = await this.#storage.read(META_STORE, store => [store.get(VAULT_ID), store.getAllKeys(undefined, 2)]);
+            if (metadataKeys.some(key => key !== VAULT_ID)) {
+                throw storageError("vault-schema-incompatible", "Vault metadata store contains unsupported records.");
+            }
             if (metadata !== undefined && metadata !== null) validateMetadata(metadata, false);
             else {
                 // Only an empty supported database may be initialized when its authentication metadata is absent.
@@ -1452,7 +1456,6 @@ export default class VaultCore {
     #validateConnectionRecord(record) {
         // Keep previously saved realms manageable while applying the current transport policy at admission.
         this.#validateNamedRecord(record, "Connection", CONNECTION_RECORD_VERSION);
-        checkIdentityId(record.identityId);
         getProvider(record.authType);
         if (normalizeRealm(record.realm) !== record.realm ||
             !bytes(record.authInfo?.iv, 12) || !(bytes(record.authInfo?.ciphertext)?.length >= 16)) {
@@ -1955,7 +1958,7 @@ export default class VaultCore {
         }
     }
 
-    #validateNamedRecord(record, kind = "Secret", version = RESOURCE_RECORD_VERSION, legacy = false) {
+    #validateNamedRecord(record, kind = "Secret", version = RESOURCE_RECORD_VERSION) {
         // Validate the UUID-backed record shape before using encrypted fields.
         if (!record || record.version !== version) throw storageError("vault-format-unsupported", `${kind} uses an unsupported encrypted format.`);
         if (typeof record.id !== "string" || !UUID_PATTERN.test(record.id) || typeof record.name !== "string" || !record.name.trim() ||
@@ -1964,10 +1967,7 @@ export default class VaultCore {
             throw new Error(`${kind} identity metadata is damaged.`);
         }
         if (!isSlug(record.name)) throw storageError("vault-resource-name-incompatible");
-        const {identityId, ownerScope} = record;
-        if (legacy ? identityId !== null || ownerScope !== "" :
-            typeof identityId !== "string" || !UUID_PATTERN.test(identityId) || (version === RESOURCE_RECORD_VERSION &&
-                Object.hasOwn(record, "ownerScope") && ownerScope !== identityId)) {
+        if (typeof record.identityId !== "string" || !UUID_PATTERN.test(record.identityId) || Object.hasOwn(record, "ownerScope")) {
             throw new Error(`${kind} ownership metadata is damaged.`);
         }
         recordRevision(record, kind);
@@ -2063,7 +2063,8 @@ export default class VaultCore {
     #assertNamedSnapshot(current, verified, purpose, kind) {
         // Match the authenticated name and owner while allowing independently committed metadata changes.
         if (!current || current.id !== verified.id || current.name !== verified.name || current.version !== verified.version ||
-            current.createdAt !== verified.createdAt || current.ownerScope !== verified.ownerScope || purpose(current) !== purpose(verified) ||
+            current.createdAt !== verified.createdAt || current.identityId !== verified.identityId || Object.hasOwn(current, "ownerScope") ||
+            purpose(current) !== purpose(verified) ||
             !sameBytes(verified.authenticatedName.iv, current.authenticatedName?.iv) ||
             !sameBytes(verified.authenticatedName.ciphertext, current.authenticatedName?.ciphertext)) {
             throw new Error(`${kind} '${verified.name}' changed during the operation.`);
@@ -2145,9 +2146,9 @@ export default class VaultCore {
         return { id, identityId, name, label, description, ...parameters, usages:[...KEY_USAGES], publicKey, fingerprint, createdAt, modifiedAt, lastUsedAt, revision };
     }
 
-    #validateKeyRecord(record, legacy = false) {
+    #validateKeyRecord(record) {
         // Require an explicit supported identity before using any persisted value as AAD.
-        this.#validateNamedRecord(record, "Key", RESOURCE_RECORD_VERSION, legacy);
+        this.#validateNamedRecord(record, "Key");
         if (typeof record.publicKey !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/u.test(record.publicKey) ||
             typeof record.fingerprint !== "string" || !/^[0-9a-f]{64}$/u.test(record.fingerprint)) {
             throw new Error("Key public metadata is damaged.");
@@ -2171,9 +2172,9 @@ export default class VaultCore {
         return this.#keyInfo(record, parameters, label, description);
     }
 
-    #validateCertificateRecord(record, legacy = false) {
+    #validateCertificateRecord(record) {
         // Validate persisted fields before incorporating them into authenticated data.
-        this.#validateNamedRecord(record, "Certificate", RESOURCE_RECORD_VERSION, legacy);
+        this.#validateNamedRecord(record, "Certificate");
         if (!isCertificateFormat(record.type, record.format) || !Number.isSafeInteger(record.size) ||
             record.size < 1 || record.size > MAX_CERTIFICATE_SIZE ||
             typeof record.fingerprint !== "string" || !/^[0-9a-f]{64}$/u.test(record.fingerprint)) {
@@ -2225,9 +2226,6 @@ export default class VaultCore {
         rawDek.fill(0);
         check();
 
-        // Complete the deferred version transition before rechecking the latest credentials and settings.
-        await this.#cleanupLegacyResources(dek, check, signal);
-
         // Read the latest authentication records together, after any queued password or registration writes.
         const [current, passkey] = registration ? await this.#storage.read([META_STORE, PASSKEY_STORE], (store, transaction) =>
             [store.get(VAULT_ID), transaction.objectStore(PASSKEY_STORE).get(registration.id)], check, signal) :
@@ -2242,57 +2240,6 @@ export default class VaultCore {
         this.#metadata = current;
         this.#startSession(dek);
         return {epoch:epoch + 1, signal};
-    }
-
-    async #cleanupLegacyResources(key, check, signal) {
-        // The v5 schema fence leaves v4 candidates intact until their null owner can be authenticated.
-        const marker = await this.#storage.read(META_STORE, store => store.getKey(LEGACY_CLEANUP_ID), check, signal);
-        if (marker === undefined) return;
-        const inventory = await this.#storage.read(NAMED_STORES, (_, transaction) =>
-            NAMED_STORES.map(name => transaction.objectStore(name).getAll()), check, signal);
-        const selected = [];
-        for (const [index, records] of inventory.entries()) {
-            const collection = NAMED_STORES[index];
-            const [, kind, purpose] = ORPHAN_COLLECTIONS[collection];
-            for (const record of records) {
-                if (record.identityId !== null || record.ownerScope !== "") continue;
-                try {
-                    // Verify every encrypted field before treating the v4 representation as intentional.
-                    this.#validateOrphanCandidate(collection, record, true);
-                    if (await decryptText(key, record.authenticatedName, purpose(record, "name")) !== JSON.stringify(record.name)) {
-                        throw new Error("Indexed name does not match.");
-                    }
-                    const fields = [["label", "label"], ["description", "description"],
-                        ...(collection === CERTIFICATE_STORE ? [["fileName", "fileName"], ["data", "data"]]
-                            : collection === KEY_STORE ? [["privateKey", "private"]] : [[null, "value"]])];
-                    for (const [field, context] of fields) {
-                        check();
-                        const plaintext = await decrypt(key, field === null ? record : record[field], purpose(record, context));
-                        plaintext.fill(0);
-                    }
-                    selected.push({collection, record, purpose, kind, fields});
-                } catch (error) {
-                    check();
-                    throw Object.assign(storageError("vault-ownership-cleanup-damaged"), {cause:error});
-                }
-            }
-        }
-
-        // Recheck the authenticated snapshots and clear all selected records and the marker atomically.
-        await this.#storage.write([META_STORE, ...NAMED_STORES], (store, transaction) =>
-            [store.getKey(LEGACY_CLEANUP_ID), ...selected.map(({collection, record}) => transaction.objectStore(collection).get(record.id))],
-        (store, [pending, ...current], transaction) => {
-            if (pending === undefined) return;
-            for (const [index, {record, purpose, kind, fields}] of selected.entries()) {
-                const item = current[index];
-                this.#assertNamedSnapshot(item, record, value => purpose(value, "name"), kind);
-                if (item.revision !== record.revision || fields.some(([field]) => {
-                    const before = field === null ? record : record[field], after = field === null ? item : item[field];
-                    return !sameBytes(before.iv, after?.iv) || !sameBytes(before.ciphertext, after?.ciphertext);
-                })) throw storageError("vault-ownership-cleanup-damaged");
-            }
-            return [...selected.map(({collection, record}) => transaction.objectStore(collection).delete(record.id)), store.delete(LEGACY_CLEANUP_ID)];
-        }, check, signal);
     }
 
     #assertAuthentication(epoch, operation, signal) {

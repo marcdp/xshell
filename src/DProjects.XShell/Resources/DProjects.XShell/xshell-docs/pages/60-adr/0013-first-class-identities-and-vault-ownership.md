@@ -73,7 +73,7 @@ XShell Profile
 Identities owns definitions, metadata, claims, lifecycle, and selection by consumers. Its handles provide convenient access to associated Vault
 resources. Vault owns confidential persistence, master password and Passkey authentication, session lifecycle, cryptographic operations, Connection
 providers, and authenticated request execution. All associated confidential records remain physically and cryptographically owned by Vault.
-The Vault database has no Identity collection. Vault remains directly usable without going through an Identity handle.
+The Vault database has no Identity collection. Vault exposes authentication, storage administration, and application-wide authenticated Fetch directly.
 
 ## Identity entity
 
@@ -358,14 +358,13 @@ cross-database atomicity. Remote storage, schedules, conflict resolution, archiv
 
 ## Alpha compatibility and reset
 
-Vault schema 5 switches named indexes to the Identity UUID. Protocol 31 rejects obsolete handshakes, and earlier worker code cannot
-open the upgraded database. After the schema transition, a password or Passkey unlock authenticates the exact legacy unassociated records
-before deleting them and the pending cleanup marker in one transaction. This preserves existing associated encrypted records, Identity UUIDs
-and provider associations, and Vault authentication. Failed authentication of a cleanup candidate preserves the data and reports an error.
-See [Vault storage](../30-subsystems/100-vault.md#vault-storage) for current compatibility.
+Vault supports only IndexedDB schema 6. An incompatible database remains intact until explicit reset. A fresh Profile starts with its
+own current-schema Vault. Worker protocol 32 rejects earlier clients. The authentication, named resource, and Connection encrypted record
+formats remain 2, 4, and 5 respectively. See [Vault storage](../30-subsystems/100-vault.md#vault-storage).
 
 The [Vault reset](../30-subsystems/100-vault.md#resetting-the-vault) operation explicitly deletes only the Vault database at the admitted application
-mount and Profile. It is available without successful Vault authentication or a working worker handshake. The document takes shared Profile
+mount and Profile. Reset deletes confidential resources and authentication registrations and preserves the independent Identity registry.
+It is available without successful Vault authentication or a working worker handshake. The document takes shared Profile
 admission where applicable, exclusive non-queueing reset intent, and the unchanged Vault generation barrier in that order. Identity storage
 stays available. The operation holds the generation barrier through native deletion settlement. A blocked deletion remains pending even if
 the management Page is closed. If the initiating document is destroyed, IndexedDB serializes any surviving deletion ahead of later opens

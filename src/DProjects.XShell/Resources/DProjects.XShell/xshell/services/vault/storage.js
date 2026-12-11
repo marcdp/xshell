@@ -1,7 +1,7 @@
-// IndexedDB storage and version transitions for the Vault.
+// IndexedDB storage for the current Vault schema.
 
 import {isSlug} from "../../utils/slugs.js";
-import {CONNECTION_STORE, LEGACY_CLEANUP_ID, META_STORE, NAMED_STORES, NAME_INDEX, STORES, VAULT_ID, legacyVaultStores, vaultSchema} from "./storage-schema.js";
+import {CONNECTION_STORE, NAMED_STORES, NAME_INDEX, STORES, vaultSchema} from "./storage-schema.js";
 import {storageError} from "./protocol.js";
 export {META_STORE, SECRET_STORE, KEY_STORE, CERTIFICATE_STORE, PASSKEY_STORE, CONNECTION_STORE, NAME_INDEX, REALM_INDEX, OWNER_INDEX} from "./storage-schema.js";
 
@@ -9,10 +9,10 @@ function abort(transaction) {
     try { transaction?.abort(); } catch { /* The transaction may already be inactive. */ }
 }
 
-function checkLayout(database, transaction, layouts) {
+function checkLayout(database, transaction) {
     // Match the exact stores and index constraints before allowing writes.
-    if (database.objectStoreNames.length !== layouts.length) throw new Error("Unexpected Vault stores.");
-    for (const {name, keyPath, autoIncrement, indexes} of layouts) {
+    if (database.objectStoreNames.length !== vaultSchema.stores.length) throw new Error("Unexpected Vault stores.");
+    for (const {name, keyPath, autoIncrement, indexes} of vaultSchema.stores) {
         const store = transaction.objectStore(name);
         if (store.keyPath !== keyPath || store.autoIncrement !== autoIncrement || store.indexNames.length !== indexes.length) {
             throw new Error("Unexpected Vault store layout.");
@@ -52,31 +52,14 @@ export default class VaultStorage {
             request.onupgradeneeded = event => {
                 // A blocked request can still run later, after its worker startup attempt has failed.
                 if (blocked) return abort(request.transaction);
-                try {
-                    const {result:database, transaction} = request;
-                    if (event.oldVersion === 4) {
-                        // Fence v4 workers before recording the cleanup for the first authenticated session.
-                        checkLayout(database, transaction, legacyVaultStores);
-                        for (const {name, indexes} of vaultSchema.stores.filter(layout => NAMED_STORES.includes(layout.name))) {
-                            const store = transaction.objectStore(name);
-                            store.deleteIndex("ownerScope");
-                            store.deleteIndex(NAME_INDEX);
-                            for (const index of indexes) store.createIndex(index.name, index.keyPath, index);
-                        }
-                        const metadata = transaction.objectStore(META_STORE);
-                        const auth = metadata.getKey(VAULT_ID);
-                        auth.onsuccess = () => {
-                            if (auth.result !== undefined) metadata.add({id:LEGACY_CLEANUP_ID});
-                        };
-                    } else if (event.oldVersion === 0) {
-                        for (const layout of vaultSchema.stores) {
-                            const store = database.createObjectStore(layout.name, layout);
-                            for (const index of layout.indexes) store.createIndex(index.name, index.keyPath, index);
-                        }
-                    } else throw new Error("Unsupported prior Vault storage version.");
-                } catch {
+                // Abort version changes before touching existing stores or records.
+                if (event.oldVersion !== 0) {
                     incompatible = true;
-                    abort(request.transaction);
+                    return abort(request.transaction);
+                }
+                for (const layout of vaultSchema.stores) {
+                    const store = request.result.createObjectStore(layout.name, layout);
+                    for (const index of layout.indexes) store.createIndex(index.name, index.keyPath, index);
                 }
             };
             request.onerror = () => reject(incompatible || request.error?.name === "VersionError"
@@ -93,7 +76,7 @@ export default class VaultStorage {
                 let transaction;
                 try {
                     transaction = database.transaction(STORES, "readonly");
-                    checkLayout(database, transaction, vaultSchema.stores);
+                    checkLayout(database, transaction);
                 } catch {
                     database.close();
                     reject(storageError("vault-schema-incompatible", "Vault database has an incompatible store or index layout."));

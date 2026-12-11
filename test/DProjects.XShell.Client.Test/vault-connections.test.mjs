@@ -315,6 +315,9 @@ test("tampered owners fail authenticated routing", async () => {
     database.putRecord(storage, {...connection, identityId:other.id});
     await assert.rejects(other.connections.getInfo("api"), /authenticated name.*damaged/);
     await assert.rejects(owner.connections.fetch(root), /authenticated name.*damaged/);
+    database.putRecord(storage, {...connection, ownerScope:owner.id});
+    await assert.rejects(owner.connections.fetch(root), /ownership metadata is damaged/);
+    await assert.rejects(vault.orphans.list({collection:"connections"}), /ownership metadata is damaged/);
     database.putRecord(storage, connection);
     identities.putRecord("identities", {...identity, label:42});
     await assert.rejects(identityServices.get(vault).getInfo(owner.id), /invalid record/i);
@@ -2284,9 +2287,9 @@ test("an incompatible five-store database is not migrated, and a lock can abort 
     assert.deepEqual(phaseTwo.records("metadata"), [previousMetadata]);
     assert.deepEqual(Object.keys(phaseTwo.schema()), ["metadata", "identities", "connections"]);
 
-    const incorrect = createIndexedDB({version:4, stores:{metadata:{}, keys:{}, certificates:{}, passkeys:{}, secrets:{}, connections:{}}});
+    const incorrect = createIndexedDB({version:6, stores:{metadata:{}, keys:{}, certificates:{}, passkeys:{}, secrets:{}, connections:{}}});
     setGlobal("indexedDB", incorrect.indexedDB);
-    await assert.rejects(new VaultCore({storage:new VaultStorage("wrong-indexes")}).ready(), /incompatible storage version/);
+    await assert.rejects(new VaultCore({storage:new VaultStorage("wrong-indexes")}).ready(), /incompatible store or index layout/);
 
     const {database, make} = fixture();
     const vault = make();

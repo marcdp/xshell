@@ -6,7 +6,6 @@ import { afterEach, test } from "node:test";
 import contract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/vault.json" with { type: "json" };
 import identityContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/identities.json" with { type: "json" };
 import {resourceOptionSpecs} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/protocol.js";
-import {LEGACY_CLEANUP_ID, legacyVaultStores} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage-schema.js";
 import commonSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
 import serviceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/service.schema.json" with { type: "json" };
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
@@ -340,7 +339,7 @@ test("Vault creates the current database schema and preserves JSON CRUD across p
     assert.equal(await vault.ready(), "uninitialized");
     const namedStore = {keyPath:"id", indexes:{name:{keyPath:["identityId", "name"], unique:true}, identityId:{keyPath:"identityId", unique:false}}};
     const store = {keyPath:"id", indexes:{}};
-    assert.deepEqual(database.opens, [{name:"xshell-vault", version:5}]);
+    assert.deepEqual(database.opens, [{name:"xshell-vault", version:6}]);
     assert.deepEqual(database.schema(), {metadata:store, secrets:namedStore, passkeys:store, keys:namedStore, certificates:namedStore,
         connections:{keyPath:"id", indexes:{identityId:{keyPath:"identityId", unique:false},
             name:{keyPath:["identityId", "name"], unique:true}, realm:{keyPath:["identityId", "realm"], unique:true}}}});
@@ -463,21 +462,48 @@ test("Vault namespaces independent databases by normalized application base path
         installEnvironment(database);
         const vault = makeCore({logger, config:{app:{basePath}}});
         assert.equal(await vault.ready(), "uninitialized");
-        assert.deepEqual(database.opens, [{name, version:5}]);
+        assert.deepEqual(database.opens, [{name, version:6}]);
         assert.equal(database.hasIndex("secrets", "name"), true);
     }
     assert.notEqual(cases[1][1], cases[3][1]);
 });
 
-test("Vault rejects a damaged database without replacing records or creating stores", async () => {
+test("Vault rejects every earlier schema and a future schema without touching the database", async () => {
     const metadata = {id:"vault", version:2};
-    const database = createIndexedDB({version:1, stores:{metadata:{records:[metadata]}}});
+    for (const version of [1, 2, 3, 4, 5, 7]) {
+        const database = createIndexedDB({version, stores:{metadata:{records:[metadata]}}});
+        installEnvironment(database);
+        await assert.rejects(makeCore({logger}).ready(), {code:"vault-schema-incompatible"});
+        assert.deepEqual(database.records("metadata"), [metadata]);
+        assert.deepEqual(Object.keys(database.schema()), ["metadata"]);
+        const preserved = await new Promise((resolve, reject) => {
+            const request = database.indexedDB.open("xshell-vault", version);
+            request.onerror = () => reject(request.error);
+            request.onsuccess = () => { resolve(request.result.version); request.result.close(); };
+        });
+        assert.equal(preserved, version);
+    }
+});
+
+test("Vault rejects unexpected metadata records even with valid authentication at schema 6", async () => {
+    const database = createIndexedDB();
     installEnvironment(database);
     const vault = makeCore({logger});
+    const password = "current schema authentication fixture";
+    await vault.initialize({password});
+    await vault.secrets.set("token", "preserved");
+    const [authentication] = database.records("metadata");
+    const marker = {id:"v4-ownership-cleanup"};
+    const secrets = database.records("secrets"), schema = database.schema();
+    await vault.lock();
 
-    await assert.rejects(vault.ready(), /incompatible storage version/u);
-    assert.deepEqual(database.records("metadata"), [metadata]);
-    assert.deepEqual(Object.keys(database.schema()), ["metadata"]);
+    database.putRecord("metadata", marker);
+    const reopened = createVault();
+    await assert.rejects(reopened.ready(), {code:"vault-schema-incompatible"});
+    await assert.rejects(reopened.unlock({password}), {code:"vault-schema-incompatible"});
+    assert.deepEqual(database.records("metadata"), [authentication, marker]);
+    assert.deepEqual(database.records("secrets"), secrets);
+    assert.deepEqual(database.schema(), schema);
 });
 
 test("secrets.get transparently shares one configured authentication dialog and resumes each caller", async () => {
@@ -1276,105 +1302,6 @@ async function unwrapTestDek(database, password) {
     finally { raw.fill(0); }
 }
 
-async function legacyOwnershipFixture() {
-    // Reproduce the v4 layout and authenticate legacy fixtures independently of the cleanup code.
-    const database = createIndexedDB();
-    const webauthn = installEnvironment(database);
-    const vault = createVault();
-    const password = "legacy ownership synthetic passphrase";
-    const name = "same-name";
-    await vault.initialize({password});
-    await vault.secrets.set(name, {value:"preserved"});
-    await vault.keys.create(name);
-    await vault.certificates.import(name, Uint8Array.of(1, 2), {type:"public", format:"der", fileName:"example.der"});
-    await vault.passkeys.add({id:"laptop", password});
-    await vault.connections.create("endpoint", {identityId:ownerId, realm:"https://migration.test/", authType:"httpBearer",
-        authInfo:{token:"fixture"}});
-    const dek = await unwrapTestDek(database, password);
-    const layouts = Object.fromEntries(legacyVaultStores.map(layout => [layout.name, {...layout, records:database.records(layout.name)}]));
-    const owned = [["connections", layouts.connections.records[0]]], legacy = [];
-    for (const [collection, purpose, payloads] of [
-        ["secrets", (row, field) => JSON.stringify(["secret", 4, field, row.id, row.identityId]), [[null, "value"]]],
-        ["keys", keyRecordPurpose, [["privateKey", "private"]]],
-        ["certificates", (row, field) => JSON.stringify(["certificate", 4, field, row.id, row.identityId, row.type,
-            row.format, row.size, row.fingerprint]), [["data", "data"], ["fileName", "fileName"]]]
-    ]) {
-        const original = {...layouts[collection].records[0], ownerScope:ownerId};
-        const old = {...original, id:crypto.randomUUID(), identityId:null, ownerScope:""};
-        for (const [field, context] of [["authenticatedName", "name"], ["label", "label"], ["description", "description"], ...payloads]) {
-            const source = field === null ? original : original[field];
-            const plaintext = new Uint8Array(await crypto.subtle.decrypt(vaultCipher(source, purpose(original, context)), dek, source.ciphertext));
-            try {
-                const iv = crypto.getRandomValues(new Uint8Array(12));
-                const ciphertext = await crypto.subtle.encrypt(vaultCipher({iv}, purpose(old, context)), dek, plaintext);
-                if (field === null) Object.assign(old, {iv, ciphertext});
-                else old[field] = {iv, ciphertext};
-            } finally { plaintext.fill(0); }
-        }
-        layouts[collection].records = [original, old];
-        owned.push([collection, original]);
-        legacy.push([collection, old]);
-    }
-    const upgraded = createIndexedDB({version:4, stores:layouts});
-    return {upgraded, webauthn, name, password, owned, legacy, metadata:layouts.metadata.records[0], passkeys:layouts.passkeys.records};
-}
-
-test("v4 ownership cleanup is atomic and preserves owned ciphertext, password, and Passkey authentication", async () => {
-    const {upgraded, webauthn, name, password, owned, legacy, metadata, passkeys} = await legacyOwnershipFixture();
-    installEnvironment(upgraded, webauthn);
-    const vault = createVault();
-    assert.equal(await vault.ready(), "locked");
-    assert.deepEqual(upgraded.records("metadata"), [metadata, {id:LEGACY_CLEANUP_ID}]);
-    assert.deepEqual(upgraded.records("passkeys"), passkeys);
-    for (const [collection, record] of legacy) assert.ok(upgraded.records(collection).some(({id}) => id === record.id));
-
-    // Force a write failure after cleanup queues multiple deletes. A restarted worker must retry the same transition.
-    upgraded.failNextDelete("keys");
-    await assert.rejects(vault.unlock({password}));
-    assert.equal(vault.status, "locked");
-    assert.deepEqual(upgraded.records("metadata"), [metadata, {id:LEGACY_CLEANUP_ID}]);
-    for (const [collection, record] of legacy) assert.ok(upgraded.records(collection).some(({id}) => id === record.id));
-    installEnvironment(upgraded, webauthn);
-    const restarted = createVault();
-    await restarted.unlockWithPasskey({id:"laptop"});
-    assert.deepEqual(upgraded.records("metadata"), [metadata]);
-    for (const [collection, record] of owned) assert.deepEqual(upgraded.records(collection), [record]);
-    assert.deepEqual(await restarted.secrets.get(name), {value:"preserved"});
-    const payload = Uint8Array.of(42);
-    assert.ok(await restarted.keys.verify(name, payload, await restarted.keys.sign(name, payload)));
-    assert.equal((await restarted.certificates.getInfo(name)).identityId, ownerId);
-    setGlobal("fetch", async request => new Response(request.headers.get("authorization")));
-    assert.equal(await (await restarted.connections.fetch("https://migration.test/endpoint")).text(), "Bearer fixture");
-    await restarted.lock();
-    assert.equal(await restarted.unlock({password}), undefined);
-
-    // An older worker cannot reopen the upgraded database at its original version.
-    const outcome = await new Promise(resolve => {
-        const request = upgraded.indexedDB.open("xshell-vault", 4);
-        request.onerror = () => resolve(request.error.name);
-        request.onsuccess = () => resolve("success");
-    });
-    assert.equal(outcome, "VersionError");
-});
-
-test("v4 ownership cleanup preserves candidates with damaged ownership or ciphertext", async () => {
-    const {upgraded, webauthn, password, owned, legacy} = await legacyOwnershipFixture();
-    const original = owned.find(([collection]) => collection === "keys")[1];
-    const validLegacy = legacy.find(([collection]) => collection === "keys")[1];
-    const forged = {...validLegacy, authenticatedName:original.authenticatedName};
-    const damaged = {...validLegacy, privateKey:{...validLegacy.privateKey, ciphertext:validLegacy.label.ciphertext}};
-    for (const record of [forged, damaged]) {
-        upgraded.putRecord("keys", record);
-        installEnvironment(upgraded, webauthn);
-        const vault = createVault();
-        await assert.rejects(vault.unlock({password}), {code:"vault-ownership-cleanup-damaged"});
-        assert.equal(vault.status, "locked");
-        assert.ok(upgraded.records("metadata").some(({id}) => id === LEGACY_CLEANUP_ID));
-        for (const [collection, item] of legacy) assert.ok(upgraded.records(collection).some(({id}) => id === item.id));
-        assert.deepEqual(upgraded.records("keys"), [original, record]);
-    }
-});
-
 test("Keys use the vault DEK to store valid native signing pairs and authenticated metadata", async () => {
     installClock(Date.parse("2026-11-17T10:05:01.153Z"));
     const database = createIndexedDB();
@@ -1486,7 +1413,7 @@ test("Keys use the vault DEK to store valid native signing pairs and authenticat
 
     // Reopen the mixed collection and verify the version, ordering, and list contract.
     assert.equal(database.hasIndex("keys", "name"), true);
-    assert.deepEqual(database.opens, [{name:"xshell-vault", version:5}]);
+    assert.deepEqual(database.opens, [{name:"xshell-vault", version:6}]);
     await vault.lock();
     await vault.unlock({password});
     const listed = await vault.keys.list();
@@ -3079,6 +3006,15 @@ test("named mutations reject stale authenticated-name ciphertext and replacement
         database.putRecord(store, {...original, authenticatedName:{...original.authenticatedName, iv:new Uint8Array(12)}});
         updating.finish();
         await assert.rejects(updating.result, /changed during/u);
+        database.putRecord(store, original);
+
+        // Introducing an unsupported owner field invalidates the snapshot before commit.
+        const unsupported = await pause(update);
+        const damaged = {...original, ownerScope:ownerId};
+        database.putRecord(store, damaged);
+        unsupported.finish();
+        await assert.rejects(unsupported.result, /changed during|ownership metadata is damaged/u);
+        assert.deepEqual(database.records(store), [damaged]);
         database.putRecord(store, original);
 
         // A replacement under the old index must never be the target of an in-flight deletion.

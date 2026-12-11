@@ -234,6 +234,7 @@ x-page[layout='stack'] + x-page[layout='stack'] + x-page[layout='stack'] + x-pag
 
     /* x-button */
     --x-button-border: .1em var(--x-color-primary) solid;
+    --x-button-border-light: var(--x-datafield-border);
     --x-button-padding: .35em 1.5em .4em 1.5em;
     --x-button-line-height: 1.5em;
     --x-button-border-radius: 1.5em;

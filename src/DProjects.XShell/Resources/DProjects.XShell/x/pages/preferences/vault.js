@@ -50,8 +50,8 @@ export default {
 
         <x-datafields x-if="state.status != 'uninitialized'">
 
-            <x-datafield label="Master password" class="no-padding no-border" x-if="state.status == 'unlocked'" description="Change your master password to secure your vault.">
-                <x-button label="Change vault master password" icon="x-password" command="changePassword" x-attr:disabled="state.busy"></x-button>
+            <x-datafield label="Master password" class="no-padding" x-if="state.status == 'unlocked'" description="Change your master password to secure your vault.">
+                <x-button class="light" label="Change vault master password" icon="x-password" command="changePassword" x-attr:disabled="state.busy"></x-button>
             </x-datafield>
 
             <x-datafield label="Passkeys" class="no-padding" collapsible x-if="state.status == 'unlocked'" description="Manage your passkeys to unlock the vault.">
@@ -115,9 +115,9 @@ export default {
                     label="No verified orphans" icon="x-key"></x-empty>
             </x-datafield>
 
-            <x-datafield label="Reset" class="no-padding no-border"                    
+            <x-datafield label="Reset" class="no-padding"                    
                 description="Resetting Vault permanently removes confidential resources and local authentication registrations for this Profile. Independent Identities are preserved.">
-                <x-button label="Reset vault" command="resetVault" x-attr:disabled="state.busy"></x-button>
+                <x-button class="light"label="Reset vault" command="resetVault" x-attr:disabled="state.busy"></x-button>
             </x-datafield>
 
             <x-datafield type="select" label="Session duration" description="Changes apply the next time you unlock the vault." x-prop:domain="state.sessionDurations" x-model="state.sessionMinutes" x-on:change="saveSessionMinutes" x-attr:disabled="state.busy" x-if="state.status == 'unlocked'"></x-datafield>

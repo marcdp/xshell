@@ -779,9 +779,9 @@ test("the worker authenticates ownership independently of index entries and reje
         const records = vault.records(store);
         const original = records.find(record => record.name === "original");
         const misplaced = [
-            [{...original, identityId:second.id, ownerScope:second.id}, other, "original"],
             [{...original, identityId:null, ownerScope:""}, {identityId:null}, "original"],
             [{...original, ownerScope:""}, selected, "original"],
+            [{...original, ownerScope:first.id}, selected, "original"],
             [{...original, identityId:second.id}, other, "original"],
             [{...original, name:"tampered"}, selected, "tampered"],
             [{...original, id:crypto.randomUUID()}, selected, "original"],
@@ -989,7 +989,7 @@ test("cascade aborts atomically and reports registry failure after committed Vau
     const remove = () => call(REMOVE_INDEPENDENT_IDENTITY, first.id, cascade);
     const removedEvents = () => peer.queued.filter(({event, detail}) => event === "vault:changed" && detail.action === "removed");
 
-    vault.putRecord("secrets", {...original[0][0], identityId:second.id, ownerScope:second.id});
+    vault.putRecord("secrets", {...original[0][0], identityId:second.id});
     assert.match((await remove()).error.message, /authenticated name/i);
     assert.ok(identities.records("identities").some(({id}) => id === first.id));
     vault.putRecord("secrets", original[0][0]);
@@ -1482,7 +1482,7 @@ test("Vault worker initializes once, rejects incompatible handshakes, and allowl
     assert.deepEqual(welcomeA.state, welcomeB.state);
     assert.equal(welcomeA.state.status, "uninitialized");
     assert.equal(welcomeA.state.sessionMinutes, 60);
-    assert.deepEqual(database.opens, [{name:"xshell-vault", version:5}]);
+    assert.deepEqual(database.opens, [{name:"xshell-vault", version:6}]);
     for (const options of [{version:VERSION - 1}, {version:VERSION + 1}, {url:url.replace("generation", "old")}, {basePath:"/other"}, {maxSessionMinutes:1},
         {idleLockMinutes:-1}, {extra:true}]) {
         const rejected = await rawPort(worker).open(options);

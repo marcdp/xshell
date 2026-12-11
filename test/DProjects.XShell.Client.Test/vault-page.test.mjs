@@ -94,16 +94,16 @@ test("Vault Pages satisfy the Page schema and expose query-backed editor identit
 });
 
 
-test("Vault renders explicit details tables with header Add actions", () => {
-    const advanced = VaultPage.template.match(/<x-details[^>]*label="Advanced"[\s\S]*?<\/x-details>/u)?.[0];
-    assert.match(advanced, /Session duration/u);
-    assert.match(advanced, /Change master password/u);
-    assert.match(advanced, /view="details" aria-label="Passkeys"/u);
-    assert.match(advanced, /tooltip="Add passkey"/u);
+test("Vault renders authentication, verified orphan removal, and reset controls", () => {
+    const {template} = VaultPage;
+    assert.match(template, /Session duration/u);
+    assert.match(template, /Change vault master password/u);
+    assert.match(template, /view="details" aria-label="Passkeys"/u);
+    assert.match(template, /tooltip="Add passkey"/u);
     assert.doesNotMatch(VaultPage.template, /label="Identity"|tooltip="Add (connection|certificate|key|secret)"/u);
     assert.match(VaultPage.template, /slot="header-actions"/u);
-    assert.match(VaultPage.template, /label="Advanced"[\s\S]*Verified orphans[\s\S]*Vault reset/u);
-    const orphans = advanced.match(/<x-datafield[^>]*label="Verified orphans"[^]*?<\/x-datafield>/u)?.[0];
+    const start = template.lastIndexOf("<x-datafield", template.indexOf('label="Verified orphans"'));
+    const orphans = template.slice(start, template.indexOf("</x-datafield>", start));
     assert.match(orphans, /collapsible/u);
     assert.match(orphans, /view="details"/u);
     assert.deepEqual([...orphans.matchAll(/<x-listview-column label="([^"]+)"/gu)].map(match => match[1]),
@@ -111,7 +111,7 @@ test("Vault renders explicit details tables with header Add actions", () => {
     assert.match(orphans, /x-attr:icon="item.icon"/u);
     assert.match(orphans, /icon="x-close" tooltip="Remove" x-on:click="removeOrphan"/u);
     assert.match(orphans, /label="No verified orphans"/u);
-    assert.match(advanced, /<x-datafield label="Vault reset"[^>]*>\s*<x-button label="Reset vault"/u);
+    assert.match(template, /<x-datafield label="Reset"[^>]*>\s*<x-button label="Reset vault"/u);
     assert.doesNotMatch(VaultPage.template, /x-preferences-vault-inventory/u);
 });
 

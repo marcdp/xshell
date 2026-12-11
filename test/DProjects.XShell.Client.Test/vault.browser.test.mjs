@@ -926,78 +926,6 @@ test("Chromium reconnects to the same Vault worker after removing an incompatibl
         });
     }));
 
-test("Chromium fences v4 Vault storage and preserves owned records during cleanup", chromiumOnly, async () =>
-    withVaultBrowserFixture(async ({origin, profile}) => withChromiumPage(profile, async a => {
-        await setup(a, origin, {ownedResources:true});
-        await a.evaluate(`(async () => {
-            const prefix = "/_assets/xshell/${version}/services/vault/";
-            const {legacyVaultStores} = await import(prefix + "storage-schema.js");
-            const {derivePasswordKey} = await import(prefix + "password-kdf.js");
-            const {decrypt, encrypt, importDek} = await import(prefix + "crypto.js");
-            const password = ${literal(password)};
-            const request = pending => new Promise((resolve, reject) => {
-                pending.onsuccess = () => resolve(pending.result);
-                pending.onerror = () => reject(pending.error);
-            });
-            await fixture.vault.initialize({password});
-            await fixture.createResourceOwner();
-            await fixture.vault.secrets.set("token", "associated");
-            const source = await request(indexedDB.open("xshell-vault"));
-            const stores = source.transaction(["metadata", "secrets"]);
-            const [metadata, [associated]] = await Promise.all([
-                request(stores.objectStore("metadata").get("vault")), request(stores.objectStore("secrets").getAll())
-            ]);
-            source.close();
-
-            // Write the original v4 layout with independently authenticated null ownership.
-            const raw = await decrypt(await derivePasswordKey(password, metadata.password.kdf), metadata.password.wrappedDek,
-                "wrapped-dek:password:" + metadata.vaultId);
-            const key = await importDek(raw);
-            raw.fill(0);
-            const legacy = {...associated, id:crypto.randomUUID(), identityId:null, ownerScope:""};
-            const cipher = (field, value) => encrypt(key, new TextEncoder().encode(value), JSON.stringify(["secret", 4, field, legacy.id, null]));
-            Object.assign(legacy, await cipher("value", '"retired"'), {authenticatedName:await cipher("name", '"token"'),
-                label:await cipher("label", ""), description:await cipher("description", "")});
-            const seed = indexedDB.open("/compatibility:xshell-vault", 4);
-            seed.onupgradeneeded = () => {
-                for (const layout of legacyVaultStores) {
-                    const store = seed.result.createObjectStore(layout.name, layout);
-                    for (const index of layout.indexes) store.createIndex(index.name, index.keyPath, index);
-                    if (layout.name === "metadata") store.add(metadata);
-                    if (layout.name === "secrets") {
-                        store.add({...associated, ownerScope:associated.identityId});
-                        store.add(legacy);
-                    }
-                }
-            };
-            (await request(seed)).close();
-            window.associated = associated;
-            window.compatibilityRecords = async () => {
-                const db = await request(indexedDB.open("/compatibility:xshell-vault"));
-                const tx = db.transaction(["metadata", "secrets"]);
-                const result = await Promise.all([request(tx.objectStore("metadata").getAllKeys()), request(tx.objectStore("secrets").getAll())]);
-                db.close();
-                return result;
-            };
-        })()`);
-        const b = await a.createPage();
-        await setup(b, origin);
-        for (const page of [a, b]) await page.evaluate('void (window.compatVault = new fixture.Vault({config:{app:{basePath:"/compatibility"}}}))');
-        assert.deepEqual(await Promise.all([a, b].map(page => page.evaluate("compatVault.ready()"))), ["locked", "locked"]);
-        assert.equal(await b.evaluate(`new Promise(resolve => {
-            const open = indexedDB.open("/compatibility:xshell-vault", 4);
-            open.onsuccess = () => { open.result.close(); resolve("opened"); };
-            open.onerror = () => resolve(open.error.name);
-        })`), "VersionError");
-        assert.equal(await a.evaluate("compatibilityRecords().then(([, secrets]) => secrets.length)"), 2);
-        await a.evaluate(`compatVault.unlock({password:${literal(password)}})`);
-        await eventually(() => b.evaluate('compatVault.status === "unlocked"'), "The peer did not observe the authenticated transition.");
-        const records = await a.evaluate(`compatibilityRecords().then(([metadata, secrets]) => [metadata, secrets.length,
-            secrets[0].id === associated.id, secrets[0].identityId === associated.identityId,
-            new Uint8Array(secrets[0].ciphertext).every((byte, i) => byte === new Uint8Array(associated.ciphertext)[i])])`);
-        assert.deepEqual(records, [["vault"], 1, true, true, true]);
-    })));
-
 test("Chromium resets historical Vault storage only after explicit authorization", {...chromiumOnly, timeout:30_000}, async () =>
     withVaultBrowserFixture(async ({origin, profile}) => withChromiumPage(profile, async page => {
         await page.send("Page.navigate", {url:origin + "/"});
@@ -1007,8 +935,9 @@ test("Chromium resets historical Vault storage only after explicit authorization
             const {vaultSchema} = await import("/_assets/xshell/${version}/services/vault/storage-schema.js");
             const results = [];
             for (const [label, schema, corruption] of [
-                ["legacy1", 1], ["legacy2", 2], ["legacy3", 3], ["future", 6],
-                ["stores", 5, "store"], ["indexes", 5, "index"], ["format", 5, "format"], ["metadata", 5, "metadata"], ["legacy-name", 5, "name"]
+                ["legacy1", 1], ["legacy2", 2], ["legacy3", 3], ["legacy4", 4], ["legacy5", 5], ["future", 7],
+                ["stores", 6, "store"], ["indexes", 6, "index"], ["marker", 6, "marker"],
+                ["format", 6, "format"], ["metadata", 6, "metadata"], ["legacy-name", 6, "name"]
             ]) {
                 const name = "/" + label + ":xshell-vault";
                 const db = await new Promise((resolve, reject) => {
@@ -1023,18 +952,46 @@ test("Chromium resets historical Vault storage only after explicit authorization
                                 if (corruption === "index" && layout.name === "secrets") continue;
                                 store.createIndex(index.name, index.keyPath, index);
                             }
-                            if (layout.name === "metadata") store.put({id:"vault", version:corruption === "metadata" ? 2 : 1});
+                            if (layout.name === "metadata") {
+                                store.put({id:"vault", version:corruption === "metadata" ? 2 : 1});
+                                if (corruption === "marker") store.put({id:"v4-ownership-cleanup"});
+                            }
                             if (layout.name === "secrets" && corruption === "name") {
                                 store.put({id:"legacy", identityId:crypto.randomUUID(), name:"old:secret"});
                             }
                         }
                     };
                 });
+                const snapshot = async database => {
+                    // Inspect the exact version, stores, indexes, and records before and after the rejected open.
+                    const stores = [...database.objectStoreNames];
+                    const transaction = database.transaction(stores);
+                    return [database.version, await Promise.all(stores.map(async name => {
+                        const store = transaction.objectStore(name);
+                        const indexes = [...store.indexNames].map(name => {
+                            const index = store.index(name);
+                            return [name, index.keyPath, index.unique];
+                        });
+                        const records = await new Promise((resolve, reject) => {
+                            const request = store.getAll();
+                            request.onerror = () => reject(request.error);
+                            request.onsuccess = () => resolve(request.result);
+                        });
+                        return [name, indexes, records];
+                    }))];
+                };
+                const original = JSON.stringify(await snapshot(db));
                 db.close();
                 let prompts = 0;
                 const vault = new Vault({config:{app:{basePath:"/" + label}}, dialog:{open() { prompts++; }}}, {pageUnlock:"/unlock.js"});
                 const code = await vault.ready().then(() => null, error => error.code);
-                const preserved = (await indexedDB.databases()).find(entry => entry.name === name).version;
+                const reopened = await new Promise((resolve, reject) => {
+                    const request = indexedDB.open(name);
+                    request.onerror = () => reject(request.error);
+                    request.onsuccess = () => resolve(request.result);
+                });
+                const preserved = original === JSON.stringify(await snapshot(reopened));
+                reopened.close();
                 await vault.reset({confirm:true});
                 const deleted = !(await indexedDB.databases()).some(entry => entry.name === name);
                 const status = await vault.ready();
@@ -1044,15 +1001,21 @@ test("Chromium resets historical Vault storage only after explicit authorization
             }
             const empty = new Vault({config:{app:{basePath:"/fresh"}}});
             if (await empty.ready() !== "uninitialized") throw new Error("Expected fresh storage.");
+            const obsolete = await new Promise((resolve, reject) => {
+                const request = indexedDB.open("/fresh:xshell-vault", 5);
+                request.onerror = () => resolve(request.error.name);
+                request.onsuccess = () => { request.result.close(); reject(new Error("An older worker could open the Vault.")); };
+            });
+            if (obsolete !== "VersionError") throw new Error("Unexpected obsolete worker storage error: " + obsolete);
             await empty.reset({confirm:true});
             if ((await indexedDB.databases()).some(db => db.name === "/fresh:xshell-vault")) throw new Error("Empty Vault was not deleted.");
             empty.dispose();
             return results;
         })()`);
-        assert.deepEqual(results.map(item => item.code), [...Array(6).fill("vault-schema-incompatible"),
+        assert.deepEqual(results.map(item => item.code), [...Array(9).fill("vault-schema-incompatible"),
             "vault-format-unsupported", "vault-metadata-damaged", "vault-resource-name-incompatible"]);
-        assert.deepEqual(results.map(item => item.preserved), [1, 2, 3, 6, 5, 5, 5, 5, 5]);
-        assert.ok(results.every(item => item.deleted && item.status === "uninitialized" && item.replacement === 5 && item.prompts === 0));
+        assert.ok(results.every(item => item.preserved && item.deleted && item.status === "uninitialized" &&
+            item.replacement === 6 && item.prompts === 0));
     })));
 
 test("Chromium reset preparation preserves storage held by a noncooperating generation", {...chromiumOnly, timeout:20_000}, async () =>

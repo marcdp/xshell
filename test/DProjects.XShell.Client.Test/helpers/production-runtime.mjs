@@ -1127,18 +1127,16 @@ async function verifyPackedIdentityPreferences(packages) {
         })()`);
         await openMenu("Identities");
         await openMenu("Vault");
-        await expand("Advanced", vaultPage);
         const orphanTable = 'x-listview[aria-label="Verified orphans"]';
         const orphanRow = match(orphanTable + ' x-listview-item', vaultPage);
         await timeout(`${orphanRow}?.textContent.includes("${other}")`, "Verified orphan did not appear in Vault Preferences");
         await click("Remove", vaultPage, orphanTable + ' x-button[tooltip="Remove"]');
         await click("Yes");
-        await timeout(match('x-empty[label="No verified orphans"]', vaultPage), "Exact orphan removal did not refresh the inventory");
+        await timeout(`!${orphanRow}`, "Exact orphan removal did not refresh the inventory");
 
-        // Reset from Advanced while locked and confirm that the independent registry survives.
+        // Reset Vault while locked and confirm that the independent registry survives.
         await page.evaluate("phase6.vault.lock()");
         await timeout(field("Status", vaultPage) + '?.textContent.includes("Locked")', "The Vault did not lock");
-        await expand("Advanced", vaultPage);
         await click("Reset vault", vaultPage);
         await click("Yes");
         await timeout(button("Create vault", vaultPage), "Reset did not return Vault to its uninitialized state");
@@ -1273,13 +1271,12 @@ async function verifyFirefoxIdentityPreferences(packages) {
         })()`);
         await openMenu("Identities");
         await openMenu("Vault");
-        await expand("Advanced", vaultPage);
         const orphanTable = 'x-listview[aria-label="Verified orphans"]';
         const orphanRow = match(orphanTable + ' x-listview-item', vaultPage);
         await timeout(`${orphanRow}?.textContent.includes(${id})`, "Firefox did not show the verified orphan");
         await click("Remove", vaultPage, orphanTable + ' x-button[tooltip="Remove"]');
         await click("Yes");
-        await timeout(match('x-empty[label="No verified orphans"]', vaultPage), "Firefox did not remove the exact orphan");
+        await timeout(`!${orphanRow}`, "Firefox did not remove the exact orphan");
 
         // A same-UUID replacement invalidates the open form and its list even while the draft is still visible.
         const before = await page.evaluate('phase8.identities.create({name:"before-replacement", label:"Before replacement"}).then(owner => owner.getInfo())');
@@ -1396,36 +1393,20 @@ async function verifyProfilesPreferences(page, firstZip) {
 }
 
 async function verifyVaultPreferences(page) {
-    // Verify the unlocked disclosure and header actions on the rendered Page.
-    const advanced = `(${vaultControl})("x-details", "Advanced", true)`;
+    // Verify Vault administration controls on the rendered Page.
     const unlock = `(${vaultControl})("x-button", "Unlock vault")`;
-    const password = `(${vaultControl})("x-button", "Change master password")`;
+    const password = `(${vaultControl})("x-button", "Change vault master password")`;
     const select = `(${vaultControl})("x-datafield", "Session duration")`;
     const reset = `(${vaultControl})("x-button", "Reset vault")`;
     const save = `(${vaultControl})("x-button", "Save duration")`;
     await page.evaluate("vaultTest.open()");
-    await waitFor(page, `${unlock} && ${advanced} && ${reset} && !${select}`, "The locked Vault did not show reset without session settings");
+    await waitFor(page, `${unlock} && ${reset} && !${select}`, "The locked Vault did not show reset without session settings");
     await page.evaluate("vaultTest.unlock()");
     await waitFor(page, `${select}?.disabled === false && ${select}.value === "240"`, "The unlocked Vault duration was not editable");
     await waitFor(page, 'vaultTest.identity.secrets.getInfo("package-test").then(info => info?.lastUsedAt)',
         "The Identity handle did not return stored resource usage");
-    const disclosure = await page.evaluate(`(() => {
-        const section = ${advanced};
-        const header = section.shadowRoot.querySelector(".header");
-        return {
-            open: section.open,
-            variant: section.classList.contains("datafield"),
-            chevron: getComputedStyle(header.querySelector(".chevron")).transform,
-            fields: [...section.querySelectorAll("x-datafield")].map(field => field.label),
-            password: !!section.querySelector('x-button[label="Change master password"][command="changePassword"]'),
-            headerActions: [...section.getRootNode().querySelectorAll('x-toolbar[slot="header-actions"] x-button')].map(button => button.command)
-        };
-    })()`);
-    assert.deepEqual(disclosure, {open:false, variant:true, chevron:"matrix(0, -1, 1, 0, 0, 0)",
-        fields:["Session duration", "Master password", "Passkeys", "Verified orphans", "Vault reset"], password:true, headerActions:["lock"]});
-    await page.evaluate(`${advanced}.expand()`);
-    await waitFor(page, `getComputedStyle(${advanced}.shadowRoot.querySelector(".chevron")).transform === "none"`,
-        "Advanced did not expand and turn its chevron down");
+    await waitFor(page, `${password} && ${reset} && (${vaultControl})("x-datafield", "Passkeys", true)`,
+        "The unlocked Vault did not display password, Passkey, and reset controls");
 
     // Exercise automatic duration saving through the native Preferences selector.
     const deadline = await page.evaluate("vaultTest.vault.sessionExpiresAt");
@@ -1455,7 +1436,7 @@ async function verifyVaultPreferences(page) {
     assert.equal(await page.evaluate(`!${save}`), true);
     assert.equal(await page.evaluate("vaultTest.vault.sessionExpiresAt"), deadline);
     await page.evaluate("vaultTest.vault.lock()");
-    await waitFor(page, `${advanced} && ${reset} && !${select}`, "Locking did not hide the session settings and keep Vault reset");
+    await waitFor(page, `${reset} && !${select}`, "Locking did not hide the session settings and keep Vault reset");
 
     // Display a custom persisted value, then save an unlimited duration from the real selector.
     await page.evaluate("vaultTest.unlock()");

@@ -153,7 +153,7 @@ including the initiator. Successful entity mutations emit `vault:changed` with `
 
 ### Resetting the Vault
 
-Open **Preferences → Vault → Advanced → Vault reset**, choose **Reset vault**, and confirm the named Profile. Reset is available when Vault is
+Open **Preferences → Vault → Reset**, choose **Reset vault**, and confirm the named Profile. Reset is available when Vault is
 uninitialized, locked, unlocked, or unable to complete storage discovery. It requires browser storage coordination and explicit confirmation.
 A master password, Passkey, and successful worker handshake are unnecessary.
 
@@ -795,8 +795,7 @@ side effects.
 
 ## Vault Pages
 
-**Preferences → Vault** shows the session status. **Advanced** contains session duration, master password, Passkeys, verified orphan removal,
-and Vault reset. Open [Preferences → Identities](70-identity.md#identities-in-preferences) for public metadata, claims, and access to an
+**Preferences → Vault** shows the session status, session duration, master password, Passkeys, verified orphan removal, and Vault reset. Open [Preferences → Identities](70-identity.md#identities-in-preferences) for public metadata, claims, and access to an
 Identity Provider's resource workflows.
 
 | Page | Responsibilities and context |
@@ -814,7 +813,7 @@ Vault Preferences opens the Passkey editor. The Manual Identity Provider opens S
 Pages. Their routes carry the explicit owner UUID and, when editing, the resource UUID. Reads use the Identity handle and writes go through the
 registered provider.
 
-Locking hides Passkey management and verified orphan diagnostics. **Vault reset** under **Advanced** is available while locked and clears Vault storage for the admitted Profile.
+Locking hides Passkey management and verified orphan diagnostics. **Reset vault** is available while locked and clears Vault storage for the admitted Profile.
 Independent Identities remain available.
 
 Management mutations check the observed resource UUID and revision in the worker's write transaction. Secret creation uses `createOnly:true` to
@@ -889,9 +888,8 @@ the database, and the generation Web Lock.
 The handshake checks the mount and profile ID against the worker name. An exclusive, non-persistent Web Lock of that same name prevents
 distinct URLs from owning the same Vault database
 in the browser storage partition. Different application mounts and profiles get independent workers and databases.
-Incompatible script or protocol generations fail closed. Protocol 24 accepts empty Identity and Passkey labels. Upgrade open tabs before
-using unlabeled records because older code rejects them. Protocol 29 added saved Connection test metadata. Protocol 30 coordinates provider-scoped
-resource management with Identity schema 3. Protocol 31 requires a valid owner for every operational resource. See [Vault storage](#vault-storage) for the schema 5 transition.
+The current worker admits only protocol 32. Close tabs using earlier workers and reload to release their storage admission.
+See [Vault storage](#vault-storage) for database compatibility.
 
 [Profile removal](170-profiles.md#removing-a-profile) uses the database ownership lock. The worker stops admitting requests, cancels client
 interactions, drains outstanding work, and discards the session before relinquishing the database. Reloading a tab alone is not a
@@ -947,20 +945,13 @@ credential from an authenticator, alter other registrations, or change master-pa
 For Default, `/admin` and `/admin/` both use `/admin:xshell-vault`. The root application uses `xshell-vault`.
 Other profiles append their ID, as in `/admin:xshell-vault@work`. All profiles follow the same
 [database naming rules](170-profiles.md#storage-scope-and-compatibility) and storage and encryption schemas.
-Vault uses IndexedDB schema 5 with six stores. All operational collections use UUID primary keys, a nonunique `identityId` index, and a
-unique `[identityId, name]` index. Connections also enforce uniqueness for `[identityId, realm]`. Existing associated records keep their
-UUIDs, encrypted fields, and AAD. Earlier associated rows can retain their redundant `ownerScope` field, which must agree with the UUID.
-New records use `identityId` alone.
+Vault supports only IndexedDB schema 6. It creates this schema for an empty database name and opens existing databases at version 6.
+Earlier and unsupported schemas are rejected with `vault-schema-incompatible` and remain untouched. Use a fresh Profile or
+[explicitly reset Vault](#resetting-the-vault) to start with the current schema. Reset deletes the selected Vault’s confidential resources
+and authentication registrations and preserves the independent Identity registry.
 
-The version 4 to 5 upgrade replaces the named-resource indexes and records a cleanup marker in the same version-change transaction.
-On the first successful password or Passkey unlock, Vault verifies the name and encrypted fields of records with the exact legacy null
-owner representation. It deletes these records and clears the marker in one transaction. If a candidate fails authentication, Vault
-reports a cleanup integrity error, preserves the records, and leaves the marker for retry. Records with an unresolved UUID remain available
-to verified orphan administration. The transition preserves the Identity registry, master password and Passkey registrations, and data
-encryption key. It performs logical deletion from IndexedDB.
-
-Worker protocol 31 requires explicit resource ownership and rejects previous handshakes. Schema 5 prevents old workers from reopening the
-database after upgrade. Close documents using an old worker to release its storage admission before the new worker can upgrade.
+All operational collections use UUID primary keys, a nonunique `identityId` index, and a unique `[identityId, name]` index. Connections also
+enforce uniqueness for `[identityId, realm]`. The Identity UUID is the sole ownership reference.
 
 | Store | Contents |
 | --- | --- |
@@ -971,22 +962,14 @@ database after upgrade. Close documents using an old worker to release its stora
 | `certificates` | UUID primary key, indexed owner and name, type, format, size, SHA-256 file fingerprint, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, original bytes, original filename, label, and description. |
 | `connections` | UUID primary key, plaintext owner UUID, indexed name and normalized realm, authentication type, timestamps, revision, and separate fresh-IV AES-GCM ciphertexts for the authenticated name, `authInfo`, label, and description. |
 
-Startup rejects schema versions 1 through 3 and other incompatible versions, stores,
-key paths, or indexes with `vault-schema-incompatible`. It rejects unsupported authentication format versions with `vault-format-unsupported`
-and damaged authentication metadata with `vault-metadata-damaged`. A supported layout with records and missing authentication metadata
-is damaged storage. During authentication, the password wrapper's KDF is checked before any derivation. IndexedDB can also report
-`vault-storage-blocked` or `vault-storage-unavailable`. Worker incompatibility, startup failure, and missing browser coordination are distinct
-diagnostics. Incorrect authentication remains an authentication error. Startup preserves incompatible storage. An explicit reset can remove it.
+Startup checks exact stores, key paths, and indexes. The `metadata` store accepts at most one authentication record. Unexpected entries report
+`vault-schema-incompatible`. An unsupported authentication record format reports `vault-format-unsupported`. Damaged authentication metadata
+reports `vault-metadata-damaged`, including a missing authentication record in nonempty storage. Authentication validates the password wrapper’s
+KDF before derivation. IndexedDB can also report `vault-storage-blocked` or `vault-storage-unavailable`.
 
-Vault authentication records and Passkeys use format 2. Secrets, Keys, and Certificates use format 4. Connections use format 5.
-The schema upgrade preserves the encrypted record formats and their authenticated fields.
-At startup, Vault checks the indexed Secret, Key, Certificate, and Connection names and rejects an incompatible Vault with
-`vault-resource-name-incompatible`. Older versions allowed Connection names that were non-empty but not lowercase slugs.
-Existing records with valid names continue to work. Vault leaves incompatible records intact. Use a fresh Profile, or explicitly
-[reset Vault](#resetting-the-vault) if its contents can be discarded. To keep legacy data, recover it with the previous version before resetting.
-
-Worker protocol 28 replaces the former Fetch selector envelope with one qualified reference and, for Identity handles only, a bound owner UUID.
-Storage schemas and encrypted record formats are unchanged by this wire update. Close old tabs and reload if an older worker is running.
+Vault authentication records and Passkeys use encrypted record format 2. Secrets, Keys, and Certificates use format 4. Connections use format 5.
+These formats and their authenticated data are independent of IndexedDB schema 6 and worker protocol 32.
+Startup also checks the indexed resource names and reports `vault-resource-name-incompatible` for names outside the lowercase slug format.
 
 The plaintext name indexes for Secrets, Keys, Certificates, and Connections support exact lookup. Each record also has a mandatory encrypted
 `authenticatedName` field that preserves the exact string using its JSON string encoding. Protected reads, listings, mutations, and removals

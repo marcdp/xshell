@@ -18,10 +18,9 @@ export const NAMED_STORES = [SECRET_STORE, KEY_STORE, CERTIFICATE_STORE];
 export const STORES = [META_STORE, ...NAMED_STORES, PASSKEY_STORE, CONNECTION_STORE];
 
 export const VAULT_ID = "vault";
-export const LEGACY_CLEANUP_ID = "v4-ownership-cleanup";
 
 export const vaultSchema = {
-    version: 5,
+    version: 6,
     stores: STORES.map(name => ({
         name, keyPath: "id", autoIncrement: false,
         indexes: (name === CONNECTION_STORE || NAMED_STORES.includes(name)
@@ -30,11 +29,3 @@ export const vaultSchema = {
             .map(([name, keyPath, unique]) => ({name, keyPath, unique, multiEntry:false}))
     }))
 };
-
-// Recognize precisely the layout that supported explicitly unassociated named records.
-export const legacyVaultStores = vaultSchema.stores.map(layout => NAMED_STORES.includes(layout.name) ? {
-    ...layout,
-    indexes: layout.indexes.map(index => index.name === OWNER_INDEX
-        ? {...index, name:"ownerScope", keyPath:"ownerScope"}
-        : {...index, keyPath:["ownerScope", NAME_INDEX]})
-} : layout);

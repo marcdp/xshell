@@ -5,7 +5,7 @@ import {parseConnectionReference} from "../../utils/connection.js";
 import {identityRemovalOptions, validIdentityId, validRevision} from "../identities/metadata.js";
 
 // Operational records require an Identity and provider management for mutations.
-export const VERSION = 31;
+export const VERSION = 32;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;
@@ -51,7 +51,6 @@ const storageMessages = Object.freeze({
     "vault-schema-incompatible":"Vault database uses an incompatible storage version, store layout, or index layout.",
     "vault-format-unsupported":"Unsupported Vault format version.",
     "vault-resource-name-incompatible":"Vault contains a Secret, Key, Certificate, or Connection whose name is not a lowercase slug. Use a fresh Profile or explicitly reset Vault.",
-    "vault-ownership-cleanup-damaged":"Vault could not authenticate a legacy resource for ownership cleanup. Its records were preserved.",
     "vault-metadata-damaged":"Vault authentication metadata is damaged.",
     "vault-storage-blocked":"Opening the Vault database is blocked. Close tabs or tools holding the database open.",
     "vault-storage-unavailable":"Vault storage is unavailable. Check this site's browser storage access.",

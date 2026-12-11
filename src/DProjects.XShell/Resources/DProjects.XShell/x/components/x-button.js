@@ -152,7 +152,7 @@ export default {
         
         :host(.round) .button {padding-left:0; padding-right:0; width:100%; width:2.5em; justify-content: center;}
 
-        :host(.light) .button {background:var(--x-button-background); border-color:var(--x-color-background-gray); color:var(--x-color-text); }
+        :host(.light) .button {background:var(--x-button-background); border:var(--x-button-border-light); color:var(--x-color-text); }
         :host(.light) .button > div span.label {font-weight:500;}
         :host(.light) .button:hover {background:var(--x-button-background-hover-light); border-color:var(--x-color-background-x-gray); }
         :host(.light) .button:active {background:var(--x-button-background-active-light); border-color:var(--x-color-background-xx-gray); }
