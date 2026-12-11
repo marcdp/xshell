@@ -97,7 +97,7 @@ test("Vault Pages satisfy the Page schema and expose query-backed editor identit
 test("Vault renders authentication, verified orphan removal, and reset controls", () => {
     const {template} = VaultPage;
     assert.match(template, /Session duration/u);
-    assert.match(template, /Change vault master password/u);
+    assert.match(template, /Change (?:vault )?master password/u);
     assert.match(template, /view="details" aria-label="Passkeys"/u);
     assert.match(template, /tooltip="Add passkey"/u);
     assert.doesNotMatch(VaultPage.template, /label="Identity"|tooltip="Add (connection|certificate|key|secret)"/u);
@@ -111,7 +111,7 @@ test("Vault renders authentication, verified orphan removal, and reset controls"
     assert.match(orphans, /x-attr:icon="item.icon"/u);
     assert.match(orphans, /icon="x-close" tooltip="Remove" x-on:click="removeOrphan"/u);
     assert.match(orphans, /label="No verified orphans"/u);
-    assert.match(template, /<x-datafield label="Reset"[^>]*>\s*<x-button label="Reset vault"/u);
+    assert.match(template, /<x-datafield label="Reset"[^>]*>\s*<x-button[^>]*label="Reset vault"/u);
     assert.doesNotMatch(VaultPage.template, /x-preferences-vault-inventory/u);
 });
 

@@ -16,10 +16,39 @@ import {
     VERSION, STARTUP_TIMEOUT, REQUEST_TIMEOUT, INTERACTION_TIMEOUT, DISCONNECTED, AUTH_REQUIRED, STALE_SESSION, STALE_ACCESS, storageError,
     STATUS_EVENT, FETCH_BODY_TIMEOUT, CONNECTION_TEST_TIMEOUT, record, sequence, requiresSession, checkResourceOptions, binaryView, wireError, readError, timeout,
     REMOVE_INDEPENDENT_IDENTITY, DISCARD_PENDING_IDENTITY, checkIdentityRemoval, checkOrphanOptions, checkPasskeyArguments,
-    checkFetchSelection, requireResourceManagement
+    checkFetchSelection, requireResourceManagement, resourceOptionSpecs
 } from "./protocol.js";
 
 // Dispatch only known methods. Entity-specific validation is performed by VaultCore before use.
+const resourceOperations = Object.freeze({
+    "secrets.set": (c, a, r) => c.secrets.set(a[0], a[1], creationOptions(a[2]), r),
+    "secrets.has": (c, a, r) => c.secrets.has(a[0], r),
+    "secrets.get": (c, a, r) => c.secrets.get(a[0], r),
+    "secrets.getInfo": (c, a, r) => c.secrets.getInfo(a[0], r),
+    "secrets.list": (c, a, r) => c.secrets.list(r),
+    "secrets.remove": (c, a, r) => c.secrets.remove(a[0], r),
+    "keys.create": (c, a, r) => c.keys.create(a[0], creationOptions(a[1]), r),
+    "keys.has": (c, a, r) => c.keys.has(a[0], r),
+    "keys.getInfo": (c, a, r) => c.keys.getInfo(a[0], r),
+    "keys.list": (c, a, r) => c.keys.list(r),
+    "keys.update": (c, a, r) => c.keys.update(a[0], a[1], r),
+    "keys.remove": (c, a, r) => c.keys.remove(a[0], r),
+    "keys.sign": (c, a, r) => c.keys.sign(a[0], a[1], r),
+    "keys.verify": (c, a, r) => c.keys.verify(a[0], a[1], a[2], r),
+    "certificates.import": (c, a, r) => c.certificates.import(a[0], a[1], creationOptions(a[2]), r),
+    "certificates.has": (c, a, r) => c.certificates.has(a[0], r),
+    "certificates.getInfo": (c, a, r) => c.certificates.getInfo(a[0], r),
+    "certificates.list": (c, a, r) => c.certificates.list(r),
+    "certificates.update": (c, a, r) => c.certificates.update(a[0], a[1], r),
+    "certificates.remove": (c, a, r) => c.certificates.remove(a[0], r),
+    "connections.create": (c, a, r) => c.connections.create(a[0], creationOptions(a[1]), r),
+    "connections.has": (c, a, r) => c.connections.has(a[0], r),
+    "connections.getInfo": (c, a, r) => c.connections.getInfo(a[0], r),
+    "connections.list": (c, a, r) => c.connections.list(r),
+    "connections.update": (c, a, r) => c.connections.update(a[0], a[1], r),
+    "connections.remove": (c, a, r) => c.connections.remove(a[0], r)
+});
+
 const operations = Object.freeze({
     ready: [0, 0, c => c.ready()],
     initialize: [0, 1, (c, a, r) => c.initialize(a[0], r.signal)],
@@ -28,38 +57,12 @@ const operations = Object.freeze({
     changePassword: [1, 1, (c, a, r) => c.changePassword(a[0], r)],
     lock: [0, 0, c => c.lock()],
     setSessionMinutes: [1, 1, (c, a, r) => c.setSessionMinutes(a[0], r)],
-    "secrets.set": [3, 3, (c, a, r) => c.secrets.set(a[0], a[1], creationOptions(a[2]), r)],
-    "secrets.has": [2, 2, (c, a, r) => c.secrets.has(a[0], r)],
-    "secrets.get": [2, 2, (c, a, r) => c.secrets.get(a[0], r)],
-    "secrets.getInfo": [2, 2, (c, a, r) => c.secrets.getInfo(a[0], r)],
-    "secrets.list": [1, 1, (c, a, r) => c.secrets.list(r)],
-    "secrets.remove": [2, 2, (c, a, r) => c.secrets.remove(a[0], r)],
-    "keys.create": [2, 2, (c, a, r) => c.keys.create(a[0], creationOptions(a[1]), r)],
-    "keys.has": [2, 2, (c, a, r) => c.keys.has(a[0], r)],
-    "keys.getInfo": [2, 2, (c, a, r) => c.keys.getInfo(a[0], r)],
-    "keys.list": [1, 1, (c, a, r) => c.keys.list(r)],
-    "keys.update": [3, 3, (c, a, r) => c.keys.update(a[0], a[1], r)],
-    "keys.remove": [2, 2, (c, a, r) => c.keys.remove(a[0], r)],
-    "keys.sign": [3, 3, (c, a, r) => c.keys.sign(a[0], a[1], r)],
-    "keys.verify": [4, 4, (c, a, r) => c.keys.verify(a[0], a[1], a[2], r)],
-    "certificates.import": [3, 3, (c, a, r) => c.certificates.import(a[0], a[1], creationOptions(a[2]), r)],
-    "certificates.has": [2, 2, (c, a, r) => c.certificates.has(a[0], r)],
-    "certificates.getInfo": [2, 2, (c, a, r) => c.certificates.getInfo(a[0], r)],
-    "certificates.list": [1, 1, (c, a, r) => c.certificates.list(r)],
-    "certificates.update": [3, 3, (c, a, r) => c.certificates.update(a[0], a[1], r)],
-    "certificates.remove": [2, 2, (c, a, r) => c.certificates.remove(a[0], r)],
     [REMOVE_INDEPENDENT_IDENTITY]: [1, 2, (c, a, r) => c.removeIndependentIdentity(a[0], checkIdentityRemoval(a), r)],
     [DISCARD_PENDING_IDENTITY]: [1, 2, (c, a, r) => c.removeIndependentIdentity(a[0], {...checkIdentityRemoval(a), cascade:true}, r, true)],
     "passkeys.add": [1, 1, (c, a, r) => c.passkeys.add(a[0], r)],
     "passkeys.list": [0, 0, c => c.passkeys.list()],
     "passkeys.update": [2, 3, (c, a, r) => c.passkeys.update(a[0], a[1], a[2], r)],
     "passkeys.remove": [1, 2, (c, a, r) => c.passkeys.remove(a[0], a[1], r)],
-    "connections.create": [2, 2, (c, a, r) => c.connections.create(a[0], creationOptions(a[1]), r)],
-    "connections.has": [2, 2, (c, a, r) => c.connections.has(a[0], r)],
-    "connections.getInfo": [2, 2, (c, a, r) => c.connections.getInfo(a[0], r)],
-    "connections.list": [1, 1, (c, a, r) => c.connections.list(r)],
-    "connections.update": [3, 3, (c, a, r) => c.connections.update(a[0], a[1], r)],
-    "connections.remove": [2, 2, (c, a, r) => c.connections.remove(a[0], r)],
     "connections.listProviders": [0, 0, c => c.connections.listProviders()],
     "connections.fetch": [2, 2, (c, a, r) => c.connections.fetch(a[0], a[1], r)],
     "connections.test": [1, 1, (c, a, r) => c.connections.test(a[0], r)],
@@ -312,8 +315,10 @@ export class VaultWorkerHost {
         let response;
         try {
             if (!record(message, ["type", "instance", "id", "method", "args"], ["revision", "resume", "scoped", "management"]) || typeof method !== "string" ||
-                !Object.hasOwn(operations, method)) throw new TypeError("Unsupported Vault request.");
-            const [minimum, maximum, dispatch] = operations[method];
+                !(Object.hasOwn(resourceOperations, method) || Object.hasOwn(operations, method))) throw new TypeError("Unsupported Vault request.");
+            // Scoped operations require their owner envelope at the shared option position.
+            const count = Object.hasOwn(resourceOptionSpecs, method) ? resourceOptionSpecs[method][0] + 1 : undefined;
+            const [minimum, maximum, dispatch] = count === undefined ? operations[method] : [count, count, resourceOperations[method]];
             if (!Array.isArray(args) || args.length < minimum || args.length > maximum ||
                 (Object.hasOwn(message, "resume") && (!sequence(resume) || resume === 0 || resume >= id)) ||
                 (Object.hasOwn(message, "scoped") && typeof scoped !== "boolean")) {

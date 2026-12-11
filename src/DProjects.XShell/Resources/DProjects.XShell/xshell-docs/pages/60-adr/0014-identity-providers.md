@@ -20,8 +20,13 @@ Metadata-only creation commits directly. Creation with resources reserves a pend
 the Identity after the Vault operations complete. Pending records remain unavailable to ordinary consumers. An authenticated cascade cleans up
 failure or abandonment. The application retries interrupted cleanup when the Vault worker next admits an unlocked session or document.
 
-Schema 3 migrates v2 records to `manual` and preserves their UUIDs, metadata, revisions, and Vault associations. Worker protocol 32 requires an Identity UUID for every operational resource and carries the
-management scope and pending-owner state. Both remain compatible with the original Identity Provider implementation's stored data and wire format.
+The independent [Identity registry](../30-subsystems/70-identity.md#storage-and-privacy) supports only schema 3. Valid records keep their UUIDs,
+metadata, and revisions. Vault ownership references use those same UUIDs. Incompatible Identity databases remain untouched.
+
+Vault supports only database schema 6 and worker protocol 32. The protocol requires an Identity UUID for every operational resource and carries
+the management scope and pending-owner state. Incompatible Vault databases remain untouched until an explicit
+[Vault reset](../30-subsystems/100-vault.md#resetting-the-vault), which deletes Vault resources and authentication registrations and preserves
+the independent Identity registry. The encrypted record formats remain unchanged.
 
 ## Consequences
 

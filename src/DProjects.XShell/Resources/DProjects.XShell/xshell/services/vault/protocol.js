@@ -176,15 +176,22 @@ export function checkPasskeyArguments(method, args) {
     } else if (method === "passkeys.remove") checkPasskeyPreconditions(args[1]);
 }
 
-const expectedRecord = ["expectedId", "expectedRevision"];
+export const expectedRecordFields = Object.freeze(["expectedId", "expectedRevision"]);
 
+// Scoped record operations share the option position, allowed fields, and management requirement.
 export const resourceOptionSpecs = Object.freeze({
-    "secrets.set":[2, ["label", "description", "createOnly", ...expectedRecord]], "secrets.get":[1, expectedRecord], "secrets.has":[1],
-    "secrets.getInfo":[1], "secrets.list":[0], "secrets.remove":[1, expectedRecord],
-    "keys.create":[1, ["label", "description", "algorithm", "namedCurve", "modulusLength", "hash"]], "keys.has":[1],
-    "keys.getInfo":[1], "keys.list":[0], "keys.update":[2, expectedRecord], "keys.remove":[1, expectedRecord], "keys.sign":[2], "keys.verify":[3],
-    "certificates.import":[2, ["label", "description", "type", "format", "fileName"]], "certificates.has":[1],
-    "certificates.getInfo":[1], "certificates.list":[0], "certificates.update":[2, expectedRecord], "certificates.remove":[1, expectedRecord]
+    "secrets.set":[2, ["label", "description", "createOnly", ...expectedRecordFields], true],
+    "secrets.get":[1, expectedRecordFields], "secrets.has":[1], "secrets.getInfo":[1], "secrets.list":[0],
+    "secrets.remove":[1, expectedRecordFields, true],
+    "keys.create":[1, ["label", "description", "algorithm", "namedCurve", "modulusLength", "hash"], true],
+    "keys.has":[1], "keys.getInfo":[1], "keys.list":[0], "keys.update":[2, expectedRecordFields, true],
+    "keys.remove":[1, expectedRecordFields, true], "keys.sign":[2], "keys.verify":[3],
+    "certificates.import":[2, ["label", "description", "type", "format", "fileName"], true],
+    "certificates.has":[1], "certificates.getInfo":[1], "certificates.list":[0],
+    "certificates.update":[2, expectedRecordFields, true], "certificates.remove":[1, expectedRecordFields, true],
+    "connections.create":[1, ["realm", "authType", "authInfo", "label", "description"], true],
+    "connections.has":[1], "connections.getInfo":[1], "connections.list":[0],
+    "connections.update":[2, expectedRecordFields, true], "connections.remove":[1, expectedRecordFields, true]
 });
 for (const spec of Object.values(resourceOptionSpecs)) {
     if (spec[1]) Object.freeze(spec[1]);
@@ -200,7 +207,7 @@ export function checkResourceName(name, kind = "Secret") {
 
 export function checkResourceOptions(method, args) {
     // Validate before document cloning and independently before worker admission.
-    if (!Object.hasOwn(resourceOptionSpecs, method)) return;
+    if (!Object.hasOwn(resourceOptionSpecs, method) || method.startsWith("connections.")) return;
     const [index, fields = []] = resourceOptionSpecs[method];
     if (args.length < index || args.length > index + 1) throw new TypeError("Invalid Vault request arguments.");
     const [collection, operation] = method.split(".");
@@ -216,21 +223,26 @@ export function checkResourceOptions(method, args) {
         throw new TypeError("Vault resource options must include an Identity UUID and only supported properties.");
     }
     const identityId = checkIdentityId(options.identityId);
-    // Bind conditional operations to an immutable UUID and descriptive revision, or to authoritative absence.
-    const expected = Object.hasOwn(options, "expectedId") || Object.hasOwn(options, "expectedRevision");
+    // Secret creation can require authoritative absence instead of targeting a snapshot.
+    const expectedError = "Invalid Vault record preconditions.";
+    const expected = checkExpectedRecord(options, expectedError);
     const createOnly = Object.hasOwn(options, "createOnly");
-    if ((createOnly && (options.createOnly !== true || expected)) ||
-        (expected && (!validIdentityId(options.expectedId) || !validRevision(options.expectedRevision)))) {
-        throw new TypeError("Invalid Vault record preconditions.");
-    }
-    return {identityId,
-        ...(createOnly && {createOnly:true}), ...(expected && {expectedId:options.expectedId, expectedRevision:options.expectedRevision})};
+    if (createOnly && (options.createOnly !== true || expected)) throw new TypeError(expectedError);
+    return {identityId, ...(createOnly && {createOnly:true}), ...expected};
 }
 
-const resourceMutations = new Set(["secrets.set", "secrets.remove", "keys.create", "keys.update", "keys.remove",
-    "certificates.import", "certificates.update", "certificates.remove", "connections.create", "connections.update", "connections.remove"]);
+export function checkExpectedRecord(options, message) {
+    // Bind conditional operations to an immutable UUID and a positive descriptive revision.
+    const hasId = Object.hasOwn(options, "expectedId"), hasRevision = Object.hasOwn(options, "expectedRevision");
+    if (!hasId && !hasRevision) return;
+    const {expectedId, expectedRevision} = options;
+    if (!hasId || !hasRevision || !validIdentityId(expectedId) || !validRevision(expectedRevision)) throw new TypeError(message);
+    return {expectedId, expectedRevision};
+}
 
-export function isResourceMutation(method) { return resourceMutations.has(method); }
+export function isResourceMutation(method) {
+    return Object.hasOwn(resourceOptionSpecs, method) && resourceOptionSpecs[method][2] === true;
+}
 
 export function requireResourceManagement(method, management) {
     if (isResourceMutation(method) && !management) throw routingError("identity-management-required");

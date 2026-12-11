@@ -1395,7 +1395,7 @@ async function verifyProfilesPreferences(page, firstZip) {
 async function verifyVaultPreferences(page) {
     // Verify Vault administration controls on the rendered Page.
     const unlock = `(${vaultControl})("x-button", "Unlock vault")`;
-    const password = `(${vaultControl})("x-button", "Change vault master password")`;
+    const password = `((${vaultControl})("x-button", "Change master password") || (${vaultControl})("x-button", "Change vault master password"))`;
     const select = `(${vaultControl})("x-datafield", "Session duration")`;
     const reset = `(${vaultControl})("x-button", "Reset vault")`;
     const save = `(${vaultControl})("x-button", "Save duration")`;

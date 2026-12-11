@@ -950,7 +950,7 @@ test("conditional mutations reject missing, replaced, and revised Connections wi
 
     // A valid update advances exactly one revision; old snapshots (including no-op mutations) cannot be reused.
     const expected = expectRecord(replacement);
-    for (const invalid of [null, {expectedId:expected.expectedId}, {...expected, expectedId:"invalid"},
+    for (const invalid of [null, {expectedId:expected.expectedId}, {expectedRevision:expected.expectedRevision}, {...expected, expectedId:"invalid"},
         {...expected, expectedRevision:0}, {...expected, expectedRevision:Number.MAX_SAFE_INTEGER + 1}, {...expected, extra:true}]) {
         await assert.rejects(identity.connections.remove(name, invalid), {name:"TypeError"});
     }
@@ -2039,7 +2039,7 @@ test("Connection testing selects the named configuration and validates before ne
     await assert.rejects(identity.connections.test({name:"broad", ...expectRecord(broad)}), conflict);
 });
 
-test("saved test metadata is compatible with older records and tracks the credential generation", async () => {
+test("saved test metadata is required and tracks the credential generation", async () => {
     const {database, make} = fixture();
     const vault = make();
     await vault.initialize({password});
@@ -2053,9 +2053,24 @@ test("saved test metadata is compatible with older records and tracks the creden
         await assert.rejects(identity.connections.update("saved", {[key]:null}), TypeError);
     }
 
-    // Legacy storage has neither field. Both public projections expose the same nullable pair.
-    const [{lastTestedAt, lastTestSucceeded, ...legacy}] = database.records("connections");
-    database.putRecord("connections", legacy);
+    // Reject incomplete or inconsistent storage before metadata or network admission.
+    const [persisted] = database.records("connections");
+    assert.equal(persisted.lastTestedAt, null);
+    assert.equal(persisted.lastTestSucceeded, null);
+    const {lastTestedAt, lastTestSucceeded, ...base} = persisted;
+    setGlobal("fetch", () => assert.fail("Invalid saved test metadata must block the Connection test."));
+    for (const damaged of [
+        base, {...base, lastTestedAt}, {...base, lastTestSucceeded},
+        {...persisted, lastTestSucceeded:true}, {...persisted, lastTestedAt:"2026-03-01T00:00:00Z"},
+        {...persisted, lastTestedAt:"2026-02-30T00:00:00Z", lastTestSucceeded:false},
+        {...persisted, lastTestedAt:"2026-03-01T00:00:00Z", lastTestSucceeded:0}
+    ]) {
+        database.putRecord("connections", damaged);
+        await assert.rejects(identity.connections.getInfo("saved"), /Connection test metadata is damaged/);
+        await assert.rejects(identity.connections.test({name:"saved"}), /Connection test metadata is damaged/);
+        assert.deepEqual(database.records("connections"), [damaged]);
+    }
+    database.putRecord("connections", persisted);
     assert.deepEqual(await vault.connections.getInfo("saved", scope), created);
     assert.deepEqual(await identity.connections.list(), [created]);
     setGlobal("fetch", async () => new Response(null, {status:204}));

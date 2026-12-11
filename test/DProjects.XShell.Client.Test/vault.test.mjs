@@ -36,6 +36,7 @@ function makeCore({bus, config}) {
     const groups = {secrets:{}, keys:{}, certificates:{}};
     for (const [operation, [index]] of Object.entries(resourceOptionSpecs)) {
         const [collection, method] = operation.split(".");
+        if (!Object.hasOwn(groups, collection)) continue;
         const requestIndex = ["secrets.set", "keys.create", "certificates.import"].includes(operation) ? index + 1 : index;
         groups[collection][method] = (...args) => {
             args[requestIndex] = {epoch:core.sessionEpoch(), ...args[requestIndex], scope:{identityId:ownerId, ...args[requestIndex]?.scope}};

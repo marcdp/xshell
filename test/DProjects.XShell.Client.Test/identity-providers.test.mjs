@@ -89,14 +89,18 @@ test("providers enforce native Identity and Vault ownership and recover incomple
             pending.onerror = () => reject(pending.error);
         });
         const uuid = crypto.randomUUID(), date = new Date().toISOString();
-        const open = indexedDB.open(name, 2);
-        open.onupgradeneeded = () => {
-            const store = open.result.createObjectStore("identities", {keyPath:"id"});
-            store.createIndex("name", "name", {unique:true});
-            store.add({id:uuid, name:"legacy", label:"Legacy", description:"", issuer:null, subject:null,
-                claims:[{type:"team", value:"original"}], createdAt:date, modifiedAt:date, lastUsedAt:null, revision:1});
-        };
-        (await request(open)).close();
+        const storedOwner = {id:uuid, name:"stored-owner", label:"Stored owner", description:"", issuer:null, subject:null,
+            claims:[{type:"team", value:"original"}], createdAt:date, modifiedAt:date, lastUsedAt:null, revision:1, provider:"manual"};
+        async function seedRegistry(version, record) {
+            const open = indexedDB.open(name, version);
+            open.onupgradeneeded = () => {
+                const store = open.result.createObjectStore("identities", {keyPath:"id"});
+                store.createIndex("name", "name", {unique:true});
+                store.add(record);
+            };
+            (await request(open)).close();
+        }
+        await seedRegistry(3, storedOwner);
 
         const observed = {};
         class Fixture {
@@ -134,9 +138,9 @@ test("providers enforce native Identity and Vault ownership and recover incomple
             second:{label:"Second", implementation:"/fixture.js", options:{id:"second"}}};
         const dependencies = {config, bus, services, loader, jsonValidator:new JsonValidator()};
         const identities = new Identities(dependencies, {providers});
-        const migrated = await identities.getInfo(uuid);
-        check(migrated.provider === "manual" && migrated.claims[0].value === "original" &&
-            migrated.modifiedAt === date && migrated.revision === 1, "The v2 record did not survive migration");
+        const openedOwner = await identities.getInfo(uuid);
+        check(Object.keys(openedOwner).length === Object.keys(storedOwner).length && Object.keys(storedOwner).every(key =>
+            JSON.stringify(openedOwner[key]) === JSON.stringify(storedOwner[key])), "The current-schema Identity changed");
         const obsolete = indexedDB.open(name, 2);
         try { (await request(obsolete)).close(); throw new Error("The old schema reopened"); }
         catch (error) { check(error.name === "VersionError", error.message); }
@@ -247,24 +251,31 @@ test("providers enforce native Identity and Vault ownership and recover incomple
         check(!await identities.has(item.id) && !observed.removalHookRead, "Local removal reached a provider hook");
         check(!((await vault.orphans.list({collection:"keys"})).some(row => row.identityId === item.id)), "Cascade left a managed resource behind");
 
-        // Recreate a historical registry around a real encrypted Vault record in this isolated browser.
-        await edit(uuid, "set", ["legacy-token", "persisted-vault-value"], "secrets");
-        const {provider, ...historical} = await identities.getInfo(uuid);
+        // A historical registry cannot be opened, migrated, or used to classify existing Vault ownership.
+        await edit(uuid, "set", ["stored-token", "persisted-vault-value"], "secrets");
+        const {provider, ...historical} = storedOwner;
         unavailable.dispose();
         identities.dispose();
         await request(indexedDB.deleteDatabase(name));
-        const historicalDb = indexedDB.open(name, 2);
-        historicalDb.onupgradeneeded = () => {
-            const store = historicalDb.result.createObjectStore("identities", {keyPath:"id"});
-            store.createIndex("name", "name", {unique:true});
-            store.add(historical);
-        };
-        (await request(historicalDb)).close();
-        const upgraded = new Identities(dependencies, {providers});
-        const restored = await upgraded.get(uuid);
-        check(JSON.stringify(await restored.getInfo()) === JSON.stringify(migrated), "Migration changed the exact historical Identity");
-        check(await restored.secrets.get("legacy-token") === "persisted-vault-value", "A migrated Identity lost its encrypted Vault resource");
-        upgraded.dispose();
+        await seedRegistry(2, historical);
+        const rejected = new Identities(dependencies, {providers});
+        await rejects(rejected.get(uuid), /identity-schema-unsupported/);
+        await rejects(vault.orphans.list(), /identity-schema-unsupported/);
+        const preserved = await request(indexedDB.open(name, 2));
+        try {
+            check(JSON.stringify(await request(preserved.transaction("identities").objectStore("identities").getAll())) ===
+                JSON.stringify([historical]), "The unsupported registry changed");
+        } finally { preserved.close(); }
+        rejected.dispose();
+
+        // Restore the exact current-schema fixture record and verify the Vault resource survived.
+        await request(indexedDB.deleteDatabase(name));
+        await seedRegistry(3, storedOwner);
+        const reopened = new Identities(dependencies, {providers});
+        const restored = await reopened.get(uuid);
+        check(restored.id === storedOwner.id && (await restored.getInfo()).provider === "manual", "Current ownership changed");
+        check(await restored.secrets.get("stored-token") === "persisted-vault-value", "Rejecting the registry changed Vault resources");
+        reopened.dispose();
         vault.dispose();
     }, ["provider-workflows"], {realTime:true});
 });

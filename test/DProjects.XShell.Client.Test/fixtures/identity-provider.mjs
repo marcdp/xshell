@@ -38,8 +38,7 @@ export function withTestIdentityProvider(Identities, dependencies) {
 
 export function managedVaultFixture(vault, manage, defaultOwner, config, profileId) {
     // Exercise the real document and worker validation with explicitly owned fixture resources.
-    const options = {...resourceOptionSpecs, "connections.create":[1], "connections.has":[1], "connections.getInfo":[1],
-        "connections.list":[0], "connections.update":[2], "connections.remove":[1], "connections.test":[0]};
+    const options = {...resourceOptionSpecs, "connections.test":[0]};
     const database = indexedDBName("identities", config?.app?.basePath ?? "", profileId);
     const groups = {secrets:{}, keys:{}, certificates:{}, connections:{...vault.connections}};
     for (const [operation, [index]] of Object.entries(options)) {

@@ -51,7 +51,7 @@ export default {
         <x-datafields x-if="state.status != 'uninitialized'">
 
             <x-datafield label="Master password" class="no-padding" x-if="state.status == 'unlocked'" description="Change your master password to secure your vault.">
-                <x-button class="light" label="Change vault master password" icon="x-password" command="changePassword" x-attr:disabled="state.busy"></x-button>
+                <x-button class="light" label="Change master password" icon="x-password" command="changePassword" x-attr:disabled="state.busy"></x-button>
             </x-datafield>
 
             <x-datafield label="Passkeys" class="no-padding" collapsible x-if="state.status == 'unlocked'" description="Manage your passkeys to unlock the vault.">
@@ -80,7 +80,7 @@ export default {
                 <x-empty class="plain" x-if="!state.passkeys.length && !state.inventoryErrors.passkeys && !state.loading" icon="x-key" label="No passkeys"></x-empty>
             </x-datafield>
 
-            <x-datafield x-if="state.status == 'unlocked' && state.orphans.length > 0" label="Verified orphans" class="no-padding" collapsible description="Resources that are verified but orphaned, and can be safely removed.">
+            <x-datafield x-if="state.status == 'unlocked' && (state.orphans.length > 0 || state.inventoryErrors.orphans)" label="Verified orphans" class="no-padding" collapsible description="Resources that are verified but orphaned, and can be safely removed.">
                 <x-notice x-if="state.inventoryErrors.orphans" type="error" x-attr:message="state.inventoryErrors.orphans"></x-notice>
                 <x-listview view="details" aria-label="Verified orphans" class="orphans">
                     <x-listview-head>
@@ -117,7 +117,7 @@ export default {
 
             <x-datafield label="Reset" class="no-padding"                    
                 description="Resetting Vault permanently removes confidential resources and local authentication registrations for this Profile. Independent Identities are preserved.">
-                <x-button class="light"label="Reset vault" command="resetVault" x-attr:disabled="state.busy"></x-button>
+                <x-button class="light" label="Reset vault" icon="x-reset" command="resetVault" x-attr:disabled="state.busy"></x-button>
             </x-datafield>
 
             <x-datafield type="select" label="Session duration" description="Changes apply the next time you unlock the vault." x-prop:domain="state.sessionDurations" x-model="state.sessionMinutes" x-on:change="saveSessionMinutes" x-attr:disabled="state.busy" x-if="state.status == 'unlocked'"></x-datafield>

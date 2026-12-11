@@ -1,14 +1,7 @@
 import {hasOnlyIdentityFields} from "./metadata.js";
 import {accessIdentityResource} from "../vault/vault.js";
-import {isResourceMutation, resourceOptionSpecs} from "../vault/protocol.js";
+import {resourceOptionSpecs, expectedRecordFields} from "../vault/protocol.js";
 import {prepareFetch} from "../vault/connections/transport.js";
-
-const connectionOptions = Object.freeze({
-    "connections.create":[1, ["realm", "authType", "authInfo", "label", "description"]],
-    "connections.has":[1], "connections.getInfo":[1], "connections.list":[0],
-    "connections.update":[2, ["expectedId", "expectedRevision"]],
-    "connections.remove":[1, ["expectedId", "expectedRevision"]]
-});
 
 function scopedOptions(options, fields) {
     // Check descriptors before reading or copying fields, including matching owner selectors.
@@ -35,8 +28,8 @@ export function identityResources(resolve, database, id, signal, permit, provisi
 
     // Only named methods with explicit option positions and fields can enter Vault.
     const groups = {secrets:{}, keys:{}, certificates:{}, connections:{}};
-    for (const [operation, [index, fields = []]] of Object.entries({...resourceOptionSpecs, ...connectionOptions})) {
-        if (!permit && isResourceMutation(operation)) continue;
+    for (const [operation, [index, fields = [], mutation]] of Object.entries(resourceOptionSpecs)) {
+        if (!permit && mutation) continue;
         const [collection, method] = operation.split(".");
         const allowed = [...fields, "interactive", "signal"];
         groups[collection][method] = async (...args) => {
@@ -58,7 +51,7 @@ export function identityResources(resolve, database, id, signal, permit, provisi
     if (!provisioning) groups.connections.test = async (...args) => {
         if (args.length < 1 || args.length > 2) throw new TypeError("Invalid Identity Connection test arguments.");
         const [options, init = {}] = args;
-        const definition = scopedOptions(options, ["name", "url", "expectedId", "expectedRevision", "realm", "authType", "authInfo"]);
+        const definition = scopedOptions(options, ["name", "url", ...expectedRecordFields, "realm", "authType", "authInfo"]);
         const {interactive = true, signal:caller} = scopedOptions(init, ["interactive", "signal"]);
         if (caller !== undefined && !(caller instanceof AbortSignal)) throw new TypeError("Connection test cancellation requires an AbortSignal.");
         return invoke("connections.test", [{...definition, identityId:id}], interactive, caller ? AbortSignal.any([signal, caller]) : signal);

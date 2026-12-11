@@ -58,10 +58,10 @@ function rawPort(host, receive) {
     const post = data => left.postMessage({instance, ...data});
     const invoke = (method, args = [], extra) => {
         const id = ++sequence;
-        const index = resourceOptionSpecs[method]?.[0] ?? (method === "connections.update" ? 2 : 1);
+        const index = resourceOptionSpecs[method]?.[0];
         // The raw helper gives normally admitted fixtures an explicit owner. Direct post tests malformed envelopes unchanged.
         let interaction;
-        if (Object.hasOwn(resourceOptionSpecs, method) && args.length <= index + 1 &&
+        if (index !== undefined && !method.startsWith("connections.") && args.length <= index + 1 &&
             (args[index] === undefined || args[index] && Object.getPrototypeOf(args[index]) === Object.prototype)) {
             const {interactive, ...options} = args[index] ?? {};
             interaction = interactive ?? (method === "secrets.get" && args[index]?.identityId !== null);
@@ -775,7 +775,15 @@ test("the worker authenticates ownership independently of index entries and reje
         assert.equal((await create("original", {identityId:null})).type, "failure");
         assert.equal((await create("original", {...selected, ...(store === "secrets" && {createOnly:true})})).type, "failure");
         assert.equal((await create("original", other)).type, "result");
-        assert.equal((await call(store + ".remove", "original", other)).type, "result");
+        const otherInfo = (await call(store + ".getInfo", "original", other)).value;
+        const expected = {expectedId:otherInfo.id, expectedRevision:otherInfo.revision};
+        assert.equal(otherInfo.identityId, second.id);
+        assert.equal((await call(store + ".remove", "original", {...selected, ...expected})).error.code, "vault-resource-conflict");
+        assert.equal((await call(store + ".remove", "original", {...other, ...expected, expectedRevision:otherInfo.revision + 1})).error.code,
+            "vault-resource-conflict");
+        assert.equal((await call(store + ".remove", "original", {...other, ...expected})).type, "result");
+        assert.equal((await call(store + ".getInfo", "original", other)).value, undefined);
+        assert.equal((await call(store + ".remove", "original", {...other, ...expected})).error.code, "vault-resource-conflict");
         const records = vault.records(store);
         const original = records.find(record => record.name === "original");
         const misplaced = [
@@ -1501,6 +1509,8 @@ test("Vault worker initializes once, rejects incompatible handshakes, and allowl
     for (const [method, args, extra] of [
         ["__proto__", []], ["constructor", []], ["secrets.get.call", []], ["sessionEpoch", []],
         ["keys.sign", ["key", "not binary"]], ["secrets.has", [[]]], ["keys.list", [42]],
+        ["secrets.list", [{identityId:fixtureOwnerId}, {}]], ["connections.list", []],
+        ["connections.list", [{identityId:fixtureOwnerId}, {}]], ["connections.list", [{identityId:fixtureOwnerId, extra:true}]],
         ["secrets.get", ["missing", {interactive:"yes"}]], ["lock", [], {unexpected:true}],
         ["unlock", [{password, remember:true}]], ["unlockWithPasskey", [{remember:true}]]
     ]) {
@@ -1509,6 +1519,15 @@ test("Vault worker initializes once, rejects incompatible handshakes, and allowl
         assert.equal(response.error.name, "TypeError", method);
         assert.equal(response.state.status, "unlocked");
     }
+    for (const options of [{expectedId:fixtureOwnerId}, {expectedRevision:1}, {expectedId:"invalid", expectedRevision:1},
+        {expectedId:fixtureOwnerId, expectedRevision:0}, {expectedId:fixtureOwnerId, expectedRevision:Number.MAX_SAFE_INTEGER + 1}]) {
+        const response = await a.invoke("secrets.remove", ["missing", options]).result;
+        assert.equal(response.error.name, "TypeError");
+        assert.equal(response.error.message, "Invalid Vault record preconditions.");
+    }
+    const conflicting = await a.invoke("secrets.set", ["missing", "value",
+        {createOnly:true, expectedId:fixtureOwnerId, expectedRevision:1}]).result;
+    assert.equal(conflicting.error.message, "Invalid Vault record preconditions.");
     assert.equal((await a.invoke("secrets.get", ["missing"]).result).value, undefined);
     const saving = a.invoke("secrets.set", ["token", {test:true}]);
     a.post({type:"request", id:saving.id, method:"secrets.remove", args:["token"]});

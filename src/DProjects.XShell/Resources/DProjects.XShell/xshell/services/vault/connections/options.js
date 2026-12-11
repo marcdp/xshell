@@ -1,11 +1,10 @@
-import {checkResourceName, checkIdentityId, isJsonValue, isRecord, record} from "../protocol.js";
-import {validIdentityId, validRevision} from "../../identities/metadata.js";
+import {checkResourceName, checkIdentityId, isJsonValue, isRecord, record, resourceOptionSpecs, expectedRecordFields, checkExpectedRecord} from "../protocol.js";
 import {checkData, getProvider} from "./registry.js";
 import {normalizeRealm, requestTarget} from "./realm.js";
 
 const metadata = ["label", "description"];
 const credentials = ["realm", "authType", "authInfo"];
-const preconditions = ["expectedId", "expectedRevision"];
+const expectedError = "Connection preconditions require an expected UUID and positive safe integer revision.";
 
 function checkOptions(value, required, optional = []) {
     // Validate before reading field values, including data that structured cloning would drop.
@@ -23,16 +22,6 @@ function checkDefinition(value) {
     checkData(getProvider(value.authType), value.authInfo);
 }
 
-function checkExpected(value) {
-    // Both fields are required for an expected-record check.
-    if (preconditions.every(field => !Object.hasOwn(value, field))) return;
-    const {expectedId, expectedRevision} = value;
-    if (!validIdentityId(expectedId) || !validRevision(expectedRevision)) {
-        throw new TypeError("Connection preconditions require an expected UUID and positive safe integer revision.");
-    }
-    return {expectedId, expectedRevision};
-}
-
 export function checkConnectionArguments(method, args) {
     // Network tests admit locally in the worker at each protected boundary.
     if (method === "connections.fetch" || !method.startsWith("connections.")) return;
@@ -44,9 +33,9 @@ export function checkConnectionArguments(method, args) {
         const [options] = args;
         if (args.length !== 1) throw new TypeError("Invalid Connection test arguments.");
         if (isRecord(options) && Object.hasOwn(options, "name")) {
-            checkOptions(options, ["identityId", "name"], ["url", ...preconditions]);
+            checkOptions(options, ["identityId", "name"], ["url", ...expectedRecordFields]);
             checkResourceName(options.name, "Connection");
-            checkExpected(options);
+            checkExpectedRecord(options, expectedError);
         } else {
             checkOptions(options, ["identityId", ...credentials], ["url"]);
             checkDefinition(options);
@@ -60,13 +49,12 @@ export function checkConnectionArguments(method, args) {
     const list = method === "connections.list";
     const create = method === "connections.create";
     const update = method === "connections.update";
-    const remove = method === "connections.remove";
-    const index = list ? 0 : update ? 2 : 1;
+    if (!Object.hasOwn(resourceOptionSpecs, method)) return;
+    const [index, fields = []] = resourceOptionSpecs[method];
     if (args.length !== index + 1) throw new TypeError("Invalid Connection request arguments.");
     if (!list) checkResourceName(args[0], "Connection");
     const options = args[index];
-    checkOptions(options, create ? ["identityId", ...credentials] : ["identityId"],
-        create ? metadata : update || remove ? preconditions : []);
+    checkOptions(options, create ? ["identityId", ...credentials] : ["identityId"], fields);
     const identityId = checkIdentityId(options.identityId);
     if (create) {
         checkMetadata(options);
@@ -80,5 +68,5 @@ export function checkConnectionArguments(method, args) {
             throw new TypeError("Invalid Connection configuration.");
         }
     }
-    return {identityId, expected:checkExpected(options)};
+    return {identityId, expected:checkExpectedRecord(options, expectedError)};
 }

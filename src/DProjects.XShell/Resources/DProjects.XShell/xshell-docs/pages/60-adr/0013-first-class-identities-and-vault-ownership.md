@@ -137,9 +137,8 @@ Use the existing `indexedDBName("identities", basePath, profileId)` convention. 
 `xshell-identities@work` for root Work, and `/apps/demo:xshell-identities@work` for Work at `/apps/demo/`. Browser origins, application mounts,
 and Profiles have distinct storage scopes. Vault retains its own database. See [ADR-0011](0011-profiles.md).
 
-Schema version 2 keeps the UUID primary key and enforces name uniqueness with an IndexedDB index. Version 1 is rejected without migration
-or deletion. Use a fresh Profile or mount for development initialization. The Vault worker protocol advances to 23 to reject a running worker
-that only understands Identity schema 1; Vault's database schema and encrypted formats do not change.
+The initial implementation of this decision introduced Identity schema 2 to enforce name uniqueness and advanced the Vault worker protocol to 23.
+See [Identity storage](../30-subsystems/70-identity.md#storage-and-privacy) for the current supported schema and compatibility policy.
 
 ## Vault resource ownership
 

@@ -1,6 +1,5 @@
 import {requireIdentityMaintenance, useStorage} from "../../utils/storage-maintenance.js";
-import {identitySnapshot, MANUAL_PROVIDER} from "./metadata.js";
-import {withIdentityLifecycle} from "../../utils/identity.js";
+import {identitySnapshot} from "./metadata.js";
 
 const STORE = "identities";
 const VERSION = 3;
@@ -54,21 +53,13 @@ export default class IdentitiesRegistry {
     // methods
     async prepare(create = true) {
         if (this.#prepared) return;
-        const open = async migrate => {
-            if (this.#prepared) return;
+        try {
             await useStorage(this.#name, async () => {
-                const database = await this.#open(this.#signal, create, undefined, migrate);
+                if (this.#prepared) return;
+                const database = await this.#open(this.#signal, create);
                 database.close();
                 this.#prepared = true;
             }, {signal:AbortSignal.any([this.#signal, AbortSignal.timeout(5000)]), required:true});
-        };
-        try {
-            try { await open(false); }
-            catch (error) {
-                if (error.code !== "identity-schema-migration-required") throw error;
-                // Drain ownership-changing operations from older workers before allowing the v2 upgrade.
-                await withIdentityLifecycle(this.#name, "exclusive", this.#signal, () => open(true));
-            }
         } catch (error) {
             if (error.code !== "identity-registry-unavailable") throw error;
         }
@@ -152,10 +143,10 @@ export default class IdentitiesRegistry {
         }, signal, checkCurrent);
     }
 
-    #open(signal, create, initialize, migrate = false) {
+    #open(signal, create, initialize) {
         // Historical contexts cannot open v3. A timed-out open can never perform a late upgrade.
         return new Promise((resolve, reject) => {
-            let stale = false, upgrading = false, missing = false, incompatible = false, needsMigration = false, request, upgradeError;
+            let stale = false, upgrading = false, missing = false, incompatible = false, request, upgradeError;
             const cancel = () => {
                 // Once the upgrade has begun, its abort or completion must settle before releasing admission.
                 if (upgrading) {
@@ -177,39 +168,20 @@ export default class IdentitiesRegistry {
             signal.addEventListener("abort", cancel, {once:true});
             request.onblocked = () => fail(new Error("The Identity database is blocked by another connection."));
             request.onerror = () => fail(missing ? Object.assign(new Error("The authoritative Identity registry is unavailable."),
-                {code:"identity-registry-unavailable"}) : needsMigration ? Object.assign(new Error("Identity database migration is required."),
-                {code:"identity-schema-migration-required"}) : incompatible || request.error?.name === "VersionError" ? schemaError() :
+                {code:"identity-registry-unavailable"}) : incompatible || request.error?.name === "VersionError" ? schemaError() :
                 upgradeError ?? new Error("Unable to open the Identity database.", {cause:request.error}));
             request.onupgradeneeded = ({oldVersion}) => {
                 clearTimeout(timer);
                 missing = !create && oldVersion === 0;
-                needsMigration = oldVersion === 2 && !migrate;
-                incompatible = oldVersion !== 0 && !(oldVersion === 2 && migrate);
+                incompatible = oldVersion !== 0;
                 if (stale || signal.aborted || incompatible || missing) request.transaction.abort();
                 else {
                     upgrading = true;
                     // A fresh replacement initializes the schema and inventory in the same versionchange transaction.
                     try {
-                        if (oldVersion === 0) {
-                            const store = request.result.createObjectStore(STORE, {keyPath:"id"});
-                            store.createIndex("name", "name", {unique:true});
-                            initialize?.(store);
-                        } else {
-                            const db = request.result;
-                            if (db.objectStoreNames.length !== 1 || !db.objectStoreNames.contains(STORE)) throw schemaError();
-                            const store = request.transaction.objectStore(STORE);
-                            this.#checkStore(store);
-                            const scan = store.openCursor();
-                            scan.onsuccess = () => {
-                                const cursor = scan.result;
-                                if (!cursor) return;
-                                try {
-                                    if (Object.hasOwn(cursor.value, "provider")) throw schemaError();
-                                    cursor.update(identitySnapshot({...cursor.value, provider:MANUAL_PROVIDER}));
-                                    cursor.continue();
-                                } catch (error) { upgradeError = error; request.transaction.abort(); }
-                            };
-                        }
+                        const store = request.result.createObjectStore(STORE, {keyPath:"id"});
+                        store.createIndex("name", "name", {unique:true});
+                        initialize?.(store);
                     }
                     catch (error) { upgradeError = error; request.transaction.abort(); }
                 }
@@ -248,7 +220,7 @@ export default class IdentitiesRegistry {
                     initializeReplacement(store);
                     initialized = true;
                 }
-            }, Boolean(initializeReplacement));
+            });
             try {
                 if (initialized) return;
                 check();

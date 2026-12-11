@@ -138,7 +138,9 @@ The [OPFS provider](130-filesystems.md) still uses `opfs:` and logical root `/`.
 not at bootstrap, profile creation, or listing. Read-only access never creates it. Legacy origin-root files are not moved, copied,
 scanned for migration, or removed, and are no longer visible through the normal provider.
 
-Existing standard databases remain accessible in place. Historical custom log databases are not renamed, merged, or deleted on update.
+Supported databases remain accessible in place. See [Identity storage](70-identity.md#storage-and-privacy) and
+[Vault storage](100-vault.md#vault-storage) for their independent schema policies.
+Historical custom log databases are not renamed, merged, or deleted on update.
 Private registry metadata identifies previously registered non-default stores by their exact `:logs:` names for estimates, diagnostics, and
 explicit removal. A formerly shared Default custom store, or any unregistered store, is not owned by a profile. No new custom names are registered.
 See [Persistent logging](150-logging.md) for logging and how to inspect historical records.

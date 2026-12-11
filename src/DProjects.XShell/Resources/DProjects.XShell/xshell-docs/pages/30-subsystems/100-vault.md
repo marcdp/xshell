@@ -758,7 +758,8 @@ Resolve the owning Identity first. Supply either `name` or `authType`, `realm`, 
 realm. The worker authenticates and rechecks the saved record before sending a request. Tests use the selected configuration even when
 ordinary Fetch would choose a more specific realm. Saved credentials stay in the worker.
 
-The read-only fields `lastTestedAt` and `lastTestSucceeded` start at `null` on new and previously stored Connections without test metadata.
+The read-only fields `lastTestedAt` and `lastTestSucceeded` start at `null` on new Connections. Stored Connections must explicitly contain
+both fields, either both `null` or a UTC timestamp and a Boolean. Incomplete or invalid pairs are rejected without repair.
 A completed saved test records its UTC completion timestamp and whether the result was HTTP 2xx. A non-2xx response or a failed exchange
 after dispatch, including a network failure, records `false`. Cancelled tests and tests rejected before dispatch preserve the previous result. Draft tests and
 ordinary authenticated Fetch leave both fields alone. Vault stores only the timestamp and Boolean outcome, and emits `vault:changed` with

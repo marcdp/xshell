@@ -21,7 +21,7 @@ const CERTIFICATE_IMPORT_FIELDS = ["type", "format", "fileName"];
 const MIN_PASSWORD_LENGTH = 12;
 const MAX_DIGEST_NONCE_ENTRIES = 1024;
 const MAX_DIGEST_NONCE_COUNT = 0xffffffff;
-const ORPHAN_COLLECTIONS = Object.freeze({
+const RESOURCE_COLLECTIONS = Object.freeze({
     secrets:[SECRET_STORE, "Secret", secretPurpose, secretNamePurpose],
     keys:[KEY_STORE, "Key", keyPurpose, keyNamePurpose],
     certificates:[CERTIFICATE_STORE, "Certificate", certificatePurpose, certificateNamePurpose],
@@ -115,7 +115,7 @@ export function checkNamedArguments(method, args, options) {
     // Reject malformed named requests before prompting; execution still checks its own inputs and session.
     const [collection, operation] = method.split(".");
     if (!["secrets", "keys", "certificates"].includes(collection) || operation === "list") return;
-    const [, kind] = ORPHAN_COLLECTIONS[collection];
+    const [, kind] = RESOURCE_COLLECTIONS[collection];
     if (operation === "update") namedMetadata(args[1], kind);
     if (method === "secrets.set") {
         namedMetadata(options);
@@ -153,11 +153,6 @@ function validLastUsedAt(value) {
 function shouldUpdateLastUsedAt(previous, now) {
     // Record the first qualifying usage in a newer UTC calendar minute.
     return previous === null || (typeof previous === "string" && Math.floor(now / 60_000) > Math.floor(Date.parse(previous) / 60_000));
-}
-
-function connectionTestMetadata({lastTestedAt = null, lastTestSucceeded = null}) {
-    // Older records omit both fields and begin with no recorded test.
-    return {lastTestedAt, lastTestSucceeded};
 }
 
 function newRecordId() {
@@ -330,30 +325,29 @@ export default class VaultCore {
     // Bind stable entity APIs to this vault's session-checked operations.
     #secrets = Object.freeze({
         set: (name, value, options, request) => this.#setSecret(name, value, options, request),
-        has: (name, request) => this.#hasNamedRecord(SECRET_STORE, name, "Secret", request),
+        has: (name, request) => this.#hasNamedRecord("secrets", name, request),
         get: (name, request) => this.#getSecret(name, request),
-        getInfo: (name, request) => this.#getSecretInfo(name, request),
-        list: request => this.#listNamedInfo(SECRET_STORE, request, (record, session) => this.#secretInfo(record, session)),
-        remove: (name, request) => this.#removeSecret(name, request)
+        getInfo: (name, request) => this.#getNamedInfo("secrets", name, request),
+        list: request => this.#listNamedInfo("secrets", request),
+        remove: (name, request) => this.#removeNamedResource("secrets", name, request)
     });
     #keys = Object.freeze({
         create: (name, options, request) => this.#createKey(name, options, request),
-        has: (name, request) => this.#hasNamedRecord(KEY_STORE, name, "Key", request),
-        getInfo: (name, request) => this.#getKeyInfo(name, request),
-        list: request => this.#listNamedInfo(KEY_STORE, request, (record, session) => this.#readKeyInfo(record, session)),
+        has: (name, request) => this.#hasNamedRecord("keys", name, request),
+        getInfo: (name, request) => this.#getNamedInfo("keys", name, request),
+        list: request => this.#listNamedInfo("keys", request),
         update: (name, options, request) => this.#updateKey(name, options, request),
-        remove: (name, request) => this.#deleteKey(name, request),
+        remove: (name, request) => this.#removeNamedResource("keys", name, request),
         sign: (name, data, request) => this.#signKey(name, data, request),
         verify: (name, data, signature, request) => this.#verifyKey(name, data, signature, request)
     });
     #certificates = Object.freeze({
         import: (name, data, options, request) => this.#importCertificate(name, data, options, request),
-        has: (name, request) => this.#hasNamedRecord(CERTIFICATE_STORE, name, "Certificate", request),
-        getInfo: (name, request) => this.#getCertificateInfo(name, request),
-        list: request => this.#listNamedInfo(CERTIFICATE_STORE, request, async (record, session) =>
-            this.#certificateInfo(record, await this.#readCertificateInfoFields(record, session))),
+        has: (name, request) => this.#hasNamedRecord("certificates", name, request),
+        getInfo: (name, request) => this.#getNamedInfo("certificates", name, request),
+        list: request => this.#listNamedInfo("certificates", request),
         update: (name, options, request) => this.#updateCertificate(name, options, request),
-        remove: (name, request) => this.#removeCertificate(name, request)
+        remove: (name, request) => this.#removeNamedResource("certificates", name, request)
     });
     #passkeys = Object.freeze({
         add: (options, request) => this.#addPasskey(options, request),
@@ -591,7 +585,7 @@ export default class VaultCore {
                 if (keys.some(store => store.length)) throw new Error("Uninitialized Vault storage is not empty.");
             } else {
                 const session = await this.#session(context);
-                const owned = Object.values(ORPHAN_COLLECTIONS).map(([store, kind, , namePurpose]) => ({store, kind, namePurpose, records:[]}));
+                const owned = Object.values(RESOURCE_COLLECTIONS).map(([store, kind, , namePurpose]) => ({store, kind, namePurpose, records:[]}));
                 const records = await this.#readRecord(owned.map(group => group.store), (_, transaction) =>
                     owned.map(group => transaction.objectStore(group.store).getAll()), session);
                 for (const [index, group] of owned.entries()) {
@@ -630,8 +624,8 @@ export default class VaultCore {
 
     async listOrphans({collection} = {}, request) {
         // Scan primary stores, including unindexed records, and authenticate before classifying absence.
-        const collections = collection ? [collection] : Object.keys(ORPHAN_COLLECTIONS);
-        const stores = collections.map(name => ORPHAN_COLLECTIONS[name][0]);
+        const collections = collection ? [collection] : Object.keys(RESOURCE_COLLECTIONS);
+        const stores = collections.map(name => RESOURCE_COLLECTIONS[name][0]);
         return this.withResourceScope(undefined, request, async admitted => {
             const session = await this.#session(admitted);
             const inventories = await this.#readRecord(stores, (_, transaction) => stores.map(name => transaction.objectStore(name).getAll()), session);
@@ -642,12 +636,12 @@ export default class VaultCore {
             const items = [];
             for (const [index, records] of inventories.entries()) {
                 const collection = collections[index];
-                const [, kind, purpose] = ORPHAN_COLLECTIONS[collection];
+                const [, kind, purpose] = RESOURCE_COLLECTIONS[collection];
                 for (const record of records) {
                     if (owners.has(record.identityId)) continue;
                     const [label, description] = await this.#readFields(record, session, purpose, ["label", "description"], kind);
                     const {id, identityId, name, createdAt, modifiedAt, lastUsedAt, revision} = record;
-                    const test = collection === "connections" ? connectionTestMetadata(record) : {};
+                    const test = collection === "connections" ? {lastTestedAt:record.lastTestedAt, lastTestSucceeded:record.lastTestSucceeded} : {};
                     items.push({collection, id, identityId, name, label, description, createdAt, modifiedAt, lastUsedAt, ...test, revision});
                 }
             }
@@ -657,7 +651,7 @@ export default class VaultCore {
 
     async removeOrphan({collection, id, identityId, expectedRevision}, request) {
         // Hold exclusive admission through the final guarded delete, preventing cooperative owner changes.
-        const [storeName, kind, , namePurpose] = ORPHAN_COLLECTIONS[collection];
+        const [storeName, kind, , namePurpose] = RESOURCE_COLLECTIONS[collection];
         const signal = AbortSignal.any([request.signal, this.#ownershipSession.signal]);
         this.assertSession(request);
         await withIdentityLifecycle(this.#identityDatabase, "exclusive", signal, async () => {
@@ -722,7 +716,7 @@ export default class VaultCore {
 
     #validateOrphanCandidate(collection, item) {
         // Check the encrypted payload envelope without decrypting credentials, keys, or file contents.
-        const [, kind] = ORPHAN_COLLECTIONS[collection];
+        const [, kind] = RESOURCE_COLLECTIONS[collection];
         if (collection === "connections") this.#validateConnectionRecord(item);
         else if (collection === "keys") this.#validateKeyRecord(item);
         else if (collection === "certificates") this.#validateCertificateRecord(item);
@@ -737,7 +731,7 @@ export default class VaultCore {
 
     async #authenticateOrphanCandidate(collection, item, session) {
         this.#validateOrphanCandidate(collection, item);
-        const [, kind, , namePurpose] = ORPHAN_COLLECTIONS[collection];
+        const [, kind, , namePurpose] = RESOURCE_COLLECTIONS[collection];
         await this.#authenticateName(item, session, namePurpose, kind);
     }
 
@@ -1009,33 +1003,6 @@ export default class VaultCore {
         return value;
     }
 
-    async #getSecretInfo(name, request) {
-        // Retrieve decrypted metadata for one named secret.
-        checkResourceName(name);
-        const session = await this.#session(request);
-        const record = await this.#findNamedRecord(SECRET_STORE, name, session);
-        this.assertSession(session);
-        if (!record) return undefined;
-        const info = await this.#secretInfo(record, session);
-        this.assertSession(session);
-        return info;
-    }
-
-    async #removeSecret(name, request) {
-        // Delete one named secret from the vault.
-        checkResourceName(name);
-        const session = await this.#session(request);
-        const record = await this.#findNamedRecord(SECRET_STORE, name, session);
-        this.assertSession(session);
-        assertNamedPrecondition(record, session.scope);
-        if (!record) return;
-        this.#validateNamedRecord(record);
-        await this.#authenticateName(record, session, secretNamePurpose, "Secret");
-        await this.#deleteNamedRecord(SECRET_STORE, record, secretNamePurpose, session, "Secret");
-        this.#notifyChanged("secret", "removed");
-        this.assertSession(session);
-    }
-
     async #createKey(name, options = {}, request) {
         // Check the requested identity and key parameters before generating anything.
         checkResourceName(name, "Key");
@@ -1089,18 +1056,6 @@ export default class VaultCore {
         return this.#keyInfo(record, parameters, label, description);
     }
 
-    async #getKeyInfo(name, request) {
-        // Read a single Key's public and descriptive metadata in the current session.
-        checkResourceName(name, "Key");
-        const session = await this.#session(request);
-        const record = await this.#findNamedRecord(KEY_STORE, name, session);
-        this.assertSession(session);
-        if (!record) return undefined;
-        const info = await this.#readKeyInfo(record, session);
-        this.assertSession(session);
-        return info;
-    }
-
     async #updateKey(name, options, request) {
         // Encrypt only the supplied fields for the selected immutable identity.
         checkResourceName(name, "Key");
@@ -1121,20 +1076,6 @@ export default class VaultCore {
         // Merge with the current revision so independent concurrent edits are preserved.
         await this.#updateNamedRecord(KEY_STORE, record, fields, keyNamePurpose, session, "Key", current => this.#validateKeyRecord(current));
         this.#notifyChanged("key", "saved");
-        this.assertSession(session);
-    }
-
-    async #deleteKey(name, request) {
-        // Delete the complete record, including its encrypted PKCS#8.
-        checkResourceName(name, "Key");
-        const session = await this.#session(request);
-        const record = await this.#findNamedRecord(KEY_STORE, name, session);
-        this.assertSession(session);
-        assertNamedPrecondition(record, session.scope);
-        if (!record) return;
-        await this.#authenticateKeyName(record, session);
-        await this.#deleteNamedRecord(KEY_STORE, record, keyNamePurpose, session, "Key");
-        this.#notifyChanged("key", "removed");
         this.assertSession(session);
     }
 
@@ -1245,18 +1186,6 @@ export default class VaultCore {
         return this.#certificateInfo(record, [fileName, fields.label, fields.description]);
     }
 
-    async #getCertificateInfo(name, request) {
-        // Read one certificate's metadata without decrypting the file.
-        checkResourceName(name, "Certificate");
-        const session = await this.#session(request);
-        const record = await this.#findNamedRecord(CERTIFICATE_STORE, name, session);
-        this.assertSession(session);
-        if (!record) return undefined;
-        const fields = await this.#readCertificateInfoFields(record, session);
-        this.assertSession(session);
-        return this.#certificateInfo(record, fields);
-    }
-
     async #updateCertificate(name, options, request) {
         // Encrypt only the supplied fields, bound to the existing file identity.
         checkResourceName(name, "Certificate");
@@ -1283,21 +1212,6 @@ export default class VaultCore {
         this.assertSession(session);
     }
 
-    async #removeCertificate(name, request) {
-        // Verify the name without opening the certificate file or other metadata.
-        checkResourceName(name, "Certificate");
-        const session = await this.#session(request);
-        const record = await this.#findNamedRecord(CERTIFICATE_STORE, name, session);
-        this.assertSession(session);
-        assertNamedPrecondition(record, session.scope);
-        if (!record) return;
-        this.#validateCertificateRecord(record);
-        await this.#authenticateName(record, session, certificateNamePurpose, "Certificate");
-        await this.#deleteNamedRecord(CERTIFICATE_STORE, record, certificateNamePurpose, session, "Certificate");
-        this.#notifyChanged("certificate", "removed");
-        this.assertSession(session);
-    }
-
     async #createConnection(name, options, request) {
         // Validate configuration before encrypting; the unique indexes arbitrate concurrent creation.
         const session = await this.#session(request);
@@ -1309,7 +1223,7 @@ export default class VaultCore {
         const metadata = namedMetadata(options, "Connection", ["authType", "realm", "authInfo"]);
         await validateData(provider, authInfo, () => this.assertSession(session));
         const record = {id:newRecordId(), version:CONNECTION_RECORD_VERSION, identityId, name, authType, realm,
-            ...this.#newNamedRevision(), ...connectionTestMetadata({})};
+            ...this.#newNamedRevision(), lastTestedAt:null, lastTestSucceeded:null};
         const fields = this.#metadataFields(metadata, true);
         const [encrypted, authenticatedName] = await Promise.all([
             this.#encryptFields(session.key, record, connectionPurpose, {...fields, authInfo:JSON.stringify(authInfo)}),
@@ -1371,7 +1285,7 @@ export default class VaultCore {
         await this.#writeConnection(record, session, expected, (store, current) => {
             this.#validateConnectionRecord(current);
             if (replacing) previousGeneration = base64Encode(current.authInfo.iv);
-            const test = replacing ? connectionTestMetadata({}) : {};
+            const test = replacing ? {lastTestedAt:null, lastTestSucceeded:null} : {};
             return store.put({...current, ...encrypted, ...test, ...this.#nextNamedRevision(current, "Connection")});
         });
         if (replacing) this.#invalidateConnection(record.id, previousGeneration);
@@ -1461,8 +1375,9 @@ export default class VaultCore {
             !bytes(record.authInfo?.iv, 12) || !(bytes(record.authInfo?.ciphertext)?.length >= 16)) {
             throw new Error("Connection identity or encrypted configuration is damaged.");
         }
-        const {lastTestedAt, lastTestSucceeded} = connectionTestMetadata(record);
-        if (!validLastUsedAt(lastTestedAt) || (lastTestedAt === null ? lastTestSucceeded !== null : typeof lastTestSucceeded !== "boolean")) {
+        const {lastTestedAt, lastTestSucceeded} = record;
+        if (!Object.hasOwn(record, "lastTestedAt") || !Object.hasOwn(record, "lastTestSucceeded") ||
+            !validLastUsedAt(lastTestedAt) || (lastTestedAt === null ? lastTestSucceeded !== null : typeof lastTestSucceeded !== "boolean")) {
             throw new Error("Connection test metadata is damaged.");
         }
     }
@@ -1526,11 +1441,11 @@ export default class VaultCore {
 
     #connectionInfo(record, [label, description]) {
         // Keep invalid stored timestamps out of Connection metadata returned to callers.
-        const {id, identityId, name, authType, realm, createdAt, modifiedAt, lastUsedAt, revision} = record;
+        const {id, identityId, name, authType, realm, createdAt, modifiedAt, lastUsedAt, lastTestedAt, lastTestSucceeded, revision} = record;
         if (!Number.isFinite(Date.parse(createdAt)) || !Number.isFinite(Date.parse(modifiedAt))) {
             throw new Error("Connection timestamp metadata is damaged.");
         }
-        return {id, identityId, name, label, description, authType, realm, createdAt, modifiedAt, lastUsedAt, ...connectionTestMetadata(record), revision};
+        return {id, identityId, name, label, description, authType, realm, createdAt, modifiedAt, lastUsedAt, lastTestedAt, lastTestSucceeded, revision};
     }
 
     #clearConnectionIdentities() {
@@ -2010,8 +1925,44 @@ export default class VaultCore {
         return record;
     }
 
-    async #listNamedInfo(storeName, request, project) {
+    async #readNamedInfo(storeName, record, session) {
+        // Authenticate and project metadata without decrypting the resource payload.
+        if (storeName === SECRET_STORE) return this.#secretInfo(record, session);
+        if (storeName === KEY_STORE) return this.#readKeyInfo(record, session);
+        return this.#certificateInfo(record, await this.#readCertificateInfoFields(record, session));
+    }
+
+    async #getNamedInfo(collection, name, request) {
+        // Read descriptive metadata within the admitted owner and session.
+        const [storeName, kind] = RESOURCE_COLLECTIONS[collection];
+        checkResourceName(name, kind);
+        const session = await this.#session(request);
+        const record = await this.#findNamedRecord(storeName, name, session);
+        this.assertSession(session);
+        if (!record) return undefined;
+        const info = await this.#readNamedInfo(storeName, record, session);
+        this.assertSession(session);
+        return info;
+    }
+
+    async #removeNamedResource(collection, name, request) {
+        // Check the caller's snapshot, then authenticate and delete the exact record.
+        const [storeName, kind, , namePurpose] = RESOURCE_COLLECTIONS[collection];
+        checkResourceName(name, kind);
+        const session = await this.#session(request);
+        const record = await this.#findNamedRecord(storeName, name, session);
+        this.assertSession(session);
+        assertNamedPrecondition(record, session.scope);
+        if (!record) return;
+        await this.#authenticateResourceOwner(storeName, record, session);
+        await this.#deleteNamedRecord(storeName, record, namePurpose, session, kind);
+        this.#notifyChanged(kind.toLowerCase(), "removed");
+        this.assertSession(session);
+    }
+
+    async #listNamedInfo(collection, request) {
         // Index and authenticate only the admitted owner's records.
+        const [storeName] = RESOURCE_COLLECTIONS[collection];
         const session = await this.#session(request);
         const identityId = checkIdentityId(session.scope?.identityId);
         const records = await this.#readRecord(storeName, store => store.index(OWNER_INDEX).getAll(identityId), session);
@@ -2019,15 +1970,16 @@ export default class VaultCore {
             throw new Error("Vault resource index returned an inconsistent ownership scope.");
         }
         // Settle all projections while admission is still held.
-        const results = await Promise.allSettled(records.map(record => project(record, session)));
+        const results = await Promise.allSettled(records.map(record => this.#readNamedInfo(storeName, record, session)));
         return results.map(result => {
             if (result.status === "rejected") throw result.reason;
             return result.value;
         }).sort((left, right) => left.name.localeCompare(right.name));
     }
 
-    async #hasNamedRecord(storeName, name, kind, request) {
+    async #hasNamedRecord(collection, name, request) {
         // Authenticate existence within the current Identity and Vault session.
+        const [storeName, kind] = RESOURCE_COLLECTIONS[collection];
         checkResourceName(name, kind);
         const session = await this.#session(request);
         const record = await this.#findNamedRecord(storeName, name, session);
@@ -2413,7 +2365,7 @@ export default class VaultCore {
                         this.#assertConnectionSnapshot(latest, record);
                         this.#validateConnectionRecord(latest);
                         // Keep newer completions and all independently committed metadata.
-                        if (latest.lastTestedAt != null && test.completedAt < Date.parse(latest.lastTestedAt)) return;
+                        if (latest.lastTestedAt !== null && test.completedAt < Date.parse(latest.lastTestedAt)) return;
                         tested = true;
                         return store.put({...latest, lastTestedAt:new Date(test.completedAt).toISOString(), lastTestSucceeded:test.succeeded});
                     });
