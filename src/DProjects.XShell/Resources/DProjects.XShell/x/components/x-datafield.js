@@ -415,7 +415,7 @@ export default {
         :host .list .list-body {display:flex; flex-direction:column; margin-top:.4em;}
         :host .list .list-body ::slotted(x-datafields) {}
         :host .list .list-body[empty] {padding:.05em; }
-        :host .list .list-buttons {display:flex; justify-content:flex-end; height:2.175em;}
+        :host .list .list-buttons {display:flex; justify-content:flex-end;}
         :host .list .list-buttons:first-child {position:absolute; right:var(--x-datafield-padding); margin-right:.1em;}
 
         :host .richtext {padding:0;}

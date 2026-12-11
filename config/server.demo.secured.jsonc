@@ -13,6 +13,8 @@
                         "test-user": {
                             "secretHash": "zJSii9o1mSb7+mB8Cuu+kWngTu/voFu5x5bsDqLGGlk=", // SHA-256 of the demo key: xshell-security-demo-key
                             "claims": [
+                                {"type": "iss", "value": "${env:XSHELL_DEMO_ORIGIN}"},
+                                {"type": "sub", "value": "test-user"},
                                 {"type": "name", "value": "Test User"},
                                 {"type": "role", "value": "admin"}
                             ]
@@ -33,6 +35,12 @@
     },
 
     "middlewares": [
+        {
+            "path": "/api/auth/me",
+            "handler": "DProjects.XShell.Middlewares.MeMiddleware",
+            "authorization": "authenticated",
+            "options": {"claims": ["name", "role"]}
+        },
         {
             "path": "/api/test",
             "handler": "DProjects.XShell.Middlewares.StaticFilesMiddleware",

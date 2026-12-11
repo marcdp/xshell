@@ -7,62 +7,34 @@ Vault unlock, local Identity IDs, and local Identity claims have no role in the 
 
 ## Run the localhost demo
 
-Run the following PowerShell commands from the repository root. Supply the HTTPS discovery authority and audience for an externally issued
-JWT access token. Keep that token available for the Vault Connection setup. The remaining credentials can be generated locally.
+Run the following PowerShell commands from the repository root. The demo reads the SHA-256 verifier and the configured demo issuer from
+environment variables. The API key stays in the calling PowerShell session.
 
 ```powershell
 dotnet dev-certs https --trust
 $env:XSHELL_DEMO_ORIGIN = 'https://localhost:7443'
 $env:ASPNETCORE_URLS = $env:XSHELL_DEMO_ORIGIN
-$env:XSHELL_DEMO_JWT_AUTHORITY = Read-Host 'HTTPS JWT discovery authority'
-$env:XSHELL_DEMO_JWT_AUDIENCE = Read-Host 'JWT audience'
-
 $demoApiKey = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $env:XSHELL_DEMO_API_KEY_HASH = [Convert]::ToBase64String(
     [Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($demoApiKey)))
-$env:XSHELL_DEMO_HMAC_KEY = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-
-$demoP256 = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
-try {
-    $env:XSHELL_DEMO_P256_PUBLIC_KEY = [Convert]::ToBase64String($demoP256.ExportSubjectPublicKeyInfo())
-    $demoP256PrivateKey = [Convert]::ToBase64String($demoP256.ExportPkcs8PrivateKey())
-} finally {
-    $demoP256.Dispose()
-}
 
 $demoServer = Start-Job -WorkingDirectory (Get-Location).Path -ScriptBlock {
-    dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- server --config config/server.security-demo.jsonc
+    dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- server --config config/server.demo.secured.jsonc
 }
 Receive-Job $demoServer -Keep
 ```
 
-Once the server is listening, open `https://localhost:7443/` to use the Cookbook. In **Preferences → Identities**, create an Identity named
-`security-demo`. Open **Vault resources → Connections** and unlock or initialize Vault. For each Connection, append its name and a trailing
-slash to `https://localhost:7443/api/security-demo/` to get its realm. To test it, add `status.json` to that realm. For example, test
-`api-key` at `https://localhost:7443/api/security-demo/api-key/status.json`.
+Once the server is listening, request the caller’s Identity or the protected sample document. The Cookbook is publicly accessible at
+`https://localhost:7443/`.
 
-| Connection name | Provider | Vault credential fields |
-| --- | --- | --- |
-| `api-key` | `httpApiKey` | `headerName` is `X-API-Key`. `apiKey` is the value of `$demoApiKey`. |
-| `bearer` | `httpBearer` | `token` is the issued access token for the configured authority and audience. |
-| `p256` | `httpSignature` | `algorithm` is `ecdsa-p256-sha256`, `keyId` is `demo-p256`, and `key` is the value of `$demoP256PrivateKey`. |
-| `hmac` | `httpSignature` | `algorithm` is `hmac-sha256`, `keyId` is `demo-hmac`, and `key` is the value of `$env:XSHELL_DEMO_HMAC_KEY`. |
-
-All four mounts serve the same document under the same authorization policy. This example uses the injected `authenticatedFetch` service
-and explicitly selects each Connection.
-
-```js
-const base = "https://localhost:7443/api/security-demo/";
-for (const name of ["api-key", "bearer", "p256", "hmac"]) {
-    const url = `${base}${name}/status.json`;
-    const response = await authenticatedFetch(url, { connection: `security-demo:${name}` });
-    console.log(name, response.status, await response.text());
-}
+```powershell
+$headers = @{ 'X-API-Key' = $demoApiKey }
+Invoke-RestMethod "$env:XSHELL_DEMO_ORIGIN/api/auth/me" -Headers $headers | ConvertTo-Json -Depth 4
+Invoke-RestMethod "$env:XSHELL_DEMO_ORIGIN/api/test/status.json" -Headers $headers
 ```
 
-Each configured Connection should return `200` with the sample document. An ordinary request to the same URL without credentials should
-return `401`, while the Cookbook remains publicly accessible on the local demo host. Keep issued tokens and generated client credentials in Vault.
-Use `Stop-Job $demoServer` when you finish the demo.
+The first request returns the configured `test-user` subject, the local issuer, the `name` and `role` claims, and a null expiration. Requests to
+either protected URL without credentials return `401`. Use `Stop-Job $demoServer` when you finish the demo.
 
 ## Private configuration
 
@@ -205,6 +177,59 @@ any access checks a handler already performs. Place XShell before terminal middl
 overlapping built-in physical resource directories and local `file:` filesystem roots under different mount policies. Protect aliases
 for custom handlers or remote filesystem providers in their own configuration. Keep the private server configuration and protected data
 outside public directory trees, public module packages, bootstrap metadata, client configuration contributions, and external caches.
+
+## Describe the authenticated Identity
+
+`MeMiddleware` serves the current authenticated Identity as JSON over HTTPS. API key, HTTP Message Signature, JWT Bearer, and authentication
+schemes registered by an embedding ASP.NET Core application can all establish the principal. The middleware reads the Identity from
+`HttpContext.User`. The mount authorization policy controls access and issues the configured challenges and forbids.
+
+Set `authorization` to a named policy with `requireAuthenticatedUser: true`. Use a single authentication scheme in that policy so the endpoint
+receives one authenticated Identity. This example uses the `api` scheme from the [private configuration example](#private-configuration).
+
+```jsonc
+{
+    "authorization": {
+        "policies": { "me": { "schemes": ["api"], "requireAuthenticatedUser": true } }
+    },
+    "middlewares": [
+        {
+            "path": "/api/auth/me",
+            "handler": "DProjects.XShell.Middlewares.MeMiddleware",
+            "authorization": "me",
+            "options": { "claims": ["name", "role"] }
+        }
+    ]
+}
+```
+
+GET matches the configured mount and its trailing-slash form. After the mount policy succeeds, other methods at that URL return `405` with
+`Allow: GET`. Descendant paths continue through the server pipeline under the existing mount authorization rules. A GET without an authenticated
+Identity returns `401` even when the policy is omitted. More than one authenticated Identity or conflicting issuer or subject values returns
+`403` without Identity data. Unauthenticated identities contribute no claims.
+
+```json
+{
+    "issuer": "https://localhost:7443",
+    "subject": "test-user",
+    "expiresAt": null,
+    "claims": [
+        { "type": "name", "value": "Test User" },
+        { "type": "role", "value": "admin" }
+    ]
+}
+```
+
+| Field | Source |
+| --- | --- |
+| `issuer` | The authenticated `iss` claim or the issuer attached to the authenticated subject claim. The .NET `LOCAL AUTHORITY` placeholder is ignored. Returns `null` when unavailable. |
+| `subject` | The authenticated `sub` or ASP.NET Core `NameIdentifier` claim. Returns `null` when unavailable. |
+| `expiresAt` | The authentication ticket’s `ExpiresUtc` for the current principal, as a UTC timestamp. JWT Bearer supplies the validated token expiration. Permanent API keys and HTTP Message Signature credentials return `null`. The signature request’s validity window and arbitrary `exp` claims have no effect on this field. |
+| `claims` | Only types listed in `options.claims`, compared case-sensitively. The array preserves the Identity’s claim order and repeated types. Omit `claims` or set `[]` for an empty array. |
+
+Static credential definitions can supply explicit `iss` and `sub` claims in the existing private configuration. Identical metadata values may
+repeat. Claim selection applies only to the `claims` array. Use the allowlist for claims you intend to disclose to the caller and keep
+credentials, tokens and verifiers out of claim values. The response exposes only the documented fields and carries `Cache-Control: private, no-store`.
 
 ## HTTPS, reverse proxies, and CORS
 

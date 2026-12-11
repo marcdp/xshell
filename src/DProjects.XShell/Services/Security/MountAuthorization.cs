@@ -12,14 +12,25 @@ namespace DProjects.XShell.Services.Security {
 
         private static readonly object PrincipalsKey = new();
 
+        private sealed class MountAuthenticationResultFeature : IAuthenticateResultFeature {
+            public AuthenticateResult? AuthenticateResult { get; set; }
+        }
+
         internal readonly record struct AuthenticationState(ClaimsPrincipal User, AuthenticateResult? Result) {
             internal static AuthenticationState Capture(HttpContext context) => new(context.User,
                 context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult);
 
             internal void Restore(HttpContext context) {
                 // Changing HttpContext.User can clear the native default result and its ticket properties.
-                if (context.Features.Get<IAuthenticateResultFeature>() is { } feature &&
-                    !ReferenceEquals(feature.AuthenticateResult, Result)) feature.AuthenticateResult = Result;
+                var feature = context.Features.Get<IAuthenticateResultFeature>();
+                if (feature == null && Result != null) {
+                    // A named policy can authenticate successfully without a default ticket feature.
+                    context.Features.Set<IAuthenticateResultFeature>(new MountAuthenticationResultFeature { AuthenticateResult = Result });
+                } else if (feature is MountAuthenticationResultFeature && Result == null) {
+                    context.Features.Set<IAuthenticateResultFeature>(null);
+                } else if (feature != null && !ReferenceEquals(feature.AuthenticateResult, Result)) {
+                    feature.AuthenticateResult = Result;
+                }
                 if (!ReferenceEquals(context.User, User)) context.User = User;
             }
         }

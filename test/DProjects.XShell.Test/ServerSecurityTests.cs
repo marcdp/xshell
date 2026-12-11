@@ -22,7 +22,7 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace DProjects.XShell.Test {
 
-    public sealed class ServerSecurityTests {
+    public sealed partial class ServerSecurityTests {
 
         private const string Issuer = "https://issuer.example";
         private const string Audience = "xshell-tests";
@@ -328,7 +328,10 @@ namespace DProjects.XShell.Test {
                 Authorization = new() { Policies = new() {
                     ["api"] = new() { Schemes = ["api"] }, ["jwt"] = new() { Schemes = ["jwt"] }, ["signature"] = new() { Schemes = ["signature"] }
                 } },
-                Middlewares = [Mount("/api-key", "api"), Mount("/bearer", "jwt"), Mount("/signed", "signature")]
+                Middlewares = [
+                    Mount("/api-key", "api"), Mount("/bearer", "jwt"),
+                    MeMount("/signed/hmac/me", "signature", new { claims = new[] { "name", "role" } }), Mount("/signed", "signature")
+                ]
             });
             UseIssuer(builder, rsa);
             await using var app = builder.Build();
@@ -418,7 +421,8 @@ namespace DProjects.XShell.Test {
         }
 
         private static string Token(RSA? rsa, string issuer = Issuer, string audience = Audience, DateTime? expires = null, string role = "writer") {
-            var token = new JwtSecurityToken(issuer, audience, [new Claim("name", "token-user"), new Claim("role", role), new Claim("scope", "write")],
+            var token = new JwtSecurityToken(issuer, audience,
+                [new Claim("sub", "token-subject"), new Claim("name", "token-user"), new Claim("role", role), new Claim("scope", "write")],
                 DateTime.UtcNow.AddMinutes(-5), expires ?? DateTime.UtcNow.AddMinutes(5),
                 rsa == null ? null : new SigningCredentials(new RsaSecurityKey(rsa), SecurityAlgorithms.RsaSha256));
             return new JwtSecurityTokenHandler().WriteToken(token);

@@ -61,8 +61,8 @@ for configuration fields, defaults, and migration from earlier server commands.
 
 ## Run the server security demo
 
-The [security demo configuration](config/server.security-demo.jsonc) hosts the Cookbook over HTTPS and protects a sample document with API key,
-JWT Bearer, or HTTP Message Signature authentication. Follow the [setup and Vault Connection examples](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/30-subsystems/65-server-authentication.md#run-the-localhost-demo).
+The [security demo configuration](config/server.demo.secured.jsonc) hosts the Cookbook over HTTPS and uses API key authentication to protect
+a sample document and `/api/auth/me`. Follow the [localhost setup](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/30-subsystems/65-server-authentication.md#run-the-localhost-demo).
 
 ## Pack and run the production Cookbook
 

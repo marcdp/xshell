@@ -23,7 +23,9 @@
                     "handler": { "$ref": "#/$defs/nonempty" },
                     "options": { "type": "object", "default": {} },
                     "authorization": { "$ref": "#/$defs/optionalName" }
-                }
+                },
+                "if": { "properties": { "handler": { "pattern": "^DProjects\\.XShell\\.Middlewares\\.MeMiddleware(?:\\s*,|$)" } } },
+                "then": { "properties": { "options": { "$ref": "#/$defs/meMiddleware" } } }
             }
         },
         "authentication": {
@@ -68,6 +70,17 @@
         "name": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$" },
         "optionalName": { "anyOf": [{ "$ref": "#/$defs/name" }, { "type": "null" }] },
         "stringList": { "type": "array", "items": { "type": "string" }, "uniqueItems": true, "default": [] },
+        "meMiddleware": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "claims": {
+                    "$ref": "#/$defs/stringList",
+                    "items": { "type": "string", "pattern": "\\S" },
+                    "description": "Exact claim types allowed in the Identity response's claims array."
+                }
+            }
+        },
         "claims": {
             "type": "array",
             "default": [],

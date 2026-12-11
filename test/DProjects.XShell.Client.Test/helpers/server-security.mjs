@@ -45,6 +45,12 @@ try {
         assert.equal(await response.text(), name + "|writer|write|signature payload λ");
     }
 
+    // The signed request has a validity window, while the enrolled HMAC key has no credential expiration.
+    const me = await fetch(signed + "hmac/me", {headers:{"X-Test-Content":"record"}});
+    assert.equal(me.status, 200);
+    assert.equal(me.headers.get("cache-control"), "private, no-store");
+    assert.deepEqual(await me.json(), {issuer:null, subject:null, expiresAt:null, claims:[{type:"name", value:"hmac"}, {type:"role", value:"writer"}]});
+
     // Simulate duplicated delivery of the identical signed request. Admission must be atomic.
     setGlobal("fetch", async outbound => {
         const copies = [outbound.clone(), outbound.clone(), outbound];
