@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 
-namespace DProjects.XShell.Services {
+namespace DProjects.XShell.Services.Modules {
 
     internal sealed record FileIndexItem(string Path, long Size, string Hash);
 

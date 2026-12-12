@@ -24,7 +24,7 @@ namespace DProjects.XShell.Middlewares {
         private readonly Func<HttpContext, PathString, Task> mServePhysicalFiles;
         private readonly PhysicalFilePipeline mFiles;
         private readonly Options mOptions;
-        private readonly Services.RepositoryIndexBuilder mRepositoryIndexBuilder = new();
+        private readonly Services.Packaging.RepositoryIndexBuilder mRepositoryIndexBuilder = new();
 
 
         // ctor
@@ -65,7 +65,7 @@ namespace DProjects.XShell.Middlewares {
             // Require a valid module, a version matching its descriptor, and a contained target.
             var moduleId = parts[1];
             var version = parts[2][..^4];
-            if (!Services.ModuleManifest.IsValidVersion(version) ||
+            if (!Services.Modules.ModuleManifest.IsValidVersion(version) ||
                 parts.Skip(3).SkipLast(parts[^1] == "" ? 1 : 0).Any(part => part is "" or "." or ".." || part.Contains('\\')) ||
                 !TryGetModuleDirectory(moduleId, out var moduleDirectory)) {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -73,7 +73,7 @@ namespace DProjects.XShell.Middlewares {
             }
             try {
                 var manifest = FindDescriptor(moduleDirectory);
-                if (manifest == null || (await Services.ModuleManifest.ReadManifestAsync(manifest, context.RequestAborted)).Version != version) {
+                if (manifest == null || (await Services.Modules.ModuleManifest.ReadManifestAsync(manifest, context.RequestAborted)).Version != version) {
                     context.Response.StatusCode = StatusCodes.Status404NotFound;
                     return null;
                 }
@@ -97,7 +97,7 @@ namespace DProjects.XShell.Middlewares {
             var descriptorPath = FindDescriptor(directory);
             if (descriptorPath == null) return false;
 
-            var json = await new Services.DescriptorInventory().CreateJsonAsync(descriptorPath, descriptorKind, context.RequestAborted);
+            var json = await new Services.Modules.DescriptorInventory().CreateJsonAsync(descriptorPath, descriptorKind, context.RequestAborted);
             await WriteGeneratedResponseAsync(context, json, "application/json");
             return true;
         }
@@ -138,15 +138,15 @@ namespace DProjects.XShell.Middlewares {
                 directory = Path.GetDirectoryName(directory)) {
                 var candidate = FindDescriptor(directory);
                 if (candidate == null) continue;
-                if (Services.DescriptorClassifier.GetKind(candidate) == Services.DescriptorKind.Module) moduleJson = candidate;
+                if (Services.Modules.DescriptorClassifier.GetKind(candidate) == Services.Modules.DescriptorKind.Module) moduleJson = candidate;
                 break;
             }
             if (moduleJson == null) return false;
 
             // Preserve the compiler's error response independently of successful generated responses.
-            Services.ModuleFileCompiler.FileContent compiled;
+            Services.Compilation.ModuleFileCompiler.FileContent compiled;
             try {
-                compiled = await new Services.ModuleFileCompiler().CompileAsync(moduleJson, file, context.RequestAborted);
+                compiled = await new Services.Compilation.ModuleFileCompiler().CompileAsync(moduleJson, file, context.RequestAborted);
             } catch (Exception exception) when (!context.RequestAborted.IsCancellationRequested) {
                 context.Response.StatusCode = StatusCodes.Status500InternalServerError;
                 context.Response.ContentType = "text/plain; charset=utf-8";
@@ -162,7 +162,7 @@ namespace DProjects.XShell.Middlewares {
             if (relativePath != "/index.json") return false;
             try {
                 // generate the repository catalog on demand
-                var metadata = new Services.RepositoryMetadata(mOptions.Id, mOptions.Label, mOptions.Description, mOptions.Author, mOptions.Website,
+                var metadata = new Services.Packaging.RepositoryMetadata(mOptions.Id, mOptions.Label, mOptions.Description, mOptions.Author, mOptions.Website,
                     mOptions.Icon, mOptions.Tags);
                 var json = await mRepositoryIndexBuilder.BuildAsync(mFiles.DirectoryPath, context.RequestAborted, mFiles.Contains, metadata);
                 await WriteGeneratedResponseAsync(context, json, "application/json");
@@ -173,14 +173,14 @@ namespace DProjects.XShell.Middlewares {
         }
         private bool TryGetModuleDirectory(string moduleId, out string moduleDirectory) {
             moduleDirectory = "";
-            if (!Services.ModuleIds.IsValid(moduleId)) return false;
+            if (!Services.Modules.ModuleIds.IsValid(moduleId)) return false;
             var candidate = Path.GetFullPath(Path.Combine(mFiles.DirectoryPath, moduleId));
             if (!Directory.Exists(candidate) || !mFiles.Contains(candidate)) return false;
             moduleDirectory = candidate;
             return true;
         }
         private string? FindDescriptor(string directory) {
-            var descriptor = Services.ModuleManifest.FindManifest(directory);
+            var descriptor = Services.Modules.ModuleManifest.FindManifest(directory);
             return descriptor != null && mFiles.Contains(descriptor) ? descriptor : null;
         }
         private static async Task WriteGeneratedResponseAsync(HttpContext context, string content, string contentType) {
@@ -196,15 +196,15 @@ namespace DProjects.XShell.Middlewares {
             response.Headers.Pragma = "no-cache";
             response.Headers.Expires = "0";
         }
-        private static bool TryGetDescriptorKind(string relativePath, out Services.DescriptorKind kind) {
+        private static bool TryGetDescriptorKind(string relativePath, out Services.Modules.DescriptorKind kind) {
             // route all descriptor extensions through one enrichment path
             var fileName = relativePath[(relativePath.LastIndexOf('/') + 1)..];
-            if (!fileName.Equals(Services.ManifestFileNames.Json, StringComparison.OrdinalIgnoreCase) &&
-                !fileName.Equals(Services.ManifestFileNames.Jsonc, StringComparison.OrdinalIgnoreCase)) {
+            if (!fileName.Equals(Services.Modules.ManifestFileNames.Json, StringComparison.OrdinalIgnoreCase) &&
+                !fileName.Equals(Services.Modules.ManifestFileNames.Jsonc, StringComparison.OrdinalIgnoreCase)) {
                 kind = default;
                 return false;
             }
-            kind = Services.DescriptorClassifier.GetKind(relativePath);
+            kind = Services.Modules.DescriptorClassifier.GetKind(relativePath);
             return true;
         }
     }

@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 
-namespace DProjects.XShell.Services {
+namespace DProjects.XShell.Services.Packaging {
 
     internal static class ArtifactIntegrity {
 

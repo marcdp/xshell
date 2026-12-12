@@ -36,13 +36,13 @@ namespace DProjects.XShell.Test {
             foreach (var name in new[] {
                 "DProjects.XShell.Services.BoostrapFilesBuilder",
                 "DProjects.XShell.Services.BoostrapFilesBuilder",
-                "DProjects.XShell.Services.FilesIndexer",
-                "DProjects.XShell.Services.ModuleFileCompiler",
-                "DProjects.XShell.Services.ModuleFileCompilerContext",
-                "DProjects.XShell.Services.ModuleFileCompilerJs",
-                "DProjects.XShell.Services.ModuleFileCompilerCss",
-                "DProjects.XShell.Services.ModuleFileCompilerHtml",
-                "DProjects.XShell.Services.ModuleFileCompilerHtmlSfc"
+                "DProjects.XShell.Services.Modules.FilesIndexer",
+                "DProjects.XShell.Services.Compilation.ModuleFileCompiler",
+                "DProjects.XShell.Services.Compilation.ModuleFileCompilerContext",
+                "DProjects.XShell.Services.Compilation.ModuleFileCompilerJs",
+                "DProjects.XShell.Services.Compilation.ModuleFileCompilerCss",
+                "DProjects.XShell.Services.Compilation.ModuleFileCompilerHtml",
+                "DProjects.XShell.Services.Compilation.ModuleFileCompilerHtmlSfc"
             }) {
                 Assert.DoesNotContain(name, exportedNames);
             }

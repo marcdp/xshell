@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using DProjects.XShell.Services;
+using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
 

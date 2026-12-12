@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace DProjects.XShell.Services {
+using DProjects.XShell.Services.Modules;
+
+namespace DProjects.XShell.Services.Packaging {
 
     internal readonly record struct RepositoryMetadata(string? Id, string? Label, string? Description, string? Author, string? Website, string? Icon,
         IReadOnlyList<string>? Tags);

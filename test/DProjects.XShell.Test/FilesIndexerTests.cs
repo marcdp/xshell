@@ -1,5 +1,5 @@
 using System.Security.Cryptography;
-using DProjects.XShell.Services;
+using DProjects.XShell.Services.Modules;
 
 namespace DProjects.XShell.Test {
 

@@ -1,7 +1,8 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using DProjects.XShell.Services;
+using DProjects.XShell.Services.Compilation;
+using DProjects.XShell.Services.Modules;
 using DProjects.XShell.Services.XTemplate;
 
 namespace DProjects.XShell.Test {

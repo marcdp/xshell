@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-using DProjects.XShell.Services;
+using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
     public sealed class RepositoryIndexBuilderTests {

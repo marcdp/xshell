@@ -136,6 +136,15 @@ updates to known consumers, schemas, tests/demo code, documentation, and relevan
 Generated file inventories belong to the owning module or framework descriptor. Do not manually maintain generated `files` metadata in authored
 manifests, put `files` on module references, or contribute `xshell.files` from module/root descriptors.
 
+## Server-side service organization
+
+- Keep independent, single-file services directly under `Services/`.
+- Group closely related files into responsibility-based subdirectories and align namespaces with their directories.
+- Keep supporting types alongside their owning subsystem.
+- Introduce additional nested directories only when justified by subsystem complexity.
+- Use generic directories such as `Helpers`, `Utilities`, `Models`, or `Interfaces` only with a clear architectural justification.
+- Preserve architectural boundaries. Avoid introducing abstractions solely to simplify directory dependencies.
+
 ## Client-side service organization
 
 - Keep single-file service implementations directly under `xshell/services/`.

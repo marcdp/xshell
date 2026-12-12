@@ -2,7 +2,7 @@ using System.Text.Json;
 
 using DProjects.Utils;
 
-namespace DProjects.XShell.Services {
+namespace DProjects.XShell.Services.Compilation {
     internal sealed class ModuleFileCompiler {
 
 

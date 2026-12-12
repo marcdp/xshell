@@ -1,6 +1,6 @@
 using System.Text.Json.Nodes;
 
-using DProjects.XShell.Services;
+using DProjects.XShell.Services.Modules;
 
 namespace DProjects.XShell.Test {
 

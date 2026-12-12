@@ -1,4 +1,4 @@
-namespace DProjects.XShell.Services {
+namespace DProjects.XShell.Services.Compilation {
 
     internal sealed class ModuleFileCompilerContext {
 

@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace DProjects.XShell.Services {
+namespace DProjects.XShell.Services.Compilation {
 
     internal class ModuleFileCompilerHtml {
 

@@ -1,6 +1,6 @@
 using DProjects.XShell.Services.XTemplate;
 
-namespace DProjects.XShell.Services {
+namespace DProjects.XShell.Services.Compilation {
 
     internal class ModuleFileCompilerHtmlSfc {
 

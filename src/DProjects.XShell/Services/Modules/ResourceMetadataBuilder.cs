@@ -1,9 +1,10 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
+using DProjects.XShell.Services.Compilation;
 using DProjects.XShell.Services.XTemplate;
 
-namespace DProjects.XShell.Services {
+namespace DProjects.XShell.Services.Modules {
 
     internal sealed record EnrichedFileIndexItem(FileIndexItem File, JsonObject? Resource);
 

@@ -6,7 +6,10 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace DProjects.XShell.Services {
+using DProjects.XShell.Services.Compilation;
+using DProjects.XShell.Services.Modules;
+
+namespace DProjects.XShell.Services.Packaging {
 
     internal sealed record SourceModule(string Id, string Version, string DescriptorPath, JsonObject Configuration, DescriptorKind Kind,
         IReadOnlyList<KeyValuePair<string, string>> Dependencies);

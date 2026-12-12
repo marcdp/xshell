@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace DProjects.XShell.Services {
+namespace DProjects.XShell.Services.Modules {
 
     internal static class ModuleManifest {
 

@@ -55,7 +55,7 @@ Services/XTemplate/XTemplateCompiler.cs
 Services/XTemplate/XTemplateParser.cs
 Services/XTemplate/XTemplateJavaScriptCompiler.cs
 Services/XTemplate/XTemplateRenderer.cs
-Services/ModuleFileCompilerJs.cs
+Services/Compilation/ModuleFileCompilerJs.cs
 Resources/DProjects.XShell/xshell/render-engines/x.js
 Resources/DProjects.XShell/xshell/loaders/component-js.js
 Resources/DProjects.XShell/xshell/loaders/page-js.js

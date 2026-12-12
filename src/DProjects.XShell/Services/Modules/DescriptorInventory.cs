@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace DProjects.XShell.Services {
+namespace DProjects.XShell.Services.Modules {
 
     internal enum DescriptorKind { Module, XShell }
 

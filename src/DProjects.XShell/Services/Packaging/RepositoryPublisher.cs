@@ -1,4 +1,6 @@
-namespace DProjects.XShell.Services {
+using DProjects.XShell.Services.Modules;
+
+namespace DProjects.XShell.Services.Packaging {
 
     internal sealed class RepositoryPublisher {
 

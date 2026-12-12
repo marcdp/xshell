@@ -1,4 +1,4 @@
-namespace DProjects.XShell.Services {
+namespace DProjects.XShell.Services.Modules {
 
     internal static class ManifestFileNames {
 
