@@ -1,7 +1,8 @@
 {
     // server
     "server": {
-        "environment": "Development"
+        "environment": "Development",
+        "openApi": true
     },
 
     // auth
