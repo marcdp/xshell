@@ -4,9 +4,13 @@ using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
     public sealed class RepositoryIndexBuilderTests {
+
         // inner classes
         private sealed class Files : IDisposable {
+
+            // props
             public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
+
             // methods
             public string PathFor(string name) => Path.Combine(Root, name.Replace('/', Path.DirectorySeparatorChar));
             public void Write(string name, string content) {

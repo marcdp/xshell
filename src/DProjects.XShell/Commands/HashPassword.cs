@@ -34,6 +34,7 @@ namespace DProjects.XShell.Commands {
             return 0;
         }
 
+        // methods private
         private static string? ReadPassword(CancellationToken cancellationToken) {
             // Suppress terminal echo and bound the input buffer, including while editing a long input.
             Span<char> buffer = stackalloc char[PasswordValidator.MaxPasswordLength];

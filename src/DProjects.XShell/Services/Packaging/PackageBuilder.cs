@@ -15,6 +15,8 @@ namespace DProjects.XShell.Services.Packaging {
         IReadOnlyList<KeyValuePair<string, string>> Dependencies);
     internal sealed record BuiltPackage(string Id, string Version, string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies,
         string StagedDirectory, string ManifestIntegrity) {
+
+        // props
         public string RelativeDirectory => Path.Combine(Id, $"{Version}.{Hash}");
         public DescriptorKind Kind => Id == "xshell" ? DescriptorKind.XShell : DescriptorKind.Module;
     }
@@ -45,7 +47,6 @@ namespace DProjects.XShell.Services.Packaging {
             else ValidateModuleDescriptor(root, info.Module, descriptorPath);
             return new SourceModule(info.Module, info.Version, descriptorPath, root, kind, info.Dependencies);
         }
-
         internal async Task<BuiltPackage> BuildAsync(SourceModule module, string stagingPath, CancellationToken cancellationToken) {
             // stage the source and prepare the canonical descriptor
             cancellationToken.ThrowIfCancellationRequested();
@@ -98,7 +99,6 @@ namespace DProjects.XShell.Services.Packaging {
             await File.WriteAllBytesAsync(Path.Combine(packageDirectory, ManifestFileNames.Json), manifestBytes, cancellationToken);
             return new BuiltPackage(module.Id, module.Version, hash, module.Dependencies, packageDirectory, ArtifactIntegrity.Compute(manifestBytes));
         }
-
         internal async Task<string> ValidateExistingPackageAsync(string target, BuiltPackage package, string? indexedIntegrity,
             CancellationToken cancellationToken) {
             // Compare logical metadata independently of the original build time and archive representation.
@@ -128,7 +128,6 @@ namespace DProjects.XShell.Services.Packaging {
             }
             return manifestIntegrity;
         }
-
         internal async Task ValidateSelectedPackageAsync(string target, string id, string version, RepositoryVersionEntry entry, CancellationToken cancellationToken) {
             // validate indexed identity without rehashing an unrelated archive
             var (_, owner, _, _) = await ReadPublishedPackageAsync(target, id, entry.Integrity, cancellationToken);
@@ -138,7 +137,6 @@ namespace DProjects.XShell.Services.Packaging {
                 throw new InvalidOperationException($"Selected immutable package metadata does not match the repository index: {target}");
             }
         }
-
         internal async Task ValidateCopiedPackageAsync(string target, BuiltPackage package, CancellationToken cancellationToken) {
             // Verify the exact copied manifest and ZIP against the digests produced during the build.
             var (_, _, _, zipIntegrity) = await ReadPublishedPackageAsync(target, package.Id, package.ManifestIntegrity, cancellationToken);
@@ -147,7 +145,6 @@ namespace DProjects.XShell.Services.Packaging {
                 throw new InvalidOperationException($"Copied package ZIP integrity does not match the published manifest: {archive}");
             }
         }
-
         internal static void ValidatePackageFiles(string path) {
             // both staged and selected generations use the same immutable representation
             if (!File.Exists(Path.Combine(path, ManifestFileNames.Json)) || !File.Exists(Path.Combine(path, ArchiveName)) ||
@@ -156,7 +153,7 @@ namespace DProjects.XShell.Services.Packaging {
             }
         }
 
-        // private methods
+        // methods private
         private static async Task<(JsonObject Manifest, JsonObject Owner, string ManifestIntegrity, string ZipIntegrity)> ReadPublishedPackageAsync(
             string target, string id, string? indexedIntegrity, CancellationToken cancellationToken) {
             // Verify indexed manifest bytes before consuming descriptor metadata.
@@ -277,12 +274,14 @@ namespace DProjects.XShell.Services.Packaging {
         private static async Task<string> ComputeZipHashAsync(string archivePath, CancellationToken cancellationToken) {
             using var archive = ZipFile.OpenRead(archivePath);
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            // Hash file contents in path order so ZIP metadata does not affect the generation identity.
             var entries = archive.Entries.Where(entry => !entry.FullName.EndsWith('/')).OrderBy(entry => entry.FullName, StringComparer.Ordinal).ToArray();
             if (entries.Select(entry => entry.FullName).Distinct(StringComparer.Ordinal).Count() != entries.Length) {
                 throw new InvalidOperationException($"Archive '{archivePath}' contains duplicate entries.");
             }
             foreach (var entry in entries) {
                 cancellationToken.ThrowIfCancellationRequested();
+                // Prefix paths and contents with their lengths to keep entry boundaries unambiguous.
                 var pathBytes = Encoding.UTF8.GetBytes(entry.FullName);
                 var pathLength = new byte[4];
                 var fileLength = new byte[8];

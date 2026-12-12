@@ -29,7 +29,7 @@ namespace DProjects.XShell.Services.Compilation {
             return new ModuleFileCompiler.FileContent { ContentType = "text/css", Content = result.ToString() };
         }
 
-        // private methods
+        // methods private
         private static void AppendComment(string css, StringBuilder result, ref int index) {
             // preserve the complete comment without inspecting URL-looking text
             var end = css.IndexOf("*/", index + 2, StringComparison.Ordinal);

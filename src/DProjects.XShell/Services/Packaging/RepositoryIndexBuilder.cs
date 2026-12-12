@@ -37,7 +37,6 @@ namespace DProjects.XShell.Services.Packaging {
             }
             return CreateJson(new(metadata, modules));
         }
-
         internal static RepositoryIndex ParseProduction(string json, bool readTags = true) {
             // Read the authoritative catalog as strict JSON, with unique names in every object.
             const string context = "Production repository index";
@@ -90,7 +89,6 @@ namespace DProjects.XShell.Services.Packaging {
                 return new(metadata, modules);
             }
         }
-
         internal static RepositoryIndex MergeProduction(RepositoryIndex? existing, IEnumerable<BuiltPackage> packages, RepositoryMetadata metadata = default) {
             // Preserve all existing selections and require one incoming selection per module and version.
             var modules = existing?.Modules.ToDictionary(module => module.Key, module => new Dictionary<string, RepositoryVersionEntry>(module.Value, StringComparer.Ordinal),
@@ -121,7 +119,6 @@ namespace DProjects.XShell.Services.Packaging {
                 metadata.Author ?? previousMetadata.Author, metadata.Website ?? previousMetadata.Website, metadata.Icon ?? previousMetadata.Icon,
                 metadata.Tags ?? previousMetadata.Tags), modules);
         }
-
         internal static string CreateJson(RepositoryIndex index) {
             // Sort module and version keys ordinally while retaining authored dependency order.
             var modules = new JsonObject();
@@ -155,22 +152,18 @@ namespace DProjects.XShell.Services.Packaging {
                 ["modules"] = modules
             }.ToJsonString(JsonOptions);
         }
-
         internal static bool IsValidGenerationHash(string? hash) => hash is { Length: 64 } && hash.All(char.IsAsciiHexDigitLower);
-
         internal static void ValidatePackageIdentity(BuiltPackage package) {
             // Validate path components before the publisher uses them to inspect an immutable generation.
             ValidateModuleId(package.Id);
             ValidateVersionIdentity(package.Version, package.Hash, $"Production module '{package.Id}' version '{package.Version}'");
         }
 
-        // private methods
+        // methods private
         private static string GetManifestUrl(string id, string version, string hash) => $"{id}/{version}.{hash}/{ManifestFileNames.Json}";
-
         private static void ValidateModuleId(string id) {
             if (!ModuleIds.IsValid(id)) throw new InvalidOperationException($"Invalid production module id '{id}'.");
         }
-
         private static void ValidateVersionIdentity(string version, string hash, string context) {
             if (!ModuleManifest.IsValidVersion(version)) throw new InvalidOperationException($"{context} must use a valid semantic version.");
             if (!IsValidGenerationHash(hash)) {
@@ -180,14 +173,12 @@ namespace DProjects.XShell.Services.Packaging {
                 throw new InvalidOperationException($"{context} must have a 64-character lowercase hexadecimal hash.");
             }
         }
-
         private static JsonElement RequireProperty(JsonElement element, string name, JsonValueKind kind, string context) {
             if (!element.TryGetProperty(name, out var property) || property.ValueKind != kind) {
                 throw new InvalidOperationException($"{context} must contain a '{name}' property of type {kind}.");
             }
             return property;
         }
-
         private static RepositoryMetadata ReadMetadata(JsonElement root, bool readTags) {
             // Treat non-string descriptive values like omitted fields and validate only the tags being retained.
             string? ReadString(string name) =>

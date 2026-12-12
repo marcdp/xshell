@@ -13,28 +13,22 @@ namespace DProjects.XShell.Test {
         // methods
         [Fact]
         public Task PackedCookbookRunsWithTheRealBootstrapAndServiceWorker() => RunProductionRuntimeAsync("cookbook");
-
         [Fact]
         public Task PackedManifestsUseNativeFetchIntegrity() => RunProductionRuntimeAsync("manifest-integrity");
-
         [Fact]
         public Task PackedZipsVerifyNetworkAndCachedBytes() => RunProductionRuntimeAsync("zip-integrity");
-
         [Fact]
         public Task PackedChartsRenderInTheCookbook() => RunProductionRuntimeAsync("charts");
-
         [Fact]
         public Task PackedProfilesUseIndependentCompositionsWithOneServiceWorker() => RunProductionRuntimeAsync("profiles");
-
         [Fact]
         public Task PackedIdentityAndVaultPreferencesUseTheRealRuntime() => RunProductionRuntimeAsync("identity-preferences");
-
         [Fact]
         public Task PackedIdentityAndVaultPreferencesRenderInFirefox() => RunProductionRuntimeAsync("identity-preferences-firefox");
-
         [Fact]
         public Task PackedFilesystemsUseVaultConnectionReferences() => RunProductionRuntimeAsync("filesystem-authentication");
 
+        // methods private
         private static async Task RunProductionRuntimeAsync(string scenario) {
             // Select the native browser required by the scenario.
             var browser = scenario == "identity-preferences-firefox" ? "XSHELL_TEST_FIREFOX" : "XSHELL_TEST_BROWSER";

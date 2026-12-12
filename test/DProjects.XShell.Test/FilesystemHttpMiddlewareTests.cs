@@ -37,7 +37,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(expected, options.Mode);
             Assert.Equal("/", options.FilesystemPath);
         }
-
         [Theory]
         [InlineData("""{"mode":"readOnly, writeOnly"}""", "mode")]
         [InlineData("""{"mode":"readWrite, writeOnly"}""", "mode")]
@@ -58,7 +57,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains($"middlewares[0].options.{property}", exception.Message);
             Assert.DoesNotContain("private-marker", exception.Message);
         }
-
         [Fact]
         public async Task UseXShell_PreservesAuthorizationPoliciesAndTheUpstreamPathBase() {
             // Supply test identities upstream of the real filesystem authorization middleware.

@@ -35,14 +35,11 @@ namespace DProjects.XShell.Services {
             }
             return result;
         }
-
         internal static string GetBootstrapFileRoot(string bootstrapPath, string path) =>
             path.StartsWith(SupportPrefix, StringComparison.Ordinal) ? Path.Combine(bootstrapPath, "..", "xshell") : bootstrapPath;
-
         internal static string GetBootstrapFilePath(string bootstrapPath, string path) =>
             Path.Combine(GetBootstrapFileRoot(bootstrapPath, path), path.StartsWith(SupportPrefix, StringComparison.Ordinal)
                 ? path[SupportPrefix.Length..] : path[1..]);
-
         internal static string RenderIndex(string template, AppMiddleware.Options options, string publicBasePath, string environment,
             IReadOnlyDictionary<string, JsonElement> client) {
             // Substitute only tokens in the bundled template. Authored values are data even if they contain a token.
@@ -62,6 +59,7 @@ namespace DProjects.XShell.Services {
             });
         }
 
+        // methods private
         [GeneratedRegex(@"\{(?:description|basePath|module|params|repositories|contentSecurityPolicy|client|environment)\}")]
         private static partial Regex Placeholder();
     }

@@ -12,8 +12,11 @@ namespace DProjects.XShell.Test {
 
         // inner classes
         public sealed class MutableIdentityStoreRegistrar : IIdentityStoreRegistrar {
+
             // inner classes
             private sealed class Options {
+
+                // props
                 public required string Issuer { get; init; }
                 public required string SecretHash { get; init; }
             }
@@ -29,23 +32,28 @@ namespace DProjects.XShell.Test {
         }
 
         public sealed class StoreOnlyRegistrar : IIdentityStoreRegistrar {
+
             // methods
             public void Register(IServiceCollection services, RegistrarOptions options) =>
                 services.AddSingleton<IIdentityStore>(new MutableIdentityStore(LocalIssuer, new()));
         }
 
         public sealed class EmptyStoreRegistrar : IIdentityStoreRegistrar {
+
             // methods
             public void Register(IServiceCollection services, RegistrarOptions options) { }
         }
 
         private sealed class MutableIdentityState {
+
             // fields
             internal volatile IdentityRecord? Identity;
             internal volatile bool Unavailable;
         }
 
         private sealed class MutableIdentityStore(string issuer, MutableIdentityState state) : IIdentityStore, IAsyncDisposable {
+
+            // props
             public string Issuer { get; } = issuer;
 
             // methods
@@ -55,11 +63,11 @@ namespace DProjects.XShell.Test {
                 if (state.Unavailable) throw new InvalidOperationException("private-store-error-marker");
                 return state.Identity;
             }
-
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
 
         private sealed class LocalSource(IReadOnlyDictionary<string, ApiKeyCredential> credentials) : ICredentialSource<ApiKeyCredential> {
+
             // methods
             public ValueTask<IReadOnlyDictionary<string, ApiKeyCredential>> GetAsync(string scheme, CancellationToken cancellationToken) {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -174,7 +182,6 @@ namespace DProjects.XShell.Test {
             using var untrusted = await Send(client, "/jwt", "Authorization", "Bearer " + Token(rsa, issuer: LocalIssuer));
             await AssertRejected(untrusted, HttpStatusCode.Unauthorized);
         }
-
         [Fact]
         public async Task IdentityStore_UsesExternalScopedRegistrarAndRefreshesStatusAndClaims() {
             // Load a custom store and its API key source from this assembly through the public extension contracts.
@@ -217,7 +224,6 @@ namespace DProjects.XShell.Test {
             using var unavailable = await Send(client, "/me", "X-API-Key", LocalKey);
             await AssertRejected(unavailable, HttpStatusCode.Unauthorized);
         }
-
         [Theory]
         [InlineData("""{"credentials":null}""", ".credentials")]
         [InlineData("""{"credentials":{}}""", ".credentials")]
@@ -237,7 +243,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("auth.authentication.schemes.local.options" + field, error.Message);
             Assert.DoesNotContain("private-marker", error.Message);
         }
-
         [Theory]
         [InlineData(null, "IIdentityStore")]
         [InlineData(typeof(StoreOnlyRegistrar), "ICredentialSource")]
@@ -251,7 +256,6 @@ namespace DProjects.XShell.Test {
             await using var app = builder.Build();
             Assert.Contains(dependency, Assert.Throws<ServerConfigurationException>(app.UseXShell).Message);
         }
-
         [Theory]
         [InlineData("""{"issuer":" ","identities":{}}""", ".issuer")]
         [InlineData("""{"issuer":"LOCAL AUTHORITY","identities":{}}""", ".issuer")]
@@ -273,7 +277,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains(field, error.Message);
             Assert.DoesNotContain("private-marker", error.Message);
         }
-
         [Fact]
         public void IdentityStoreRegistrar_BindingErrorSuppressesPropertyPath() {
             // A nested path could include a private identity subject.
@@ -287,7 +290,6 @@ namespace DProjects.XShell.Test {
             }));
             Assert.Equal("Unknown property or invalid value at auth.identityStore.options. Check the property name and value.", error.Message);
         }
-
         [Theory]
         [InlineData("key", "local", RotatedKey, "distinct credential IDs")]
         [InlineData("rotated", "local", LocalKey, "distinct Base64 SHA-256 verifiers")]
@@ -303,7 +305,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains(expected, error.Message);
             Assert.DoesNotContain(Hash(key), error.Message);
         }
-
         [Theory]
         [InlineData("Local")]
         [InlineData("inline")]
@@ -319,7 +320,6 @@ namespace DProjects.XShell.Test {
             await using var app = builder.Build();
             Assert.Contains("auth.identityStore.options.identities.credentials.apiKeys.scheme", Assert.Throws<ServerConfigurationException>(app.UseXShell).Message);
         }
-
         [Fact]
         public async Task IdentityStore_IsOptionalForAnonymousDeployments() {
             var builder = CreateBuilder();
@@ -333,9 +333,8 @@ namespace DProjects.XShell.Test {
             Assert.Null(app.Services.GetService<IIdentityStore>());
         }
 
-        // methods (private)
+        // methods private
         private static ServerConfiguration.AuthenticationScheme StoredApiScheme() => Scheme<ApiKeyAuthentication>(new { });
-
         private static ServerConfiguration.IdentityStoreOptions JsonStore(object options) => new() {
             Handler = typeof(JsonIdentityStoreRegistrar).FullName!, Options = JsonSerializer.SerializeToElement(options)
         };

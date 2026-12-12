@@ -16,21 +16,19 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         internal const string Hmac = "hmac-sha256";
         internal const int MaximumBodyBytes = 8 * 1024 * 1024;
         private const int ClockSkewSeconds = 5;
-
         private static readonly HashSet<string> UnstableHeaders = new(StringComparer.Ordinal) {
             "accept-charset", "accept-encoding", "accept-language", "authentication-info", "connection", "content-length",
             "date", "dnt", "expect", "host", "keep-alive", "origin", "permissions-policy", "priority", "referer", "repr-digest",
             "set-cookie", "signature", "signature-input", "te", "trailer", "transfer-encoding", "upgrade", "user-agent", "via"
         };
 
+        // methods
         internal static bool IsCoveredHeader(string? name) =>
             name is { Length: > 0 and <= 128 } && HeaderName().IsMatch(name) && !UnstableHeaders.Contains(name) &&
             !name.StartsWith("sec-", StringComparison.Ordinal) && !name.StartsWith("proxy-", StringComparison.Ordinal) &&
             !name.StartsWith("access-control-request-", StringComparison.Ordinal);
-
         internal static bool IsKeyId(string? keyId) =>
             keyId is { Length: > 0 and <= 256 } && keyId.All(character => character is >= ' ' and <= '~');
-
         internal static bool TryRead(HttpRequest request, HttpSignatureOptions options, long now, out Input input) {
             input = null!;
             // Use the original encoded target, including the query. A trusted proxy must preserve it byte for byte.
@@ -83,21 +81,18 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             return true;
         }
 
+        // methods private
         private static string? SingleHeader(HttpRequest request, string name, int maximum) =>
             request.Headers.TryGetValue(name, out var values) && values.Count == 1 && values[0] is { } value && value.Length <= maximum ? value : null;
-
         private static bool TryBytes(string value, string prefix, int minimum, int maximum, out byte[] bytes) {
             bytes = [];
             return value.Length > prefix.Length + 1 && value.StartsWith(prefix, StringComparison.Ordinal) && value.EndsWith(':') &&
                 Credentials.TryDecode(value[prefix.Length..^1], minimum, maximum, out bytes);
         }
-
         [GeneratedRegex("""\Axshell=\((?<fields>"[@a-z0-9!#$%&'*+.^_`|~-]+"(?: "[@a-z0-9!#$%&'*+.^_`|~-]+")*)\);created=(?<created>[0-9]{1,15});expires=(?<expires>[0-9]{1,15});nonce="(?<nonce>[A-Za-z0-9_-]{21}[AQgw])";alg="(?<algorithm>[a-z0-9-]{1,32})";keyid="(?<key>(?:[ !#-\[\]-~]|\\["\\]){1,512})";tag="xshell-v1"\z""")]
         private static partial Regex SignatureInput();
-
         [GeneratedRegex("""\\(["\\])""")]
         private static partial Regex EscapedString();
-
         [GeneratedRegex("""\A[a-z0-9!#$%&'*+.^_`|~-]+\z""")]
         private static partial Regex HeaderName();
     }

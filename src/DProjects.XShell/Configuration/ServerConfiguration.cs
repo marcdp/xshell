@@ -7,14 +7,18 @@ namespace DProjects.XShell.Configuration {
 
         // inner classes
         public sealed class ServerOptions {
+
+            // props
             public string? Environment { get; init; }
             public string[] TrustedProxies { get; init; } = [];
         }
 
         public sealed class Middleware {
+
             // fields
             private static readonly JsonElement EmptyOptions = JsonSerializer.SerializeToElement(new { });
 
+            // props
             public string Path { get; init; } = "";
             public string Handler { get; init; } = "";
             public JsonElement Options { get; init; } = EmptyOptions;
@@ -22,9 +26,11 @@ namespace DProjects.XShell.Configuration {
         }
 
         public sealed class Endpoint {
+
             // fields
             private static readonly JsonElement EmptyOptions = JsonSerializer.SerializeToElement(new { });
 
+            // props
             public string Path { get; init; } = "";
             public string Handler { get; init; } = "";
             public bool OpenApi { get; init; }
@@ -33,6 +39,8 @@ namespace DProjects.XShell.Configuration {
         }
 
         public sealed class AuthOptions {
+
+            // props
             [DisallowNull]
             public IdentityStoreOptions? IdentityStore { get; init; }
             public AuthenticationOptions Authentication { get; init; } = new();
@@ -40,11 +48,15 @@ namespace DProjects.XShell.Configuration {
         }
 
         public sealed class IdentityStoreOptions {
+
+            // props
             public required string Handler { get; init; }
             public required JsonElement Options { get; init; }
         }
 
         public sealed class AuthenticationOptions {
+
+            // props
             public string? DefaultScheme { get; init; }
             public string? DefaultAuthenticateScheme { get; init; }
             public string? DefaultChallengeScheme { get; init; }
@@ -53,15 +65,21 @@ namespace DProjects.XShell.Configuration {
         }
 
         public sealed class AuthenticationScheme {
+
+            // props
             public required string Handler { get; init; }
             public required JsonElement Options { get; init; }
         }
 
         public sealed class AuthorizationOptions {
+
+            // props
             public Dictionary<string, AuthorizationPolicy> Policies { get; init; } = new();
         }
 
         public sealed class AuthorizationPolicy {
+
+            // props
             public string[] Schemes { get; init; } = [];
             public bool RequireAuthenticatedUser { get; init; } = true;
             public string[] Roles { get; init; } = [];
@@ -69,11 +87,15 @@ namespace DProjects.XShell.Configuration {
         }
 
         public sealed class ClaimRequirement {
+
+            // props
             public required string Type { get; init; }
             public string[] Values { get; init; } = [];
         }
 
         public sealed class CorsOptions {
+
+            // props
             public required string[] Origins { get; init; }
             public required string[] Methods { get; init; }
             public string[] Headers { get; init; } = [];

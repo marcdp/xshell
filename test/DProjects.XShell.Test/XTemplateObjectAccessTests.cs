@@ -35,16 +35,16 @@ namespace DProjects.XShell.Test {
             // fields
             private readonly Dictionary<string, object?> _values;
 
+            // ctor
+            public ReadOnlyMap(Dictionary<string, object?> values) {
+                _values = values;
+            }
+
             // props
             public object? this[string key] => _values[key];
             public IEnumerable<string> Keys => _values.Keys;
             public IEnumerable<object?> Values => _values.Values;
             public int Count => _values.Count;
-
-            // ctor
-            public ReadOnlyMap(Dictionary<string, object?> values) {
-                _values = values;
-            }
 
             // methods
             public bool ContainsKey(string key) => _values.ContainsKey(key);
@@ -88,7 +88,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("<div title=\"Hello\"></div><i>beta</i><i>alpha</i>", html);
             Assert.Equal(html, renderer.Render(template, state));
         }
-
         [Fact]
         public void DoesNotReflectOrInvokePocoGettersByDefault() {
             var model = new SideEffectModel();
@@ -101,7 +100,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("not exposed to XTemplate", exception.Message, StringComparison.Ordinal);
             Assert.Equal(0, model.GetterCalls);
         }
-
         [Fact]
         public void UsesExplicitAdaptersForMembersAndObjectValuedAttributes() {
             var state = new Dictionary<string, object?> { ["model"] = new AttributeModel() };
@@ -111,7 +109,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal("<div class=\"active featured\"></div><i>active</i><i>featured</i>", html);
         }
-
         [Fact]
         public void RejectsNonStringDictionaryKeys() {
             var state = new Dictionary<string, object?> { ["values"] = new Hashtable { [1] = "one" } };
@@ -120,7 +117,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Contains("must use string keys", exception.Message, StringComparison.Ordinal);
         }
-
         [Fact]
         public void UsesReadOnlyDictionaryMembersBeforeCollectionSemantics() {
             IReadOnlyDictionary<string, object?> map = new ReadOnlyMap(new Dictionary<string, object?> { ["name"] = "Ada" });
@@ -130,7 +126,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("Ada", XTemplateExpressions.Evaluate("state.map.name", context));
             Assert.Null(XTemplateExpressions.Evaluate("state.map.missing", context));
         }
-
         [Fact]
         public void RendersReadOnlyDictionaryKeysBeforeCollectionSemantics() {
             IReadOnlyDictionary<string, object?> map = new ReadOnlyMap(new Dictionary<string, object?> { ["name"] = "Ada", ["city"] = "Paris" });
@@ -140,7 +135,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal("<i>name</i><i>city</i>", html);
         }
-
         [Fact]
         public void UsesExplicitAdapterBeforeCollectionSemanticsForEnumerableObjects() {
             var state = new Dictionary<string, object?> { ["model"] = new AdaptedEnumerable() };
@@ -150,7 +144,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("adapter-length", XTemplateExpressions.Evaluate("state.model.length", context));
             Assert.Equal("adapted", XTemplateExpressions.Evaluate("state.model[\"name\"]", context));
         }
-
         [Fact]
         public void RendersExplicitAdapterMembersBeforeCollectionSemanticsForEnumerableObjects() {
             var state = new Dictionary<string, object?> { ["model"] = new AdaptedEnumerable() };
@@ -160,7 +153,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal("<i>name</i><i>length</i>", html);
         }
-
         [Fact]
         public void KeepsCollectionSemanticsForUnadaptedLists() {
             var state = new Dictionary<string, object?> { ["items"] = new[] { "first", "second" } };
@@ -169,7 +161,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(2d, XTemplateExpressions.Evaluate("state.items.length", context));
             Assert.Equal("second", XTemplateExpressions.Evaluate("state.items[1]", context));
         }
-
         [Fact]
         public void RendersOrdinaryListsAsCollectionElements() {
             var state = new Dictionary<string, object?> { ["items"] = new[] { "first", "second" } };

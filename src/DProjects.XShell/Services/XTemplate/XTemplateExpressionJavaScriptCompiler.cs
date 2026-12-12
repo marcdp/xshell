@@ -11,7 +11,6 @@ namespace DProjects.XShell.Services.XTemplate {
             if (scope == null) throw new ArgumentNullException(nameof(scope));
             return CompileExpression(expression, scope);
         }
-
         public string CompileAssignment(XTemplateExpression expression, string valueExpression, XTemplateExpressionJavaScriptScope scope) {
             if (!XTemplateExpressions.IsAssignable(expression)) throw new XTemplateExpressionSyntaxException("x-model requires an assignable expression", expression.Offset);
             var (root, segments) = GetAssignmentPath(expression);
@@ -23,7 +22,7 @@ namespace DProjects.XShell.Services.XTemplate {
             return $"utils.expr.assign({CompileIdentifier(root, scope)}, [{path}], {valueExpression})";
         }
 
-        // private methods
+        // methods private
         private string CompileExpression(XTemplateExpression expression, XTemplateExpressionJavaScriptScope scope) {
             return expression switch {
                 LiteralExpression literal => CompileLiteral(literal),
@@ -37,7 +36,6 @@ namespace DProjects.XShell.Services.XTemplate {
                 _ => throw new XTemplateExpressionSyntaxException("Unsupported XTemplate expression node", expression.Offset)
             };
         }
-
         private static string CompileLiteral(LiteralExpression expression) {
             return expression.Value switch {
                 null => "null",
@@ -48,12 +46,10 @@ namespace DProjects.XShell.Services.XTemplate {
                 _ => throw new XTemplateExpressionSyntaxException("Unsupported XTemplate literal", expression.Offset)
             };
         }
-
         private static string CompileIdentifier(IdentifierExpression expression, XTemplateExpressionJavaScriptScope scope) {
             if (!scope.Contains(expression.Name)) throw new XTemplateExpressionSyntaxException($"Unknown XTemplate identifier '{expression.Name}'", expression.Offset);
             return expression.Name;
         }
-
         private string CompileUnary(UnaryExpression expression, XTemplateExpressionJavaScriptScope scope) {
             var operand = CompileExpression(expression.Operand, scope);
             return expression.Operator switch {
@@ -63,7 +59,6 @@ namespace DProjects.XShell.Services.XTemplate {
                 _ => throw new XTemplateExpressionSyntaxException($"Unsupported unary operator '{expression.Operator}'", expression.Offset)
             };
         }
-
         private string CompileBinary(BinaryExpression expression, XTemplateExpressionJavaScriptScope scope) {
             if (expression.Operator is "&&" or "||" or "??") {
                 var shortCircuitMethod = expression.Operator switch { "&&" => "and", "||" => "or", _ => "coalesce" };
@@ -76,7 +71,6 @@ namespace DProjects.XShell.Services.XTemplate {
             };
             return $"utils.expr.{method}({CompileExpression(expression.Left, scope)}, {CompileExpression(expression.Right, scope)})";
         }
-
         private string CompileTransform(TransformExpression expression, XTemplateExpressionJavaScriptScope scope) {
             var value = CompileExpression(expression.Source, scope);
             foreach (var transformer in expression.Transformers) {
@@ -85,7 +79,6 @@ namespace DProjects.XShell.Services.XTemplate {
             }
             return value;
         }
-
         private static (IdentifierExpression Root, IReadOnlyList<XTemplateExpression> Segments) GetAssignmentPath(XTemplateExpression expression) {
             var segments = new List<XTemplateExpression>();
             while (expression is MemberAccessExpression or IndexAccessExpression) {
@@ -104,7 +97,6 @@ namespace DProjects.XShell.Services.XTemplate {
             if (expression is not IdentifierExpression root) throw new XTemplateExpressionSyntaxException("x-model requires an assignable expression", expression.Offset);
             return (root, segments);
         }
-
         private static string ToJavaScriptString(string value) => JsonSerializer.Serialize(value);
     }
 

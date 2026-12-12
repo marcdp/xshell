@@ -123,7 +123,6 @@ namespace DProjects.XShell.Test {
                 Assert.Equal(content, await client.GetStringAsync(path + "/?view=1", token));
             }
         }
-
         [Fact]
         public async Task StaticRootMount_ServesExistingFiles() {
             using var workspace = new TemporaryDirectory();
@@ -132,7 +131,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(200, response.StatusCode);
             Assert.Equal("authored catalog", response.Text);
         }
-
         [Fact]
         public async Task TranslatedMiss_RestoresPathWhenDownstreamThrows() {
             using var workspace = new TemporaryDirectory();
@@ -140,7 +138,6 @@ namespace DProjects.XShell.Test {
             await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(workspace.PathFor("resources"),
                 "/_resources/demo/0.9.0.dev/missing.png", failDownstream: true));
         }
-
         [Fact]
         public async Task ExistingStaticResource_IsServedWithoutCallingNext() {
             using var workspace = new TemporaryDirectory();
@@ -606,7 +603,6 @@ namespace DProjects.XShell.Test {
             if (moduleId == "demo") Assert.Equal("module:xshell:*", generation.GetProperty("dependencies").GetProperty("xshell").GetString());
             else Assert.Empty(generation.GetProperty("dependencies").EnumerateObject());
         }
-
         [Theory]
         [InlineData("demo")]
         [InlineData("xshell")]
@@ -625,7 +621,6 @@ namespace DProjects.XShell.Test {
             Assert.False(owner.GetProperty("assets").TryGetProperty("integrity", out _));
             Assert.Contains(owner.GetProperty("files").EnumerateArray(), file => file.GetProperty("path").GetString() == "/example.txt");
         }
-
         [Theory]
         [InlineData("/providers/logger-console.js", "LoggerConsole")]
         [InlineData("/providers/logger-indexeddb.js", "LoggerIndexedDB")]
@@ -969,7 +964,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(200, descriptor.StatusCode);
             Assert.DoesNotContain("secret.txt", descriptor.Text);
         }
-
         [Fact]
         public async Task UnsafeDefaultDocument_IsRejectedBeforeServingOrRedirecting() {
             using var workspace = new TemporaryDirectory();
@@ -989,7 +983,6 @@ namespace DProjects.XShell.Test {
                 }
             }
         }
-
         [Fact]
         public async Task LinkedAlternativeHtml_OutsideRootIsNotCompiled() {
             using var workspace = new TemporaryDirectory();
@@ -1021,7 +1014,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal("source", unversioned.Text);
         }
 
-        // methods (private)
+        // methods private
         private static ServerConfiguration.Middleware Declaration(Type handler, string mount, string directory, JsonElement? options = null) => new() {
             Handler = handler.FullName!,
             Path = mount,

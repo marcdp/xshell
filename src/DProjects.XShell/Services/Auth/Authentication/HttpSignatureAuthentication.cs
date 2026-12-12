@@ -16,16 +16,19 @@ namespace DProjects.XShell.Services.Auth.Authentication {
 
     public sealed class HttpSignatureAuthentication : IAuthenticationRegistrar {
 
-        // options
         // inner classes
         private sealed class Options {
+
             // inner classes
             internal sealed class Definition {
+
+                // props
                 public required string Algorithm { get; init; }
                 public required string Key { get; init; }
                 public CredentialClaim[] Claims { get; init; } = [];
             }
 
+            // props
             public required string Origin { get; init; }
             [DisallowNull]
             public Dictionary<string, Definition>? Credentials { get; init; }
@@ -65,7 +68,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             });
         }
 
-        // methods (private)
+        // methods private
         private static IReadOnlyDictionary<string, HttpSignatureCredential> BindSignatureKeys(Dictionary<string, Options.Definition> definitions, string field) {
             // Enroll only validated public keys or sufficiently long shared secrets for the selected algorithm.
             if (definitions.Count == 0) throw new ServerConfigurationException($"{field}.credentials: Enroll at least one signing key.");
@@ -82,6 +85,8 @@ namespace DProjects.XShell.Services.Auth.Authentication {
     }
 
     internal sealed class HttpSignatureOptions : AuthenticationSchemeOptions {
+
+        // props
         public Uri Origin { get; set; } = null!;
         public int MaxBodyBytes { get; set; }
         public string[] RequiredHeaders { get; set; } = [];
@@ -93,15 +98,11 @@ namespace DProjects.XShell.Services.Auth.Authentication {
 
         // fields
         private readonly byte[] mKey;
-        public string? Subject { get; }
-        public string Algorithm { get; }
-        internal string Fingerprint { get; }
-        internal Claim[]? InlineClaims { get; }
 
+        // ctor
         public HttpSignatureCredential(string subject, string algorithm, string key) : this(subject, algorithm, ReadKey(algorithm, key), null) {
             if (!IdentityRecord.IsIdentifier(subject)) throw new ArgumentException("Expected a valid subject.", nameof(subject));
         }
-
         private HttpSignatureCredential(string? subject, string algorithm, byte[] key, Claim[]? inlineClaims) {
             Subject = subject;
             Algorithm = algorithm;
@@ -110,19 +111,13 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             InlineClaims = inlineClaims;
         }
 
-        private static byte[] ReadKey(string algorithm, string key, string? field = null) {
-            // Admit only the existing signature algorithms and their validated verification material.
-            var bytes = Array.Empty<byte>();
-            var error = algorithm switch {
-                HttpSignatureProfile.Ecdsa => Credentials.TryDecode(key, 1, 256, out bytes) && IsP256(bytes) ? null : "Invalid verification key for the selected algorithm.",
-                HttpSignatureProfile.Hmac => Credentials.TryDecode(key, 32, 3072, out bytes) ? null : "Invalid verification key for the selected algorithm.",
-                _ => "Unsupported HTTP Message Signature algorithm."
-            };
-            if (error == null) return bytes;
-            if (field == null) throw new ArgumentException(error);
-            throw new ServerConfigurationException($"{field}: {error}");
-        }
+        // props
+        public string? Subject { get; }
+        public string Algorithm { get; }
+        internal string Fingerprint { get; }
+        internal Claim[]? InlineClaims { get; }
 
+        // methods
         internal static HttpSignatureCredential Bind(string algorithm, string key, string field, string? subject, Claim[]? inlineClaims = null) {
             try {
                 return new HttpSignatureCredential(subject, algorithm, ReadKey(algorithm, key, field), inlineClaims);
@@ -130,7 +125,6 @@ namespace DProjects.XShell.Services.Auth.Authentication {
                 throw new ServerConfigurationException($"{field}: Invalid verification key for the selected algorithm.");
             }
         }
-
         internal bool Verify(HttpSignatureProfile.Input input) {
             // Use the enrolled algorithm and the same binary representation as Web Crypto.
             if (Algorithm == HttpSignatureProfile.Hmac) {
@@ -143,6 +137,19 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             return ecdsa.VerifyData(input.Payload, input.Signature, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         }
 
+        // methods private
+        private static byte[] ReadKey(string algorithm, string key, string? field = null) {
+            // Admit only the existing signature algorithms and their validated verification material.
+            var bytes = Array.Empty<byte>();
+            var error = algorithm switch {
+                HttpSignatureProfile.Ecdsa => Credentials.TryDecode(key, 1, 256, out bytes) && IsP256(bytes) ? null : "Invalid verification key for the selected algorithm.",
+                HttpSignatureProfile.Hmac => Credentials.TryDecode(key, 32, 3072, out bytes) ? null : "Invalid verification key for the selected algorithm.",
+                _ => "Unsupported HTTP Message Signature algorithm."
+            };
+            if (error == null) return bytes;
+            if (field == null) throw new ArgumentException(error);
+            throw new ServerConfigurationException($"{field}: {error}");
+        }
         private static bool IsP256(byte[] bytes) {
             try {
                 using var ecdsa = ECDsa.Create();
@@ -152,7 +159,6 @@ namespace DProjects.XShell.Services.Auth.Authentication {
                 return false;
             }
         }
-
         private static string SignatureFingerprint(string algorithm, byte[] key) {
             // Normalize equivalent encodings of the public point and equivalent HMAC block keys for replay tracking.
             if (algorithm == HttpSignatureProfile.Ecdsa) {
@@ -173,6 +179,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         HttpSignatureReplayCache replay) :
         AuthenticationHandler<HttpSignatureOptions>(options, logger, encoder) {
 
+        // methods
         protected override async Task<AuthenticateResult> HandleAuthenticateAsync() {
             // A partial signature is an authentication failure. Verify it before buffering untrusted content.
             if (!Request.Headers.ContainsKey("Signature-Input") && !Request.Headers.ContainsKey("Signature")) return AuthenticateResult.NoResult();
@@ -195,9 +202,8 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             return principal == null ? InvalidSignature() : AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name));
         }
 
-        // methods (private)
+        // methods private
         private static AuthenticateResult InvalidSignature() => AuthenticateResult.Fail("Invalid HTTP Message Signature.");
-
         private async ValueTask<HttpSignatureCredential?> FindCredentialAsync(string keyId) {
             // Resolve exactly one source in the request scope, keeping store failures generic.
             var services = Context.RequestServices;
@@ -214,7 +220,6 @@ namespace DProjects.XShell.Services.Auth.Authentication {
                 return null;
             }
         }
-
         private async ValueTask<ClaimsPrincipal?> ResolveIdentityAsync(HttpSignatureCredential credential, long expires) {
             // The verification key only names a subject. Read current identity metadata after replay admission.
             if (credential.Subject is not { } subject) return null;
@@ -231,7 +236,6 @@ namespace DProjects.XShell.Services.Auth.Authentication {
                 return null;
             }
         }
-
         private async Task<bool> VerifyBodyAsync(byte[] expectedDigest) {
             // Bound what authentication reads, and leave the exact bytes available to downstream consumers.
             if (Request.ContentLength > Options.MaxBodyBytes || (Request.Body.CanSeek && Request.Body.Position != 0)) return false;

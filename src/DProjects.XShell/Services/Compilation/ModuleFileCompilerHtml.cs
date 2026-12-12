@@ -52,7 +52,7 @@ namespace DProjects.XShell.Services.Compilation {
             return new ModuleFileCompiler.FileContent { ContentType = "text/html", Content = result.ToString() };
         }
 
-        // private methods
+        // methods private
         private static void AppendProcessedTag(ModuleFileCompilerContext context, string html, StringBuilder result, int tagStart, int nameStart, int nameEnd, int tagEnd) {
             // collect static attributes before rewriting so selectors work regardless of attribute order
             var attributes = new List<(string Name, string Value, int Start, int End, char Quote)>();

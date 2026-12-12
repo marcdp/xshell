@@ -9,9 +9,10 @@ using Microsoft.AspNetCore.Http;
 namespace DProjects.XShell.Middlewares {
     public sealed class DevRepositoryMiddleware {
 
-        // options
         // inner classes
         public sealed class Options {
+
+            // props
             public string Directory { get; init; } = "";
             public string? Id { get; init; }
             public string? Label { get; init; }
@@ -22,13 +23,11 @@ namespace DProjects.XShell.Middlewares {
             public string[]? Tags { get; init; }
         }
 
-
         // fields
         private readonly Func<HttpContext, PathString, Task> mServePhysicalFiles;
         private readonly PhysicalFilePipeline mFiles;
         private readonly Options mOptions;
         private readonly Services.Packaging.RepositoryIndexBuilder mRepositoryIndexBuilder = new();
-
 
         // ctor
         public DevRepositoryMiddleware(RequestDelegate next, IServiceProvider services, Options options, IHostEnvironment environment,
@@ -55,7 +54,7 @@ namespace DProjects.XShell.Middlewares {
             await mServePhysicalFiles(context, new PathString(resourcePath));
         }
 
-        // methods (private)
+        // methods private
         private async ValueTask<string?> ResolveResourcePathAsync(HttpContext context, string relativePath, string[] parts) {
             // Only a generation segment triggers development translation.
             if (parts.Length < 3 || !parts[2].Contains(".dev", StringComparison.Ordinal)) return relativePath;

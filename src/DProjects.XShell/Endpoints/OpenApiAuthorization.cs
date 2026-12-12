@@ -55,6 +55,7 @@ namespace DProjects.XShell.Endpoints {
             }
         }
 
+        // methods private
         private static (string Name, OpenApiSecurityScheme Definition)[] DescribeScheme(IServiceProvider services, AuthenticationScheme scheme) {
             // Use the effective header and cookie names. HTTP message signatures require all three headers together.
             var type = scheme.HandlerType;
@@ -76,7 +77,6 @@ namespace DProjects.XShell.Endpoints {
             }
             return [];
         }
-
         private static OpenApiSecurityScheme Header(string name) =>
             new() { Type = SecuritySchemeType.ApiKey, In = ParameterLocation.Header, Name = name };
     }

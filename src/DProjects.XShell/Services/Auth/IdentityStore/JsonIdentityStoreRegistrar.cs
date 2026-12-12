@@ -11,20 +11,25 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
 
     public sealed class JsonIdentityStoreRegistrar : IIdentityStoreRegistrar {
 
-        // options
         // inner classes
         private sealed class Options {
+
+            // props
             public required string Issuer { get; init; }
             public required Dictionary<string, IdentityDefinition> Identities { get; init; }
         }
 
         private sealed class IdentityDefinition {
+
+            // props
             public required bool Enabled { get; init; }
             public CredentialClaim[] Claims { get; init; } = [];
             public CredentialDefinitions Credentials { get; init; } = new();
         }
 
         private sealed class CredentialDefinitions {
+
+            // props
             public ApiKeyDefinition[] ApiKeys { get; init; } = [];
             public HttpSignatureDefinition[] HttpSignatures { get; init; } = [];
             [DisallowNull]
@@ -32,16 +37,22 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
         }
 
         private sealed class PasswordDefinition {
+
+            // props
             public required string Hash { get; init; }
         }
 
         private sealed class ApiKeyDefinition {
+
+            // props
             public required string Id { get; init; }
             public required string Scheme { get; init; }
             public required string SecretHash { get; init; }
         }
 
         private sealed class HttpSignatureDefinition {
+
+            // props
             public required string KeyId { get; init; }
             public required string Scheme { get; init; }
             public required string Algorithm { get; init; }
@@ -100,7 +111,7 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
                 options => options.UseIdentityStore);
         }
 
-        // methods (private)
+        // methods private
         private static void AddApiKey(ApiKeyDefinition? key, string subject, Dictionary<string, Dictionary<string, ApiKeyCredential>> apiKeys,
             HashSet<string> verifiers, string field) {
             // Require unique verifiers across the store and bound the inventory independently in each scheme.
@@ -113,7 +124,6 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
                 throw new ServerConfigurationException($"{field}: Expected distinct credential IDs and at most {ApiKeyAuthentication.CredentialLimit} credentials per scheme.");
             }
         }
-
         private static void AddSignatureKey(HttpSignatureDefinition? key, string subject, Dictionary<string, Dictionary<string, HttpSignatureCredential>> signatures,
             HashSet<string> verifiers, string field) {
             // Scope key IDs to one scheme and reject equivalent keys assigned to multiple enrollments.
@@ -126,7 +136,6 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
                 throw new ServerConfigurationException($"{field}: Expected distinct verification keys and distinct key IDs per scheme.");
             }
         }
-
         private static void ValidateSchemes<TOptions>(IServiceCollection services, ICollection<string> enrolled, string field, Type handler, string kind,
             Func<TOptions, bool> usesStore) where TOptions : AuthenticationSchemeOptions {
             // Check the final handler and source selection before the host starts listening.

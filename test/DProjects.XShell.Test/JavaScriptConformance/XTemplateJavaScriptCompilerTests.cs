@@ -15,7 +15,6 @@ namespace DProjects.XShell.Test {
             var exception = Assert.Throws<XTemplateException>(() => new XTemplateCompiler().Compile(template));
             Assert.Equal(offset, exception.Offset);
         }
-
         [Fact]
         public void CompilesExpressionsFromValidatedAstThroughSemanticHelpers() {
             var javascript = new XTemplateCompiler().Compile("<p>{{ state.user.name ?? 'Anonymous' }} {{ state.price + 1 | number(2) }}</p>");
@@ -27,7 +26,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("utils.expr.scalar", javascript, StringComparison.Ordinal);
             Assert.DoesNotContain("\"\" + (state", javascript, StringComparison.Ordinal);
         }
-
         [Fact]
         public void PreservesMemberCaseInDynamicAttributeNameExpressions() {
             var javascript = new XTemplateCompiler().Compile("<div x-attr:[state.attributeName]=\"state.value\"></div>");
@@ -35,7 +33,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("utils.expr.dynamicArgument(utils.expr.member(state, \"attributeName\"), utils.expr.member(state, \"value\"))", javascript, StringComparison.Ordinal);
             Assert.DoesNotContain("utils.expr.member(state, \"attributename\")", javascript, StringComparison.Ordinal);
         }
-
         [Fact]
         public void PreservesMemberCaseInNestedDynamicDirectiveExpressions() {
             var javascript = new XTemplateCompiler().Compile("<x-menu x-prop:[state.form.propertyName]=\"state.value\"></x-menu><div x-attr:[state.form.attributeName]=\"state.value\"></div>");
@@ -45,7 +42,6 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain("\"propertyname\"", javascript, StringComparison.Ordinal);
             Assert.DoesNotContain("\"attributename\"", javascript, StringComparison.Ordinal);
         }
-
         [Fact]
         public void KeepsDirectiveMatchingCaseInsensitiveWhilePreservingDynamicExpressionCase() {
             var javascript = new XTemplateCompiler().Compile("<div X-ATTR:[state.attributeName]=\"state.value\"></div><x-menu X-PROP:[state.propertyName]=\"state.value\"></x-menu>");
@@ -53,12 +49,10 @@ namespace DProjects.XShell.Test {
             Assert.Contains("utils.expr.member(state, \"attributeName\")", javascript, StringComparison.Ordinal);
             Assert.Contains("utils.expr.member(state, \"propertyName\")", javascript, StringComparison.Ordinal);
         }
-
         [Fact]
         public void RetainsCaseInsensitiveDuplicateAttributeDetection() {
             Assert.Throws<InvalidOperationException>(() => new XTemplateCompiler().Compile("<div X-ATTR:title=\"state.first\" x-attr:title=\"state.second\"></div>"));
         }
-
         [Fact]
         public void CompilesLazyControlFlowAndTransformerArguments() {
             var javascript = new XTemplateCompiler().Compile("<div x-if=\"false && (1 / 0)\">{{ null | number(1 / 0) }}</div>");
@@ -67,7 +61,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("utils.expr.transform(null, \"number\", () => [utils.expr.divide(1, 0)], i18n)", javascript, StringComparison.Ordinal);
             Assert.Contains("utils.expr.truthy", javascript, StringComparison.Ordinal);
         }
-
         [Fact]
         public void CompilesElseIfWithAPlaceholderAndPreviousMatchShortCircuit() {
             var javascript = new XTemplateCompiler().Compile("<div x-if=\"state.first\"></div><div x-elseif=\"state.second\"></div><div x-elseif=\"state.third\"></div><div x-else></div>");
@@ -80,7 +73,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("'x-elseif')", javascript, StringComparison.Ordinal);
             Assert.Contains("'x-else')", javascript, StringComparison.Ordinal);
         }
-
         [Fact]
         public void RejectsHostGlobalsAndUsesLexicalLoopScope() {
             Assert.Throws<XTemplateExpressionSyntaxException>(() => new XTemplateCompiler().Compile("<p>{{ window.location }}</p>"));
@@ -89,7 +81,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("utils.expr.collection(utils.expr.member(state, \"items\"))", javascript, StringComparison.Ordinal);
             Assert.Contains("utils.expr.member(item, \"name\")", javascript, StringComparison.Ordinal);
         }
-
         [Fact]
         public void CompilesExplicitRecursiveDepthAcrossItemAndDescendantExpressions() {
             const string template = "<article x-recursive=\"(item,index,indexAbsolute,depth) in state.items\" x-attr:data-depth=\"depth\" x-class:nested=\"depth > 0\" x-style:--depth=\"depth\"><span x-if=\"depth == item.depth\" x-text=\"depth\"></span><b>{{ depth }}</b><i x-for=\"value in item.values\">{{ depth }}:{{ value }}</i></article>";
@@ -115,7 +106,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("'indent' must be declared in the fourth tuple position", indentDeclaration.Message, StringComparison.Ordinal);
             Assert.Throws<InvalidOperationException>(() => new XTemplateCompiler().Compile("<p x-recursive=\"(item,item) in state.items\"></p>"));
         }
-
         [Fact]
         public void CompilesDynamicElementNamesOnceInTheActiveScope() {
             var javascript = new XTemplateCompiler().Compile("<div x-is=\"item.tag\" x-for=\"item in state.items\" href=\"details\">{{ item.label }}</div>");
@@ -125,7 +115,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(1, javascript.Split("utils.expr.member(item, \"tag\")", StringSplitOptions.None).Length - 1);
             Assert.DoesNotContain("\"x-is\":", javascript, StringComparison.Ordinal);
         }
-
         [Fact]
         public void CompilesConditionalAndOnceDynamicTagsLazily() {
             var conditional = new XTemplateCompiler().Compile("<div x-if=\"state.visible\" x-is=\"state.tag\"></div>");
@@ -135,14 +124,12 @@ namespace DProjects.XShell.Test {
             Assert.Contains("(renderCount==0) ? [utils.createVDOM((_tag = utils.expr.elementTag", once, StringComparison.Ordinal);
             Assert.Contains(": [utils.createVDOM(\"div\", null, null, null, null, {once:true})]", once, StringComparison.Ordinal);
         }
-
         [Theory]
         [InlineData("<input x-is=\"state.tag\">")]
         [InlineData("<div x-is></div>")]
         public void RejectsUnsupportedDynamicElementDeclarations(string template) {
             Assert.ThrowsAny<Exception>(() => new XTemplateCompiler().Compile(template));
         }
-
         [Fact]
         public void CompilesDynamicElementModelsWithGenericValueAndChangeBindings() {
             var javascript = new XTemplateCompiler().Compile("<div x-is=\"state.componentName\" x-model=\"state.value\"></div>");
@@ -153,7 +140,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("utils.getInputValue(event.target)", javascript, StringComparison.Ordinal);
             Assert.Contains("utils.expr.assign(state, [{kind:\"member\", name:\"value\"}], value)", javascript, StringComparison.Ordinal);
         }
-
         [Fact]
         public void CompilesInputModelModifierWithInputBindingOnly() {
             var javascript = new XTemplateCompiler().Compile("<input x-model.input=\"state.value\">");
@@ -164,7 +150,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("utils.expr.assign(state, [{kind:\"member\", name:\"value\"}], value)", javascript, StringComparison.Ordinal);
             Assert.Contains("invalidate();", javascript, StringComparison.Ordinal);
         }
-
         [Theory]
         [InlineData("<input x-model.input=\"state.value + 1\">")]
         [InlineData("<input x-model.foo=\"state.value\">")]
@@ -172,12 +157,10 @@ namespace DProjects.XShell.Test {
         public void RejectsInvalidInputModelDeclarations(string template) {
             Assert.ThrowsAny<Exception>(() => new XTemplateCompiler().Compile(template));
         }
-
         [Fact]
         public void DynamicElementsDoNotBypassUnsupportedSelectMultipleModels() {
             Assert.Throws<InvalidOperationException>(() => new XTemplateCompiler().Compile("<select multiple x-is=\"state.tag\" x-model=\"state.value\"></select>"));
         }
-
         [Fact]
         public void CompilesModelWritesAndHiddenAttributeWithoutRawAssignments() {
             var javascript = new XTemplateCompiler().Compile("<input type=\"radio\" value=\"a\" x-model=\"state.choice\"><div x-show=\"state.visible\"></div>");
@@ -186,7 +169,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("const modelValue = utils.expr.member(state, \"choice\"); return modelValue !== null && utils.expr.scalar(modelValue) === utils.expr.scalar(utils.expr.member(this.attrs, \"value\"))", javascript, StringComparison.Ordinal);
             Assert.DoesNotContain("state.choice = value", javascript, StringComparison.Ordinal);
         }
-
         [Theory]
         [InlineData("state.choice")]
         [InlineData("state.form.choice")]
@@ -198,7 +180,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("utils.expr.member(this.attrs, \"value\")", javascript, StringComparison.Ordinal);
             Assert.DoesNotContain("state.value", javascript, StringComparison.Ordinal);
         }
-
         [Fact]
         public void CompilesLiteralStylesAsStructuredStylesInsteadOfAttributes() {
             var javascript = new XTemplateCompiler().Compile("<div id=\"x\" title=\"y\" style=\" display : none ; width : 100% ; margin-top:8px; --my-value:123; background-image:url('/image?a=b:c;d=e') \" ></div>");
@@ -213,7 +194,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("\"title\":utils.rewriteAttribute", javascript, StringComparison.Ordinal);
             Assert.DoesNotContain("\"style\":utils.rewriteAttribute", javascript, StringComparison.Ordinal);
         }
-
         [Fact]
         public void CompilesNamedStylesIntoTheStructuredStylesArgument() {
             var javascript = new XTemplateCompiler().Compile("<div x-style:border=\"state.border\" x-style:margin-top=\"state.margin\" x-style:--accent-color=\"state.accent\"></div>");
@@ -225,7 +205,6 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain("border:utils.expr", javascript, StringComparison.Ordinal);
             Assert.DoesNotContain("marginTop", javascript, StringComparison.Ordinal);
         }
-
         [Fact]
         public void CompilesWholeObjectStylesIntoTheStructuredStylesArgument() {
             var javascript = new XTemplateCompiler().Compile("<div x-style=\"state.styles\"></div>");
@@ -234,7 +213,6 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain("utils.expr.attributes(utils.expr.member(state, \"styles\"))", javascript, StringComparison.Ordinal);
             Assert.DoesNotContain("utils.expr.properties(utils.expr.member(state, \"styles\"))", javascript, StringComparison.Ordinal);
         }
-
         [Fact]
         public void CompilesWholeObjectStylesInAttributeSourceOrder() {
             var javascript = new XTemplateCompiler().Compile("<div style=\"border:red\" x-style=\"state.styles\" x-style:border=\"state.border\"></div>");
@@ -245,7 +223,6 @@ namespace DProjects.XShell.Test {
 
             Assert.True(literal >= 0 && literal < spread && spread < named);
         }
-
         [Theory]
         [InlineData("<div x-style></div>")]
         [InlineData("<div x-style:\"state.name\"=\"state.value\"></div>")]
@@ -254,7 +231,6 @@ namespace DProjects.XShell.Test {
         public void RejectsInvalidNamedStyleBindings(string template) {
             Assert.ThrowsAny<Exception>(() => new XTemplateCompiler().Compile(template));
         }
-
         [Fact]
         public void CompilesWholeObjectPropertiesIntoTheVNodePropertiesArgument() {
             var javascript = new XTemplateCompiler().Compile("<x-grid x-prop=\"state.props\"></x-grid>");
@@ -263,7 +239,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("...utils.expr.properties(utils.expr.member(state, \"props\"))", javascript, StringComparison.Ordinal);
             Assert.DoesNotContain("utils.expr.attributes(utils.expr.member(state, \"props\"))", javascript, StringComparison.Ordinal);
         }
-
         [Fact]
         public void CompilesKebabCaseItemDefaultBindingToTheComponentProperty() {
             var javascript = new XTemplateCompiler().Compile("<x-datafield x-prop:item-default=\"state.addressDefault\"></x-datafield>");
@@ -271,7 +246,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("itemDefault:utils.expr.member(state, \"addressDefault\")", javascript, StringComparison.Ordinal);
             Assert.DoesNotContain("item-default", javascript, StringComparison.Ordinal);
         }
-
         [Fact]
         public void CompilesImportantAndEmptyLiteralStyles() {
             var important = new XTemplateCompiler().Compile("<div style=\"display:none !important\"></div>");
@@ -280,7 +254,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("[\"display\"]:{value:utils.rewriteStyleValue(\"none\"),priority:\"important\"}", important, StringComparison.Ordinal);
             Assert.Contains("utils.createVDOM(\"div\", null, null, {}, null, {index:0})", empty, StringComparison.Ordinal);
         }
-
         [Theory]
         [InlineData("<div style=\"display\"></div>")]
         [InlineData("<div style=\"display:\"></div>")]
@@ -291,19 +264,16 @@ namespace DProjects.XShell.Test {
 
             Assert.Contains("Invalid style declaration", exception.Message, StringComparison.Ordinal);
         }
-
         [Fact]
         public void RejectsStaticallyNamedGenericStyleBindings() {
             var exception = Assert.Throws<XTemplateException>(() => new XTemplateCompiler().Compile("<div x-attr:style=\"state.value\"></div>"));
 
             Assert.Contains("cannot target 'style'", exception.Message, StringComparison.Ordinal);
         }
-
         [Fact]
         public void RejectsInlineStylesInsideRawPreformattedContent() {
             Assert.Throws<XTemplateException>(() => new XTemplateCompiler().Compile("<div x-pre><span style=\"display:none\"></span></div>"));
         }
-
         [Fact]
         public void CollectsDeterministicCustomElementDependenciesWithStructuralScopes() {
             var result = new XTemplateCompiler().CompileArtifact("<div><x-button></x-button><x-button x-if=\"state.visible\"></x-button><span></span><x-datafield x-for=\"item in state.items\"></x-datafield></div>");
@@ -313,7 +283,6 @@ namespace DProjects.XShell.Test {
             Assert.Single(result.Dependencies[0].AncestorPaths);
             Assert.Equal(new[] { "div" }, result.Dependencies[0].AncestorPaths[0]);
         }
-
         [Fact]
         public void RecordsLazyDependencyScopesWithoutSuppressingStaticSlotMetadata() {
             var result = new XTemplateCompiler().CompileArtifact("<x-lazy><x-heavy-component></x-heavy-component><slot name=\"details\"></slot></x-lazy>");
@@ -323,21 +292,18 @@ namespace DProjects.XShell.Test {
             Assert.Equal(new[] { "x-lazy" }, result.Dependencies[1].AncestorPaths[0]);
             Assert.Equal(new[] { "details" }, result.Slots);
         }
-
         [Fact]
         public void CollectsOnlyActualUniqueStaticSlotDeclarations() {
             var result = new XTemplateCompiler().CompileArtifact("<slot></slot><slot name=\"footer\"></slot><slot name=\"footer\"></slot><div slot=\"cancel\"></div><slot name=\"cancel\" x-if=\"state.visible\"></slot>");
 
             Assert.Equal(new[] { "", "footer", "cancel" }, result.Slots);
         }
-
         [Fact]
         public void DynamicTagsPreserveMetadataFromAuthoredSlotsOnly() {
             var result = new XTemplateCompiler().CompileArtifact("<slot name=\"header\" x-is=\"state.slotTag\"></slot><div x-is=\"state.elementTag\"></div>");
 
             Assert.Equal(new[] { "header" }, result.Slots);
         }
-
         [Fact]
         public void TreatsXPreChildrenAsOpaqueForMetadata() {
             var result = new XTemplateCompiler().CompileArtifact("<x-visible></x-visible><div x-pre><x-fake></x-fake><slot name=\"fake\"></slot></div>");
@@ -345,7 +311,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(new[] { "component:x-visible" }, result.Dependencies.Select(dependency => dependency.Resource));
             Assert.Empty(result.Slots);
         }
-
         [Theory]
         [InlineData("<slot x-attr:name=\"state.slot\"></slot>")]
         [InlineData("<slot x-attr:[state.attribute]=\"state.slot\"></slot>")]
@@ -355,7 +320,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Contains("Slot names must be declared statically", exception.Message, StringComparison.Ordinal);
         }
-
         [Fact]
         public void CompilesUrlBearingAttributesThroughTheAttributeRewriterWithStaticSiblingAttributes() {
             var javascript = new XTemplateCompiler().Compile("<a href=\"details\"></a><img src=\"images/a.png\"><input type=\"image\" src=\"send.png\">");
@@ -364,7 +328,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("\"src\":utils.rewriteAttribute(\"img\", {\"src\":\"images/a.png\"}", javascript, StringComparison.Ordinal);
             Assert.Contains("\"src\":utils.rewriteAttribute(\"input\", {\"type\":\"image\",\"src\":\"send.png\"}", javascript, StringComparison.Ordinal);
         }
-
         [Theory]
         [InlineData("x-if", "x-elseif")]
         [InlineData("x-if", "x-else")]
@@ -388,7 +351,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains($"'{first}'", exception.Message, StringComparison.Ordinal);
             Assert.Contains($"'{second}'", exception.Message, StringComparison.Ordinal);
         }
-
         [Theory]
         [InlineData("x-if", "x-for")]
         [InlineData("x-once", "x-recursive")]
@@ -399,7 +361,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal(firstException.Message, secondException.Message);
         }
-
         [Fact]
         public void AllowsPrimaryStructuralDirectivesWithAuxiliaryAndNonStructuralDirectives() {
             var compiler = new XTemplateCompiler();
@@ -409,7 +370,6 @@ namespace DProjects.XShell.Test {
             Assert.NotEmpty(compiler.Compile("<div x-recursive=\"item in state.items\" x-key=\"id\" x-recursive-wrapper=\"ul\"></div>"));
             Assert.NotEmpty(compiler.Compile("<div x-once x-class:ready=\"state.ready\"></div>"));
         }
-
         [Theory]
         [InlineData("id")]
         [InlineData("id,href")]
@@ -422,7 +382,6 @@ namespace DProjects.XShell.Test {
                 Assert.Contains("forType:'key'", javascript, StringComparison.Ordinal);
             }
         }
-
         [Theory]
         [InlineData(null)]
         [InlineData("")]
@@ -446,14 +405,12 @@ namespace DProjects.XShell.Test {
                 Assert.Contains($"template offset {template.IndexOf("x-key", StringComparison.Ordinal)}.", exception.Message, StringComparison.Ordinal);
             }
         }
-
         [Fact]
         public void RejectsKeyFieldsWithoutALoop() {
             var exception = Assert.Throws<InvalidOperationException>(() => new XTemplateCompiler().Compile("<li x-if=\"true\" x-key=\"id,href\"></li>"));
 
             Assert.Contains("'x-key' requires 'x-for' or 'x-recursive'", exception.Message, StringComparison.Ordinal);
         }
-
         [Theory]
         [InlineData("<div x-elseif=\"state.a\"></div>", "x-elseif")]
         [InlineData("<div x-else></div>", "x-else")]
@@ -469,7 +426,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Contains($"Directive '{directive}'", exception.Message, StringComparison.Ordinal);
         }
-
         [Theory]
         [InlineData("<div x-if=\"state.a\"></div><div x-elseif=\"state.b\"></div><div x-else></div>")]
         [InlineData("<div x-if=\"state.a\"></div><div x-if=\"state.b\"></div>")]
@@ -480,7 +436,7 @@ namespace DProjects.XShell.Test {
             Assert.NotEmpty(new XTemplateCompiler().Compile(template));
         }
 
-        // methods (private)
+        // methods private
         private static string Attribute(string directive) => directive switch {
             "x-if" or "x-elseif" => $"{directive}=\"state.visible\"",
             "x-for" or "x-recursive" => $"{directive}=\"item in state.items\"",

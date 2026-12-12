@@ -7,6 +7,7 @@ namespace DProjects.XShell.Configuration {
 
     internal static class ConfiguredType {
 
+        // methods
         internal static void ValidateHandlerDeclaration(string handler, string path, JsonElement options, string? authorization, string field, bool routeGroup = false) {
             // Validate declaration fields in order before resolving handlers or collecting contributions.
             if (string.IsNullOrWhiteSpace(handler)) throw new ServerConfigurationException($"{field}.handler is required and must be a nonempty string.");
@@ -19,7 +20,6 @@ namespace DProjects.XShell.Configuration {
                 throw new ServerConfigurationException($"{field}.authorization: Expected a valid policy name.");
             }
         }
-
         internal static Type? Resolve(string reference) {
             // Resolve names through the runtime loader and keep file paths and URLs out of configuration.
             if (reference.IndexOfAny(['/', '\\', ':']) >= 0) return null;
@@ -32,7 +32,6 @@ namespace DProjects.XShell.Configuration {
                 return null;
             }
         }
-
         internal static object[] BindHandlerOptions(Type? optionsType, Type[] parameters, JsonElement options, string field, string kind) {
             // Give each declaration its own options instance and require an unambiguous constructor slot.
             if (optionsType == null) {
@@ -54,7 +53,6 @@ namespace DProjects.XShell.Configuration {
                 throw new ServerConfigurationException($"{field}.options: Could not bind {kind} options. Check the options class and its configuration.");
             }
         }
-
         internal static T CreateRegistrar<T>(string handler, string field, string kind) where T : class {
             // Resolve and activate only a configured public registrar using the same class resolution as middleware.
             var type = Resolve(handler);

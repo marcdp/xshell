@@ -10,20 +10,26 @@ namespace DProjects.XShell.Test {
 
         // inner classes
         private sealed class EnumOptions {
+
+            // props
             public Features Features { get; init; }
         }
 
         private sealed class ConfigFile : IDisposable {
 
-            public string Directory { get; }
             // fields
             private readonly string mPath;
 
+            // ctor
             public ConfigFile(string content) {
                 Directory = System.IO.Directory.CreateTempSubdirectory("xshell-server-config-").FullName;
                 mPath = Path.Combine(Directory, "server.jsonc");
                 File.WriteAllText(mPath, content);
             }
+
+            // props
+            public string Directory { get; }
+
             // methods
             public async Task<ServerConfiguration> LoadAsync() => (await ServerConfigurationLoader.LoadAsync(mPath, TestContext.Current.CancellationToken)).Configuration;
             public void Dispose() => System.IO.Directory.Delete(Directory, recursive: true);
@@ -44,7 +50,6 @@ namespace DProjects.XShell.Test {
                 PhysicalPaths.ResolvePhysicalDirectory(path, Path.GetTempPath()));
             Assert.StartsWith("Expected a physical directory.", directoryError.Message);
         }
-
         [Theory]
         [InlineData("C:/server.jsonc", true)]
         [InlineData(@"C:\server.jsonc", true)]
@@ -53,7 +58,6 @@ namespace DProjects.XShell.Test {
             // Drive-relative paths still match the scheme prefix on Windows.
             Assert.Equal(!(rooted && OperatingSystem.IsWindows()), PhysicalPaths.HasUriScheme(path));
         }
-
         [Fact]
         public async Task PhysicalPaths_AllowEmbeddedSchemeMarkerOnlyForConfigFilesOnUnix() {
             Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows does not support colons in directory names.");
@@ -69,7 +73,6 @@ namespace DProjects.XShell.Test {
                 PhysicalPaths.ResolvePhysicalDirectory(directory.FullName + "//", workspace.Directory));
             Assert.StartsWith("Expected a physical directory.", directoryError.Message);
         }
-
         [Fact]
         public void Deserialize_BindsCombinedFlagsFromCaseInsensitiveNames() {
             // Exercise the same enum binding with an options type unrelated to filesystem permissions.
@@ -78,7 +81,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal(Features.Metadata | Features.Read, options.Features);
         }
-
         [Fact]
         public async Task LoadAsync_ReadsJsoncAndPreservesHostAndClientSettings() {
             // Exercise the file representation of the existing hosting options.
@@ -132,7 +134,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("hash", app.Client["services.navigation.options.mode"].GetString());
             Assert.Equal("/custom-uploads", app.Client["services.temp.options.url"].GetString());
         }
-
         [Fact]
         public async Task LoadAsync_AllowsAnEmptyServerConfiguration() {
             using var file = new ConfigFile("{}");
@@ -140,7 +141,6 @@ namespace DProjects.XShell.Test {
             Assert.Null(config.Server.Environment);
             Assert.Empty(config.Middlewares);
         }
-
         [Fact]
         public async Task LoadAsync_ExpandsEnvironmentReferencesOnceAsStringData() {
             var name = "XSHELL_TEST_" + Guid.NewGuid().ToString("N");
@@ -168,7 +168,6 @@ namespace DProjects.XShell.Test {
                 Environment.SetEnvironmentVariable(name, null);
             }
         }
-
         [Fact]
         public async Task LoadAsync_IdentifiesMissingEnvironmentVariableAndField() {
             var name = "XSHELL_TEST_MISSING_" + Guid.NewGuid().ToString("N");
@@ -181,7 +180,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("$.server.environment", exception.Message);
             Assert.Contains(name, exception.Message);
         }
-
         [Theory]
         [InlineData("""{"app":{"module":"sensitive"}}""", "$.app")]
         [InlineData("""{"overrides":{"services.temp.options.url":"sensitive"}}""", "$.overrides")]
@@ -214,7 +212,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains(error, exception.Message);
             Assert.DoesNotContain("sensitive", exception.Message);
         }
-
         [Fact]
         public async Task LoadAsync_PreservesMiddlewareOrderDuplicatesAndOpaqueOptions() {
             // Declarations are data and can name implementations that are unavailable at runtime.
@@ -237,7 +234,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("{}", config.Middlewares[1].Options.GetRawText());
             Assert.True(config.Middlewares[2].Options.GetProperty("custom").GetBoolean());
         }
-
         [Fact]
         public async Task LoadAsync_PreservesAuthoredMiddlewarePaths() {
             using var file = new ConfigFile("""
@@ -256,7 +252,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal(["", "", "/", "/Filesystems/Documents"], config.Middlewares.Select(item => item.Path));
         }
-
         [Theory]
         [InlineData("\"sensitive-relative\"")]
         [InlineData("\"/temp/\"")]

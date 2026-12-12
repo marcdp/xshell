@@ -16,6 +16,8 @@ namespace DProjects.XShell.Services.Auth.Authentication {
 
         // inner classes
         private sealed class Options {
+
+            // props
             public string Realm { get; init; } = "XShell";
         }
 
@@ -42,6 +44,8 @@ namespace DProjects.XShell.Services.Auth.Authentication {
     }
 
     internal sealed class HttpBasicOptions : AuthenticationSchemeOptions {
+
+        // props
         public string Challenge { get; set; } = "Basic realm=\"XShell\", charset=\"UTF-8\"";
     }
 
@@ -54,6 +58,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         private const int MaxEncodedLength = (MaxDecodedLength + 2) / 3 * 4;
         private static readonly UTF8Encoding Utf8 = new(false, true);
 
+        // methods
         protected override async Task<AuthenticateResult> HandleAuthenticateAsync() {
             // Leave other Authorization schemes to their handlers and reject ambiguous Basic headers.
             var headers = Request.Headers.Authorization;
@@ -79,17 +84,16 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             }
             return AuthenticateResult.Fail(Failure);
         }
-
         protected override Task HandleChallengeAsync(AuthenticationProperties properties) {
             // Avoid prompting clients to submit passwords over HTTP.
             if (Request.IsHttps) Response.Headers.Append("WWW-Authenticate", Options.Challenge);
             return base.HandleChallengeAsync(properties);
         }
 
+        // methods private
         private static bool IsBasic(string? header) => header is { Length: >= 5 } &&
             header.AsSpan(0, 5).Equals("Basic", StringComparison.OrdinalIgnoreCase) &&
             (header.Length == 5 || header[5] is ' ' or '\t' or ',');
-
         private static bool TryReadCredentials(string header, out string subject, out string password) {
             // Bound the credential token and allow spaces only between the scheme and token.
             subject = password = "";

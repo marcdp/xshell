@@ -28,9 +28,8 @@ namespace DProjects.XShell.Services.XTemplate {
             if (!double.IsFinite(number)) throw new XTemplateValueException("Numbers must be finite");
             return number == 0 ? 0 : number;
         }
-
-        // normalize date/time values to a UTC instant without using the machine time zone for unspecified values
         public static DateTimeOffset ToUtcDateTimeOffset(DateTime value) {
+            // Treat unspecified values as UTC so the result does not depend on the machine time zone.
             var utc = value.Kind switch {
                 DateTimeKind.Local => value.ToUniversalTime(),
                 DateTimeKind.Unspecified => DateTime.SpecifyKind(value, DateTimeKind.Utc),

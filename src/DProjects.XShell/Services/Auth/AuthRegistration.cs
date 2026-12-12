@@ -22,6 +22,7 @@ namespace DProjects.XShell.Services.Auth {
         // fields
         private const string CorsPolicy = "DProjects.XShell.Cors";
 
+        // methods
         internal static void Add(WebApplicationBuilder builder, ServerConfiguration configuration) {
             // Register native policies and schemes before the builder creates the host's service provider.
             var auth = configuration.Auth ?? throw new ServerConfigurationException("auth: Expected an object.");
@@ -58,7 +59,6 @@ namespace DProjects.XShell.Services.Auth {
             if (configuration.Cors is { } cors) AddCors(services, cors);
             AddTrustedProxies(services, configuration.Server.TrustedProxies);
         }
-
         internal static (AuthorizationPolicy?[] Middleware, IReadOnlyDictionary<string, AuthorizationPolicy> Named) Use(
             WebApplication app, MiddlewareRegistration[] registrations, EndpointRegistration[] endpoints,
             string[] schemeNames, string[] policyNames, bool hasCors) {
@@ -114,24 +114,27 @@ namespace DProjects.XShell.Services.Auth {
             if (schemes != null && !properties.ContainsKey("__AuthenticationMiddlewareSet")) app.UseAuthentication();
             return (result, resolved);
         }
-
         internal static bool IsName(string? value) => value is { Length: > 0 and <= 128 } &&
             value.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.');
+        internal static bool ValidList(string[]? values, bool nonempty, Func<string, bool> predicate) =>
+            values != null && (!nonempty || values.Length != 0) && values.All(predicate) && values.Distinct(StringComparer.Ordinal).Count() == values.Length;
+        internal static Uri? ParseOrigin(string? value, bool httpsOnly) =>
+            Uri.TryCreate(value, UriKind.Absolute, out var origin) && origin.Host.Length != 0 && !origin.Host.Contains('*') &&
+            origin.UserInfo.Length == 0 && (origin.Scheme == "https" || (!httpsOnly && origin.Scheme == "http")) &&
+            value == origin.GetLeftPart(UriPartial.Authority) ? origin : null;
 
-        // methods (private)
+        // methods private
         private static string? MergeDefault(string? existing, string? configured) {
             if (existing != null && configured != null && existing != configured) {
                 throw new ServerConfigurationException("auth.authentication: A default conflicts with the embedding application's configuration.");
             }
             return configured ?? existing;
         }
-
         private static void ValidateScheme(IAuthenticationSchemeProvider provider, string name, string field) {
             if (provider.GetSchemeAsync(name).GetAwaiter().GetResult() == null) {
                 throw new ServerConfigurationException($"{field}: References an unregistered scheme.");
             }
         }
-
         private static void ValidatePolicySchemes(IAuthenticationSchemeProvider provider, AuthorizationPolicy policy, string field) {
             // With explicit schemes native authorization handlers issue the challenges. Otherwise native defaults must resolve.
             foreach (var name in policy.AuthenticationSchemes) ValidateScheme(provider, name, $"{field}.schemes");
@@ -142,7 +145,6 @@ namespace DProjects.XShell.Services.Auth {
                 throw new ServerConfigurationException($"{field}: A policy without explicit schemes requires unambiguous authentication, challenge and forbid defaults.");
             }
         }
-
         private static void AddSchemes(AuthenticationBuilder builder, Dictionary<string, ServerConfiguration.AuthenticationScheme> schemes) {
             foreach (var (name, scheme) in schemes) {
                 if (!IsName(name)) throw new ServerConfigurationException("auth.authentication.schemes: Expected a valid scheme name.");
@@ -160,7 +162,6 @@ namespace DProjects.XShell.Services.Auth {
                 }
             }
         }
-
         private static void AddTrustedProxies(IServiceCollection services, string[] addresses) {
             // Accept scheme forwarding from exact peers, while requiring the original Host and encoded target from the proxy.
             if (!ValidList(addresses, false, value => IPAddress.TryParse(value, out var address) &&
@@ -178,7 +179,6 @@ namespace DProjects.XShell.Services.Auth {
             foreach (var address in addresses) options.KnownProxies.Add(IPAddress.Parse(address));
             services.AddSingleton(new TrustedProxySettings(options));
         }
-
         private static Dictionary<string, AuthorizationPolicy> BindPolicies(Dictionary<string, ServerConfiguration.AuthorizationPolicy> declarations) {
             var policies = new Dictionary<string, AuthorizationPolicy>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, declaration) in declarations) {
@@ -203,7 +203,6 @@ namespace DProjects.XShell.Services.Auth {
             }
             return policies;
         }
-
         private static void AddCors(IServiceCollection services, ServerConfiguration.CorsOptions config) {
             // Allow only configured origins, methods and headers. Native CORS handles preflight and response headers.
             if (!ValidList(config.Origins, true, value => ParseOrigin(value, httpsOnly: false) != null) ||
@@ -214,16 +213,7 @@ namespace DProjects.XShell.Services.Auth {
             services.AddCors(options => options.AddPolicy(CorsPolicy, policy =>
                 policy.WithOrigins(origins).WithMethods(methods).WithHeaders(headers)));
         }
-
-        internal static bool ValidList(string[]? values, bool nonempty, Func<string, bool> predicate) =>
-            values != null && (!nonempty || values.Length != 0) && values.All(predicate) && values.Distinct(StringComparer.Ordinal).Count() == values.Length;
-
         private static bool IsHttpToken(string? value) => value is { Length: > 0 and <= 128 } && value != "*" &&
             value.All(character => char.IsAsciiLetterOrDigit(character) || "!#$%&'*+-.^_`|~".Contains(character));
-
-        internal static Uri? ParseOrigin(string? value, bool httpsOnly) =>
-            Uri.TryCreate(value, UriKind.Absolute, out var origin) && origin.Host.Length != 0 && !origin.Host.Contains('*') &&
-            origin.UserInfo.Length == 0 && (origin.Scheme == "https" || (!httpsOnly && origin.Scheme == "http")) &&
-            value == origin.GetLeftPart(UriPartial.Authority) ? origin : null;
     }
 }

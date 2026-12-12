@@ -16,13 +16,13 @@ namespace DProjects.XShell.Services.XTemplate {
 
     public abstract class XTemplateExpressionException : Exception {
 
-        // props
-        public int Offset { get; }
-
         // ctor
         protected XTemplateExpressionException(string message, int offset) : base($"{message} (at offset {offset}).") {
             Offset = offset;
         }
+
+        // props
+        public int Offset { get; }
     }
 
     public sealed class XTemplateExpressionSyntaxException : XTemplateExpressionException {
@@ -43,9 +43,6 @@ namespace DProjects.XShell.Services.XTemplate {
         private readonly IReadOnlyDictionary<string, object?> _identifiers;
         private readonly XTemplateObjectAccess _objectAccess;
 
-        // props
-        public string? Locale { get; }
-
         // ctor
         public XTemplateExpressionContext(IReadOnlyDictionary<string, object?> identifiers, IEnumerable<IXTemplateObjectAdapter>? objectAdapters = null, string? locale = null) {
             if (identifiers == null) throw new ArgumentNullException(nameof(identifiers));
@@ -54,9 +51,12 @@ namespace DProjects.XShell.Services.XTemplate {
             Locale = locale;
         }
 
+        // props
+        public string? Locale { get; }
+        internal XTemplateObjectAccess ObjectAccess => _objectAccess;
+
         // methods
         public bool TryGetValue(string name, out object? value) => _identifiers.TryGetValue(name, out value);
-        internal XTemplateObjectAccess ObjectAccess => _objectAccess;
         public XTemplateExpressionContext With(IReadOnlyDictionary<string, object?> identifiers) {
             if (identifiers == null) throw new ArgumentNullException(nameof(identifiers));
             var values = new Dictionary<string, object?>(_identifiers, StringComparer.Ordinal);
@@ -69,15 +69,12 @@ namespace DProjects.XShell.Services.XTemplate {
 
         // methods
         public static XTemplateExpression Parse(string source) => new ExpressionParser(source).Parse();
-
         public static object? Evaluate(string source, XTemplateExpressionContext context) => Evaluate(Parse(source), context);
-
         public static object? Evaluate(XTemplateExpression expression, XTemplateExpressionContext context) {
             if (expression == null) throw new ArgumentNullException(nameof(expression));
             if (context == null) throw new ArgumentNullException(nameof(context));
             return new ExpressionEvaluator(context).Evaluate(expression);
         }
-
         public static bool IsAssignable(XTemplateExpression expression) {
             if (expression is not MemberAccessExpression and not IndexAccessExpression) return false;
             while (expression is MemberAccessExpression or IndexAccessExpression) {
@@ -123,7 +120,7 @@ namespace DProjects.XShell.Services.XTemplate {
             };
         }
 
-        // private methods
+        // methods private
         private ExpressionToken ReadIdentifier(int offset) {
             while (_position < _source.Length && IsIdentifierPart(_source[_position])) _position++;
             var text = _source[offset.._position];
@@ -204,7 +201,7 @@ namespace DProjects.XShell.Services.XTemplate {
             return expression;
         }
 
-        // private methods
+        // methods private
         private XTemplateExpression ParseConditional() {
             var condition = ParseCoalesce();
             if (!Take(ExpressionTokenKind.Question)) return condition;

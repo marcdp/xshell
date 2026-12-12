@@ -2,13 +2,6 @@ namespace DProjects.XShell.Services.Compilation {
 
     internal sealed class ModuleFileCompilerContext {
 
-        // props
-        public ModuleFileCompiler.Config Config { get; }
-        public string ModuleId { get; }
-        public string ModulePath { get; }
-        public string FilePath { get; }
-        public string RelativePath { get; }
-
         // ctor
         public ModuleFileCompilerContext(ModuleFileCompiler.Config config, string moduleId, string modulePath, string filePath) {
             ArgumentNullException.ThrowIfNull(config);
@@ -33,5 +26,12 @@ namespace DProjects.XShell.Services.Compilation {
             FilePath = normalizedFilePath;
             RelativePath = "/" + relativePath.Replace('\\', '/');
         }
+
+        // props
+        public ModuleFileCompiler.Config Config { get; }
+        public string ModuleId { get; }
+        public string ModulePath { get; }
+        public string FilePath { get; }
+        public string RelativePath { get; }
     }
 }

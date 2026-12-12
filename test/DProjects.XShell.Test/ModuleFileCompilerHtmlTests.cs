@@ -159,7 +159,7 @@ namespace DProjects.XShell.Test {
             Assert.Contains("already declares", exception.Message);
         }
 
-        // methods (private)
+        // methods private
         private static ModuleFileCompiler.FileContent Compile(string html) {
             var config = new ModuleFileCompiler.Config {
                 Modules = new Dictionary<string, ModuleFileCompiler.ModuleConfig> {

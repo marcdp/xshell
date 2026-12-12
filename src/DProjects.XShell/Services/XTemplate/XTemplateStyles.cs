@@ -66,18 +66,18 @@ namespace DProjects.XShell.Services.XTemplate {
             }
             return declarations.Values.ToArray();
         }
-
         public static string Serialize(IEnumerable<XTemplateStyleDeclaration> declarations) {
             return string.Join(';', declarations.Select(declaration => declaration.Name + ":" + declaration.Value + (declaration.Priority.Length == 0 ? string.Empty : " !" + declaration.Priority)));
         }
 
-        // private methods
+        // methods private
         private static (string Value, string Priority) ExtractPriority(string value, int offset) {
             var quote = '\0';
             var parentheses = 0;
             var brackets = 0;
             var braces = 0;
             var importantMarker = -1;
+            // Recognize a priority suffix only outside quotes and nested CSS expressions.
             for (var position = 0; position < value.Length; position++) {
                 var character = value[position];
                 if (character == '\\') { position++; continue; }

@@ -15,7 +15,6 @@ namespace DProjects.XShell.Test {
             var divide = Assert.IsType<BinaryExpression>(add.Right);
             Assert.Equal("/", divide.Operator);
         }
-
         [Theory]
         [InlineData("1 + 2 * 3", 7d)]
         [InlineData("(1 + 2) * 3", 9d)]
@@ -24,7 +23,6 @@ namespace DProjects.XShell.Test {
         public void EvaluatesArithmeticPrecedenceAndAssociativity(string source, double expected) {
             Assert.Equal(expected, XTemplateExpressions.Evaluate(source, Context()));
         }
-
         [Fact]
         public void EvaluatesRepresentativeExpressionsAgainstExplicitContext() {
             var context = Context(new {
@@ -41,7 +39,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("A", XTemplateExpressions.Evaluate("item.name", context));
             Assert.Equal("B", XTemplateExpressions.Evaluate("state.items[index].name", context));
         }
-
         [Fact]
         public void UsesCaseSensitiveDataOnlyMemberAccessAndNullPropagation() {
             var context = Context(new { state = new { Name = "Ada", user = (object?)null }, map = new Dictionary<string, object?> { ["value"] = 12 } });
@@ -52,7 +49,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(12d, XTemplateExpressions.Evaluate("map['value']", context));
             Assert.Null(XTemplateExpressions.Evaluate("state.ToString", context));
         }
-
         [Fact]
         public void AppliesStringLengthAndRejectsNumericStringIndexing() {
             var context = Context(new {
@@ -69,7 +65,6 @@ namespace DProjects.XShell.Test {
             Assert.Throws<XTemplateExpressionEvaluationException>(() => XTemplateExpressions.Evaluate("\"abc\"[0]", context));
             Assert.Throws<XTemplateExpressionEvaluationException>(() => XTemplateExpressions.Evaluate("\"abc\"[1]", context));
         }
-
         [Fact]
         public void SupportsStringsEscapesAndConcatenation() {
             var context = Context(new { state = new { name = "Ada" } });
@@ -78,14 +73,12 @@ namespace DProjects.XShell.Test {
             Assert.Equal("a\n\t\\\"'", XTemplateExpressions.Evaluate("\"a\\n\\t\\\\\\\"\\'\"", context));
             Assert.Equal("x1true", XTemplateExpressions.Evaluate("'x' + 1 + true", context));
         }
-
         [Fact]
         public void AcceptsRawSurrogatePairsInStrings() {
             var scalar = char.ConvertFromUtf32(0x10000);
 
             Assert.Equal(scalar, XTemplateExpressions.Evaluate($"\"{scalar}\"", Context()));
         }
-
         [Fact]
         public void RejectsUnpairedRawSurrogatesInStrings() {
             var highSurrogate = "\uD800";
@@ -95,14 +88,12 @@ namespace DProjects.XShell.Test {
             Assert.Throws<XTemplateExpressionSyntaxException>(() => XTemplateExpressions.Parse($"\"{lowSurrogate}\""));
             Assert.Throws<XTemplateExpressionSyntaxException>(() => XTemplateExpressions.Parse($"\"{highSurrogate}x\""));
         }
-
         [Fact]
         public void PreservesEscapedSurrogateValidation() {
             Assert.Equal(char.ConvertFromUtf32(0x10000), XTemplateExpressions.Evaluate(@"""\uD800\uDC00""", Context()));
             Assert.Throws<XTemplateExpressionSyntaxException>(() => XTemplateExpressions.Parse(@"""\uD800"""));
             Assert.Throws<XTemplateExpressionSyntaxException>(() => XTemplateExpressions.Parse(@"""\uDC00"""));
         }
-
         [Fact]
         public void ImplementsStrictEqualityAndComparison() {
             var context = Context();
@@ -112,7 +103,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(true, XTemplateExpressions.Evaluate("'a' < 'b'", context));
             Assert.Throws<XTemplateExpressionEvaluationException>(() => XTemplateExpressions.Evaluate("true < 1", context));
         }
-
         [Fact]
         public void OrdersStringsByUnicodeScalarSequence() {
             var context = Context(new {
@@ -136,7 +126,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(true, XTemplateExpressions.Evaluate("supplementaryPrefixLower < supplementaryPrefixHigher", context));
             Assert.Equal(true, XTemplateExpressions.Evaluate("supplementaryPrefixHigher > supplementaryPrefixLower", context));
         }
-
         [Fact]
         public void ImplementsXTemplateTruthiness() {
             var context = Context(new { empty = "", nonEmpty = "x", zero = 0, number = 2, array = Array.Empty<int>(), data = new { } });
@@ -144,7 +133,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(true, XTemplateExpressions.Evaluate("!null && !false && !zero && !empty", context));
             Assert.Equal(true, XTemplateExpressions.Evaluate("number && nonEmpty && array && data ? true : false", context));
         }
-
         [Theory]
         [InlineData("false && (1 / 0)", false)]
         [InlineData("true || (1 / 0)", true)]
@@ -153,7 +141,6 @@ namespace DProjects.XShell.Test {
         public void ShortCircuitsOperatorsAndConditional(string source, object expected) {
             Assert.Equal(expected, XTemplateExpressions.Evaluate(source, Context()));
         }
-
         [Fact]
         public void HonorsCoalesceAndConditionalPrecedence() {
             var context = Context(new { a = (object?)null, b = false, c = "yes", d = "no" });
@@ -161,7 +148,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("no", XTemplateExpressions.Evaluate("a ?? b ? c : d", context));
             Assert.Equal("fallback", XTemplateExpressions.Evaluate("a ?? a ?? 'fallback'", context));
         }
-
         [Theory]
         [InlineData("state.name", true)]
         [InlineData("state.items[index].value", true)]
@@ -172,7 +158,6 @@ namespace DProjects.XShell.Test {
         public void IdentifiesAssignableExpressions(string source, bool expected) {
             Assert.Equal(expected, XTemplateExpressions.IsAssignable(XTemplateExpressions.Parse(source)));
         }
-
         [Theory]
         [InlineData("foo()")]
         [InlineData("state.foo()")]
@@ -186,7 +171,6 @@ namespace DProjects.XShell.Test {
         public void RejectsUnsupportedSyntax(string source) {
             Assert.Throws<XTemplateExpressionSyntaxException>(() => XTemplateExpressions.Parse(source));
         }
-
         [Fact]
         public void RejectsUnknownHostIdentifiersAndDoesNotInvokeMethods() {
             var context = Context(new { state = new { value = 1 } });
@@ -194,7 +178,6 @@ namespace DProjects.XShell.Test {
             Assert.Throws<XTemplateExpressionEvaluationException>(() => XTemplateExpressions.Evaluate("window.location", context));
             Assert.Throws<XTemplateExpressionSyntaxException>(() => XTemplateExpressions.Evaluate("state.GetType()", context));
         }
-
         [Fact]
         public void ParsesAndEvaluatesTransformerPipelinesWithConditionalPrecedence() {
             var context = Context(new { state = new { price = 12.5, decimals = 2, name = "  ada  " } });
@@ -211,7 +194,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("12.50", XTemplateExpressions.Evaluate("state.price | number(state.decimals)", context));
             Assert.False(XTemplateExpressions.IsAssignable(XTemplateExpressions.Parse("state.price | number(2)")));
         }
-
         [Fact]
         public void ImplementsTransformerNullShortCircuitingAndErrors() {
             Assert.Null(XTemplateExpressions.Evaluate("null | number(1 / 0) | upper", Context()));
@@ -222,7 +204,6 @@ namespace DProjects.XShell.Test {
             Assert.Throws<XTemplateExpressionSyntaxException>(() => XTemplateExpressions.Parse("1 === 1"));
             Assert.Throws<XTemplateExpressionSyntaxException>(() => XTemplateExpressions.Parse("1 !== 2"));
         }
-
         [Fact]
         public void StringifyProducesDisplayTextForJsonCompatibleValues() {
             var state = new Dictionary<string, object?> {
@@ -244,7 +225,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("{\"city\":\"Barcelona\",\"details\":{\"active\":true}}", XTemplateExpressions.Evaluate("state.object | stringify", context));
             Assert.Equal("{}", XTemplateExpressions.Evaluate("state.emptyObject | stringify", context));
         }
-
         [Fact]
         public void StringifyRejectsArgumentsAndNonJsonCompatibleValues() {
             var cyclic = new Dictionary<string, object?>();
@@ -255,7 +235,6 @@ namespace DProjects.XShell.Test {
             Assert.Throws<XTemplateExpressionEvaluationException>(() => XTemplateExpressions.Evaluate("state.cyclic | stringify", context));
             Assert.Throws<XTemplateExpressionEvaluationException>(() => XTemplateExpressions.Evaluate("state.nonFinite | stringify", context));
         }
-
         [Fact]
         public void AppliesStringPredicateTransformersWithTypedResults() {
             var context = Context();
@@ -271,7 +250,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(true, XTemplateExpressions.Evaluate("'😀value' | startsWith('😀')", context));
             Assert.Null(XTemplateExpressions.Evaluate("null | endsWith(1 / 0)", context));
         }
-
         [Theory]
         [InlineData("Hello World", "hello-world")]
         [InlineData("  Hello, World!  ", "hello-world")]
@@ -291,7 +269,6 @@ namespace DProjects.XShell.Test {
         public void SlugFollowsTheUnicodeConformanceCases(string input, string expected) {
             Assert.Equal(expected, XTemplateExpressions.Evaluate("state.value | slug", Context(new { state = new { value = input } })));
         }
-
         [Fact]
         public void SlugPropagatesNullAndRejectsArgumentsAndNonStringInput() {
             Assert.Null(XTemplateExpressions.Evaluate("null | slug(1 / 0)", Context()));
@@ -300,7 +277,6 @@ namespace DProjects.XShell.Test {
             var input = Assert.Throws<XTemplateExpressionEvaluationException>(() => XTemplateExpressions.Evaluate("123 | slug", Context()));
             Assert.Contains("Transformer 'slug' requires a string input", input.Message);
         }
-
         [Theory]
         [InlineData("en-US")]
         [InlineData("es-ES")]
@@ -308,7 +284,6 @@ namespace DProjects.XShell.Test {
         public void SlugIsLocaleInvariant(string locale) {
             Assert.Equal("istanbul", XTemplateExpressions.Evaluate("'İstanbul' | slug", Context(locale: locale)));
         }
-
         [Theory]
         [InlineData("1 | startsWith('1')")]
         [InlineData("'abc' | startsWith(1)")]
@@ -324,7 +299,6 @@ namespace DProjects.XShell.Test {
         public void RejectsInvalidTransformerCompositionAndPredicateArguments(string source) {
             Assert.Throws<XTemplateExpressionEvaluationException>(() => XTemplateExpressions.Evaluate(source, Context()));
         }
-
         [Fact]
         public void FormatsNumbersPercentAndCurrenciesAcrossTheLocaleProfile() {
             Assert.Equal("12", XTemplateExpressions.Evaluate("12 | number", Context()));
@@ -337,7 +311,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("€1,234.500", XTemplateExpressions.Evaluate("1234.5 | currency('EUR', 3)", Context(locale: "en-US")));
             Assert.Throws<XTemplateExpressionEvaluationException>(() => XTemplateExpressions.Evaluate("1 | currency('eur')", Context()));
         }
-
         [Theory]
         [InlineData("en-US", "1,234.50", "25.0%", "€1,234.50", "September", "I", "i")]
         [InlineData("es-ES", "1.234,50", "25,0\u00A0%", "1.234,50\u00A0€", "septiembre", "I", "i")]
@@ -352,7 +325,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(upper, XTemplateExpressions.Evaluate("'i' | upper", context));
             Assert.Equal(lower, XTemplateExpressions.Evaluate("'I' | lower", context));
         }
-
         [Fact]
         public void MeetsTheTurkishCasingConformanceProfile() {
             var context = Context(locale: "tr-TR");
@@ -360,7 +332,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("i", XTemplateExpressions.Evaluate("'İ' | lower", context));
             Assert.Equal("I", XTemplateExpressions.Evaluate("'ı' | upper", context));
         }
-
         [Fact]
         public void RejectsInvalidTransformerArgumentsAndInputs() {
             var context = Context(new { state = new { value = double.MaxValue } });
@@ -387,7 +358,6 @@ namespace DProjects.XShell.Test {
             Assert.Throws<XTemplateExpressionEvaluationException>(() => XTemplateExpressions.Evaluate("1 | lower", context));
             Assert.Throws<XTemplateExpressionEvaluationException>(() => XTemplateExpressions.Evaluate("1 | trim", context));
         }
-
         [Fact]
         public void RejectsInvalidDateAndTimeTransformerValues() {
             var context = Context();
@@ -406,7 +376,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("21:15", XTemplateExpressions.Evaluate("'2026-09-24T21:15:00Z' | time('HH:mm')", context));
             Assert.Equal("21:15:00", XTemplateExpressions.Evaluate("'2026-09-24T21:15:00Z' | time('HH:mm:ss')", context));
         }
-
         [Fact]
         public void FormatsDatesTimesAndLocaleAwareTextWithoutLocalTimeConversion() {
             Assert.Equal("24/09/2026", XTemplateExpressions.Evaluate("'2026-09-24' | date('dd/MM/yyyy')", Context()));
@@ -424,7 +393,7 @@ namespace DProjects.XShell.Test {
             Assert.Throws<XTemplateExpressionEvaluationException>(() => XTemplateExpressions.Evaluate("'2026-09-24' | date('QQ')", Context()));
         }
 
-        // methods (private)
+        // methods private
         private static XTemplateExpressionContext Context(object? values = null, string? locale = null) {
             var identifiers = values == null ? new Dictionary<string, object?>() : values.GetType().GetProperties().ToDictionary(property => property.Name, property => property.GetValue(values));
             return new XTemplateExpressionContext(identifiers, new[] { new XTemplateReflectionObjectAdapter() }, locale);

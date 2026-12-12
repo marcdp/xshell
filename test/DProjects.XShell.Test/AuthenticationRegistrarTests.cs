@@ -13,8 +13,11 @@ namespace DProjects.XShell.Test {
 
         // inner classes
         public sealed class TestRegistrar : IAuthenticationRegistrar {
+
             // inner classes
             private sealed class Options {
+
+                // props
                 public required string Issuer { get; init; }
             }
 
@@ -28,23 +31,31 @@ namespace DProjects.XShell.Test {
         }
 
         public abstract class AbstractRegistrar : IAuthenticationRegistrar {
+
             // methods
             public abstract void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options);
         }
 
         public sealed class NoPublicConstructorRegistrar : IAuthenticationRegistrar {
+
+            // ctor
             private NoPublicConstructorRegistrar() { }
+
             // methods
             public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) { }
         }
 
         public sealed class FailingConstructorRegistrar : IAuthenticationRegistrar {
+
+            // ctor
             public FailingConstructorRegistrar() => throw new InvalidOperationException("private-marker");
+
             // methods
             public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) { }
         }
 
         public sealed class EmptyRegistrar : IAuthenticationRegistrar {
+
             // methods
             public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) { }
         }
@@ -84,7 +95,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
             Assert.Equal(HttpStatusCode.OK, authenticated.StatusCode);
         }
-
         [Theory]
         [InlineData(typeof(string), "handler: Expected a public, concrete IAuthenticationRegistrar")]
         [InlineData(typeof(AbstractRegistrar), "handler: Expected a public, concrete IAuthenticationRegistrar")]
@@ -104,7 +114,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains($"auth.authentication.schemes.custom.{expected}", error.Message);
             Assert.DoesNotContain("private-marker", error.Message);
         }
-
         [Fact]
         public void AuthenticationRegistrar_BindingErrorIncludesPropertyPath() {
             // Report the invalid option location without surfacing its value.
@@ -119,7 +128,6 @@ namespace DProjects.XShell.Test {
             }));
             Assert.Equal("Unknown property or invalid value at auth.authentication.schemes.custom.options.issuer. Check the property name and value.", error.Message);
         }
-
         [Fact]
         public async Task RegistrarMustRegisterTheConfiguredSchemeName() {
             var builder = CreateBuilder();
@@ -132,7 +140,6 @@ namespace DProjects.XShell.Test {
             var error = Assert.Throws<ServerConfigurationException>(app.UseXShell);
             Assert.Contains("auth.authentication.schemes.custom.handler: Registrar did not register the configured scheme name", error.Message);
         }
-
         [Fact]
         public async Task SignatureRegistrarsShareReplayProtectionAndKeepCredentialsAndOptionsIndependent() {
             // Register two schemes with different options and enrollments before building the host.

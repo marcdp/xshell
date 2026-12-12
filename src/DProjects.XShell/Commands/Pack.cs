@@ -68,7 +68,7 @@ namespace DProjects.XShell.Commands {
             return 0;
         }
 
-        // private methods
+        // methods private
         private static async Task<SourceModule[]> FindSourceModulesAsync(string sourcePath, PackageBuilder builder, CancellationToken cancellationToken) {
             // a manifest in the source directory takes precedence over its immediate children
             cancellationToken.ThrowIfCancellationRequested();

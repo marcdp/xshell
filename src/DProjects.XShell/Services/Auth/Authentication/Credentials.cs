@@ -7,6 +7,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace DProjects.XShell.Services.Auth.Authentication {
 
     internal sealed class CredentialClaim {
+
+        // props
         public required string Type { get; init; }
         public required string Value { get; init; }
     }
@@ -17,6 +19,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
     }
 
     internal sealed class ConfiguredCredentials<T>(IEnumerable<ConfiguredCredentials<T>.SchemeCredentials> schemes) : ICredentialSource<T> {
+
         // inner classes
         internal sealed record SchemeCredentials(string Name, IReadOnlyDictionary<string, T> Credentials);
 
@@ -24,13 +27,12 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         private readonly Dictionary<string, IReadOnlyDictionary<string, T>> mSchemes =
             schemes.ToDictionary(item => item.Name, item => item.Credentials, StringComparer.Ordinal);
 
+        // methods
         internal static void Add(IServiceCollection services, string scheme, IReadOnlyDictionary<string, T> credentials) {
             // Keep each scheme's credentials independent while sharing one source per credential type.
             services.AddSingleton(new SchemeCredentials(scheme, credentials));
             services.TryAddSingleton<ICredentialSource<T>, ConfiguredCredentials<T>>();
         }
-
-        // methods
         public ValueTask<IReadOnlyDictionary<string, T>> GetAsync(string scheme, CancellationToken cancellationToken) =>
             ValueTask.FromResult(mSchemes[scheme]);
     }
@@ -41,9 +43,9 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         internal const string NameClaim = "name";
         internal const string RoleClaim = "role";
 
+        // methods
         internal static ClaimsPrincipal CreatePrincipal(string scheme, Claim[] claims) =>
             new(new ClaimsIdentity(claims, scheme, NameClaim, RoleClaim));
-
         internal static ClaimsPrincipal? CreateIdentityPrincipal(string scheme, string issuer, IdentityRecord identity) {
             // Both store-backed handlers issue the same authoritative metadata and ordered claims.
             if (!IdentityRecord.IsIssuer(issuer)) return null;
@@ -56,7 +58,6 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             }
             return CreatePrincipal(scheme, claims);
         }
-
         internal static Claim[] BindClaims(CredentialClaim[] claims, string field) {
             // Preserve declaration order and independent occurrences of the same claim type.
             if (claims == null || claims.Any(claim => claim == null || string.IsNullOrWhiteSpace(claim.Type) || claim.Value == null)) {
@@ -64,7 +65,6 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             }
             return claims.Select(claim => new Claim(claim.Type, claim.Value)).ToArray();
         }
-
         internal static bool TryDecode(string? value, int minimum, int maximum, out byte[] bytes) {
             // Accept only canonical standard Base64 and bound allocations before decoding.
             bytes = [];

@@ -329,7 +329,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal("B", enriched[1].Resource!["title"]!.GetValue<string>());
         }
 
-        // private methods
+        // methods private
         private static void AssertMetadata(JsonObject? actual, string type, params (string Name, string Value)[] properties) {
             Assert.NotNull(actual);
             Assert.Equal(type, actual["type"]!.GetValue<string>());

@@ -40,7 +40,7 @@ namespace DProjects.XShell.Services.Modules {
             return files;
         }
 
-        // private methods
+        // methods private
         private static bool IsDescriptor(string path) {
             return path.Equals("/" + ManifestFileNames.Json, StringComparison.OrdinalIgnoreCase) ||
                 path.Equals("/" + ManifestFileNames.Jsonc, StringComparison.OrdinalIgnoreCase);

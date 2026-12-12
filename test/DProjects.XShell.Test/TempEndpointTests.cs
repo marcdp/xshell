@@ -56,7 +56,6 @@ namespace DProjects.XShell.Test {
                     throw;
                 }
             }
-
             public async Task<EndpointResponse> SendAsync(string method, string path, params UploadFile[]? files) {
                 using var request = new HttpRequestMessage(new HttpMethod(method), "/temp" + path);
                 if (files is { Length: > 0 }) {
@@ -73,7 +72,6 @@ namespace DProjects.XShell.Test {
                     response.Content.Headers.ContentType?.ToString(), response.Content.Headers.ContentLength,
                     response.Content.Headers.ContentDisposition, response.Headers.TryGetValues("X-Content-Type-Options", out var options) ? options.Single() : null);
             }
-
             public async ValueTask DisposeAsync() {
                 mClient.Dispose();
                 await app.DisposeAsync();
@@ -326,7 +324,6 @@ namespace DProjects.XShell.Test {
             Assert.False(Directory.Exists(upload.FullName));
             Assert.True(Directory.Exists(other.FullName));
         }
-
         [Theory]
         [InlineData("", 1, 1)]
         [InlineData("https://example.test/data", 1, 1)]
@@ -338,7 +335,6 @@ namespace DProjects.XShell.Test {
             Assert.ThrowsAny<ArgumentException>(() => new TempEndpoint(
                 new TempEndpoint.Options { Directory = path, ExpirationTime = TimeSpan.FromHours(expirationHours), FileSizeLimit = sizeLimit }, environment));
         }
-
         [Fact]
         public void FileInPlaceOfStorageDirectory_IsRejected() {
             using var workspace = new TemporaryDirectory();

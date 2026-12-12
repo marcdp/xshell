@@ -18,9 +18,10 @@ namespace DProjects.XShell.Endpoints {
     [OpenApiMetadata("Temporary Files API", "1.0.0", Description = "Upload temporary files and download them using the identifiers returned by the upload operation.")]
     public sealed class TempEndpoint : IEndpoint, IDisposable {
 
-        // options
         // inner classes
         public sealed class Options {
+
+            // props
             public string Directory { get; init; } = "";
             public TimeSpan ExpirationTime { get; init; } = TimeSpan.FromHours(1);
             public long FileSizeLimit { get; init; } = 100 * 1024 * 1024;
@@ -56,13 +57,13 @@ namespace DProjects.XShell.Endpoints {
             mTimer = new Timer(_ => RemoveExpiredFiles(DateTime.UtcNow), null, TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5));
             mShutdown = lifetime?.ApplicationStopping.Register(mTimer.Dispose) ?? default;
         }
+
         // methods
         public void Dispose() {
             // Unregister the shutdown callback and wait for any active cleanup to finish.
             mShutdown.Dispose();
             mTimer.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
-
         internal void RemoveExpiredFiles(DateTime now) {
             // Expire only GUID upload directories and leave links untouched.
             try {
@@ -76,13 +77,10 @@ namespace DProjects.XShell.Endpoints {
                 }
             } catch { }
         }
-
-
         public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) {
             // Publish the configured HTTP endpoint.
             return new() { ["services.temp.options.url"] = string.IsNullOrEmpty(path) ? "/" : path };
         }
-
         public void Map(IEndpointRouteBuilder endpoints) {
             // Map the upload and download operations with their response metadata.
             endpoints.MapPost("", UploadAsync)
@@ -102,8 +100,7 @@ namespace DProjects.XShell.Endpoints {
             endpoints.MapFallback("/{**path}", () => TypedResults.StatusCode(StatusCodes.Status405MethodNotAllowed)).ExcludeFromDescription();
         }
 
-
-        // private methods
+        // methods private
         private async Task<Results<ContentHttpResult, BadRequest, StatusCodeHttpResult>> UploadAsync(HttpRequest request, CancellationToken cancellationToken) {
             // Read the full form to enforce the one-file limit regardless of field name.
             if (!request.HasFormContentType) return TypedResults.StatusCode(StatusCodes.Status415UnsupportedMediaType);
@@ -140,7 +137,6 @@ namespace DProjects.XShell.Endpoints {
             var url = $"temp:/{id}/{Uri.EscapeDataString(filename)}?size={file.Length}&type={MimeTypeUtils.GetMimeType(filename)}&hash={hash}&expiration={DateTimeOffset.UtcNow.Add(mOptions.ExpirationTime).ToUnixTimeSeconds()}";
             return TypedResults.Text(url, "text/plain", statusCode: StatusCodes.Status201Created);
         }
-
         private Results<FileStreamHttpResult, NotFound> Download(string id, string filename, HttpResponse response) {
             // Route values already contain the decoded path. Validate the storage directory and basename.
             var basename = GetFilename(filename);
@@ -170,7 +166,6 @@ namespace DProjects.XShell.Endpoints {
             var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
             return TypedResults.File(stream, contentType);
         }
-
         private static Task DescribeMultipartUpload(OpenApiOperation operation, OpenApiOperationTransformerContext context, CancellationToken cancellationToken) {
             // Supply a conventional file field for clients while the handler accepts any field name.
             operation.RequestBody = new OpenApiRequestBody {
@@ -187,7 +182,6 @@ namespace DProjects.XShell.Endpoints {
             };
             return Task.CompletedTask;
         }
-
         private static Task DescribeBinaryDownload(OpenApiOperation operation, OpenApiOperationTransformerContext context, CancellationToken cancellationToken) {
             // Describe the stream regardless of the media type selected from the filename.
             if (operation.Responses?.TryGetValue("200", out var result) == true && result is OpenApiResponse response) {
@@ -198,9 +192,7 @@ namespace DProjects.XShell.Endpoints {
             }
             return Task.CompletedTask;
         }
-
         private static OpenApiSchema BinarySchema() => new() { Type = JsonSchemaType.String, Format = "binary" };
-
         private static string? GetFilename(string filename) {
             // sanitize the filename to prevent directory traversal and invalid characters
             if (String.IsNullOrWhiteSpace(filename)) return null;

@@ -9,6 +9,5 @@ namespace DProjects.XShell.Services.Modules {
 
         // methods
         internal static bool IsValid(string? id) => id != null && Pattern.IsMatch(id);
-
     }
 }

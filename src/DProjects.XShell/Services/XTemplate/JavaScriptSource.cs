@@ -12,19 +12,19 @@ namespace DProjects.XShell.Services.XTemplate {
             private readonly JavaScriptSource _document;
             private IReadOnlyList<JavaScriptProperty>? _properties;
 
-            // props
-            public int Start => _document._tokens[OpenBraceTokenIndex].Start;
-            public int ContentStart => _document._tokens[OpenBraceTokenIndex].End;
-            private int OpenBraceTokenIndex { get; }
-            private int CloseBraceTokenIndex { get; }
-            private IReadOnlyList<JavaScriptProperty> Properties => _properties ??= _document.ReadProperties(OpenBraceTokenIndex, CloseBraceTokenIndex);
-
             // ctor
             public JavaScriptObject(JavaScriptSource document, int openBraceTokenIndex, int closeBraceTokenIndex) {
                 _document = document;
                 OpenBraceTokenIndex = openBraceTokenIndex;
                 CloseBraceTokenIndex = closeBraceTokenIndex;
             }
+
+            // props
+            public int Start => _document._tokens[OpenBraceTokenIndex].Start;
+            public int ContentStart => _document._tokens[OpenBraceTokenIndex].End;
+            private int OpenBraceTokenIndex { get; }
+            private int CloseBraceTokenIndex { get; }
+            private IReadOnlyList<JavaScriptProperty> Properties => _properties ??= _document.ReadProperties(OpenBraceTokenIndex, CloseBraceTokenIndex);
 
             // methods
             public JavaScriptProperty? FindProperty(string name) => Properties.FirstOrDefault(property => property.Name == name);
@@ -38,12 +38,6 @@ namespace DProjects.XShell.Services.XTemplate {
             private readonly int _keyTokenIndex;
             private readonly int _separatorTokenIndex;
 
-            // props
-            public string Name { get; }
-            public int KeyStart => _document._tokens[_keyTokenIndex].Start;
-            public int? SeparatorEnd => _separatorTokenIndex >= 0 ? _document._tokens[_separatorTokenIndex].End : null;
-            public JavaScriptValue Value { get; }
-
             // ctor
             public JavaScriptProperty(JavaScriptSource document, string name, int keyTokenIndex, int valueStartTokenIndex, int valueEndTokenIndex, int separatorTokenIndex) {
                 _document = document;
@@ -52,9 +46,16 @@ namespace DProjects.XShell.Services.XTemplate {
                 Name = name;
                 Value = new JavaScriptValue(document, valueStartTokenIndex, valueEndTokenIndex);
             }
+
+            // props
+            public string Name { get; }
+            public int KeyStart => _document._tokens[_keyTokenIndex].Start;
+            public int? SeparatorEnd => _separatorTokenIndex >= 0 ? _document._tokens[_separatorTokenIndex].End : null;
+            public JavaScriptValue Value { get; }
         }
 
         private sealed record Token(TokenKind Kind, string Text, int Start, int End) {
+
             // methods
             public bool Is(string value) => Text == value;
         }
@@ -95,7 +96,7 @@ namespace DProjects.XShell.Services.XTemplate {
                 return result;
             }
 
-            // private methods
+            // methods private
             private static void SkipLineComment(string source, ref int position) { position += 2; while (position < source.Length && source[position] is not '\r' and not '\n') position++; }
             private static void SkipBlockComment(string source, ref int position) {
                 var start = position;
@@ -188,14 +189,14 @@ namespace DProjects.XShell.Services.XTemplate {
         // fields
         private readonly IReadOnlyList<Token> _tokens;
 
-        // props
-        public string Source { get; }
-
         // ctor
         private JavaScriptSource(string source, IReadOnlyList<Token> tokens) {
             Source = source;
             _tokens = tokens;
         }
+
+        // props
+        public string Source { get; }
 
         // methods
         public static JavaScriptSource Parse(string source) {
@@ -234,7 +235,7 @@ namespace DProjects.XShell.Services.XTemplate {
             return Source[lineStart..position];
         }
 
-        // private methods
+        // methods private
         private int FindDefaultExportIndex() {
             for (var index = 0; index + 1 < _tokens.Count; index++) {
                 if (_tokens[index].Is("export") && _tokens[index + 1].Is("default")) return index;
@@ -405,16 +406,10 @@ namespace DProjects.XShell.Services.XTemplate {
 
         internal readonly struct JavaScriptValue {
 
-            // vars
+            // fields
             private readonly JavaScriptSource _document;
             private readonly int _startTokenIndex;
             private readonly int _endTokenIndex;
-
-            // props
-            public int Start => _document._tokens[_startTokenIndex].Start;
-            public int End => _document._tokens[_endTokenIndex].End;
-            public string Text => _document.Source[Start..End];
-            public bool IsTemplateLiteral => _startTokenIndex == _endTokenIndex && _document._tokens[_startTokenIndex].Kind == TokenKind.Template;
 
             // ctor
             public JavaScriptValue(JavaScriptSource document, int startTokenIndex, int endTokenIndex) {
@@ -423,12 +418,17 @@ namespace DProjects.XShell.Services.XTemplate {
                 _endTokenIndex = endTokenIndex;
             }
 
+            // props
+            public int Start => _document._tokens[_startTokenIndex].Start;
+            public int End => _document._tokens[_endTokenIndex].End;
+            public string Text => _document.Source[Start..End];
+            public bool IsTemplateLiteral => _startTokenIndex == _endTokenIndex && _document._tokens[_startTokenIndex].Kind == TokenKind.Template;
+
             // methods
             public JavaScriptObject? AsObject() => _document.AsObject(_startTokenIndex, _endTokenIndex);
             public string? GetStaticString() => _document.GetStaticString(_startTokenIndex, _endTokenIndex);
             public IReadOnlyList<string>? GetStaticStringArray() => _document.GetStaticStringArray(_startTokenIndex, _endTokenIndex);
         }
-
         private enum TokenKind { Identifier, String, Template, Punctuation, Number, Regex }
     }
 }

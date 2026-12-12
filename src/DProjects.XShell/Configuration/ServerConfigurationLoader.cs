@@ -14,8 +14,8 @@ namespace DProjects.XShell.Configuration {
         private sealed partial class EnvironmentStringConverter : JsonConverter<string> {
 
             // methods
-            // Resolve explicit references once, within strings, after parsing JSON.
             public override string Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+                // Resolve explicit references once, within strings, after parsing JSON.
                 Reference().Replace(reader.GetString()!, match => {
                     if (!match.Groups["name"].Success) {
                         throw new EnvironmentReferenceException("Use ${env:NAME} for environment variable references.");
@@ -24,14 +24,16 @@ namespace DProjects.XShell.Configuration {
                     return Environment.GetEnvironmentVariable(name) ??
                         throw new EnvironmentReferenceException($"Set environment variable '{name}' before starting XShell.");
                 });
-
             public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options) => writer.WriteStringValue(value);
 
+            // methods private
             [GeneratedRegex(@"\$\{env:(?<name>[A-Za-z_][A-Za-z0-9_]*)\}|\$\{env:")]
             private static partial Regex Reference();
         }
 
         private sealed class EnvironmentReferenceException(string detail) : JsonException {
+
+            // props
             internal string Detail { get; } = detail;
         }
 
@@ -86,7 +88,6 @@ namespace DProjects.XShell.Configuration {
                 return (config, new ServerConfigurationContext(path, resolvedPath));
             }
         }
-
         internal static object Deserialize(JsonElement json, Type type, string? field = null, bool includePropertyPath = true) {
             // Share binding rules and report property locations without including input values.
             try {
@@ -108,13 +109,12 @@ namespace DProjects.XShell.Configuration {
             }
         }
 
-        // methods (private)
+        // methods private
         private static string GetPropertyPath(JsonException exception, string? field, bool includePropertyPath) {
             // Some options use private data, such as identity subjects, as JSON property names.
             if (!includePropertyPath) return field ?? "$";
             var path = exception.Path;
             return field == null ? path ?? "$" : path?.StartsWith('$') == true ? field + path[1..] : field;
         }
-
     }
 }

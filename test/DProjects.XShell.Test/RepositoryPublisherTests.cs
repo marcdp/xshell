@@ -9,9 +9,13 @@ namespace DProjects.XShell.Test {
 
         // inner classes
         private sealed class PackTestDirectory : IDisposable {
+
             // fields
             private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("xshell-publication-");
+
+            // props
             public string Path => _directory.FullName;
+
             // methods
             public void Dispose() => _directory.Delete(recursive: true);
         }
@@ -60,7 +64,6 @@ namespace DProjects.XShell.Test {
             Assert.False(Directory.Exists(staging));
             Assert.True(legacy.Exists);
         }
-
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
@@ -94,7 +97,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(historical, Assert.Single(Directory.GetFiles(repository, "*.tmp", SearchOption.AllDirectories)));
             Assert.Equal("preserve", File.ReadAllText(historical));
         }
-
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
@@ -112,7 +114,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains(conflict, failure.Message);
             Assert.Equal("preserve", File.ReadAllText(conflict));
         }
-
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
@@ -137,7 +138,6 @@ namespace DProjects.XShell.Test {
             Assert.NotNull(new DirectoryInfo(link).LinkTarget);
             Assert.Equal("preserve", File.ReadAllText(file));
         }
-
         [Fact]
         public async Task RecoveryRejectsStagingThatContainsTheSourceEvenWithAnOrdinaryStagingLayout() {
             using var output = new PackTestDirectory();
@@ -148,7 +148,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("reserved temporary directories", error.Message);
             Assert.True(Directory.Exists(source));
         }
-
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
@@ -187,7 +186,6 @@ namespace DProjects.XShell.Test {
                 if (buildWorkspace != null) Directory.Delete(buildWorkspace, recursive: true);
             }
         }
-
         [Theory]
         [InlineData("null", "must be an array of strings")]
         [InlineData("[1]", "must be an array of strings")]
@@ -220,7 +218,6 @@ namespace DProjects.XShell.Test {
                 workspace.Delete(recursive: true);
             }
         }
-
         [Fact]
         public async Task CancellationBeforeAndDuringPreflightReleasesTheStableLock() {
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
@@ -264,7 +261,6 @@ namespace DProjects.XShell.Test {
                 workspace.Delete(recursive: true);
             }
         }
-
         [Fact]
         public async Task CompetingLockHandleRejectsPublicationUntilReleased() {
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
@@ -289,7 +285,6 @@ namespace DProjects.XShell.Test {
                 workspace.Delete(recursive: true);
             }
         }
-
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
@@ -321,7 +316,6 @@ namespace DProjects.XShell.Test {
                 workspace.Delete(recursive: true);
             }
         }
-
         [Theory]
         [InlineData("demo", "1.0.0", "1.0.0-rc.1")]
         [InlineData("xshell", "1.0.0-rc.1", "1.0.0")]
@@ -375,7 +369,6 @@ namespace DProjects.XShell.Test {
                 workspace.Delete(recursive: true);
             }
         }
-
         [Fact]
         public async Task FailedBuildValidationAndCorruptedCopyPreservePreviouslyPublishedGenerations() {
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
@@ -428,7 +421,6 @@ namespace DProjects.XShell.Test {
                 workspace.Delete(recursive: true);
             }
         }
-
         [Theory]
         [InlineData("generation")]
         [InlineData("contents")]
@@ -486,7 +478,6 @@ namespace DProjects.XShell.Test {
                 workspace.Delete(recursive: true);
             }
         }
-
         [Fact]
         public async Task BlockedCatalogReplacementPreservesOldSelectionsAndCanBeRetried() {
             Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows file sharing can block replacing an index while allowing it to be read.");
@@ -527,7 +518,6 @@ namespace DProjects.XShell.Test {
                 workspace.Delete(recursive: true);
             }
         }
-
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
@@ -582,7 +572,7 @@ namespace DProjects.XShell.Test {
             }
         }
 
-        // private methods
+        // methods private
         private static async Task<BuiltPackage> BuildAsync(string workspace, string id, string version = "1.0.0", string label = "Sample", string? stagingPath = null) {
             // prepare a fresh staging directory with an actual package from the builder
             var source = Path.Combine(workspace, $"source-{Guid.NewGuid():N}", id);

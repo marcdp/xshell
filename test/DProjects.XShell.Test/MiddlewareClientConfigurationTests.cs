@@ -14,16 +14,21 @@ namespace DProjects.XShell.Test {
         // inner classes
         // Minimal middleware fixtures exercise discovery without starting a server.
         public abstract class ForwardingMiddleware(RequestDelegate next) {
+
             // methods
             public Task InvokeAsync(HttpContext context) => next(context);
         }
         public sealed class NoContribution(RequestDelegate next) : ForwardingMiddleware(next);
         public sealed class LifecyclePublisher(RequestDelegate next, LifecyclePublisher.Options options) {
+
             // inner classes
             public sealed class Options {
+
+                // props
                 public string Key { get; init; } = "";
                 internal int Calls { get; set; }
             }
+
             // methods
             public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) {
                 options.Calls++;
@@ -35,19 +40,27 @@ namespace DProjects.XShell.Test {
             }
         }
         public sealed class ValuePublisher : ForwardingMiddleware {
+
             // inner classes
             public sealed class Options {
+
+                // props
                 public string Key { get; init; } = "";
                 public JsonElement Value { get; init; }
             }
+
+            // ctor
             public ValuePublisher(RequestDelegate next, Options options) : base(next) { }
+
             // methods
             public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) => new() { [options.Key] = options.Value };
         }
         public sealed class RichPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
+
             // inner classes
             public sealed record Example(string PublicName);
 
+            // props
             internal static List<int> Source { get; set; } = [];
             internal static JsonElement Element { get; set; }
 
@@ -66,31 +79,40 @@ namespace DProjects.XShell.Test {
             };
         }
         public sealed class InvalidSignature(RequestDelegate next) : ForwardingMiddleware(next) {
+
             // methods
             public object GetClientConfiguration(string path) => new();
         }
         public sealed class AmbiguousPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
+
             // methods
             public static Dictionary<string, object?> GetClientConfiguration(string path) => new();
+
+            // methods private
             private static Dictionary<string, object?> GetClientConfiguration() => new();
         }
         public sealed class NullPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
+
             // methods
             public static Dictionary<string, object?> GetClientConfiguration(string path) => null!;
         }
         public sealed class FaultingPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
+
             // methods
             public static Dictionary<string, object?> GetClientConfiguration(string path) => throw new InvalidOperationException("private-marker");
         }
         public sealed class CanceledPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
+
             // methods
             public static Dictionary<string, object?> GetClientConfiguration(string path) => throw new OperationCanceledException();
         }
         public sealed class UnsupportedPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
+
             // methods
             public static Dictionary<string, object?> GetClientConfiguration(string path) => new() { ["example.value"] = (Action)(() => { }) };
         }
         public sealed class CyclicPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
+
             // methods
             public static Dictionary<string, object?> GetClientConfiguration(string path) {
                 var cyclic = new List<object>();
@@ -123,7 +145,6 @@ namespace DProjects.XShell.Test {
                 Assert.Equal("1", context.Response.Headers["X-Contribution-Calls"].ToString());
             }
         }
-
         [Fact]
         public void Prepare_SnapshotsJsonCompatibleValuesFromMiddlewareWithoutOptions() {
             // Mutating or disposing the original data must leave the entire prepared snapshot intact.
@@ -146,7 +167,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("example", values["example.record"].GetProperty("publicName").GetString());
             Assert.True(values["example.element"].GetProperty("data").GetBoolean());
         }
-
         [Theory]
         [InlineData(typeof(InvalidSignature), "Expected one public static method")]
         [InlineData(typeof(AmbiguousPublisher), "Expected one public static method")]
@@ -163,12 +183,10 @@ namespace DProjects.XShell.Test {
             Assert.Contains(error, exception.Message);
             Assert.DoesNotContain("private-marker", exception.ToString());
         }
-
         [Fact]
         public void Prepare_PreservesCancellationFromTheContributionMethod() {
             Assert.Throws<OperationCanceledException>(() => MiddlewareRegistration.Prepare([Declaration<CanceledPublisher>()]));
         }
-
         [Fact]
         public void Prepare_ChecksAllDeclarationsBeforeCollectingContributions() {
             var exception = Assert.Throws<ServerConfigurationException>(() =>
@@ -176,7 +194,6 @@ namespace DProjects.XShell.Test {
 
             Assert.StartsWith("middlewares[1].path:", exception.Message);
         }
-
         [Fact]
         public void Prepare_AcceptsEqualValuesRegardlessOfObjectPropertyOrder() {
             var values = MiddlewareRegistration.Prepare([
@@ -187,7 +204,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal(["example.config", "example.other"], values.Keys);
         }
-
         [Theory]
         [InlineData("example.options", "example.options", "Conflicting")]
         [InlineData("example.options", "example.options.url", "overlaps")]
@@ -204,7 +220,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains(message, exception.Message);
             Assert.DoesNotContain("private-marker", exception.Message);
         }
-
         [Theory]
         [InlineData("")]
         [InlineData("example..options")]
@@ -219,7 +234,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Contains("middlewares[0].GetClientConfiguration: Expected a safe dotted path", exception.Message);
         }
-
         [Theory]
         [InlineData("""{"__proto__":{"unsafe":true}}""")]
         [InlineData("""{"nested":[{"constructor":{"unsafe":true}}]}""")]
@@ -229,7 +243,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Contains("contains a forbidden object property", exception.Message);
         }
-
         [Theory]
         [InlineData("example..options", "true")]
         [InlineData("app.module", "true")]
@@ -246,7 +259,6 @@ namespace DProjects.XShell.Test {
             Assert.StartsWith("AppMiddleware options.client: Expected safe dotted paths and JSON values.", exception.Message);
             Assert.DoesNotContain("private-marker", exception.Message);
         }
-
         [Theory]
         [InlineData("example.options", "example.options.url")]
         [InlineData("example.options.url", "example.options")]
@@ -257,7 +269,6 @@ namespace DProjects.XShell.Test {
             var exception = Assert.Throws<ServerConfigurationException>(() => ClientConfiguration.Merge(client, contributions));
             Assert.Equal("AppMiddleware options.client: A client setting overlaps a parent or child path.", exception.Message);
         }
-
         [Theory]
         [InlineData("", "/")]
         [InlineData("/", "/")]
@@ -279,7 +290,7 @@ namespace DProjects.XShell.Test {
             Assert.Single(registrations);
         }
 
-        // methods (private)
+        // methods private
         private static ServerConfiguration.Middleware Declaration<T>(string path = "", string options = "{}") => new() {
             Handler = typeof(T).AssemblyQualifiedName!,
             Path = path,

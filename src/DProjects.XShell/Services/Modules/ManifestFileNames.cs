@@ -5,6 +5,5 @@ namespace DProjects.XShell.Services.Modules {
         // fields
         public const string Json = "manifest.json";
         public const string Jsonc = "manifest.jsonc";
-
     }
 }

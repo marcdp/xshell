@@ -115,7 +115,7 @@ namespace DProjects.XShell.Test {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new FilesIndexer().CreateAsync(root, cancellation.Token));
         }
 
-        // methods (private)
+        // methods private
         private static void WriteFile(string root, string relativePath, byte[] contents) {
             var path = Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);

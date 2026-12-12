@@ -14,7 +14,6 @@ namespace DProjects.XShell.Services.Modules {
 
         // methods
         internal static bool IsValidVersion(string? version) => version != null && VersionPattern.IsMatch(version);
-
         internal static string? FindManifest(string directory) {
             var json = Path.Combine(directory, ManifestFileNames.Json);
             var jsonc = Path.Combine(directory, ManifestFileNames.Jsonc);
@@ -23,7 +22,6 @@ namespace DProjects.XShell.Services.Modules {
             }
             return File.Exists(json) ? json : File.Exists(jsonc) ? jsonc : null;
         }
-
         internal static async Task<ManifestInfo> ReadManifestAsync(string manifestPath, CancellationToken cancellationToken = default) {
             var directory = Path.GetDirectoryName(Path.GetFullPath(manifestPath)) ?? throw new InvalidOperationException("Manifest has no containing directory.");
             if (FindManifest(directory) is not string selected || !Path.GetFullPath(selected).Equals(Path.GetFullPath(manifestPath), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) {
@@ -31,7 +29,6 @@ namespace DProjects.XShell.Services.Modules {
             }
             return ReadManifest(await ReadManifestDocumentAsync(manifestPath, cancellationToken), manifestPath, DescriptorClassifier.GetKind(manifestPath));
         }
-
         internal static async Task<JsonElement> ReadManifestDocumentAsync(string manifestPath, CancellationToken cancellationToken) {
             // read a JSON or JSONC source manifest once for identity validation and descriptor generation
             try {
@@ -44,7 +41,6 @@ namespace DProjects.XShell.Services.Modules {
                 throw new InvalidOperationException($"Manifest '{manifestPath}' contains invalid JSON.", exception);
             }
         }
-
         internal static ManifestInfo ReadManifest(JsonElement root, string manifestPath, DescriptorKind kind, bool requireMatchingDirectoryName = true) {
             // validate the owned identity and the shape of authored dependency requirements
             if (root.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"Manifest '{manifestPath}' must contain an object.");
@@ -81,7 +77,6 @@ namespace DProjects.XShell.Services.Modules {
             var dependencies = definition.TryGetProperty("dependencies", out var declared) ? ReadDependencies(declared, $"Manifest '{manifestPath}'") : [];
             return new ManifestInfo(module, version, dependencies);
         }
-
         internal static IReadOnlyList<KeyValuePair<string, string>> ReadDependencies(JsonElement declared, string context) {
             // preserve authored order for dependency-first composition in the browser
             if (declared.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"{context} dependencies must be an object.");
@@ -94,7 +89,6 @@ namespace DProjects.XShell.Services.Modules {
             ValidateDependencies(dependencies, context);
             return dependencies;
         }
-
         internal static void ValidateDependencies(IReadOnlyList<KeyValuePair<string, string>> dependencies, string context) {
             // validate ordered requirements without resolving them
             if (dependencies == null) throw new InvalidOperationException($"{context} must contain dependencies.");

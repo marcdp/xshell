@@ -11,8 +11,11 @@ namespace DProjects.XShell.Test {
 
         // inner classes
         public sealed class PathTraceMiddleware(RequestDelegate next, PathTraceMiddleware.Options options) {
+
             // inner classes
             public sealed class Options {
+
+                // props
                 public string Name { get; init; } = "";
                 public bool Stop { get; init; }
                 public bool Fail { get; init; }
@@ -56,7 +59,6 @@ namespace DProjects.XShell.Test {
             ], context.Response.Headers["X-Path"].ToArray());
             AssertOriginalPaths(context, path);
         }
-
         [Theory]
         [InlineData("/temporary")]
         [InlineData("/temp-other")]
@@ -71,7 +73,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal([$"end:/gateway|{path}|?key=value"], context.Response.Headers["X-Path"].ToArray());
             AssertOriginalPaths(context, path);
         }
-
         [Fact]
         public async Task Register_OverlappingAndDuplicateMountsRunInOrderUntilHandled() {
             using var services = new ServiceCollection().BuildServiceProvider();
@@ -91,7 +92,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(StatusCodes.Status202Accepted, context.Response.StatusCode);
             AssertOriginalPaths(context, "/temp/files/item");
         }
-
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
@@ -109,7 +109,7 @@ namespace DProjects.XShell.Test {
             }
         }
 
-        // methods (private)
+        // methods private
         private static RequestDelegate BuildPipeline(IServiceProvider services, params ServerConfiguration.Middleware[] declarations) {
             // Exercise the same native middleware registration used by UseXShell.
             var builder = new ApplicationBuilder(services);

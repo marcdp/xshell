@@ -14,6 +14,8 @@ namespace DProjects.XShell.Services.XTemplate {
         // inner classes
         private sealed record RawAttribute(string Name, string Value, bool HasValue, int Offset);
         private sealed class MutableElement(string name, int offset, List<RawAttribute> attributes) {
+
+            // props
             public string Name { get; } = name;
             public int Offset { get; } = offset;
             public List<RawAttribute> Attributes { get; } = attributes;
@@ -25,8 +27,6 @@ namespace DProjects.XShell.Services.XTemplate {
         // fields
         private static readonly HashSet<string> VoidElements = new(StringComparer.OrdinalIgnoreCase) { "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr" };
         private const string KeyFieldWhitespace = "\t\n\v\f\r \u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF";
-
-        // vars
         private readonly string _source;
         private readonly XTemplateParserOptions _options;
         private int _position;
@@ -51,8 +51,13 @@ namespace DProjects.XShell.Services.XTemplate {
             if (stack.Count != 1) throw Error($"Element <{stack.Peek().Name}> is not closed", stack.Peek().Offset);
             return Freeze(root);
         }
+        internal static string[]? ParseKeyFields(string value) {
+            // Use the same whitespace as JavaScript trim() when validating decoded key fields.
+            var fields = value.Split(',').Select(field => field.AsSpan().Trim(KeyFieldWhitespace).ToString()).ToArray();
+            return fields.All(IsIdentifier) ? fields : null;
+        }
 
-        // private methods
+        // methods private
         private void ParseComment(MutableElement parent) {
             var offset = _position;
             var end = _source.IndexOf("-->", _position + 4, StringComparison.Ordinal);
@@ -95,6 +100,7 @@ namespace DProjects.XShell.Services.XTemplate {
             }
             var element = new MutableElement(name, offset, attributes) { ContentStart = _position };
             stack.Peek().Children.Add(element);
+            // Script and style content bypasses markup parsing and must have an explicit closing tag.
             if (selfClosing && name is "script" or "style") throw Error($"Element <{name}> cannot be self-closing in an XTemplate.", offset);
             if (selfClosing || VoidElements.Contains(name)) return;
             if (name is "script" or "style") {
@@ -229,11 +235,6 @@ namespace DProjects.XShell.Services.XTemplate {
             if (elementName != null && element.Name is "script" or "style") throw Error($"Directive 'x-is' is not supported on prohibited element <{element.Name}>", element.Offset);
             if (model != null && element.Name == "select" && element.Attributes.Any(attribute => string.Equals(attribute.Name, "multiple", StringComparison.OrdinalIgnoreCase))) throw Error("x-model on select[multiple] is not supported", element.Offset);
             return new(element.Name, attributes, children, element.Offset, condition, elseIf, isElse, loop, recursive, text, html, model, childrenExpression, elementName);
-        }
-        internal static string[]? ParseKeyFields(string value) {
-            // Use the same whitespace as JavaScript trim() when validating decoded key fields.
-            var fields = value.Split(',').Select(field => field.AsSpan().Trim(KeyFieldWhitespace).ToString()).ToArray();
-            return fields.All(IsIdentifier) ? fields : null;
         }
         private XTemplateForDefinition ParseFor(RawAttribute attribute) {
             if (!attribute.HasValue) throw Error("x-for requires a value", attribute.Offset);

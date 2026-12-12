@@ -3,6 +3,7 @@ using DProjects.XShell.Services.XTemplate;
 
 namespace DProjects.XShell.Test {
     public sealed class KeyboardShortcutsPreferencesTests {
+
         // methods
         [Fact]
         public void KeyboardShortcutsTemplateCompiles() {

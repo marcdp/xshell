@@ -17,6 +17,8 @@ namespace DProjects.XShell.Services.Auth.Passwords {
 
         // inner classes
         internal sealed class Budget : IDisposable {
+
+            // props
             internal string DummyHash { get; } = HashPassword(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
             internal ConcurrencyLimiter Concurrency { get; } = new(new ConcurrencyLimiterOptions { PermitLimit = 4, QueueLimit = 0 });
             internal TokenBucketRateLimiter Attempts { get; } = new(new TokenBucketRateLimiterOptions {
@@ -38,21 +40,17 @@ namespace DProjects.XShell.Services.Auth.Passwords {
             CompatibilityMode = PasswordHasherCompatibilityMode.IdentityV3, IterationCount = PasswordCredential.Iterations
         }));
 
+        // methods
         internal static void Add(IServiceCollection services) {
             // Share the fixed-size budget across request scopes and password consumers within the host.
             services.TryAddSingleton<Budget>();
             services.TryAddScoped<IPasswordValidator>(provider => new PasswordValidator(provider.GetRequiredService<IIdentityStore>(),
                 provider.GetRequiredService<IPasswordCredentialSource>(), provider.GetRequiredService<Budget>()));
         }
-
         internal static string HashPassword(string password) => Hasher.HashPassword(HashUser, password);
-
         internal static bool IsValidSubject(string? subject) => subject is { Length: <= MaxSubjectLength } &&
             IdentityRecord.IsIdentifier(subject) && !subject.Contains(':');
-
         internal static bool IsValidPassword(string? password) => password is { Length: > 0 and <= MaxPasswordLength } && !password.Any(char.IsControl);
-
-        // methods
         public async ValueTask<IdentityRecord?> ValidateAsync(string subject, string password, CancellationToken cancellationToken = default) {
             // Reject excess work without a queue or any buckets keyed by user-supplied values.
             cancellationToken.ThrowIfCancellationRequested();

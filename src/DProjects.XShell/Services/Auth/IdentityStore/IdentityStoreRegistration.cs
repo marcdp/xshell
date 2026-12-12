@@ -23,7 +23,6 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
             PasswordValidator.Add(services);
             services.AddSingleton(new StartupValidation(provider => Validate(provider, field)));
         }
-
         internal static void Validate(IServiceProvider services, string field) {
             // Check the issuer on the registered runtime service, including custom implementations.
             var store = StartupValidation.RequireService<IIdentityStore>(services, field);

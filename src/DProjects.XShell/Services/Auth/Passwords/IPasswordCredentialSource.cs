@@ -13,8 +13,8 @@ namespace DProjects.XShell.Services.Auth.Passwords {
 
         // fields
         internal const int Iterations = 100_000;
-        internal string Hash { get; }
 
+        // ctor
         public PasswordCredential(string hash) {
             // Admit only the fixed-cost Identity V3 format emitted by the provisioning command.
             Span<byte> bytes = stackalloc byte[61];
@@ -30,5 +30,8 @@ namespace DProjects.XShell.Services.Auth.Passwords {
             }
             Hash = hash;
         }
+
+        // props
+        internal string Hash { get; }
     }
 }

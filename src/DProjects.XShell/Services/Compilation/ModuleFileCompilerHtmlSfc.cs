@@ -38,12 +38,13 @@ namespace DProjects.XShell.Services.Compilation {
             return (sections.ModuleScript ?? "export default {};").Trim().Replace("\n    ", "\n", StringComparison.Ordinal);
         }
 
-        // private methods
+        // methods private
         private Sections ReadSections(string html) {
             string? style = null;
             string? template = null;
             string? moduleScript = null;
             var position = 0;
+            // Consume each section through its closing tag so embedded markup is not scanned as a top-level section.
             while (TryReadNextStartTag(html, ref position, out var tag)) {
                 if (tag.Name == "script") {
                     var close = FindRawTextCloseTag(html, tag.End, "script");
@@ -194,6 +195,5 @@ namespace DProjects.XShell.Services.Compilation {
         }
         private bool IsTagNameCharacter(char character) => char.IsLetterOrDigit(character) || character is '-' or ':';
         private bool IsAttributeNameCharacter(char character) => !char.IsWhiteSpace(character) && character is not '=' and not '>' and not '/';
-
     }
 }

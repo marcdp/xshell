@@ -9,13 +9,15 @@ namespace DProjects.XShell.Configuration {
         private readonly JsonElement mOptions;
         private readonly bool mIncludePropertyPath;
 
-        internal string Path { get; }
-
+        // ctor
         internal RegistrarOptions(JsonElement options, string path, bool includePropertyPath) {
             mOptions = options;
             Path = path;
             mIncludePropertyPath = includePropertyPath;
         }
+
+        // props
+        internal string Path { get; }
 
         // methods
         /// <summary>Binds private options using the server configuration's validation and environment reference rules.</summary>

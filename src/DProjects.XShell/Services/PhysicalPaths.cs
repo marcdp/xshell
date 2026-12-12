@@ -16,11 +16,8 @@ namespace DProjects.XShell.Services {
                 .Any(part => part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)) throw new ArgumentException("Invalid physical directory.", nameof(directory));
             return absolute;
         }
-
         internal static bool IsInside(string path, string root) => Contains(path, root, includeRoot: true);
-
         internal static bool IsStrictlyInside(string path, string root) => Contains(path, root, includeRoot: false);
-
         internal static string ResolveLinks(FileSystemInfo item) {
             // Resolve parent links as well as a link at the selected path.
             var parent = item is DirectoryInfo directory ? directory.Parent : ((FileInfo)item).Directory;
@@ -28,14 +25,13 @@ namespace DProjects.XShell.Services {
             if (item.Exists && item.LinkTarget != null && item.ResolveLinkTarget(true) is FileSystemInfo target) return ResolveLinks(target);
             return Path.Combine(ResolveLinks(parent), item.Name);
         }
-
         internal static bool HasUriScheme(string path) {
             // Recognize rooted Windows drive paths before treating a prefix as a scheme.
             var drivePath = OperatingSystem.IsWindows() && path.Length > 2 && path[1] == ':' && (path[2] == '/' || path[2] == '\\');
             return !drivePath && Scheme().IsMatch(path);
         }
 
-        // methods (private)
+        // methods private
         private static bool Contains(string path, string root, bool includeRoot) {
             // Compare whole directory segments and treat trailing separators as equivalent.
             var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -43,7 +39,6 @@ namespace DProjects.XShell.Services {
             path = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             return (includeRoot || path.Length > root.Length) && path.StartsWith(root, comparison);
         }
-
         [GeneratedRegex(@"\A[a-zA-Z][a-zA-Z0-9+.-]*:")]
         private static partial Regex Scheme();
     }

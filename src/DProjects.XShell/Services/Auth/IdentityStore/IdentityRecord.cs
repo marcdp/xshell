@@ -6,10 +6,7 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
 
     public sealed record IdentityRecord {
 
-        public string Subject { get; }
-        public bool Enabled { get; }
-        public IReadOnlyList<IdentityClaim> Claims { get; }
-
+        // ctor
         public IdentityRecord(string subject, bool enabled, IReadOnlyList<IdentityClaim> claims) {
             // Snapshot ordered claims and reserve the metadata supplied by the store and subject lookup.
             ArgumentNullException.ThrowIfNull(claims);
@@ -23,11 +20,17 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
             Claims = Array.AsReadOnly(snapshot);
         }
 
+        // props
+        public string Subject { get; }
+        public bool Enabled { get; }
+        public IReadOnlyList<IdentityClaim> Claims { get; }
+
+        // methods
         internal static bool IsIdentifier(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length == value.Trim().Length &&
             !value.Any(char.IsControl);
-
         internal static bool IsIssuer(string? value) => IsIdentifier(value) && value != ClaimsIdentity.DefaultIssuer;
 
+        // methods private
         private static bool IsReserved(string type) => type.Equals("iss", StringComparison.OrdinalIgnoreCase) ||
             type.Equals("sub", StringComparison.OrdinalIgnoreCase) || type.Equals(ClaimTypes.NameIdentifier, StringComparison.OrdinalIgnoreCase);
     }

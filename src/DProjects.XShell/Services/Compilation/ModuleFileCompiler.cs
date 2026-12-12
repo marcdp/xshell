@@ -5,33 +5,42 @@ using DProjects.Utils;
 namespace DProjects.XShell.Services.Compilation {
     internal sealed class ModuleFileCompiler {
 
-
         // inner classes
         public sealed class Config {
+
+            // props
             public Dictionary<string, ModuleConfig> Modules { get; init; } = new();
         }
         public sealed class ModuleConfig {
+
+            // props
             public JsonElement ConfigUrl { get; init; }
             public string Version { get; init; } = "";
             public Defaults Defaults { get; init; } = new();
         }
         // Match the bootstrap render convention when compiling an authored descriptor.
         public sealed class PageDefaults {
+
+            // props
             public string RenderEngine { get; init; } = "x";
         }
         public sealed class ComponentDefaults {
+
+            // props
             public string RenderEngine { get; init; } = "x";
         }
         public sealed class Defaults {
+
+            // props
             public PageDefaults Page { get; init; } = new();
             public ComponentDefaults Component { get; init; } = new();
         }
         public sealed class FileContent {
+
+            // props
             public string Content { get; init; } = "";
             public string ContentType { get; init; } = "";
         }
-
-
 
         // methods
         public Task<FileContent> CompileAsync(string modulePath, string filePath) {
@@ -57,7 +66,6 @@ namespace DProjects.XShell.Services.Compilation {
             if (moduleDirectory == null) throw new ArgumentException("Module descriptor path must have a containing directory.", nameof(modulePath));
             var context = new ModuleFileCompilerContext(config, moduleId, moduleDirectory, filePath);
 
-            // read content
             var content = await File.ReadAllTextAsync(context.FilePath, cancellationToken);
 
             // compile the file based on its type
@@ -69,11 +77,8 @@ namespace DProjects.XShell.Services.Compilation {
                 return new ModuleFileCompilerJs().Compile(context, content);
             };
 
-            // return the compiled resource
             return new FileContent { ContentType = mimeType, Content = content };
         }
-
-        // private methods
         internal static async Task<Config> ReadConfigAsync(string moduleDescriptorPath, CancellationToken cancellationToken) {
             // parse JSONC with the same comments and trailing-comma support used by module descriptors
             var configJson = await File.ReadAllTextAsync(moduleDescriptorPath, cancellationToken);

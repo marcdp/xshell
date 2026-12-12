@@ -28,7 +28,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(["/first/index.json", "/second/index.json"], Regex.Matches(index, "name=\"xshell:app.repository\" content=\"([^\"]+)\"")
                 .Select(match => match.Groups[1].Value));
         }
-
         [Fact]
         public void Build_AppParams_RoundTripsSpecialCharactersWithoutInjectingMarkup() {
             var parameters = new Dictionary<string, string> {
@@ -167,7 +166,6 @@ namespace DProjects.XShell.Test {
                 directory.Delete(recursive: true);
             }
         }
-
         [Fact]
         public void Build_PreservesReservedBootstrapMetadataAlongsideLegitimateOverrides() {
             var index = BuildIndex(new AppMiddleware.Options {
@@ -252,7 +250,6 @@ namespace DProjects.XShell.Test {
             Assert.False(result.RootElement.GetProperty("ok").GetBoolean());
             Assert.Contains(message, result.RootElement.GetProperty("error").GetString());
         }
-
         [Theory]
         [InlineData("xshell/0.9.0.dev/manifest.json", "https://example.test/first/xshell/0.9.0.dev/manifest.json")]
         [InlineData("https://cdn.example.test/xshell/0.9.0.dev/manifest.json", "https://cdn.example.test/xshell/0.9.0.dev/manifest.json")]
@@ -264,7 +261,6 @@ namespace DProjects.XShell.Test {
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
             Assert.Equal(expected, result.RootElement.GetProperty("started").GetProperty("xshell").GetProperty("manifestUrl").GetString());
         }
-
         [Fact]
         public async Task ProductionIndexes_ResolveAndLoadSelectedManifestsInActiveBootstrap() {
             var directory = Directory.CreateTempSubdirectory("xshell-index-test-");
@@ -344,7 +340,7 @@ namespace DProjects.XShell.Test {
             }
         }
 
-        // methods (private)
+        // methods private
         private static string BuildIndex(Dictionary<string, string> parameters) {
             return BuildIndex(new AppMiddleware.Options {
                 Params = parameters

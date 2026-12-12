@@ -15,15 +15,18 @@ namespace DProjects.XShell.Services.Auth.Authentication {
 
     public sealed class ApiKeyAuthentication : IAuthenticationRegistrar {
 
-        // options
         // inner classes
         private sealed class Options {
+
             // inner classes
             internal sealed class Definition {
+
+                // props
                 public required string SecretHash { get; init; }
                 public CredentialClaim[] Claims { get; init; } = [];
             }
 
+            // props
             public string HeaderName { get; init; } = "X-API-Key";
             [DisallowNull]
             public Dictionary<string, Definition>? Credentials { get; init; }
@@ -57,7 +60,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             });
         }
 
-        // methods (private)
+        // methods private
         private static IReadOnlyDictionary<string, ApiKeyCredential> BindApiKeys(Dictionary<string, Options.Definition> definitions, string field) {
             // Compile canonical verifiers and reject ambiguous credential sets at startup.
             if (definitions.Count is 0 or > CredentialLimit) {
@@ -77,6 +80,8 @@ namespace DProjects.XShell.Services.Auth.Authentication {
     }
 
     internal sealed class ApiKeyOptions : AuthenticationSchemeOptions {
+
+        // props
         public string HeaderName { get; set; } = "X-API-Key";
         public bool UseIdentityStore { get; set; }
     }
@@ -86,9 +91,8 @@ namespace DProjects.XShell.Services.Auth.Authentication {
 
         // fields
         private readonly byte[] mSecretHash;
-        public string? Subject { get; }
-        internal Claim[]? InlineClaims { get; }
 
+        // ctor
         public ApiKeyCredential(string subject, string secretHash) {
             // Validate and take ownership of the decoded verifier for trusted credential sources.
             if (!IdentityRecord.IsIdentifier(subject)) throw new ArgumentException("Expected a valid subject.", nameof(subject));
@@ -97,24 +101,27 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             }
             Subject = subject;
         }
-
         internal ApiKeyCredential(string? subject, byte[] secretHash, Claim[]? inlineClaims = null) {
             Subject = subject;
             mSecretHash = secretHash;
             InlineClaims = inlineClaims;
         }
 
-        internal bool Matches(ReadOnlySpan<byte> hash) => CryptographicOperations.FixedTimeEquals(hash, mSecretHash);
+        // props
+        public string? Subject { get; }
+        internal Claim[]? InlineClaims { get; }
 
+        // methods
+        internal bool Matches(ReadOnlySpan<byte> hash) => CryptographicOperations.FixedTimeEquals(hash, mSecretHash);
         internal static bool TryDecodeVerifier(string? value, out byte[] hash) => Credentials.TryDecode(value, 32, 32, out hash);
     }
 
     internal sealed partial class ApiKeyHandler(IOptionsMonitor<ApiKeyOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<ApiKeyOptions>(options, logger, encoder) {
 
+        // methods
         internal static bool IsHeaderName(string? name) => name is { Length: <= 128 } && ApiKeyHeaderName().IsMatch(name) &&
             !ReservedHeaderName().IsMatch(name);
-
         protected override async Task<AuthenticateResult> HandleAuthenticateAsync() {
             // Use the Vault wire format, with one unambiguous opaque value.
             if (!Request.Headers.TryGetValue(Options.HeaderName, out var values)) return AuthenticateResult.NoResult();
@@ -144,6 +151,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             return AuthenticateResult.Fail("Invalid API key.");
         }
 
+        // methods private
         private static ApiKeyCredential? MatchKey(string key, IReadOnlyDictionary<string, ApiKeyCredential> registered) {
             // Compare against the entire bounded inventory since the transport does not carry a credential ID.
             if (registered.Count is 0 or > ApiKeyAuthentication.CredentialLimit) return null;
@@ -164,7 +172,6 @@ namespace DProjects.XShell.Services.Auth.Authentication {
                 CryptographicOperations.ZeroMemory(hash);
             }
         }
-
         private async ValueTask<ClaimsPrincipal?> ResolveIdentityAsync(IServiceProvider services, ApiKeyCredential credential, CancellationToken cancellation) {
             // Read the current account and issue authority-controlled metadata alongside its ordered claims.
             if (credential.Subject is not { } subject) return null;
@@ -174,10 +181,8 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             if (identity is not { Enabled: true } || identity.Subject != subject) return null;
             return Credentials.CreateIdentityPrincipal(Scheme.Name, store.Issuer, identity);
         }
-
         [GeneratedRegex(@"\AX-[A-Z0-9]+(?:-[A-Z0-9]+)*\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
         private static partial Regex ApiKeyHeaderName();
-
         [GeneratedRegex(@"\Ax-(?:(?:http|method|forwarded|original|rewrite|real-ip|remote|host|url|route|routing|proxy|envoy|accel)(?:-|$)|request(?:ed-with|-uri|-url|-host|-method)|auth(?:entication|orization)(?:-|$)|(?:cookie|signature|csrf|xsrf|cors|browser|client-data|sendfile)(?:-|$))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
         private static partial Regex ReservedHeaderName();
     }

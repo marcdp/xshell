@@ -14,9 +14,10 @@ namespace DProjects.XShell.Middlewares {
 
     public sealed partial class AppMiddleware {
 
-        // options
         // inner classes
         public sealed class Options {
+
+            // props
             public string Module { get; init; } = "";
             public string Description { get; init; } = "";
             public string[] Repositories { get; init; } = [];
@@ -102,8 +103,6 @@ namespace DProjects.XShell.Middlewares {
             var html = BootstrapFilesBuilder.RenderIndex(mBootstrapFiles["/index.html"], mOptions, publicBasePath, mEnvironment, mClient);
             await WriteTextAsync(context, html, "text/html");
         }
-
-        // methods (internal)
         internal static string GetResourcePath(bool development) {
             // Development builds use the source tree. Deployed builds use files beside the assembly.
             var assembly = typeof(AppMiddleware).Assembly;
@@ -114,7 +113,7 @@ namespace DProjects.XShell.Middlewares {
             return Path.Combine(directory, "Resources", "DProjects.XShell");
         }
 
-        // methods (private)
+        // methods private
         private static void Validate(Options options) {
             // Use fixed diagnostics that do not disclose configured values.
             if (!ModuleReference().IsMatch(options.Module ?? "")) {
@@ -137,7 +136,6 @@ namespace DProjects.XShell.Middlewares {
                 throw new ServerConfigurationException("AppMiddleware options.unhandledPrefixes must contain nonempty rooted request paths.");
             }
         }
-
         private static async Task WriteTextAsync(HttpContext context, string content, string contentType) {
             // HEAD uses the same content headers as GET.
             var bytes = Encoding.UTF8.GetBytes(content);
@@ -145,7 +143,6 @@ namespace DProjects.XShell.Middlewares {
             context.Response.ContentLength = bytes.Length;
             if (!HttpMethods.IsHead(context.Request.Method)) await context.Response.Body.WriteAsync(bytes, context.RequestAborted);
         }
-
         [GeneratedRegex(@"\Amodule:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?:latest|[~^]?(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\z")]
         private static partial Regex ModuleReference();
     }

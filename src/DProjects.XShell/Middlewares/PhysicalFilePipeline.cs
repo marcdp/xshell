@@ -11,9 +11,6 @@ namespace DProjects.XShell.Middlewares {
 
     internal sealed class PhysicalFilePipeline {
 
-        // props
-        internal string DirectoryPath { get; }
-
         // ctor
         internal PhysicalFilePipeline(string directoryOption, IHostEnvironment environment, ServerConfigurationContext? configuration) {
             // Resolve and validate the configured directory before exposing it.
@@ -27,6 +24,9 @@ namespace DProjects.XShell.Middlewares {
             }
             DirectoryPath = physicalPath;
         }
+
+        // props
+        internal string DirectoryPath { get; }
 
         // methods
         internal Func<HttpContext, PathString, Task> Build(IServiceProvider services, RequestDelegate next, IHostApplicationLifetime lifetime,
@@ -99,7 +99,6 @@ namespace DProjects.XShell.Middlewares {
                 }
             }
         }
-
         internal bool CheckPath(HttpContext context, PathString path) {
             // Validate physical paths before file access, including rewritten paths.
             if (IsSafePath(path.Value ?? "")) return true;
@@ -112,7 +111,7 @@ namespace DProjects.XShell.Middlewares {
             return PhysicalPaths.IsInside(path, DirectoryPath) && PhysicalPaths.IsInside(PhysicalPaths.ResolveLinks(item), DirectoryPath);
         }
 
-        // methods (private)
+        // methods private
         private bool IsSafePath(string relativePath) {
             try {
                 var decoded = relativePath.TrimStart('/');

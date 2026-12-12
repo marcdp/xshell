@@ -58,7 +58,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("256 MiB entry limit", error.Message);
             Assert.False(Directory.Exists(output));
         }
-
         [Fact]
         public async Task Module_PublishesImmutableZipAndInventory() {
             using var workspace = new TemporaryDirectory();
@@ -494,7 +493,7 @@ namespace DProjects.XShell.Test {
             Assert.Contains("Invalid or reserved module id", exception.Message);
         }
 
-        // methods (private)
+        // methods private
         private static string CreateModuleSource(string path, bool reverseCreationOrder = false, string moduleId = ModuleId) {
             Directory.CreateDirectory(path);
             var files = new (string Name, string Content)[] {

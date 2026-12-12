@@ -16,6 +16,7 @@ namespace DProjects.XShell.Services {
         // inner classes
         internal sealed record Prepared(MiddlewareRegistration[] Registrations, IReadOnlyDictionary<string, JsonElement> ClientConfiguration);
 
+        // props
         internal string? Authorization => authorization;
         internal object? Options => arguments.FirstOrDefault();
         internal string? FilesystemPolicy => Options is FilesystemHttpMiddleware.Options { AllowAnonymous: false } options &&
@@ -26,7 +27,6 @@ namespace DProjects.XShell.Services {
             var contributions = new Dictionary<string, (JsonElement Value, string Source)>(StringComparer.Ordinal);
             return new Prepared(Prepare(declarations, contributions), ClientConfiguration.Snapshot(contributions));
         }
-
         internal static MiddlewareRegistration[] Prepare(ServerConfiguration.Middleware[] declarations,
             Dictionary<string, (JsonElement Value, string Source)> contributions) {
             // Resolve and bind every declaration before any middleware can be initialized.
@@ -45,9 +45,7 @@ namespace DProjects.XShell.Services {
             }
             return registrations;
         }
-
         internal bool Matches(PathString path) => !mountPath.HasValue || mountPath == "/" || path.StartsWithSegments(mountPath);
-
         internal void Register(IApplicationBuilder app, int index, AuthorizationPolicy? policy = null) {
             var field = $"middlewares[{index}]";
             // Detect missing request dependencies before listening without instantiating scoped services.
@@ -100,7 +98,7 @@ namespace DProjects.XShell.Services {
             });
         }
 
-        // methods (private)
+        // methods private
         private static void ValidateMiddlewares(ServerConfiguration.Middleware[] middlewares) {
             // Validate every declaration before running any contribution method.
             if (middlewares == null) throw new ServerConfigurationException("middlewares must be an array.");
@@ -110,7 +108,6 @@ namespace DProjects.XShell.Services {
                 ConfiguredType.ValidateHandlerDeclaration(middleware.Handler, middleware.Path, middleware.Options, middleware.Authorization, field);
             }
         }
-
         private RequestDelegate BuildPrivateMiddleware(IApplicationBuilder app, RequestDelegate next, string field) {
             // Keep native activation and report only sanitized startup errors.
             try {
@@ -126,7 +123,6 @@ namespace DProjects.XShell.Services {
                     : $"{field}.handler: Middleware initialization failed. Check its constructor dependencies and options.");
             }
         }
-
         private RequestDelegate BuildMountedMiddleware(IApplicationBuilder app, RequestDelegate next, string field) {
             // Activate once and keep the original paths available to the mounted middleware's continuation.
             var pathStateKey = new object();
@@ -165,7 +161,6 @@ namespace DProjects.XShell.Services {
                 }
             }
         }
-
         private static Type ResolveType(string reference, string field) {
             // Apply middleware-specific activation constraints after resolving the shared class reference.
             var type = ConfiguredType.Resolve(reference);
@@ -180,7 +175,6 @@ namespace DProjects.XShell.Services {
             }
             return type;
         }
-
         private static ParameterInfo[] GetInvocationDependencies(Type type, string field) {
             // Match the native convention for the public entry point and its request parameter.
             var methods = type.GetMethods(BindingFlags.Instance | BindingFlags.Public)
@@ -194,7 +188,6 @@ namespace DProjects.XShell.Services {
             }
             throw new ServerConfigurationException($"{field}.handler: Expected one public Invoke or InvokeAsync method returning Task and taking HttpContext first.");
         }
-
         private static object[] BindArguments(Type type, Type? optionsType, JsonElement options, string field) {
             // Keep explicit constructor arguments unambiguous when ASP.NET Core matches them by assignability.
             var constructors = type.GetConstructors();

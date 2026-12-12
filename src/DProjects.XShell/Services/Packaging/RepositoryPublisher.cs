@@ -149,11 +149,27 @@ namespace DProjects.XShell.Services.Packaging {
                 return publishedPackages;
             }
         }
+        internal static async Task InstallGenerationAsync(string source, string target, CancellationToken cancellationToken) {
+            // Windows can report access denied when even one file in the staged directory is briefly open.
+            const int retryLimit = 6;
+            for (var attempt = 0; ; attempt++) {
+                cancellationToken.ThrowIfCancellationRequested();
+                try {
+                    Directory.Move(source, target);
+                    return;
+                } catch (IOException exception) when (OperatingSystem.IsWindows() && attempt < retryLimit &&
+                    (exception.HResult is WindowsAccessDenied or WindowsSharingViolation or WindowsLockViolation) &&
+                    Directory.Exists(source) && !Path.Exists(target)) {
+                    await Task.Delay(100 << attempt, cancellationToken);
+                } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+                    throw new IOException($"Cannot install immutable package from '{source}' to '{target}': {exception.Message}", exception);
+                }
+            }
+        }
 
-        // private methods
+        // methods private
         private static bool PathsOverlap(string first, string second) =>
             PhysicalPaths.IsInside(first, second) || PhysicalPaths.IsInside(second, first);
-
         private static bool RequireUnredirectedDirectory(DirectoryInfo directory) {
             // Check ancestors before looking up an entry, including dangling redirections.
             if (directory.Parent is DirectoryInfo parent && !RequireUnredirectedDirectory(parent)) return false;
@@ -170,7 +186,6 @@ namespace DProjects.XShell.Services.Packaging {
             }
             return true;
         }
-
         private static void DeleteTemporaryDirectory(DirectoryInfo directory, bool publication) {
             // Callers supply only the reserved repository sibling or the current execution's workspace.
             if (!RequireUnredirectedDirectory(directory)) return;
@@ -197,10 +212,8 @@ namespace DProjects.XShell.Services.Packaging {
             }
             directory.Delete(recursive: true);
         }
-
         private static IOException UnexpectedStagingEntry(FileSystemInfo entry) =>
             new($"Unexpected entry in Pack publication staging: '{entry.FullName}'. Inspect the staging directory and move the conflicting entry before retrying.");
-
         private static async Task CleanupTemporaryDirectoryAsync(DirectoryInfo directory, bool publication, Func<string, Task>? reportWarning) {
             try {
                 DeleteTemporaryDirectory(directory, publication);
@@ -208,38 +221,17 @@ namespace DProjects.XShell.Services.Packaging {
                 await WarnTemporaryCleanupAsync(directory.FullName, exception, reportWarning);
             }
         }
-
         private static async Task WarnTemporaryCleanupAsync(string path, Exception exception, Func<string, Task>? reportWarning) {
             // A diagnostic failure must not change the result of publication.
             try {
                 if (reportWarning != null) await reportWarning($"Warning: Could not clean up Pack temporary path '{path}': {exception.Message}");
             } catch (Exception) { }
         }
-
         private static async Task CopyArtifactAsync(string source, string target, string name, CancellationToken cancellationToken) {
             await using var input = File.OpenRead(Path.Combine(source, name));
             await using var output = new FileStream(Path.Combine(target, name), FileMode.CreateNew, FileAccess.Write, FileShare.None);
             await input.CopyToAsync(output, cancellationToken);
         }
-
-        internal static async Task InstallGenerationAsync(string source, string target, CancellationToken cancellationToken) {
-            // Windows can report access denied when even one file in the staged directory is briefly open.
-            const int retryLimit = 6;
-            for (var attempt = 0; ; attempt++) {
-                cancellationToken.ThrowIfCancellationRequested();
-                try {
-                    Directory.Move(source, target);
-                    return;
-                } catch (IOException exception) when (OperatingSystem.IsWindows() && attempt < retryLimit &&
-                    (exception.HResult is WindowsAccessDenied or WindowsSharingViolation or WindowsLockViolation) &&
-                    Directory.Exists(source) && !Path.Exists(target)) {
-                    await Task.Delay(100 << attempt, cancellationToken);
-                } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
-                    throw new IOException($"Cannot install immutable package from '{source}' to '{target}': {exception.Message}", exception);
-                }
-            }
-        }
-
         private static async Task CleanupGenerationsAsync(string repositoryPath, RepositoryIndex committed, IReadOnlyList<BuiltPackage> packages,
             Func<string, Task>? reportWarning, CancellationToken cancellationToken) {
             // Enumerate only the modules in this publication after the catalog has been committed or confirmed unchanged.
@@ -278,13 +270,11 @@ namespace DProjects.XShell.Services.Packaging {
                 }
             }
         }
-
         private static bool HasRedirectedPath(DirectoryInfo directory) {
             // Check ancestors from the filesystem root before inspecting a child path.
             return (directory.Parent is DirectoryInfo parent && HasRedirectedPath(parent)) ||
                 (File.GetAttributes(directory.FullName) & FileAttributes.ReparsePoint) != 0;
         }
-
         private static bool ContainsRedirectedEntry(DirectoryInfo directory) {
             // Inspect entries without descending into a redirected directory.
             var pending = new Stack<DirectoryInfo>();
@@ -297,10 +287,8 @@ namespace DProjects.XShell.Services.Packaging {
             }
             return false;
         }
-
         private static Task WarnCleanupAsync(Func<string, Task>? reportWarning, string path, string reason) =>
             reportWarning?.Invoke($"Warning: Could not clean up superseded generations at '{path}': {reason}") ?? Task.CompletedTask;
-
         private static FileStream AcquireLock(string lockPath) {
             try {
                 return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);

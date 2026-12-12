@@ -22,7 +22,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(inclusive, PhysicalPaths.IsInside(absolutePath, absoluteRoot));
             Assert.Equal(strict, PhysicalPaths.IsStrictlyInside(absolutePath, absoluteRoot));
         }
-
         [Fact]
         public void Containment_UsesPlatformCaseSensitivity() {
             // Windows ignores case for both equality and descendant checks.

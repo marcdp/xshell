@@ -54,7 +54,7 @@ namespace DProjects.XShell.Services.Modules {
             }
         }
 
-        // private methods
+        // methods private
         private static string? Classify(string path, string extension) {
             if (path.StartsWith("/pages/", StringComparison.Ordinal) && (extension.Equals(".js", StringComparison.OrdinalIgnoreCase) ||
                 extension.Equals(".html", StringComparison.OrdinalIgnoreCase) || extension.Equals(".md", StringComparison.OrdinalIgnoreCase))) return "page";
@@ -204,7 +204,6 @@ namespace DProjects.XShell.Services.Modules {
             var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             return path.Equals(root, comparison) || path.StartsWith(root + Path.DirectorySeparatorChar, comparison);
         }
-
         [GeneratedRegex("^#{1,6}\\s+(.+?)\\s*$", RegexOptions.CultureInvariant)]
         private static partial Regex MarkdownHeading();
     }

@@ -28,7 +28,7 @@ namespace DProjects.XShell.Services.XTemplate {
             };
         }
 
-        // private methods
+        // methods private
         private object? ResolveIdentifier(IdentifierExpression expression) {
             if (!_context.TryGetValue(expression.Name, out var value)) throw new XTemplateExpressionEvaluationException($"Unknown identifier '{expression.Name}'", expression.Offset);
             return Normalize(value, expression.Offset);
@@ -72,8 +72,8 @@ namespace DProjects.XShell.Services.XTemplate {
             if (left is string leftString && right is string rightString) return CompareStrings(leftString, rightString);
             throw new XTemplateExpressionEvaluationException("Comparison requires two numbers or two strings", offset);
         }
-        // compare strings by Unicode scalar sequence
         private static int CompareStrings(string left, string right) {
+            // Compare Unicode scalars so surrogate pairs sort by code point.
             var leftRunes = left.EnumerateRunes().GetEnumerator();
             var rightRunes = right.EnumerateRunes().GetEnumerator();
             while (true) {

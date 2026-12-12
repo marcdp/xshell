@@ -43,14 +43,11 @@ namespace DProjects.XShell.Endpoints {
                 });
             });
         }
-
         internal void Map(RouteGroupBuilder group) {
             // Reserve the literal document route ahead of parameter routes and keep it out of API Explorer.
             group.MapGet(DocumentPath, (Delegate)WriteAsync).WithOrder(int.MinValue).WithMetadata(new DocumentRoute(index)).ExcludeFromDescription();
         }
-
         internal static bool IsDocument(HttpContext context) => context.GetEndpoint()?.Metadata.GetMetadata<DocumentRoute>() != null;
-
         internal static void ValidateRoutes(IEndpointRouteBuilder builder) {
             // Check the completed route table, including routes mapped by the embedding host.
             var routes = builder.DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()
@@ -64,7 +61,7 @@ namespace DProjects.XShell.Endpoints {
             }
         }
 
-        // methods (private)
+        // methods private
         private async Task<IResult> WriteAsync(HttpContext context) {
             // Resolve the fixed document for this route and publish an origin-relative URL with the current path base.
             var provider = context.RequestServices.GetRequiredKeyedService<IOpenApiDocumentProvider>(mName);

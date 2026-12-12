@@ -9,6 +9,7 @@ namespace DProjects.XShell.Services {
 
     internal static class PhysicalMountValidation {
 
+        // methods
         internal static void Validate(IServiceProvider services, MiddlewareRegistration[] middlewares, EndpointRegistration[] endpoints) {
             // Validate middleware roots first. Include endpoint storage when checking authorized mounts for aliases.
             var configuration = services.GetService<ServerConfigurationContext>();
@@ -48,7 +49,7 @@ namespace DProjects.XShell.Services {
             }
         }
 
-        // methods (private)
+        // methods private
         private static string? GetDirectory(object? options, bool development) {
             // Match the directory sources used when activating the built-in handlers.
             return options switch {

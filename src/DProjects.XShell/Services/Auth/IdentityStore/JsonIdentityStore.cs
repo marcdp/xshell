@@ -12,6 +12,7 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
         private readonly FrozenDictionary<string, FrozenDictionary<string, HttpSignatureCredential>> mSignatures;
         private readonly FrozenDictionary<string, PasswordCredential> mPasswords;
 
+        // ctor
         internal JsonIdentityStore(string issuer, FrozenDictionary<string, IdentityRecord> identities,
             FrozenDictionary<string, FrozenDictionary<string, ApiKeyCredential>> apiKeys,
             FrozenDictionary<string, FrozenDictionary<string, HttpSignatureCredential>> signatures, FrozenDictionary<string, PasswordCredential> passwords) {
@@ -22,6 +23,7 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
             mPasswords = passwords;
         }
 
+        // props
         public string Issuer { get; }
 
         // methods
@@ -29,17 +31,14 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
             cancellationToken.ThrowIfCancellationRequested();
             return ValueTask.FromResult(mIdentities.GetValueOrDefault(subject));
         }
-
         ValueTask<PasswordCredential?> IPasswordCredentialSource.FindAsync(string subject, CancellationToken cancellationToken) {
             cancellationToken.ThrowIfCancellationRequested();
             return ValueTask.FromResult(mPasswords.GetValueOrDefault(subject));
         }
-
         ValueTask<IReadOnlyDictionary<string, ApiKeyCredential>> ICredentialSource<ApiKeyCredential>.GetAsync(string scheme, CancellationToken cancellationToken) {
             cancellationToken.ThrowIfCancellationRequested();
             return ValueTask.FromResult<IReadOnlyDictionary<string, ApiKeyCredential>>(mApiKeys.GetValueOrDefault(scheme) ?? FrozenDictionary<string, ApiKeyCredential>.Empty);
         }
-
         ValueTask<IReadOnlyDictionary<string, HttpSignatureCredential>> ICredentialSource<HttpSignatureCredential>.GetAsync(string scheme, CancellationToken cancellationToken) {
             cancellationToken.ThrowIfCancellationRequested();
             return ValueTask.FromResult<IReadOnlyDictionary<string, HttpSignatureCredential>>(mSignatures.GetValueOrDefault(scheme) ?? FrozenDictionary<string, HttpSignatureCredential>.Empty);

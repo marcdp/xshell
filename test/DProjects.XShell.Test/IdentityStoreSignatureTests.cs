@@ -15,8 +15,11 @@ namespace DProjects.XShell.Test {
 
         // inner classes
         public sealed class SignatureStoreRegistrar : IIdentityStoreRegistrar {
+
             // inner classes
             private sealed class Options {
+
+                // props
                 public required string Key { get; init; }
             }
 
@@ -31,6 +34,7 @@ namespace DProjects.XShell.Test {
         }
 
         private sealed class SignatureStoreState {
+
             // fields
             internal volatile IdentityRecord? Identity = new("member", false, []);
             internal int Lookups;
@@ -38,6 +42,8 @@ namespace DProjects.XShell.Test {
         }
 
         private sealed class SignatureStoreProvider(SignatureStoreState state) : IIdentityStore {
+
+            // props
             public string Issuer => LocalIssuer;
 
             // methods
@@ -51,6 +57,7 @@ namespace DProjects.XShell.Test {
         }
 
         private sealed class SignatureSource(HttpSignatureCredential credential) : ICredentialSource<HttpSignatureCredential> {
+
             // methods
             public async ValueTask<IReadOnlyDictionary<string, HttpSignatureCredential>> GetAsync(string scheme, CancellationToken cancellationToken) {
                 await Task.Yield();
@@ -123,7 +130,6 @@ namespace DProjects.XShell.Test {
             using var unavailable = await SendSignedAsync(client, key);
             await AssertRejected(unavailable, HttpStatusCode.Unauthorized);
         }
-
         [Theory]
         [InlineData("null")]
         [InlineData("{}")]
@@ -137,7 +143,6 @@ namespace DProjects.XShell.Test {
             } };
             Assert.Contains("options.credentials", Assert.Throws<ServerConfigurationException>(() => CreateBuilder().AddXShell(config)).Message);
         }
-
         [Theory]
         [InlineData(null, "IIdentityStore")]
         [InlineData(typeof(StoreOnlyRegistrar), "ICredentialSource")]
@@ -150,7 +155,6 @@ namespace DProjects.XShell.Test {
             await using var app = builder.Build();
             Assert.Contains(dependency, Assert.Throws<ServerConfigurationException>(app.UseXShell).Message);
         }
-
         [Theory]
         [InlineData("ml-dsa-65", "Unsupported HTTP Message Signature algorithm")]
         [InlineData("ecdsa-p256-sha256", "Invalid verification key")]
@@ -162,7 +166,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains(expected, error.Message);
             Assert.DoesNotContain("private-marker", error.Message);
         }
-
         [Fact]
         public void StoreSignaturesRejectEquivalentVerificationKeysAcrossSchemes() {
             // Short HMAC keys and their zero-padded equivalents have the same verification behavior.
@@ -175,7 +178,6 @@ namespace DProjects.XShell.Test {
             } }));
             Assert.Contains("distinct verification keys", error.Message);
         }
-
         [Fact]
         public async Task StoreSignaturesRejectEnrollmentForAnInlineScheme() {
             var builder = CreateBuilder();
@@ -190,11 +192,10 @@ namespace DProjects.XShell.Test {
             Assert.Contains("credentials.httpSignatures.scheme", Assert.Throws<ServerConfigurationException>(app.UseXShell).Message);
         }
 
+        // methods private
         private static ServerConfiguration.AuthenticationScheme SignatureScheme() => Scheme<HttpSignatureAuthentication>(new { origin = "https://localhost" });
-
         private static ServerConfiguration.IdentityStoreOptions SignatureStore(params object[] httpSignatures) =>
             JsonStore(new { issuer = LocalIssuer, identities = new { member = new { enabled = true, credentials = new { httpSignatures } } } });
-
         private static async Task<HttpResponseMessage> SendSignedAsync(HttpClient client, byte[] key, string? nonce = null, string path = "/me") {
             // Sign an empty GET using the existing canonical request representation to exercise the scoped store.
             using var request = new HttpRequestMessage(HttpMethod.Get, path);

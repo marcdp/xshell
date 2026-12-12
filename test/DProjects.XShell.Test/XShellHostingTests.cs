@@ -20,15 +20,15 @@ namespace DProjects.XShell.Test {
             private readonly WebApplication mApp;
             private readonly string mTempPath;
 
-            // props
-            public HttpClient Client { get; }
-
             // ctor
             private HostingApplication(WebApplication app, string tempPath) {
                 mApp = app;
                 mTempPath = tempPath;
                 Client = app.GetTestClient();
             }
+
+            // props
+            public HttpClient Client { get; }
 
             // methods
             public static async Task<HostingApplication> StartAsync(string appBasePath = "/app", string[]? unhandledPrefixes = null, string[]? repositories = null,
@@ -353,7 +353,7 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
             Assert.Null(response.Headers.Location);
-        } 
+        }
         [Fact]
         public async Task RootMountedApp_ServesSpaAndPreservesUnhandledPaths() {
             await using var host = await HostingApplication.StartAsync(appBasePath: "");
@@ -398,7 +398,7 @@ namespace DProjects.XShell.Test {
             Assert.Contains("content=\"/app/_resources/DProjects.XShell/index.json\"", body);
         }
 
-        // methods (private)
+        // methods private
         private static void AssertBootstrap(HttpResponseMessage response, string body) {
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);

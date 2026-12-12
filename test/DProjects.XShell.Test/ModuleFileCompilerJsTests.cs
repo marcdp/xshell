@@ -308,7 +308,7 @@ namespace DProjects.XShell.Test {
             Assert.Contains("templateRenderer: {", result.Content);
         }
 
-        // methods (private)
+        // methods private
         private static async Task<ModuleFileCompiler.FileContent> CompileAuthoredAsync(string relativePath, string defaults, string source) {
             // Create a descriptor and resource as they are read by Development and Pack.
             var workspace = Directory.CreateTempSubdirectory("xshell-render-engine-");

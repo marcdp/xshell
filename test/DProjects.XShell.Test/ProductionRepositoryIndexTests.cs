@@ -3,6 +3,15 @@ using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
     public sealed class ProductionRepositoryIndexTests {
+
+        // fields
+        private const string FirstHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        private const string SecondHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        private const string ManifestIntegrity = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+        private static readonly KeyValuePair<string, string>[] Dependencies = [
+            new("z-base", "module:z-base:latest"), new("a-override", "module:a-override:^1.0.0")
+        ];
+
         // methods
         [Fact]
         public void Production_UsesDefaultsForOmittedAndNonStringDescriptiveFields() {
@@ -19,7 +28,6 @@ namespace DProjects.XShell.Test {
             }
             Assert.Empty(catalog.RootElement.GetProperty("tags").EnumerateArray());
         }
-
         [Theory]
         [InlineData("2.0.0-beta.1")]
         [InlineData("2.0.0+build.1")]
@@ -46,7 +54,6 @@ namespace DProjects.XShell.Test {
             Assert.Empty(entry.Value.GetProperty("dependencies").EnumerateObject());
             Assert.Equal(json, RepositoryIndexBuilder.CreateJson(RepositoryIndexBuilder.ParseProduction(json)));
         }
-
         [Fact]
         public void Production_MergesSelectionsAndPreservesOrderedDependencies() {
             var original = CreatePackage("demo", "1.0.0", FirstHash, Dependencies);
@@ -79,7 +86,6 @@ namespace DProjects.XShell.Test {
             Assert.Same(parsed.Modules["xshell"]["1.0.0"], merged.Modules["xshell"]["1.0.0"]);
             Assert.Equal(json, RepositoryIndexBuilder.CreateJson(parsed));
         }
-
         [Fact]
         public void Production_RejectsAmbiguousSelectionsAndConflictingMetadata() {
             var original = CreatePackage("demo", "1.0.0", FirstHash, Dependencies);
@@ -100,7 +106,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("Conflicting metadata", Assert.Throws<InvalidOperationException>(() =>
                 RepositoryIndexBuilder.MergeProduction(existing, [original with { ManifestIntegrity = "sha256-AEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }])).Message);
         }
-
         [Theory]
         [InlineData("Demo", "1.0.0", FirstHash, "module id")]
         [InlineData("demo\n", "1.0.0", FirstHash, "module id")]
@@ -114,7 +119,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Contains(message, exception.Message);
         }
-
         [Fact]
         public void Production_RejectsInconsistentPackageMetadata() {
             var package = CreatePackage("demo", "1.0.0", FirstHash);
@@ -128,7 +132,6 @@ namespace DProjects.XShell.Test {
                 Assert.Contains(message, Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.MergeProduction(null, [candidate])).Message);
             }
         }
-
         [Theory]
         [InlineData("{}", "modules")]
         [InlineData("[]", "contain an object")]
@@ -156,7 +159,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Contains(message, exception.Message);
         }
-
         [Theory]
         [InlineData(0, 'a', "64-character lowercase hexadecimal hash")]
         [InlineData(16, 'a', "legacy 16-character generation hash")]
@@ -176,7 +178,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains(message, exception.Message);
             if (length == 16) Assert.Contains("source versions into a new destination", exception.Message);
         }
-
         [Theory]
         [InlineData("")]
         [InlineData("sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")]
@@ -192,7 +193,6 @@ namespace DProjects.XShell.Test {
                 """;
             Assert.Contains("valid SHA-256 manifest integrity", Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json)).Message);
         }
-
         [Theory]
         [InlineData("https://cdn.example.test/demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json")]
         [InlineData("/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json")]
@@ -211,18 +211,9 @@ namespace DProjects.XShell.Test {
             Assert.Contains("relative manifest URL", Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json)).Message);
         }
 
-        // private members
-        // fields
-        private const string FirstHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        private const string SecondHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-        private const string ManifestIntegrity = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
-        private static readonly KeyValuePair<string, string>[] Dependencies = [
-            new("z-base", "module:z-base:latest"), new("a-override", "module:a-override:^1.0.0")
-        ];
-
+        // methods private
         private static BuiltPackage CreatePackage(string module, string version, string hash, IReadOnlyList<KeyValuePair<string, string>>? dependencies = null) {
             return new BuiltPackage(module, version, hash, dependencies ?? [], "private-staging", ManifestIntegrity);
         }
-
     }
 }

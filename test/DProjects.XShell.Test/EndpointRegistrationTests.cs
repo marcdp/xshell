@@ -20,8 +20,11 @@ namespace DProjects.XShell.Test {
         // External endpoint and middleware fixtures exercise configured type resolution and the contribution convention.
         [OpenApiMetadata("Probe API", "2.4.0", Description = "Read a probe value.")]
         public sealed class ProbeEndpoint(ProbeEndpoint.Options options, List<string> disposals) : IEndpoint, IDisposable {
+
             // inner classes
             public sealed class Options {
+
+                // props
                 public required string Value { get; init; }
                 public string Route { get; init; } = "/probe";
                 internal bool Published { get; set; }
@@ -32,13 +35,15 @@ namespace DProjects.XShell.Test {
                 options.Published = true;
                 return new() { [$"services.probe.options.{options.Value}"] = path };
             }
-
             public void Map(IEndpointRouteBuilder endpoints) => endpoints.MapGet(options.Route, () => $"{options.Value}:{options.Published}");
             public void Dispose() => disposals.Add(options.Value);
         }
 
         public sealed class PublishingMiddleware {
+
+            // ctor
             public PublishingMiddleware(RequestDelegate _) { }
+
             // methods
             public static Dictionary<string, object?> GetClientConfiguration(string path) => new() { ["services.temp.options.url"] = path };
             public Task InvokeAsync(HttpContext context) {
@@ -48,12 +53,15 @@ namespace DProjects.XShell.Test {
         }
 
         public sealed class PayloadEndpoint : IEndpoint {
+
             // inner classes
             public sealed record Payload(string Value);
+
             // methods
             public void Map(IEndpointRouteBuilder endpoints) => endpoints.MapGet("/probe", () => new Payload("public"));
         }
 
+        // props
         private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
         // methods
@@ -89,7 +97,6 @@ namespace DProjects.XShell.Test {
             }
             Assert.Equal(["one", "two"], disposals.Order(StringComparer.Ordinal));
         }
-
         [Theory]
         [InlineData("", "", "/")]
         [InlineData("/", "/gateway", "/gateway")]
@@ -131,7 +138,6 @@ namespace DProjects.XShell.Test {
             using var oldGlobal = await client.GetAsync(pathBase + "/openapi/v1.json", Cancellation);
             Assert.Equal(HttpStatusCode.NotFound, oldGlobal.StatusCode);
         }
-
         [Fact]
         public async Task SelectedDocumentSkipsConfiguredHandlersAndRetainsSecurityAndHostMiddleware() {
             const string path = "/docs/openapi.json";
@@ -212,7 +218,6 @@ namespace DProjects.XShell.Test {
                 directory.Delete(recursive: true);
             }
         }
-
         [Theory]
         [InlineData("document")]
         [InlineData("operation")]
@@ -234,7 +239,6 @@ namespace DProjects.XShell.Test {
             var error = await Assert.ThrowsAsync<ServerConfigurationException>(() => app.StartAsync(Cancellation));
             Assert.Contains("endpoints[0].openApi: The reserved document route", error.Message);
         }
-
         [Fact]
         public void MiddlewareAndEndpointPublicationsShareConflictDetection() {
             var builder = CreateBuilder();
@@ -245,7 +249,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Contains("endpoints[0].GetClientConfiguration: Conflicting contribution at 'services.temp.options.url' from middlewares[0]", exception.Message);
         }
-
         [Fact]
         public async Task ProtectedTempRejectsPublicAliasesOfItsStorage() {
             var builder = CreateBuilder();
@@ -265,7 +268,6 @@ namespace DProjects.XShell.Test {
                 directory.Delete(recursive: true);
             }
         }
-
         [Fact]
         public async Task ConfiguredTempUsesNativeAuthorizationAndDocumentsTheHttpContract() {
             var directory = Directory.CreateTempSubdirectory("xshell-temp-openapi-");
@@ -372,27 +374,23 @@ namespace DProjects.XShell.Test {
             }
         }
 
-        // methods (private)
+        // methods private
         private static void AssertPrivate(HttpResponseMessage response) {
             Assert.True(response.Headers.CacheControl?.Private);
             Assert.True(response.Headers.CacheControl?.NoStore);
         }
-
         private static WebApplicationBuilder CreateBuilder() {
             var builder = WebApplication.CreateBuilder();
             builder.WebHost.UseTestServer();
             return builder;
         }
-
         private static ServerConfiguration.Endpoint Endpoint<T>(string path, object options, string? authorization = null, bool openApi = false) where T : IEndpoint => new() {
             Path = path, Handler = typeof(T).AssemblyQualifiedName!, Options = JsonSerializer.SerializeToElement(options), Authorization = authorization, OpenApi = openApi
         };
-
         private static ServerConfiguration.Middleware Spa() => new() {
             Handler = typeof(AppMiddleware).FullName!,
             Options = JsonSerializer.SerializeToElement(new { module = "module:x-demo:0.9.0", repositories = new[] { "/repository/index.json" } })
         };
-
         private static ServerConfiguration.AuthOptions Auth() => new() {
             Authentication = new() {
                 Schemes = new() {
@@ -413,9 +411,7 @@ namespace DProjects.XShell.Test {
                 ["signed-in"] = new() { Schemes = ["key"] }
             } }
         };
-
         private static string Hash(string key) => Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
-
         private static async Task<HttpResponseMessage> Request(HttpClient client, HttpMethod method, string path, string? key = null) {
             using var request = new HttpRequestMessage(method, path);
             if (key != null) request.Headers.Add("X-Temp-Key", key);

@@ -14,20 +14,26 @@ namespace DProjects.XShell.Test {
         // inner classes
         // Test middleware follows the same conventions as an external assembly.
         public sealed class ExampleMiddleware {
+
             // inner classes
             public sealed class Options {
+
+                // props
                 public string Message { get; init; } = "default";
                 public string Path { get; init; } = "";
             }
+
             // fields
             private readonly RequestDelegate mNext;
             private readonly Options mOptions;
 
+            // ctor
             public ExampleMiddleware(RequestDelegate next, Options options, ActivationLog log) {
                 mNext = next;
                 mOptions = options;
                 log.Options.Add(options);
             }
+
             // methods
             public async Task InvokeAsync(HttpContext context, RequestDependency dependency) {
                 // Record request order and short-circuit only when the configured path matches.
@@ -40,12 +46,17 @@ namespace DProjects.XShell.Test {
             }
         }
         public sealed class ActivationLog {
+
+            // props
             public List<ExampleMiddleware.Options> Options { get; } = [];
         }
         public sealed class RequestDependency {
+
+            // props
             public string Suffix => " from DI";
         }
         public sealed class NoOptionsMiddleware(RequestDelegate next) {
+
             // methods
             public Task Invoke(HttpContext context) {
                 context.Response.Headers.Append("X-Example", "no-options");
@@ -54,21 +65,28 @@ namespace DProjects.XShell.Test {
         }
         public abstract class AbstractMiddleware;
         public sealed class FactoryMiddleware : IMiddleware {
+
             // methods
             public Task InvokeAsync(HttpContext context, RequestDelegate next) => next(context);
         }
         public sealed class InvalidInvokeMiddleware {
+
             // methods
             public ValueTask InvokeAsync(HttpContext context) => ValueTask.CompletedTask;
         }
         public sealed class AmbiguousConstructorMiddleware(RequestDelegate next) {
+
+            // ctor
             public AmbiguousConstructorMiddleware(RequestDelegate next, RequestDependency dependency) : this(next) { }
+
             // methods
             public Task InvokeAsync(HttpContext context) => next(context);
         }
         public sealed class MismatchedOptionsMiddleware(RequestDelegate next) {
+
             // inner classes
             public sealed class Options;
+
             // methods
             public Task InvokeAsync(HttpContext context) => next(context);
         }
@@ -85,7 +103,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains(message, exception.Message);
             Assert.DoesNotContain(reference, exception.Message);
         }
-
         [Theory]
         [InlineData(typeof(AbstractMiddleware), "public, concrete class")]
         [InlineData(typeof(IMiddleware), "public, concrete class")]
@@ -100,7 +117,6 @@ namespace DProjects.XShell.Test {
             Assert.StartsWith("middlewares[0].", exception.Message);
             Assert.Contains(message, exception.Message);
         }
-
         [Theory]
         [InlineData("""{"message":42}""", "middlewares[1].options.message")]
         [InlineData("""{"unknown":"private-marker"}""", "middlewares[1].options.unknown")]
@@ -113,7 +129,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains(path, exception.Message);
             Assert.DoesNotContain("private-marker", exception.Message);
         }
-
         [Theory]
         [InlineData(typeof(ExampleMiddleware), """{"message":"private-marker","message":"second"}""")]
         [InlineData(typeof(DProjects.XShell.Middlewares.AppMiddleware),
@@ -125,7 +140,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("middlewares[1].options", exception.Message);
             Assert.DoesNotContain("private-marker", exception.Message);
         }
-
         [Fact]
         public void Prepare_RejectsOptionsForMiddlewareWithoutAnOptionsClass() {
             var exception = Assert.Throws<ServerConfigurationException>(() =>
@@ -134,7 +148,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("middlewares[0].options: This middleware does not accept configuration options.", exception.Message);
             Assert.DoesNotContain("private-marker", exception.Message);
         }
-
         [Fact]
         public void Prepare_ReportsMissingEnvironmentVariableInTypedOptions() {
             var name = "XSHELL_MIDDLEWARE_TEST_" + Guid.NewGuid().ToString("N");
@@ -144,7 +157,6 @@ namespace DProjects.XShell.Test {
             Assert.StartsWith("middlewares[0].options.message:", exception.Message);
             Assert.Contains(name, exception.Message);
         }
-
         [Fact]
         public async Task UseXShell_ActivatesInDeclarationOrderWithIndependentOptionsAndNativeDi() {
             // Use the real hosting pipeline and exercise both constructor and request-scoped DI.
@@ -187,7 +199,6 @@ namespace DProjects.XShell.Test {
                 Environment.SetEnvironmentVariable(variable, null);
             }
         }
-
         [Theory]
         [InlineData(false, "Invoke or InvokeAsync dependencies")]
         [InlineData(true, "constructor dependencies and options")]
@@ -206,7 +217,7 @@ namespace DProjects.XShell.Test {
             Assert.Null(exception.InnerException);
         }
 
-        // methods (private)
+        // methods private
         private static WebApplicationBuilder CreateBuilder() {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();

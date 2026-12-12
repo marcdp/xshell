@@ -12,9 +12,10 @@ namespace DProjects.XShell.Endpoints {
     [OpenApiMetadata("Identity API", "1.0.0", Description = "Returns information about the currently authenticated identity.")]
     public sealed class MeEndpoint : IEndpoint {
 
-        // options
         // inner classes
         public sealed class Options {
+
+            // props
             public string[] Claims { get; init; } = [];
         }
 
@@ -57,7 +58,7 @@ namespace DProjects.XShell.Endpoints {
             }).ExcludeFromDescription();
         }
 
-        // methods (private)
+        // methods private
         private Results<Ok<IdentityResponse>, UnauthorizedHttpResult, StatusCodeHttpResult> GetIdentity(HttpContext context) {
             // Use one authenticated identity from the principal established by the host or mount policy.
             context.Response.Headers.CacheControl = "private, no-store";
@@ -87,7 +88,6 @@ namespace DProjects.XShell.Endpoints {
             var selected = claims.Where(claim => mClaimTypes.Contains(claim.Type)).Select(claim => new IdentityClaim(claim.Type, claim.Value)).ToArray();
             return TypedResults.Ok(new IdentityResponse(issuer, subject, expiresAt, selected));
         }
-
         private static bool TryGetUniqueValue(IEnumerable<string> candidates, out string? value) {
             // Treat blank values as missing and identical repetitions as one value.
             var values = candidates.Where(candidate => !string.IsNullOrWhiteSpace(candidate)).Distinct(StringComparer.Ordinal).Take(2).ToArray();

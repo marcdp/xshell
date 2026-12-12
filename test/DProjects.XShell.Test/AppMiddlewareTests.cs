@@ -28,7 +28,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains($"middlewares[0].options.{property}", exception.Message);
             Assert.DoesNotContain("sensitive", exception.Message);
         }
-
         [Theory]
         [InlineData("""{"repositories":["/repository/index.json"]}""", "options.module")]
         [InlineData("""{"module":"sensitive","repositories":["/repository/index.json"]}""", "options.module")]
@@ -58,7 +57,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains(error, exception.Message);
             Assert.DoesNotContain("sensitive", exception.Message);
         }
-
         [Theory]
         [InlineData("services.navigation.options.mode", "\"hash\"")]
         [InlineData("services.menus.options.definitions.global.label", "\"Application menu\"")]
@@ -78,7 +76,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Contains($"name=\"xshell:{path}\" content=\"{System.Net.WebUtility.HtmlEncode(value)}\"", html);
         }
-
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
@@ -112,7 +109,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("name=\"xshell:example.path\" content=\"&quot;/site&quot;\"", html);
             Assert.Same(unrelated, app.Services.GetRequiredService<IReadOnlyDictionary<string, JsonElement>>());
         }
-
         [Fact]
         public async Task UseXShell_UsesPublicPathBaseAndKeepsApplicationsIndependent() {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
@@ -148,7 +144,6 @@ namespace DProjects.XShell.Test {
             using var outside = await client.GetAsync("/gateway/apps/admin-other", token);
             Assert.Equal(404, (int)outside.StatusCode);
         }
-
         [Fact]
         public async Task UseXShell_RejectsConfigurationInTheBundledBootstrapTree() {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
@@ -167,6 +162,7 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain(path, error.Message);
         }
 
+        // methods private
         private static ServerConfiguration.Middleware Declaration(string path, string module, string repositoryUrl, Dictionary<string, JsonElement> client) => new() {
             Handler = typeof(AppMiddleware).FullName!,
             Path = path,

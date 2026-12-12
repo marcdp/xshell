@@ -5,12 +5,15 @@ using System.Text;
 namespace DProjects.XShell.Services.XTemplate {
 
 
-    // inner classes
     public sealed class XTemplateException : Exception {
-        public int Offset { get; }
+
+        // ctor
         public XTemplateException(string message, int offset) : base($"{message} (at template offset {offset}).") {
             Offset = offset;
         }
+
+        // props
+        public int Offset { get; }
     }
     internal abstract record XTemplateNode(int Offset);
     internal sealed record XTemplateTextNode(string Text, int Offset) : XTemplateNode(Offset);
@@ -32,11 +35,17 @@ namespace DProjects.XShell.Services.XTemplate {
     internal sealed record XTemplateSelectModel(object? Value, int Offset);
     internal sealed record XTemplateElementNode(string Name, List<XTemplateElementAttribute> Attributes, List<XTemplateNode> Children, int Offset, XTemplateExpression? If, XTemplateExpression? ElseIf, bool IsElse, XTemplateForDefinition? For, XTemplateRecursiveDefinition? Recursive, XTemplateExpression? Text, XTemplateExpression? Html, XTemplateExpression? Model, XTemplateExpression? ChildrenExpression, XTemplateExpression? ElementName) : XTemplateNode(Offset);
     internal sealed class OrderedAttributes {
+
         // fields
         private readonly List<KeyValuePair<string, string?>> _items;
-        public List<KeyValuePair<string, string?>> Items => _items;
+
+        // ctor
         public OrderedAttributes() { _items = new(); }
         public OrderedAttributes(IEnumerable<KeyValuePair<string, string?>> items) { _items = new(items); }
+
+        // props
+        public List<KeyValuePair<string, string?>> Items => _items;
+
         // methods
         public void Set(string name, string? value) { var index = _items.FindIndex(item => string.Equals(item.Key, name, StringComparison.OrdinalIgnoreCase)); if (index < 0) _items.Add(new(name, value)); else _items[index] = new(name, value); }
         public void Remove(string name) { var index = _items.FindIndex(item => string.Equals(item.Key, name, StringComparison.OrdinalIgnoreCase)); if (index >= 0) _items.RemoveAt(index); }
@@ -45,9 +54,13 @@ namespace DProjects.XShell.Services.XTemplate {
         public string? GetValue(string name) => _items.FirstOrDefault(item => string.Equals(item.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
     }
     internal sealed class OrderedStyles {
+
         // fields
         private readonly List<XTemplateStyleDeclaration> mItems = new();
+
+        // props
         public IReadOnlyList<XTemplateStyleDeclaration> Items => mItems;
+
         // methods
         public void Set(string name, string value, string priority) {
             var index = mItems.FindIndex(item => string.Equals(item.Name, name, StringComparison.Ordinal));
@@ -57,20 +70,19 @@ namespace DProjects.XShell.Services.XTemplate {
         }
     }
     public sealed class XTemplateRendererOptions {
+
+        // props
         public bool AllowStyleAttributes { get; init; } = false;
         public bool AllowStyleElements { get; init; } = false;
         public bool AllowScriptElements { get; init; } = false;
     }
 
 
-    // class
     public sealed class XTemplateRenderer {
 
         // fields
         private const string CollectionSourceError = "XTemplate collection source must be null, a collection, string, object, or non-negative integer number";
         private static readonly HashSet<string> VoidElements = new(StringComparer.OrdinalIgnoreCase) { "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr" };
-
-        // vars
         private readonly XTemplateRendererOptions mOptions;
         private readonly XTemplateObjectAccess mObjectAccess;
         private readonly string? mLocale;
@@ -94,7 +106,7 @@ namespace DProjects.XShell.Services.XTemplate {
             return result.ToString();
         }
 
-        // private methods
+        // methods private
         private void EnsureAttributeAllowed(string name, int offset) {
             if (string.Equals(name, "style", StringComparison.OrdinalIgnoreCase) && !mOptions.AllowStyleAttributes) {
                 throw new XTemplateException("Inline style attributes are not allowed by this XTemplate renderer.",offset);
@@ -226,6 +238,7 @@ namespace DProjects.XShell.Services.XTemplate {
             var isHidden = false;
             var hasLiteralStyle = false;
             var hasStylePlaceholder = false;
+            // Reserve the style attribute's output position while merging declarations from all sources.
             foreach (var attribute in element.Attributes) {
                 switch (attribute) {
                     case XTemplateStaticAttribute staticAttribute:
@@ -286,6 +299,7 @@ namespace DProjects.XShell.Services.XTemplate {
             if (element.Model == null) return null;
             var modelValue = XTemplateExpressions.Evaluate(element.Model, context);
             var values = new OrderedAttributes(attributes);
+            // Defer select bindings to option rendering. Inputs receive their model attributes directly.
             if (elementName == "select") {
                 if (values.Contains("multiple")) throw new XTemplateException("x-model on select[multiple] is not supported by server rendering", element.Offset);
                 return new XTemplateSelectModel(modelValue, element.Offset);
@@ -356,8 +370,6 @@ namespace DProjects.XShell.Services.XTemplate {
             catch (XTemplateObjectAccessException exception) { throw new XTemplateException(exception.Message, offset); }
             catch (Exception exception) { throw new XTemplateException($"Unable to enumerate exposed object members: {exception.Message}", offset); }
         }
-
-        // private static methods
         private static bool IsNumeric(object? value) => XTemplateValues.IsNumeric(value);
         private static double NormalizeNumber(object value, int offset) {
             try { return XTemplateValues.NormalizeNumber(value); }

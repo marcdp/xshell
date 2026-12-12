@@ -15,6 +15,7 @@ namespace DProjects.XShell.Test {
 
         // inner classes
         public sealed class BasicStoreRegistrar : IIdentityStoreRegistrar {
+
             // methods
             public void Register(IServiceCollection services, RegistrarOptions options) {
                 services.AddSingleton<BasicStoreState>();
@@ -24,6 +25,7 @@ namespace DProjects.XShell.Test {
         }
 
         private sealed class BasicStoreState {
+
             // fields
             internal volatile IdentityRecord Identity = new(BasicSubject, true, [new("name", "Original")]);
             internal volatile TaskCompletionSource? Hold;
@@ -33,14 +35,16 @@ namespace DProjects.XShell.Test {
         }
 
         private sealed class BasicStore(BasicStoreState state) : IIdentityStore, IPasswordCredentialSource {
+
+            // props
             public string Issuer => LocalIssuer;
 
+            // methods
             async ValueTask<IdentityRecord?> IIdentityStore.FindAsync(string subject, CancellationToken cancellationToken) {
                 await Task.Yield();
                 cancellationToken.ThrowIfCancellationRequested();
                 return subject == state.Identity.Subject ? state.Identity : null;
             }
-
             async ValueTask<PasswordCredential?> IPasswordCredentialSource.FindAsync(string subject, CancellationToken cancellationToken) {
                 if (Interlocked.Increment(ref state.Lookups) == 4) state.Saturated.TrySetResult();
                 if (state.Hold is { } hold) await hold.Task.WaitAsync(cancellationToken);
@@ -130,7 +134,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(HttpStatusCode.Unauthorized, insecure.StatusCode);
             Assert.False(insecure.Headers.Contains("WWW-Authenticate"));
         }
-
         [Fact]
         public async Task BasicRejectsMalformedTransportBeforeCallingThePasswordSource() {
             await using var app = CreateBasicApp();
@@ -153,7 +156,6 @@ namespace DProjects.XShell.Test {
             using var allowed = await Send(client, "/basic", "Authorization", "bAsIc  " + valid[6..]);
             Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         }
-
         [Fact]
         public async Task BasicReadsCurrentIdentityAndBoundsConcurrentPasswordAttempts() {
             await using var app = CreateBasicApp();
@@ -191,7 +193,6 @@ namespace DProjects.XShell.Test {
             using var unavailable = await Send(client, "/basic", "Authorization", header);
             await AssertRejected(unavailable, HttpStatusCode.Unauthorized);
         }
-
         [Theory]
         [InlineData("")]
         [InlineData(" outer ")]
@@ -203,7 +204,6 @@ namespace DProjects.XShell.Test {
             }));
             Assert.Contains("options.realm", error.Message);
         }
-
         [Theory]
         [InlineData(null, "IIdentityStore")]
         [InlineData(typeof(StoreOnlyRegistrar), "IPasswordCredentialSource")]
@@ -216,7 +216,6 @@ namespace DProjects.XShell.Test {
             await using var app = builder.Build();
             Assert.Contains(dependency, Assert.Throws<ServerConfigurationException>(app.UseXShell).Message);
         }
-
         [Fact]
         public async Task PasswordValidatorCanBeResolvedWithoutHttpBasic() {
             // A non-HTTP password consumer can validate through the configured store alone.
@@ -235,7 +234,6 @@ namespace DProjects.XShell.Test {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
                 await validator.ValidateAsync(BasicSubject, BasicPassword, new CancellationToken(true)));
         }
-
         [Fact]
         public void JsonPasswordsRejectPlaintextAndUnsupportedHashParametersAtStartup() {
             var costly = Convert.FromBase64String(BasicHash);
@@ -253,10 +251,9 @@ namespace DProjects.XShell.Test {
             }
         }
 
+        // methods private
         private static string BasicHeader(string subject, string password) => "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes($"{subject}:{password}"));
-
         private static ServerConfiguration.AuthenticationScheme BasicScheme(object? options = null) => Scheme<HttpBasicAuthentication>(options ?? new { });
-
         private static WebApplication CreateBasicApp() {
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {

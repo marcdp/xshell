@@ -56,7 +56,6 @@ namespace DProjects.XShell.Services.Modules {
             RemovePublicationIntegrity(root);
             return root.ToJsonString(JsonOptions);
         }
-
         internal static void RemovePublicationIntegrity(JsonObject root) {
             // Strip publication fields at asset ownership sites, including authored contributions.
             RemoveIntegrity(root["xshell"] as JsonObject);
@@ -70,7 +69,6 @@ namespace DProjects.XShell.Services.Modules {
                 }
             }
         }
-
         public static JsonArray CreateJsonArray(IEnumerable<EnrichedFileIndexItem> files) {
             // keep the structured inventory authoritative until descriptor serialization
             return new JsonArray(files.Select(file => {

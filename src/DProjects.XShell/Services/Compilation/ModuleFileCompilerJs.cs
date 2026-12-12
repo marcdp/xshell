@@ -62,7 +62,7 @@ namespace DProjects.XShell.Services.Compilation {
             return new ModuleFileCompiler.FileContent { ContentType = "application/javascript", Content = js };
         }
 
-        // private methods
+        // methods private
         private static string? ResolveCurrentComponentName(ModuleFileCompilerContext context, XTemplate.JavaScriptSource document) {
             // use the module resource convention to keep page templates independent from component identity
             if (!context.RelativePath.StartsWith("/components/", StringComparison.OrdinalIgnoreCase)) return null;

@@ -197,7 +197,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal(".x { background: url(\"/pages/images/user.png?v=2#photo\"); }", css.Content);
         }
 
-        // methods (private)
+        // methods private
         private static ModuleFileCompiler.FileContent CompileHtml(string html) {
             return new ModuleFileCompilerHtml().Compile(CreateContext(), html);
         }

@@ -6,9 +6,10 @@ namespace DProjects.XShell.Middlewares {
 
     public sealed class StaticFilesMiddleware {
 
-        // options
         // inner classes
         public sealed class Options {
+
+            // props
             public string Directory { get; init; } = "";
         }
 

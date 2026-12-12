@@ -113,7 +113,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal(css, Compile(css));
         }
 
-        // methods (private)
+        // methods private
         private static string Compile(string css, string relativePath = "styles/site.css") {
             var modulePath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "module"));
             var filePath = Path.Combine(modulePath, relativePath.Replace('/', Path.DirectorySeparatorChar));

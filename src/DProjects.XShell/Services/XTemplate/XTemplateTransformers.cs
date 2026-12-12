@@ -11,8 +11,6 @@ namespace DProjects.XShell.Services.XTemplate {
 
         // fields
         private const int MaximumDigits = 15;
-
-        // vars
         private static readonly IReadOnlyDictionary<string, (int Digits, string Symbol)> Currencies = new Dictionary<string, (int, string)> {
             ["EUR"] = (2, "€"), ["USD"] = (2, "$"), ["JPY"] = (0, "¥"), ["GBP"] = (2, "£"), ["CAD"] = (2, "CA$"), ["AUD"] = (2, "A$"), ["CHF"] = (2, "CHF"), ["CNY"] = (2, "CN¥"), ["KRW"] = (0, "₩")
         };
@@ -43,7 +41,7 @@ namespace DProjects.XShell.Services.XTemplate {
             };
         }
 
-        // private methods
+        // methods private
         private static string Stringify(object? input, IReadOnlyList<object?> arguments, XTemplateObjectAccess? objectAccess, int offset) {
             RequireCount("stringify", arguments, 0, 0, offset);
             if (input == null) return string.Empty;
@@ -72,6 +70,7 @@ namespace DProjects.XShell.Services.XTemplate {
             if (value == null || value is bool or string) return value;
             if (value is char character) return character.ToString();
             if (XTemplateValues.IsNumeric(value)) return XTemplateValues.NormalizeNumber(value);
+            // Track the active recursion path so shared objects are accepted and cycles are rejected.
             if (!visiting.Add(value)) throw new JsonException("Cyclic XTemplate value");
             try {
                 if (value is IDictionary dictionary) {
@@ -241,6 +240,7 @@ namespace DProjects.XShell.Services.XTemplate {
         private static string FormatPattern(DateTimeOffset value, string pattern, CultureInfo culture, bool dateAllowed, bool timeAllowed, int offset) {
             var result = new System.Text.StringBuilder();
             var hasToken = false;
+            // Match allowed tokens in order and copy literal separators as written.
             for (var position = 0; position < pattern.Length;) {
                 var token = PatternTokens.FirstOrDefault(candidate => pattern.AsSpan(position).StartsWith(candidate, StringComparison.Ordinal));
                 if (token == null) {
@@ -279,7 +279,6 @@ namespace DProjects.XShell.Services.XTemplate {
         private static void RequireCount(string name, IReadOnlyList<object?> values, int minimum, int maximum, int offset) { if (values.Count < minimum || values.Count > maximum) throw Error($"Transformer '{name}' received an invalid argument count", offset); }
         private static CultureInfo GetCulture(string? locale, int offset) { if (string.IsNullOrWhiteSpace(locale)) return CultureInfo.InvariantCulture; try { return CultureInfo.GetCultureInfo(locale); } catch (CultureNotFoundException) { throw Error($"Unsupported transformer locale '{locale}'", offset); } }
         private static XTemplateExpressionEvaluationException Error(string message, int offset) => new(message, offset);
-
         [GeneratedRegex("^[A-Z]{3}$", RegexOptions.CultureInvariant)]
         private static partial Regex CurrencyCode();
     }

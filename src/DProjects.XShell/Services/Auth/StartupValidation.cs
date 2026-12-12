@@ -5,6 +5,7 @@ namespace DProjects.XShell.Services.Auth {
 
     internal sealed record StartupValidation(Action<IServiceProvider> Validate) {
 
+        // methods
         internal static void Run(IServiceProvider services) {
             // Validate in registration order using a shared scope that can dispose asynchronous services.
             var validations = services.GetServices<StartupValidation>();
@@ -17,7 +18,6 @@ namespace DProjects.XShell.Services.Auth {
                 }
             }
         }
-
         internal static T RequireService<T>(IServiceProvider services, string field, object? key = null) where T : class {
             // Validate custom DI registrations without surfacing private details from service factories.
             try {

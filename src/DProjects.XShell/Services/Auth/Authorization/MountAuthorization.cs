@@ -13,13 +13,16 @@ namespace DProjects.XShell.Services.Auth.Authorization {
 
         // inner classes
         private sealed class MountAuthenticationResultFeature : IAuthenticateResultFeature {
+
+            // props
             public AuthenticateResult? AuthenticateResult { get; set; }
         }
 
         internal readonly record struct AuthenticationState(ClaimsPrincipal User, AuthenticateResult? Result) {
+
+            // methods
             internal static AuthenticationState Capture(HttpContext context) => new(context.User,
                 context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult);
-
             internal void Restore(HttpContext context) {
                 // Changing HttpContext.User can clear the native default result and its ticket properties.
                 var feature = context.Features.Get<IAuthenticateResultFeature>();
@@ -38,6 +41,7 @@ namespace DProjects.XShell.Services.Auth.Authorization {
         // fields
         private static readonly object PrincipalsKey = new();
 
+        // methods
         internal static void Use(IApplicationBuilder app, MiddlewareRegistration[] registrations, AuthorizationPolicy?[] policies,
             EndpointRegistration[] endpoints, IReadOnlyDictionary<string, AuthorizationPolicy> namedPolicies) {
             // Guard protected URLs before any functional middleware, including earlier catch-alls or SPA fallback.
@@ -96,7 +100,6 @@ namespace DProjects.XShell.Services.Auth.Authorization {
                 }
             });
         }
-
         internal static bool TryGetAuthentication(HttpContext context, MiddlewareRegistration registration, out AuthenticationState state) {
             // If a request path was rewritten after the gate, an unevaluated protected branch stays closed.
             state = default;

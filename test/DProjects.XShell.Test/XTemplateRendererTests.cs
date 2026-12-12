@@ -11,7 +11,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal("<!-- note --><x-button title=\"A &amp; B\"></x-button><br><img src=\"a.png\">", html);
         }
-
         [Theory]
         [InlineData("   <div>A</div>   ", "<div>A</div>")]
         [InlineData("\n\t<div>A</div>\r\n", "<div>A</div>")]
@@ -20,14 +19,12 @@ namespace DProjects.XShell.Test {
         public void TrimsOnlyOuterTemplateWhitespace(string template, string expected) {
             Assert.Equal(expected, Render(template));
         }
-
         [Fact]
         public void RendersInterpolationsAsEscapedText() {
             var html = Render("<div>{{ state.name }}: {{ state.value + 1 }} / {{ state.missing ?? 'none' }}</div>", new { name = "<Marc>&", value = 2 });
 
             Assert.Equal("<div>&lt;Marc&gt;&amp;: 3 / none</div>", html);
         }
-
         [Fact]
         public void DistinguishesTextAndRawHtmlContent() {
             var state = new { html = "<strong>Trusted</strong>" };
@@ -36,7 +33,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("<div><strong>Trusted</strong></div>", Render("<div x-html=\"state.html\"></div>", state));
             Assert.Equal("<div>&lt;strong&gt;Trusted&lt;/strong&gt;</div>", Render("<div x-text=\"state.html\"></div>", state));
         }
-
         [Fact]
         public void RendersDynamicAttributesAndEscapesValues() {
             var state = new { url = "?a=1&b=\"'<>", count = 3, enabled = true, hidden = false, missing = (string?)null };
@@ -44,7 +40,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal("<a href=\"?a=1&amp;b=&quot;&#39;&lt;&gt;\" data-count=\"3\" enabled></a>", html);
         }
-
         [Fact]
         public void UsesTheSameTruthinessForDirectivesAndExpressions() {
             var values = new object?[] { null, false, true, 0, -0d, 2, string.Empty, "value", Array.Empty<object>(), new object() };
@@ -55,7 +50,6 @@ namespace DProjects.XShell.Test {
                 Assert.Equal(expected, html);
             }
         }
-
         [Fact]
         public void UsesTheSameScalarConversionForInterpolationAndStringConcatenation() {
             var values = new object?[] { null, false, true, 12, 1.25d, -0d, "value" };
@@ -66,7 +60,6 @@ namespace DProjects.XShell.Test {
                 Assert.Equal($"<span>{expected}</span><b>{expected}</b>", html);
             }
         }
-
         [Fact]
         public void NormalizesClrNumbersConsistently() {
             foreach (var value in new object[] { 12, 12L, 12.5f, 12.5d, 12.5m }) {
@@ -76,7 +69,6 @@ namespace DProjects.XShell.Test {
                 Assert.Equal($"<span>{normalized}</span><b data-value=\"{normalized}\"></b>", html);
             }
         }
-
         [Fact]
         public void RejectsNonFiniteNumbersInBothExpressionAndRendererPaths() {
             Assert.Throws<XTemplateExpressionEvaluationException>(() => XTemplateExpressions.Evaluate("state.value + 0", new XTemplateExpressionContext(new Dictionary<string, object?> { ["state"] = new { value = double.NaN } }, new[] { new XTemplateReflectionObjectAdapter() })));
@@ -85,7 +77,6 @@ namespace DProjects.XShell.Test {
             Assert.Throws<XTemplateExpressionEvaluationException>(() => Render("<i x-for=\"item in state.items\"></i>", new { items = double.NaN }));
             Assert.Throws<XTemplateExpressionEvaluationException>(() => Render("<i x-for=\"item in state.items\"></i>", new { items = double.PositiveInfinity }));
         }
-
         [Fact]
         public void SupportsAttributeSpreadAndDynamicNames() {
             var attributes = new Dictionary<string, object?> { ["title"] = "Hello", ["hidden"] = false, ["checked"] = true, ["count"] = 2, ["empty"] = null };
@@ -95,21 +86,18 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal("<input title=\"Hello\" checked count=\"2\" data-id=\"42\">", html);
         }
-
         [Fact]
         public void PreservesMemberCaseForDynamicAttributeNames() {
             var html = Render("<p x-attr:[state.attributeName]=\"state.attributeValue\"></p>", new { attributeName = "data-demo", attributeValue = "ok" });
 
             Assert.Equal("<p data-demo=\"ok\"></p>", html);
         }
-
         [Fact]
         public void PreservesNestedMemberCaseForDynamicAttributeNames() {
             var html = Render("<p x-attr:[state.form.attributeName]=\"state.value\"></p>", new { form = new { attributeName = "data-demo" }, value = "ok" });
 
             Assert.Equal("<p data-demo=\"ok\"></p>", html);
         }
-
         [Theory]
         [InlineData("data-id")]
         [InlineData("aria-label")]
@@ -122,7 +110,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal($"<div {name}=\"value\"></div>", html);
         }
-
         [Theory]
         [InlineData("")]
         [InlineData("a b")]
@@ -135,7 +122,6 @@ namespace DProjects.XShell.Test {
         public void RejectsInvalidDynamicAttributeNames(string name) {
             Assert.Throws<XTemplateException>(() => Render("<div x-attr:[state.name]=\"state.value\"></div>", new { name, value = "value" }));
         }
-
         [Theory]
         [InlineData(0x1FFFE)]
         [InlineData(0x1FFFF)]
@@ -146,7 +132,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Throws<XTemplateException>(() => Render("<div x-attr:[state.name]=\"state.value\"></div>", new { name, value = "value" }));
         }
-
         [Fact]
         public void AcceptsOrdinarySupplementaryUnicodeDynamicAttributeNames() {
             var name = char.ConvertFromUtf32(0x1F600);
@@ -155,7 +140,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal($"<div {name}=\"value\"></div>", html);
         }
-
         [Theory]
         [InlineData(0x1FFFE)]
         [InlineData(0x1FFFF)]
@@ -166,23 +150,18 @@ namespace DProjects.XShell.Test {
 
             Assert.Throws<XTemplateException>(() => Render($"<div x-attr:{name}=\"state.value\"></div>", new { value = "value" }));
         }
-
         [Fact]
         public void RendersTruthyShowWithoutHiddenAttribute() {
             var html = Render("<div x-show=\"true\"></div>");
 
             Assert.Equal("<div></div>", html);
         }
-
-
-
         [Fact]
         public void RejectsLiteralInlineStylesInsteadOfSerializingThem() {
             var exception = Assert.Throws<XTemplateException>(() => Render("<div style=\"color:red\"></div>"));
 
             Assert.Contains("Inline style attributes are not allowed by this XTemplate renderer.", exception.Message, StringComparison.Ordinal);
         }
-
         [Fact]
         public void RejectsInlineStylesFromEveryResolvedGenericAttributePath() {
             var bound = Assert.Throws<XTemplateException>(() => Render("<div x-attr:style=\"state.value\"></div>", new { value = "color:red" }));
@@ -195,7 +174,6 @@ namespace DProjects.XShell.Test {
             Assert.Contains("Inline style attributes are not allowed by this XTemplate renderer.", dynamic.Message, StringComparison.Ordinal);
             Assert.Contains("Inline style attributes are not allowed by this XTemplate renderer.", raw.Message, StringComparison.Ordinal);
         }
-
         [Fact]
         public void RendersInlineStylesFromEverySupportedPathWhenEnabled() {
             Assert.Equal("<div style=\"color:red\"></div>", RenderAllowingStyles("<div style=\"color:red\"></div>"));
@@ -207,14 +185,12 @@ namespace DProjects.XShell.Test {
                 RenderAllowingStyles("<div x-attr:[state.name]=\"state.value\"></div>", new { name = "Style", value = "color:red" }));
             Assert.Equal("<div><span style=\"color:red\"></span></div>", RenderAllowingStyles("<div x-pre><span style=\"color:red\"></span></div>"));
         }
-
         [Fact]
         public void RendersNamedStylesOnlyWhenStyleSerializationIsEnabled() {
             Assert.Throws<XTemplateException>(() => Render("<div x-style:border=\"'1px solid red'\"></div>"));
             Assert.Equal("<div style=\"border:1px solid red\"></div>", RenderAllowingStyles("<div x-style:border=\"'1px solid red'\"></div>"));
             Assert.Equal("<div style=\"margin-top:8px;--accent-color:red\"></div>", RenderAllowingStyles("<div x-style:margin-top=\"state.margin\" x-style:--accent-color=\"state.accent\"></div>", new { margin = "8px", accent = "red" }));
         }
-
         [Fact]
         public void NamedStylesSupportScalarNullAndSourceOrderSemantics() {
             Assert.Equal("<div></div>", RenderAllowingStyles("<div x-style:border=\"state.border\"></div>", new { border = (string?)null }));
@@ -223,19 +199,16 @@ namespace DProjects.XShell.Test {
             Assert.Equal("<div style=\"border:1\"></div>", RenderAllowingStyles("<div x-style:border=\"state.border\"></div>", new { border = 1 }));
             Assert.Equal("<div style=\"border:true\"></div>", RenderAllowingStyles("<div x-style:border=\"state.border\"></div>", new { border = true }));
         }
-
         [Fact]
         public void NamedStylesRejectObjectsAndRemainOpaqueInsideXPre() {
             Assert.Throws<XTemplateException>(() => RenderAllowingStyles("<div x-style:border=\"state.border\"></div>", new { border = new { value = "red" } }));
             Assert.Equal("<div><span x-style:border=\"'red'\"></span></div>", Render("<div x-pre><span x-style:border=\"'red'\"></span></div>"));
         }
-
         [Fact]
         public void NamedStylesRejectArraysAndKeepRuntimeImportantAsValueText() {
             Assert.Throws<XTemplateException>(() => RenderAllowingStyles("<div x-style:border=\"state.border\"></div>", new { border = new[] { "red" } }));
             Assert.Equal("<div style=\"display:none !important\"></div>", RenderAllowingStyles("<div x-style:display=\"state.display\"></div>", new { display = "none !important" }));
         }
-
         [Fact]
         public void WholeObjectStylesExpandIntoTheOrderedStructuredStyleMap() {
             var styles = new Dictionary<string, object?> {
@@ -248,7 +221,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal("<div style=\"border:1px solid red;margin-top:8;--accent-color:blue;display:true\"></div>", RenderAllowingStyles("<div x-style=\"state.styles\"></div>", new { styles }));
         }
-
         [Fact]
         public void WholeObjectStylesValidateSourcesMembersNamesAndNullSemantics() {
             Assert.Equal("<div></div>", Render("<div x-style=\"state.styles\"></div>", new { styles = new Dictionary<string, object?> { ["border"] = null } }));
@@ -259,7 +231,6 @@ namespace DProjects.XShell.Test {
             Assert.Throws<XTemplateException>(() => Render("<div x-style=\"state.styles\"></div>", new { styles = new Dictionary<string, object?> { ["border"] = new[] { "red" } } }));
             Assert.Throws<XTemplateException>(() => Render("<div x-style=\"state.styles\"></div>", new { styles = new Dictionary<string, object?> { ["margin.top"] = "red" } }));
         }
-
         [Fact]
         public void WholeObjectStylesFollowSourceOrderAndStylePolicy() {
             var styles = new Dictionary<string, object?> { ["border"] = "blue" };
@@ -272,7 +243,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("<div></div>", Render("<div x-style=\"state.styles\"></div>", new { styles = new Dictionary<string, object?> { ["border"] = null } }));
             Assert.Equal("<div><span x-style=\"state.styles\"></span></div>", Render("<div x-pre><span x-style=\"state.styles\"></span></div>", new { styles }));
         }
-
         [Fact]
         public void EnforcesStylePolicyRecursivelyForRawContent() {
             const string template = "<div x-pre><section><article><span STYLE=\"color:red\"></span></article></section></div>";
@@ -280,7 +250,6 @@ namespace DProjects.XShell.Test {
             Assert.Throws<XTemplateException>(() => Render(template));
             Assert.Equal("<div><section><article><span STYLE=\"color:red\"></span></article></section></div>", RenderAllowingStyles(template));
         }
-
         [Fact]
         public void RejectsForbiddenElementsEvenInsideRawContent() {
             foreach (var template in new[] { "<style></style>", "<script></script>", "<div><style></style></div>", "<div x-pre><style></style></div>", "<div x-pre><script></script></div>" }) {
@@ -289,7 +258,6 @@ namespace DProjects.XShell.Test {
                 Assert.True(exception.Offset >= 0);
             }
         }
-
         [Fact]
         public void AllowsStyleAndScriptElementsOnlyWhenTheirIndependentOptionsAreEnabled() {
             var styles = new XTemplateRendererOptions { AllowStyleElements = true };
@@ -304,7 +272,6 @@ namespace DProjects.XShell.Test {
             Assert.Throws<XTemplateException>(() => Render("<style>.x{}</style>", options: scripts));
             Assert.Equal("<style>.x{}</style><script>alert(1)</script>", Render("<style>.x{}</style><script>alert(1)</script>", options: both));
         }
-
         [Fact]
         public void RejectsSelfClosingEnabledRawTextElements() {
             var styles = new XTemplateRendererOptions { AllowStyleElements = true };
@@ -322,7 +289,6 @@ namespace DProjects.XShell.Test {
                 Assert.Equal(0, exception.Offset);
             }
         }
-
         [Fact]
         public void KeepsStyleElementAndStyleAttributePoliciesIndependent() {
             var elements = new XTemplateRendererOptions { AllowStyleElements = true };
@@ -334,7 +300,6 @@ namespace DProjects.XShell.Test {
             Assert.Throws<XTemplateException>(() => Render("<style>.x{}</style>", options: attributes));
             Assert.Throws<XTemplateException>(() => Render("<style style=\"display:none\"></style>", options: elements));
         }
-
         [Fact]
         public void RendersEnabledStyleAndScriptBodiesAsLiteralRawText() {
             var options = new XTemplateRendererOptions { AllowStyleElements = true, AllowScriptElements = true };
@@ -344,7 +309,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(script, Render(script, new { value = "changed" }, options: options));
             Assert.Equal(style, Render(style, new { value = "changed" }, options: options));
         }
-
         [Fact]
         public void AppliesStructuralDirectivesToEnabledRawTextElements() {
             var options = new XTemplateRendererOptions { AllowStyleElements = true, AllowScriptElements = true };
@@ -354,7 +318,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("<script>const value = '{{ state.value }}';</script>", Render("<script x-if=\"state.enabled\">const value = '{{ state.value }}';</script>", new { enabled = true, value = "changed" }, options: options));
             Assert.Equal(string.Empty, Render("<script x-if=\"state.enabled\">alert(1)</script>", new { enabled = false }, options: options));
         }
-
         [Fact]
         public void AppliesElementPolicyInsideXPreAndMatchesTagsCaseInsensitively() {
             var styles = new XTemplateRendererOptions { AllowStyleElements = true };
@@ -367,7 +330,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("<style>.x{}</style>", Render("<STYLE>.x{}</STYLE>", options: styles));
             Assert.Equal("<script>alert(1)</script>", Render("<SCRIPT>alert(1)</SCRIPT>", options: scripts));
         }
-
         [Theory]
         [InlineData("<style></style>", 0)]
         [InlineData("<script></script>", 0)]
@@ -377,8 +339,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal(offset, exception.Offset);
         }
-
-
         [Fact]
         public void RendersOnlyTheSelectedConditionalBranch() {
             var template = "<div x-if=\"state.value == 1\">One</div><div x-elseif=\"state.value == 2\">Two</div><div x-else>Other</div>";
@@ -386,14 +346,12 @@ namespace DProjects.XShell.Test {
             Assert.Equal("<div>Two</div>", Render(template, new { value = 2 }));
             Assert.Equal("<div>Other</div>", Render(template, new { value = 3 }));
         }
-
         [Fact]
         public void RejectsInvalidConditionalChainsAndConflictingStructuralDirectives() {
             Assert.Throws<XTemplateException>(() => Render("<div x-else>Other</div>"));
             Assert.Throws<XTemplateException>(() => Render("<div x-if=\"true\"></div><span></span><div x-elseif=\"true\"></div>"));
             Assert.Throws<XTemplateException>(() => Render("<div x-if=\"true\" x-for=\"item in state.items\"></div>", new { items = Array.Empty<object>() }));
         }
-
         [Fact]
         public void RendersLoopsWithScopeAndNestedVariables() {
             var state = new { groups = new[] { new { items = new[] { new { name = "A" }, new { name = "B" } } }, new { items = new[] { new { name = "C" } } } } };
@@ -401,7 +359,6 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal("<div><span>0:A</span><span>1:B</span></div><div><span>0:C</span></div>", html);
         }
-
         [Fact]
         public void NormalizesNumbersStringsAndObjectsForLoops() {
             var dictionary = new Dictionary<string, object?> { ["one"] = 1, ["two"] = 2 };
@@ -409,14 +366,12 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal("<i>1</i><i>2</i><i>3</i><b>A</b><b>😀</b><em>one</em><em>two</em>", html);
         }
-
         [Fact]
         public void TreatsNullLoopSourcesAsEmptyCollections() {
             var html = Render("<ul><li x-for=\"item in state.items\">{{ item }}</li></ul>", new { items = (object?)null });
 
             Assert.Equal("<ul></ul>", html);
         }
-
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
@@ -427,14 +382,12 @@ namespace DProjects.XShell.Test {
 
             Assert.Contains("XTemplate collection source", exception.Message, StringComparison.Ordinal);
         }
-
         [Fact]
         public void SuppressesBrowserOnlyDirectivesAndKey() {
             var html = Render("<button x-on:click=\"save\" x-prop:value=\"state.value\" x-once x-for=\"item in state.items\" x-key=\"id\">{{ item.id }}</button>", new { value = "x", items = new[] { new { id = 1 }, new { id = 2 } } });
 
             Assert.Equal("<button>1</button><button>2</button>", html);
         }
-
         [Theory]
         [InlineData("id")]
         [InlineData("id,href")]
@@ -448,7 +401,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("<li>Root</li>", flat);
             Assert.Equal("<li>Root<ul><li>Child</li></ul></li>", recursive);
         }
-
         [Theory]
         [InlineData(null)]
         [InlineData("")]
@@ -471,28 +423,24 @@ namespace DProjects.XShell.Test {
                 Assert.Equal(template.IndexOf("x-key", StringComparison.Ordinal), exception.Offset);
             }
         }
-
         [Fact]
         public void RejectsKeyFieldsWithoutALoop() {
             var exception = Assert.Throws<XTemplateException>(() => Render("<li x-if=\"true\" x-key=\"id,href\"></li>"));
 
             Assert.Contains("'x-key' requires x-for or x-recursive", exception.Message, StringComparison.Ordinal);
         }
-
         [Fact]
         public void AcceptsAndSuppressesWholeObjectPropertyBinding() {
             var html = Render("<x-grid x-prop=\"state.props\"></x-grid>", new { props = new { title = "Grid", count = 2 } });
 
             Assert.Equal("<x-grid></x-grid>", html);
         }
-
         [Fact]
         public void PreservesSerializableAttributesWhenSuppressingWholeObjectPropertyBinding() {
             var html = Render("<x-grid id=\"main\" x-prop=\"state.props\"></x-grid>", new { props = new { title = "Grid" } });
 
             Assert.Equal("<x-grid id=\"main\"></x-grid>", html);
         }
-
         [Fact]
         public void SuppressesWholeObjectNamedAndDynamicPropertyBindings() {
             var named = Render("<x-grid x-prop=\"state.props\" x-prop:value=\"state.value\"></x-grid>", new { props = new { title = "Grid" }, value = "value" });
@@ -501,19 +449,16 @@ namespace DProjects.XShell.Test {
             Assert.Equal("<x-grid></x-grid>", named);
             Assert.Equal("<x-grid></x-grid>", dynamic);
         }
-
         [Fact]
         public void RejectsMalformedWholeObjectPropertyBindingExpression() {
             Assert.Throws<XTemplateException>(() => Render("<x-grid x-prop=\"state.\"></x-grid>"));
         }
-
         [Theory]
         [InlineData("<x-grid x-prop></x-grid>")]
         [InlineData("<x-grid x-prop=\"\"></x-grid>")]
         public void RejectsMissingWholeObjectPropertyBindingExpression(string template) {
             Assert.Throws<XTemplateException>(() => Render(template));
         }
-
         [Theory]
         [InlineData("<div>{{ state.value }}</div>", "<div>value</div>")]
         [InlineData("<div x-text=\"state.value\">child</div>", null)]
@@ -523,7 +468,6 @@ namespace DProjects.XShell.Test {
             if (expected != null) Assert.Equal(expected, Render(template, new { value = "value" }));
             else Assert.Throws<XTemplateException>(() => Render(template, new { value = "value" }));
         }
-
         [Fact]
         public void RendersTransformerPipelinesUsingTheConfiguredLocale() {
             var state = new { price = 1234.5 };
@@ -532,7 +476,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("<div data-price=\"1.234,50\"></div>", Render("<div x-attr:data-price=\"state.price | number(2)\"></div>", state, "es-ES"));
             Assert.Equal("<p>1,234.50</p>", Render("<p>{{ state.price | number(2) }}</p>", state));
         }
-
         [Fact]
         public void RendersSlugThroughInterpolationAndAttributeBinding() {
             var state = new { title = "Crème brûlée" };
@@ -540,7 +483,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("<p>creme-brulee</p>", Render("<p>{{ state.title | slug }}</p>", state));
             Assert.Equal("<a href=\"/articles/creme-brulee\">Crème brûlée</a>", Render("<a x-attr:href=\"'/articles/' + (state.title | slug)\">{{ state.title }}</a>", state));
         }
-
         [Fact]
         public void RendersStringifyThroughSafeTextInterpolation() {
             var state = new { metadata = new { active = true, label = "<Admin>" }, missing = (object?)null };
@@ -548,7 +490,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("<td>{\"active\":true,\"label\":\"&lt;Admin&gt;\"}</td><td></td>",
                 Render("<td>{{ state.metadata | stringify }}</td><td>{{ state.missing | stringify }}</td>", state));
         }
-
         [Fact]
         public void RendersPredicateTransformerResultsThroughNormalDirectiveAndScalarSemantics() {
             Assert.Equal("<span>Languages</span>", Render("<span x-if=\"state.type | endsWith('_i18n')\">Languages</span>", new { type = "field_i18n" }));
@@ -559,7 +500,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal("<p>true</p><p>false</p>", Render("<p>{{ state.match | endsWith('_i18n') }}</p><p>{{ state.noMatch | endsWith('_i18n') }}</p>", new { match = "field_i18n", noMatch = "field" }));
         }
 
-        // methods (private)
+        // methods private
         private static string Render(string template, object? state = null, string? locale = null, XTemplateRendererOptions? options = null) => new XTemplateRenderer(new[] { new XTemplateReflectionObjectAdapter() }, locale, options).Render(template, state ?? new { });
         private static string RenderAllowingStyles(string template, object? state = null) {
             return new XTemplateRenderer(new[] { new XTemplateReflectionObjectAdapter() },

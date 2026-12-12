@@ -14,16 +14,16 @@ namespace DProjects.XShell.Endpoints {
         // inner classes
         private sealed class ProtectedEndpoint;
 
+        // props
         internal string? Authorization => authorization;
         internal object? Options => arguments.FirstOrDefault();
         internal bool HasOpenApi => openApi != null;
         internal bool PreservesMountAuthorization => handler == typeof(MeEndpoint) && authorization != null;
 
+        // methods
         internal bool MatchesOutsideGroup(HttpContext context) =>
             !ReferenceEquals(context.GetEndpoint()?.Metadata.GetMetadata<EndpointRegistration>(), this) &&
             (path.Length == 0 || context.Request.Path.StartsWithSegments(path));
-
-        // methods
         internal static EndpointRegistration[] Prepare(ServerConfiguration.Endpoint[] declarations,
             Dictionary<string, (JsonElement Value, string Source)> contributions) {
             // Validate mounts as literal paths before collecting client contributions.
@@ -56,13 +56,11 @@ namespace DProjects.XShell.Endpoints {
             }
             return registrations;
         }
-
         internal void Add(IServiceCollection services) {
             // Key the singleton by declaration and let the host dispose every activated endpoint.
             services.AddKeyedSingleton<IEndpoint>(this, (provider, _) => (IEndpoint)ActivatorUtilities.CreateInstance(provider, handler, arguments));
             openApi?.Add(services);
         }
-
         internal void Map(WebApplication app) {
             // Give the handler a native group with its own mount and policy metadata.
             try {
@@ -81,7 +79,6 @@ namespace DProjects.XShell.Endpoints {
                     : $"{field}.handler: Endpoint initialization failed. Check its constructor dependencies, options and routes.");
             }
         }
-
         internal static void PreventCaching(WebApplication app) {
             // Preserve the cache policy for protected responses, including challenges and forbids.
             app.Use((HttpContext context, RequestDelegate next) => {

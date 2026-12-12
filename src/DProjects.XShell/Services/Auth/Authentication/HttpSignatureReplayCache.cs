@@ -10,6 +10,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         private readonly HashSet<(string Credential, string Nonce)> mActive = [];
         private readonly PriorityQueue<(string Credential, string Nonce), long> mExpirations = new();
 
+        // methods
         internal bool TryAccept(HttpContext context, string credential, string nonce, long expires, long now) {
             // Scheme handlers in the same request can verify the same enrolled key independently.
             var key = (credential, nonce);
