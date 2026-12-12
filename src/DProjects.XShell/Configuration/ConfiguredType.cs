@@ -1,9 +1,24 @@
 using System.Reflection;
 using System.Text.Json;
+using DProjects.XShell.Services;
+using DProjects.XShell.Services.Auth;
 
 namespace DProjects.XShell.Configuration {
 
     internal static class ConfiguredType {
+
+        internal static void ValidateHandlerDeclaration(string handler, string path, JsonElement options, string? authorization, string field, bool routeGroup = false) {
+            // Validate declaration fields in order before resolving handlers or collecting contributions.
+            if (string.IsNullOrWhiteSpace(handler)) throw new ServerConfigurationException($"{field}.handler is required and must be a nonempty string.");
+            if (!RequestPaths.IsMountPath(path) || (routeGroup && path.IndexOfAny(['{', '}']) >= 0)) {
+                var mountKind = routeGroup ? "literal HTTP mount path" : "HTTP mount path";
+                throw new ServerConfigurationException($"{field}.path: Expected a valid {mountKind}.");
+            }
+            if (options.ValueKind != JsonValueKind.Object) throw new ServerConfigurationException($"{field}.options must be a JSON object.");
+            if (authorization != null && !AuthRegistration.IsName(authorization)) {
+                throw new ServerConfigurationException($"{field}.authorization: Expected a valid policy name.");
+            }
+        }
 
         internal static Type? Resolve(string reference) {
             // Resolve names through the runtime loader and keep file paths and URLs out of configuration.

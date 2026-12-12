@@ -3,15 +3,11 @@ using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using DProjects.Fs.Http;
 using DProjects.XShell.Configuration;
-using DProjects.XShell.Endpoints;
-using DProjects.XShell.Middlewares;
-using DProjects.XShell.Services.Auth;
 using DProjects.XShell.Services.Auth.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 
 namespace DProjects.XShell.Services {
 
@@ -20,8 +16,8 @@ namespace DProjects.XShell.Services {
         internal sealed record Prepared(MiddlewareRegistration[] Registrations, IReadOnlyDictionary<string, JsonElement> ClientConfiguration);
 
         internal string? Authorization => authorization;
-        private FilesystemHttpMiddleware.Options? FilesystemOptions => arguments.FirstOrDefault() as FilesystemHttpMiddleware.Options;
-        internal string? FilesystemPolicy => FilesystemOptions is { AllowAnonymous: false } options &&
+        internal object? Options => arguments.FirstOrDefault();
+        internal string? FilesystemPolicy => Options is FilesystemHttpMiddleware.Options { AllowAnonymous: false } options &&
             !string.IsNullOrEmpty(options.AuthorizationPolicy) ? options.AuthorizationPolicy : null;
 
         // methods
@@ -50,48 +46,6 @@ namespace DProjects.XShell.Services {
         }
 
         internal bool Matches(PathString path) => !mountPath.HasValue || mountPath == "/" || path.StartsWithSegments(mountPath);
-
-        internal static void ValidatePhysicalMounts(IServiceProvider services, MiddlewareRegistration[] registrations, EndpointRegistration[] endpoints) {
-            // Prevent public or differently protected aliases of the same built-in file tree.
-            var configuration = services.GetService<ServerConfigurationContext>();
-            var hasProtectedMounts = registrations.Any(middleware => middleware.Authorization != null) || endpoints.Any(endpoint => endpoint.Authorization != null);
-            if (!hasProtectedMounts && configuration == null) return;
-            var environment = services.GetRequiredService<IHostEnvironment>();
-            var baseDirectory = configuration?.DirectoryPath ?? environment.ContentRootPath;
-            var roots = new List<(string Directory, string? Policy)>();
-            foreach (var registration in registrations) {
-                var filesystem = registration.FilesystemOptions;
-                if (!hasProtectedMounts && filesystem == null) continue;
-                AddDirectory(() => registration.GetPhysicalDirectory(baseDirectory, environment.IsDevelopment()), registration.Authorization, filesystem != null);
-            }
-            if (hasProtectedMounts) {
-                foreach (var endpoint in endpoints) {
-                    if (endpoint.Options is not TempEndpoint.Options options) continue;
-                    AddDirectory(() => PhysicalPaths.ResolvePhysicalDirectory(options.Directory, baseDirectory), endpoint.Authorization, false);
-                }
-            }
-
-            void AddDirectory(Func<string?> resolveDirectory, string? authorization, bool filesystem) {
-                string? directory;
-                try {
-                    directory = resolveDirectory();
-                    if (directory == null) return;
-                    var physicalPath = PhysicalPaths.ResolveLinks(new DirectoryInfo(directory));
-                    if (filesystem && configuration != null && (PhysicalPaths.IsInside(configuration.SelectedPath, directory) ||
-                        PhysicalPaths.IsInside(configuration.FilePath, physicalPath))) {
-                        throw new ServerConfigurationException("A hosted filesystem must not contain the private server configuration file.");
-                    }
-                    directory = physicalPath;
-                } catch (Exception exception) when (exception is IOException or ArgumentException or UnauthorizedAccessException or NotSupportedException) {
-                    throw new ServerConfigurationException("Could not validate a middleware resource directory.");
-                }
-                if (hasProtectedMounts && roots.Any(root => !string.Equals(root.Policy, authorization, StringComparison.OrdinalIgnoreCase) &&
-                    (PhysicalPaths.IsInside(directory, root.Directory) || PhysicalPaths.IsInside(root.Directory, directory)))) {
-                    throw new ServerConfigurationException("Overlapping middleware resource directories and endpoint storage must use the same authorization policy.");
-                }
-                roots.Add((directory, authorization));
-            }
-        }
 
         internal void Register(IApplicationBuilder app, int index, AuthorizationPolicy? policy = null) {
             var field = $"middlewares[{index}]";
@@ -146,39 +100,13 @@ namespace DProjects.XShell.Services {
         }
 
         // methods (private)
-        private string? GetPhysicalDirectory(string baseDirectory, bool development) {
-            // Use the same directory sources as the built-in middleware constructors.
-            var directory = arguments.FirstOrDefault() switch {
-                StaticFilesMiddleware.Options options => options.Directory,
-                DevelopmentMiddleware.Options options => options.Directory,
-                XShellWebMiddleware.Options => Path.Combine(XShellWebMiddleware.GetResourcePath(development), "bootstrap"),
-                FilesystemHttpMiddleware.Options options when options.FilesystemUrl?.StartsWith("file:", StringComparison.OrdinalIgnoreCase) == true &&
-                    Uri.TryCreate(options.FilesystemUrl, UriKind.Absolute, out var uri) && uri.IsFile =>
-                    Path.Combine(uri.LocalPath, options.FilesystemPath?.TrimStart('/', '\\') ?? ""),
-                _ => null
-            };
-            if (directory == null) return null;
-            return PhysicalPaths.ResolvePhysicalDirectory(directory, baseDirectory);
-        }
-
         private static void ValidateMiddlewares(ServerConfiguration.Middleware[] middlewares) {
             // Validate every declaration before running any contribution method.
             if (middlewares == null) throw new ServerConfigurationException("middlewares must be an array.");
             for (var index = 0; index < middlewares.Length; index++) {
-                var middleware = middlewares[index];
-                if (middleware == null) throw new ServerConfigurationException($"middlewares[{index}] must be an object.");
-                if (string.IsNullOrWhiteSpace(middleware.Handler)) {
-                    throw new ServerConfigurationException($"middlewares[{index}].handler is required and must be a nonempty string.");
-                }
-                if (!RequestPaths.IsMountPath(middleware.Path)) {
-                    throw new ServerConfigurationException($"middlewares[{index}].path: Expected a valid HTTP mount path.");
-                }
-                if (middleware.Options.ValueKind != JsonValueKind.Object) {
-                    throw new ServerConfigurationException($"middlewares[{index}].options must be a JSON object.");
-                }
-                if (middleware.Authorization != null && !AuthRegistration.IsName(middleware.Authorization)) {
-                    throw new ServerConfigurationException($"middlewares[{index}].authorization: Expected a valid policy name.");
-                }
+                var field = $"middlewares[{index}]";
+                var middleware = middlewares[index] ?? throw new ServerConfigurationException($"{field} must be an object.");
+                ConfiguredType.ValidateHandlerDeclaration(middleware.Handler, middleware.Path, middleware.Options, middleware.Authorization, field);
             }
         }
 

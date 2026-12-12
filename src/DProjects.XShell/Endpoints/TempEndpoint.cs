@@ -5,6 +5,7 @@ using DProjects.XShell.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.Hosting;
@@ -82,40 +83,18 @@ namespace DProjects.XShell.Endpoints {
         }
 
         public void Map(IEndpointRouteBuilder endpoints) {
-            // Describe the multipart envelope without changing form parsing or requiring a particular field name.
+            // Map the upload and download operations with their response metadata.
             endpoints.MapPost("", UploadAsync)
                 .WithSummary("Upload a temporary file")
                 .WithDescription($"Send exactly one file of up to {mOptions.FileSizeLimit} bytes. The file field may have any name. Success returns a plain-text temp:/ URI.")
                 .Produces<string>(StatusCodes.Status201Created, "text/plain")
                 .Produces(StatusCodes.Status413PayloadTooLarge)
                 .Produces(StatusCodes.Status415UnsupportedMediaType)
-                .AddOpenApiOperationTransformer((operation, _, _) => {
-                    operation.RequestBody = new OpenApiRequestBody {
-                        Required = true,
-                        Content = new Dictionary<string, OpenApiMediaType> {
-                            ["multipart/form-data"] = new() {
-                                Schema = new OpenApiSchema {
-                                    Type = JsonSchemaType.Object,
-                                    Required = new HashSet<string> { "file" },
-                                    Properties = new Dictionary<string, IOpenApiSchema> { ["file"] = BinarySchema() }
-                                }
-                            }
-                        }
-                    };
-                    return Task.CompletedTask;
-                });
+                .AddOpenApiOperationTransformer(DescribeMultipartUpload);
             endpoints.MapGet("/{id}/{filename}", Download)
                 .WithSummary("Download a temporary file")
                 .Produces(StatusCodes.Status200OK, contentType: "application/octet-stream")
-                .AddOpenApiOperationTransformer((operation, _, _) => {
-                    if (operation.Responses?.TryGetValue("200", out var result) == true && result is OpenApiResponse response) {
-                        response.Content = new Dictionary<string, OpenApiMediaType> {
-                            ["application/octet-stream"] = new() { Schema = BinarySchema() },
-                            ["*/*"] = new() { Schema = BinarySchema() }
-                        };
-                    }
-                    return Task.CompletedTask;
-                });
+                .AddOpenApiOperationTransformer(DescribeBinaryDownload);
 
             // Keep the mount's legacy 404 and 405 responses for unmatched URLs, ahead of the SPA fallback.
             endpoints.MapGet("/{**path}", () => TypedResults.NotFound()).WithOrder(int.MaxValue - 1).ExcludeFromDescription();
@@ -189,6 +168,34 @@ namespace DProjects.XShell.Endpoints {
             // Let the file result stream the response, observe request cancellation and dispose the stream.
             var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
             return TypedResults.File(stream, contentType);
+        }
+
+        private static Task DescribeMultipartUpload(OpenApiOperation operation, OpenApiOperationTransformerContext context, CancellationToken cancellationToken) {
+            // Supply a conventional file field for clients while the handler accepts any field name.
+            operation.RequestBody = new OpenApiRequestBody {
+                Required = true,
+                Content = new Dictionary<string, OpenApiMediaType> {
+                    ["multipart/form-data"] = new() {
+                        Schema = new OpenApiSchema {
+                            Type = JsonSchemaType.Object,
+                            Required = new HashSet<string> { "file" },
+                            Properties = new Dictionary<string, IOpenApiSchema> { ["file"] = BinarySchema() }
+                        }
+                    }
+                }
+            };
+            return Task.CompletedTask;
+        }
+
+        private static Task DescribeBinaryDownload(OpenApiOperation operation, OpenApiOperationTransformerContext context, CancellationToken cancellationToken) {
+            // Describe the stream regardless of the media type selected from the filename.
+            if (operation.Responses?.TryGetValue("200", out var result) == true && result is OpenApiResponse response) {
+                response.Content = new Dictionary<string, OpenApiMediaType> {
+                    ["application/octet-stream"] = new() { Schema = BinarySchema() },
+                    ["*/*"] = new() { Schema = BinarySchema() }
+                };
+            }
+            return Task.CompletedTask;
         }
 
         private static OpenApiSchema BinarySchema() => new() { Type = JsonSchemaType.String, Format = "binary" };

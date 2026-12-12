@@ -9,6 +9,11 @@
             "commandName": "Project",
             "workingDirectory": "$(ProjectDir)",
             "commandLineArgs": "pack ./Resources/DProjects.XShell ../../dist"
+        },
+        "DProjects.XShell hash password": {
+            "commandName": "Project",
+            "workingDirectory": "$(ProjectDir)",
+            "commandLineArgs": "hash password"
         }
     }
 }

@@ -3,7 +3,6 @@ using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using DProjects.XShell.Configuration;
 using DProjects.XShell.Services;
-using DProjects.XShell.Services.Auth;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,14 +25,7 @@ namespace DProjects.XShell.Endpoints {
             for (var index = 0; index < declarations.Length; index++) {
                 var field = $"endpoints[{index}]";
                 var declaration = declarations[index] ?? throw new ServerConfigurationException($"{field} must be an object.");
-                if (string.IsNullOrWhiteSpace(declaration.Handler)) throw new ServerConfigurationException($"{field}.handler is required and must be a nonempty string.");
-                if (!RequestPaths.IsMountPath(declaration.Path) || declaration.Path.IndexOfAny(['{', '}']) >= 0) {
-                    throw new ServerConfigurationException($"{field}.path: Expected a valid literal HTTP mount path.");
-                }
-                if (declaration.Options.ValueKind != JsonValueKind.Object) throw new ServerConfigurationException($"{field}.options must be a JSON object.");
-                if (declaration.Authorization != null && !AuthRegistration.IsName(declaration.Authorization)) {
-                    throw new ServerConfigurationException($"{field}.authorization: Expected a valid policy name.");
-                }
+                ConfiguredType.ValidateHandlerDeclaration(declaration.Handler, declaration.Path, declaration.Options, declaration.Authorization, field, routeGroup: true);
             }
 
             // Resolve and bind each declaration independently, using the middleware options convention.
@@ -71,12 +63,9 @@ namespace DProjects.XShell.Endpoints {
                 var endpoint = app.Services.GetRequiredKeyedService<IEndpoint>(this);
                 var group = app.MapGroup(path);
                 if (authorization != null) group.RequireAuthorization(authorization).WithMetadata(new ProtectedEndpoint());
-                if (openApi != null) {
-                    endpoint.Map(group.MapGroup("").WithMetadata(openApi));
-                    openApi.Map(group);
-                } else {
-                    endpoint.Map(group);
-                }
+                if (openApi != null) group.WithMetadata(openApi);
+                endpoint.Map(group);
+                openApi?.Map(group);
             } catch (Exception exception) when (exception is not OperationCanceledException) {
                 var failure = exception is TargetInvocationException { InnerException: { } inner } ? inner : exception;
                 if (failure is OperationCanceledException) ExceptionDispatchInfo.Throw(failure);

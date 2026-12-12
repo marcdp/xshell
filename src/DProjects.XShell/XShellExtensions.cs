@@ -35,7 +35,7 @@ namespace DProjects.XShell {
             ArgumentNullException.ThrowIfNull(app);
             var settings = app.Services.GetRequiredService<HostingSettings>();
             var policies = AuthRegistration.Use(app, settings.Middlewares, settings.Endpoints, settings.SchemeNames, settings.PolicyNames, settings.HasCors);
-            MiddlewareRegistration.ValidatePhysicalMounts(app.Services, settings.Middlewares, settings.Endpoints);
+            PhysicalMountValidation.Validate(app.Services, settings.Middlewares, settings.Endpoints);
             if (settings.Endpoints.Any(endpoint => endpoint.Authorization != null)) EndpointRegistration.PreventCaching(app);
             MountAuthorization.Use(app, settings.Middlewares, policies);
             var pipeline = (IApplicationBuilder)app;
