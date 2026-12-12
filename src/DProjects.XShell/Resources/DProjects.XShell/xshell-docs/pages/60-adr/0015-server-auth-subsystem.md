@@ -2,7 +2,7 @@
 
 ## Status
 
-Configuration consolidation, class-based authentication registration, and the optional JSON Identity Store with API key integration are implemented.
+Configuration consolidation, class-based authentication registration, and the optional JSON Identity Store with API key and HTTP Basic integration are implemented.
 The Login Provider, challenge protocol and token lifecycle remain proposed.
 
 ## Context
@@ -43,12 +43,13 @@ Group private server security configuration under an optional `auth` section:
 All three sections are optional. Authentication defaults and authorization policy semantics follow native ASP.NET Core registration.
 
 - **Identity Store** persists and retrieves local identities, their status, ordered claims and associated credentials. An issuer and subject identify
-  a principal. `IIdentityStore` exposes read-only identity metadata, and specialized credential sources retrieve verifiers scoped to a scheme.
+  a principal. `IIdentityStore` exposes read-only identity metadata, and specialized credential sources retrieve verifiers for authentication.
 - **Authentication** validates incoming HTTP credentials using native ASP.NET Core schemes where applicable and establishes a standard `ClaimsPrincipal`.
 - **Authorization** evaluates named access policies against authenticated claims, roles and other requirements.
 - **Login Provider** is an optional service, represented by the proposed `ILoginProvider`, that orchestrates interactive authentication and issues and refreshes tokens. HTTP middleware exposes the service without owning its workflows.
 
-Request authentication and interactive login remain independent. API-key and external JWT deployments need no local Login Provider. A local issuer and JWT Bearer handler share explicit trust settings but do not depend directly on each other. Share smaller capabilities where needed, such as password validation between a future HTTP Basic handler and interactive password login. Avoid a universal credential or membership interface.
+Request authentication and interactive login remain independent. Request schemes establish their principals directly. A future local issuer and JWT Bearer
+handler can share explicit trust settings. HTTP Basic and future interactive login can share the transport-independent password validator.
 
 Functional middleware continues to consume `HttpContext.User` and existing authorization boundaries. Browser-local Identity metadata and Vault unlock do not establish server trust.
 
@@ -72,6 +73,16 @@ After key verification, the handler reads the identity’s current status and cl
 claims from authoritative metadata, and establishes the principal. Authorization and `MeMiddleware` consume that principal through the existing
 pipeline. External JWT Bearer and HTTP Message Signature schemes retain their existing trust and credential configuration.
 
+### Local passwords and HTTP Basic
+
+A local identity can have one salted password verifier alongside its API keys. `IPasswordCredentialSource` retrieves verifiers by subject, and
+`IPasswordValidator` checks the password and current identity through the store. Verification uses a bounded ASP.NET Core Identity V3 format with
+fixed hash work for admitted attempts. A host-wide rate and concurrency budget uses constant-size state and generic rejection on saturation.
+
+`HttpBasicAuthentication` is opt-in. It parses Basic credentials and challenges over HTTPS, delegates password validation, and establishes the
+same authoritative principal as the store-backed API key handler. A named scheme owns its realm and policy references. Password enrollment and
+changes in the JSON store take effect on restart. The `hash-password` command provisions hashes from a hidden terminal prompt.
+
 ### Interactive authentication
 
 The Login Provider owns the authentication workflow; the client owns presentation. The proposed protocol supports:
@@ -85,9 +96,8 @@ Start with dynamic form challenges containing field names, types, labels and req
 
 ### Initial implementation
 
-The proposed Login Provider can use the existing Identity Store to resolve local subjects, status and claims. A future password credential source
-can supply salted password hashes for eligible subjects. Use established password hashing and cryptographic libraries, HTTPS, rate limiting, generic
-failures and protected signing keys. Do not log credentials or tokens.
+The proposed Login Provider can use the existing password validator and Identity Store to resolve local subjects, status and claims. Use established
+cryptographic libraries, HTTPS, rate limiting, generic failures and protected signing keys. Do not log credentials or tokens.
 
 Issue a short-lived signed JWT access token (for example, 15 minutes) and a separately scoped signed refresh token with fixed expiration (for example, seven days). Lifetimes are configurable. Enforce separate validation rules for token purpose, signature, trusted algorithm, issuer, audience and expiration. Explicit local JWT trust must not require an OIDC discovery server.
 
@@ -110,7 +120,7 @@ Client token handling belongs behind the Vault Connection and authenticated requ
 The `auth` nesting is a breaking configuration change. The schema and host reject the former top-level sections. Existing host integration and
 middleware policy references retain their semantics.
 
-The optional Identity Store gives standalone deployments a shared source of local identities for API key authentication. The JSON implementation
+The optional Identity Store gives standalone deployments a shared source of local identities for API key and HTTP Basic authentication. The JSON implementation
 applies account and credential changes on restart. Future interactive mechanisms can share persistence and credential services while keeping the
 Login Provider independent of request authentication handlers.
 
@@ -123,8 +133,8 @@ Membership administration, registration, account recovery, MFA, passkeys, federa
 1. Implemented the server configuration consolidation while preserving existing behavior.
 2. Implemented the optional Identity Store, JSON persistence, and scheme-scoped API key authentication. Added coverage for custom registration,
    identity lookup, configuration validation, credential isolation, authorization and privacy.
-3. Proposed defining the optional Login Provider and challenge protocol with HTTP exposure.
-4. Proposed a local password provider and shared validation capabilities where needed.
+3. Implemented the shared password source and validator, opt-in HTTP Basic, and interactive password hash provisioning.
+4. Proposed defining the optional Login Provider and challenge protocol with HTTP exposure.
 5. Proposed token issuance, independent validation, bounded renewal and Vault integration, with regression tests for the interactive flows.
 
 Review the remaining proposal as later phases are implemented and validated.

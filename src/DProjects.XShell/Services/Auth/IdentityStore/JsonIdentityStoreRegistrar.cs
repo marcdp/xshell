@@ -1,6 +1,8 @@
 using System.Collections.Frozen;
+using System.Diagnostics.CodeAnalysis;
 using DProjects.XShell.Configuration;
 using DProjects.XShell.Services.Auth.Authentication;
+using DProjects.XShell.Services.Auth.Passwords;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -23,6 +25,12 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
 
         private sealed class CredentialDefinitions {
             public ApiKeyDefinition[] ApiKeys { get; init; } = [];
+            [DisallowNull]
+            public PasswordDefinition? Password { get; init; }
+        }
+
+        private sealed class PasswordDefinition {
+            public required string Hash { get; init; }
         }
 
         private sealed class ApiKeyDefinition {
@@ -39,6 +47,7 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
             if (!IdentityRecord.IsIssuer(config.Issuer)) throw new ServerConfigurationException($"{field}.issuer: Expected a valid issuer.");
             var identities = new Dictionary<string, IdentityRecord>(StringComparer.Ordinal);
             var apiKeys = new Dictionary<string, Dictionary<string, ApiKeyCredential>>(StringComparer.Ordinal);
+            var passwords = new Dictionary<string, PasswordCredential>(StringComparer.Ordinal);
             var verifiers = new HashSet<string>(StringComparer.Ordinal);
             var apiKeysField = $"{field}.identities.credentials.apiKeys";
             foreach (var (subject, definition) in config.Identities) {
@@ -50,13 +59,27 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
                     throw new ServerConfigurationException($"{field}.identities: Expected valid subjects and claims without reserved identity metadata.");
                 }
                 foreach (var key in definition.Credentials.ApiKeys) AddApiKey(key, subject, apiKeys, verifiers, apiKeysField);
+                if (definition.Credentials.Password is { } password) {
+                    // Reject subjects that cannot be represented as password usernames and validate the verifier before publishing it.
+                    var passwordField = $"{field}.identities.credentials.password";
+                    if (!PasswordValidator.IsValidSubject(subject)) {
+                        throw new ServerConfigurationException($"{passwordField}: Expected a subject of at most 256 characters without a colon.");
+                    }
+                    try {
+                        passwords.Add(subject, new PasswordCredential(password.Hash));
+                    } catch (ArgumentException) {
+                        throw new ServerConfigurationException($"{passwordField}.hash: Expected a supported ASP.NET Core Identity V3 password hash.");
+                    }
+                }
             }
 
             // Register the same immutable data under separate identity and credential retrieval interfaces.
             var store = new JsonIdentityStore(config.Issuer, identities.ToFrozenDictionary(StringComparer.Ordinal),
-                apiKeys.ToFrozenDictionary(pair => pair.Key, pair => pair.Value.ToFrozenDictionary(StringComparer.Ordinal), StringComparer.Ordinal));
+                apiKeys.ToFrozenDictionary(pair => pair.Key, pair => pair.Value.ToFrozenDictionary(StringComparer.Ordinal), StringComparer.Ordinal),
+                passwords.ToFrozenDictionary(StringComparer.Ordinal));
             services.AddSingleton<IIdentityStore>(store);
             services.AddKeyedSingleton<ICredentialSource<ApiKeyCredential>>(ApiKeyAuthentication.IdentityStoreCredentialSource, store);
+            services.AddSingleton<IPasswordCredentialSource>(store);
             if (apiKeys.Count != 0) {
                 var schemes = apiKeys.Keys.ToArray();
                 services.AddSingleton(new StartupValidation(provider => ValidateSchemes(provider, schemes, apiKeysField)));

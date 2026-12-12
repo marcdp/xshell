@@ -1,4 +1,5 @@
 {
+    // server
     "server": {
         "environment": "Development"
     },
@@ -13,6 +14,12 @@
                     "options": {
                         "headerName": "X-API-Key"
                     }
+                },
+                "http-basic": {
+                    "handler": "DProjects.XShell.Services.Auth.Authentication.HttpBasicAuthentication",
+                    "options": {
+                        "realm": "XShell local demo"
+                    }
                 }
             }
         },
@@ -26,6 +33,10 @@
                 "admin-only": {
                     "schemes": ["api-key"],
                     "requireAuthenticatedUser": true,
+                    "roles": ["admin"]
+                },
+                "basic-admin-only": {
+                    "schemes": ["http-basic"],
                     "roles": ["admin"]
                 }
             }
@@ -49,7 +60,8 @@
                                     "scheme": "api-key",
                                     "secretHash": "zJSii9o1mSb7+mB8Cuu+kWngTu/voFu5x5bsDqLGGlk=" // SHA-256 of the fixed localhost demo key
                                 }
-                            ]
+                            ],
+                            "password": {"hash": "${env:TEST_USER_PASSWORD_HASH}"}
                         }
                     }
                 }
@@ -57,8 +69,14 @@
         }
     },
 
-    // middleware configuration for the demo server
+    // middlewares
     "middlewares": [
+        {
+            "path": "/api/auth/basic/me",
+            "handler": "DProjects.XShell.Middlewares.MeMiddleware",
+            "authorization": "basic-admin-only",
+            "options": {"claims": ["name", "role"]}
+        },
         {
             "path": "/api/auth/me",
             "handler": "DProjects.XShell.Middlewares.MeMiddleware",

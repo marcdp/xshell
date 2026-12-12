@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DProjects.XShell.Configuration;
+using DProjects.XShell.Services.Auth.Passwords;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Services.Auth.IdentityStore {
@@ -18,6 +19,8 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
             } catch (Exception exception) when (exception is not (ServerConfigurationException or OperationCanceledException)) {
                 throw new ServerConfigurationException($"{field}.options: Could not register the identity store. Check the handler and its options.");
             }
+            // Make the shared validator available to password consumers independently of HTTP Basic.
+            PasswordValidator.Add(services);
             services.AddSingleton(new StartupValidation(provider => Validate(provider, field)));
         }
 

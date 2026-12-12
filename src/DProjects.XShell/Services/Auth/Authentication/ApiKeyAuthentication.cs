@@ -168,16 +168,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             var identity = await store.FindAsync(subject, cancellation);
             cancellation.ThrowIfCancellationRequested();
             if (identity is not { Enabled: true } || identity.Subject != subject) return null;
-            var issuer = store.Issuer;
-            if (!IdentityRecord.IsIssuer(issuer)) return null;
-            var claims = new Claim[identity.Claims.Count + 2];
-            claims[0] = new Claim("iss", issuer, ClaimValueTypes.String, issuer);
-            claims[1] = new Claim("sub", subject, ClaimValueTypes.String, issuer);
-            for (var index = 0; index < identity.Claims.Count; index++) {
-                var claim = identity.Claims[index];
-                claims[index + 2] = new Claim(claim.Type, claim.Value, ClaimValueTypes.String, issuer);
-            }
-            return Credentials.CreatePrincipal(Scheme.Name, claims);
+            return Credentials.CreateIdentityPrincipal(Scheme.Name, store.Issuer, identity);
         }
 
         [GeneratedRegex(@"\AX-[A-Z0-9]+(?:-[A-Z0-9]+)*\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

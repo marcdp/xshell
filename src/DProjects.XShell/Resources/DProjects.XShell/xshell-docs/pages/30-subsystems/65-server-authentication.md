@@ -8,13 +8,17 @@ Vault unlock, local Identity IDs, and local Identity claims have no role in the 
 ## Run the localhost demo
 
 Run the following PowerShell commands from the repository root. `server.demo.secured.jsonc` contains the verifier for the fixed demo key.
-Use this key only for the localhost demo. `XSHELL_DEMO_ORIGIN` sets the demo issuer and HTTPS address.
+Use this key only for the localhost demo. At the hidden prompts, choose a password just for this demo. `XSHELL_DEMO_ORIGIN` sets the
+demo issuer and HTTPS address.
 
 ```powershell
 dotnet dev-certs https --trust
 $env:XSHELL_DEMO_ORIGIN = 'https://localhost:7443'
 $env:ASPNETCORE_URLS = $env:XSHELL_DEMO_ORIGIN
 $demoApiKey = 'xshell-security-demo-key'
+dotnet build src/DProjects.XShell -c Release
+$env:TEST_USER_PASSWORD_HASH = dotnet run --project src/DProjects.XShell -c Release --no-build --no-launch-profile -- hash-password
+if ($LASTEXITCODE -ne 0) { throw 'Password provisioning failed.' }
 
 $demoServer = Start-Job -WorkingDirectory (Get-Location).Path -ScriptBlock {
     dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- server --config config/server.demo.secured.jsonc
@@ -29,10 +33,11 @@ Once the server is listening, request the caller’s Identity or the protected s
 $headers = @{ 'X-API-Key' = $demoApiKey }
 Invoke-RestMethod "$env:XSHELL_DEMO_ORIGIN/api/auth/me" -Headers $headers | ConvertTo-Json -Depth 4
 Invoke-RestMethod "$env:XSHELL_DEMO_ORIGIN/api/test/status.json" -Headers $headers
+curl.exe --user test-user "$env:XSHELL_DEMO_ORIGIN/api/auth/basic/me"
 ```
 
-The first request returns the configured `test-user` subject, the local issuer, the `name` and `role` claims, and a null expiration. Requests to
-either protected URL without credentials return `401`. Use `Stop-Job $demoServer` when you finish the demo.
+The API key and Basic requests to `/me` return the same `test-user` subject, issuer, `name` and `role` claims, and null expiration. Curl prompts for
+the demo password. The protected URLs require credentials and return `401` to anonymous requests. Use `Stop-Job $demoServer` when you finish.
 
 ## Private configuration
 
@@ -115,7 +120,7 @@ Every policy requirement must pass. Any one of the listed `roles` is sufficient.
 nonempty, one of those values. With `requireAuthenticatedUser: false`, a policy must still define a role or claim requirement.
 
 For static credentials, `claims` is an ordered array of `{ "type": "...", "value": "..." }` objects and can repeat a claim type. Across
-the three implementations, `name` supplies the display name and `role` supplies role membership. Include `sub` as a stable subject claim
+the built-in handlers, `name` supplies the display name and `role` supplies role membership. Include `sub` as a stable subject claim
 when the application needs one. Configure the external issuer to emit the claim types required by the policy.
 
 ### Custom scheme registration
@@ -209,8 +214,63 @@ keyed `ICredentialSource<ApiKeyCredential>` with `ApiKeyAuthentication.IdentityS
 for the requested scheme, and each `ApiKeyCredential` associates its verifier with an identity subject. The store and source can be scoped to the
 request and perform asynchronous lookups. XShell validates the required registrations and issuer before listening.
 
-This phase provides a read-only Identity Store and API key integration. External JWT Bearer and HTTP Message Signature schemes continue to use their
-own configuration. Interactive login and token issuance remain [proposed](../60-adr/0015-server-auth-subsystem.md#interactive-authentication).
+## HTTP Basic
+
+Declare an `HttpBasicAuthentication` scheme to enable password authentication for the Identity Store. Each identity can have one
+`credentials.password` object alongside its API key enrollments. Use the case-sensitive identity subject as the username. A password-enabled
+subject can have up to 256 UTF-16 code units and cannot contain a colon. Passwords can have 1 to 512 UTF-16 code units, including colons.
+Subjects and passwords exclude control characters. Store and send the same UTF-8 characters in Unicode NFC.
+
+```jsonc
+{
+    "auth": {
+        "identityStore": {
+            "handler": "DProjects.XShell.Services.Auth.IdentityStore.JsonIdentityStoreRegistrar",
+            "options": {
+                "issuer": "https://identity.example",
+                "identities": {
+                    "test-user": {
+                        "enabled": true,
+                        "claims": [{ "type": "role", "value": "admin" }],
+                        "credentials": { "password": { "hash": "${env:TEST_USER_PASSWORD_HASH}" } }
+                    }
+                }
+            }
+        },
+        "authentication": {
+            "schemes": {
+                "http-basic": {
+                    "handler": "DProjects.XShell.Services.Auth.Authentication.HttpBasicAuthentication",
+                    "options": { "realm": "XShell" }
+                }
+            }
+        },
+        "authorization": {
+            "policies": { "basic-admin": { "schemes": ["http-basic"], "roles": ["admin"] } }
+        }
+    }
+}
+```
+
+Run `xshell hash-password` from an interactive terminal to generate a compatible salted verifier. Enter and confirm the password at the hidden
+prompts. The command writes the verifier to stdout. Capture it directly into a private setting as in the localhost demo. The supported format is
+canonical Base64 for ASP.NET Core Identity V3 with PBKDF2-HMAC-SHA512, 100,000 iterations, a 16-byte salt, and a 32-byte subkey. Updating a JSON
+verifier requires a configuration change and restart. [ASP.NET Core PasswordHasher implementation](https://github.com/dotnet/aspnetcore/blob/v10.0.0/src/Identity/Extensions.Core/src/PasswordHasher.cs)
+
+Each Basic scheme has its own `realm` and policy references. `realm` defaults to `XShell` and accepts 1 to 128 printable ASCII characters without
+outer spaces. The HTTPS challenge advertises `charset="UTF-8"`. Missing or rejected credentials receive `401`, and authenticated callers that
+fail policy receive `403`. On HTTP the handler returns `401` without a Basic challenge. Basic sends the password on every authenticated request.
+[HTTP Basic specification](https://www.rfc-editor.org/rfc/rfc7617)
+
+Password validation shares one per-host budget across Basic schemes. It admits up to four concurrent attempts, with a burst of 16 attempts and
+eight tokens replenished per second. It has no waiting queue or state keyed by accounts, IP addresses, or forwarding headers. Known and unknown
+subjects with well-formed credentials both incur the same hash work when admitted. Lookup timing can still vary with the backing store. Saturation
+returns the same `401` as invalid credentials and can temporarily affect other callers. Limits are local to each host process and deployment-wide
+limits require upstream enforcement.
+
+Custom registrars can register a scoped `DProjects.XShell.Services.Auth.Passwords.IPasswordCredentialSource` alongside `IIdentityStore`.
+The shared `IPasswordValidator` retrieves the current identity and checks its status. The HTTP handler establishes the principal and native
+authorization evaluates it. Interactive login and token issuance remain [proposed](../60-adr/0015-server-auth-subsystem.md#interactive-authentication).
 
 ## HTTP Message Signatures
 
@@ -260,7 +320,7 @@ outside public directory trees, public module packages, bootstrap metadata, clie
 
 ## Describe the authenticated Identity
 
-`MeMiddleware` serves the current authenticated Identity as JSON over HTTPS. API key, HTTP Message Signature, JWT Bearer, and authentication
+`MeMiddleware` serves the current authenticated Identity as JSON over HTTPS. API key, HTTP Basic, HTTP Message Signature, JWT Bearer, and authentication
 schemes registered by an embedding ASP.NET Core application can all establish the principal. The middleware reads the Identity from
 `HttpContext.User`. The mount authorization policy controls access and issues the configured challenges and forbids.
 
@@ -306,17 +366,17 @@ Identity returns `401` even when the policy is omitted. More than one authentica
 | --- | --- |
 | `issuer` | The authenticated `iss` claim or the issuer attached to the authenticated subject claim. The .NET `LOCAL AUTHORITY` placeholder is ignored. Returns `null` when unavailable. |
 | `subject` | The authenticated `sub` or ASP.NET Core `NameIdentifier` claim. Returns `null` when unavailable. |
-| `expiresAt` | The authentication ticket’s `ExpiresUtc` for the current principal, as a UTC timestamp. JWT Bearer supplies the validated token expiration. Permanent API keys and HTTP Message Signature credentials return `null`. The signature request’s validity window and arbitrary `exp` claims have no effect on this field. |
+| `expiresAt` | The authentication ticket’s `ExpiresUtc` for the current principal, as a UTC timestamp. JWT Bearer supplies the validated token expiration. API keys, HTTP Basic and HTTP Message Signature credentials return `null`. The signature request’s validity window and arbitrary `exp` claims have no effect on this field. |
 | `claims` | Only types listed in `options.claims`, compared case-sensitively. The array preserves the Identity’s claim order and repeated types. Omit `claims` or set `[]` for an empty array. |
 
 Inline credential definitions can supply explicit `iss` and `sub` claims in private configuration. Identical metadata values may repeat. The
-Identity Store API key source derives these values from the store issuer and identity key. Claim selection applies only to the `claims` array.
+Identity Store handlers derive these values from the store issuer and identity key. Claim selection applies only to the `claims` array.
 Use the allowlist for claims you intend to disclose to the caller and keep
 credentials, tokens and verifiers out of claim values. The response exposes only the documented fields and carries `Cache-Control: private, no-store`.
 
 ## HTTPS, reverse proxies, and CORS
 
-Serve the credential-bearing host over HTTPS. All three XShell implementations reject credentials on requests that the host sees as HTTP.
+Serve the credential-bearing host over HTTPS. The built-in authentication handlers reject credentials on requests that the host sees as HTTP.
 If a single reverse proxy terminates TLS, set `server.trustedProxies` to its exact peer IP addresses. The XShell pipeline applies native
 forwarded headers for one trusted hop and requires both `X-Forwarded-For` and `X-Forwarded-Proto`. Configure the proxy to replace incoming
 forwarding headers and restrict backend access. It must preserve the public Host, raw encoded path, query, and signed header and body values.
@@ -324,7 +384,7 @@ For signature-protected routes, disable intermediary path rewrites and body tran
 forwarding upstream of XShell instead. Automatic unrestricted forwarded headers are incompatible with XShell security configuration.
 
 For browser clients at another origin, list exact `cors.origins`, the allowed `methods` and all relevant request `headers`. Include
-`Authorization` for Bearer, the configured API key header, or `Signature`, `Signature-Input`, `Content-Digest` and any other covered request
+`Authorization` for Basic or Bearer, the configured API key header, or `Signature`, `Signature-Input`, `Content-Digest` and any other covered request
 headers for signatures. Native CORS handles preflight before XShell checks authorization. The actual request must still satisfy the policy.
 If the client uses a Content Security Policy, allow the protected server’s origin in its `connect-src` directive.
 

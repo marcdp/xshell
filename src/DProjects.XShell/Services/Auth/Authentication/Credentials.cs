@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using DProjects.XShell.Configuration;
+using DProjects.XShell.Services.Auth.IdentityStore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -38,6 +39,19 @@ namespace DProjects.XShell.Services.Auth.Authentication {
 
         internal static ClaimsPrincipal CreatePrincipal(string scheme, Claim[] claims) =>
             new(new ClaimsIdentity(claims, scheme, NameClaim, RoleClaim));
+
+        internal static ClaimsPrincipal? CreateIdentityPrincipal(string scheme, string issuer, IdentityRecord identity) {
+            // Both store-backed handlers issue the same authoritative metadata and ordered claims.
+            if (!IdentityRecord.IsIssuer(issuer)) return null;
+            var claims = new Claim[identity.Claims.Count + 2];
+            claims[0] = new Claim("iss", issuer, ClaimValueTypes.String, issuer);
+            claims[1] = new Claim("sub", identity.Subject, ClaimValueTypes.String, issuer);
+            for (var index = 0; index < identity.Claims.Count; index++) {
+                var claim = identity.Claims[index];
+                claims[index + 2] = new Claim(claim.Type, claim.Value, ClaimValueTypes.String, issuer);
+            }
+            return CreatePrincipal(scheme, claims);
+        }
 
         internal static Claim[] BindClaims(CredentialClaim[] claims, string field) {
             // Preserve declaration order and independent occurrences of the same claim type.
