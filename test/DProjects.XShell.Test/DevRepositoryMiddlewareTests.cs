@@ -13,7 +13,7 @@ using Microsoft.AspNetCore.TestHost;
 
 namespace DProjects.XShell.Test {
 
-    public sealed class DevMiddlewareTests {
+    public sealed class DevRepositoryMiddlewareTests {
 
         // consts
         private const string ModuleDescriptor = """
@@ -43,9 +43,9 @@ namespace DProjects.XShell.Test {
             await using var app = builder.Build();
             app.UsePathBase("/gateway");
             var registrations = MiddlewareRegistration.Prepare([
-                Declaration(typeof(DevMiddleware), "/repositories/dev", "development"),
+                Declaration(typeof(DevRepositoryMiddleware), "/repositories/dev", "development"),
                 Declaration(typeof(StaticFilesMiddleware), "/repositories/static", "static"),
-                Declaration(typeof(DevMiddleware), "/repositories/other", "development-other"),
+                Declaration(typeof(DevRepositoryMiddleware), "/repositories/other", "development-other"),
                 Declaration(typeof(StaticFilesMiddleware), "/repository", "static-other")
             ]).Registrations;
             for (var index = 0; index < registrations.Length; index++) registrations[index].Register(app, index);
@@ -955,7 +955,7 @@ namespace DProjects.XShell.Test {
             } catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException) {
                 return;
             }
-            foreach (var handler in new[] { typeof(DevMiddleware), typeof(StaticFilesMiddleware) }) {
+            foreach (var handler in new[] { typeof(DevRepositoryMiddleware), typeof(StaticFilesMiddleware) }) {
                 foreach (var path in new[] { "/_resources/folder", "/_resources/folder/" }) {
                     var response = await SendAsync(workspace.PathFor("resources"), path, handler: handler);
                     Assert.Equal(404, response.StatusCode);
@@ -1018,7 +1018,7 @@ namespace DProjects.XShell.Test {
                 return Task.CompletedTask;
             };
             var app = new ApplicationBuilder(host.Services);
-            MiddlewareRegistration.Prepare([Declaration(handler ?? typeof(DevMiddleware), requestBasePath, resourceRoot, options)]).Registrations[0].Register(app, 0);
+            MiddlewareRegistration.Prepare([Declaration(handler ?? typeof(DevRepositoryMiddleware), requestBasePath, resourceRoot, options)]).Registrations[0].Register(app, 0);
             app.Run(next);
             var context = new DefaultHttpContext();
             context.Request.Method = method ?? HttpMethods.Get;

@@ -1575,7 +1575,7 @@ async function verifyConnectionPreferences(page) {
 }
 
 async function runDevelopment() {
-    // Serve live sources using DevMiddleware, the real bootstrap and mapping registry.
+    // Serve live sources using DevRepositoryMiddleware, the real bootstrap and mapping registry.
     const configPath = join(workspace, "development.json"), prefix = "/apps/dev";
     const mixed = scenario === "manifest-integrity";
     const directory = mixed ? join(workspace, "development-resources") : resources;
@@ -1594,7 +1594,7 @@ async function runDevelopment() {
         server:{environment:"Development"},
         endpoints:[{path:"/temp", handler:"DProjects.XShell.Endpoints.TempEndpoint", options:{directory:"./temp"}}],
         middlewares:[
-            {path:"/repository", handler:"DProjects.XShell.Middlewares.DevMiddleware", options:{directory}},
+            {path:"/repository", handler:"DProjects.XShell.Middlewares.DevRepositoryMiddleware", options:{directory}},
             ...(scenario === "charts" ? [{path:prefix, ...chartApp}] : []),
             {path:"/", ...chartApp}
         ]

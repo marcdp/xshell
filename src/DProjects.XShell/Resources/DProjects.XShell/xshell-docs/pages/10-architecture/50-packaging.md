@@ -6,7 +6,7 @@ uploads the resulting repository. Host-owned application startup is a separate s
 
 ## Implemented development representation
 
-`DevMiddleware` [serves development repositories](40-hosting.md#development-repository-endpoints) in the format consumed by bootstrap:
+`DevRepositoryMiddleware` [serves development repositories](40-hosting.md#development-repository-endpoints) in the format consumed by bootstrap:
 
 - one repository index at `index.json` relative to the configured mount, with versions and dependencies for each discoverable module;
 - generation URLs such as `/<module-id>/<version>.dev/manifest.json`; and

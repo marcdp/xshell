@@ -365,7 +365,7 @@ namespace DProjects.XShell.Test {
                 var middleware = new List<ServerConfiguration.Middleware>();
                 if (appBasePath.Length == 0 || (appBasePath.StartsWith('/') && !appBasePath.EndsWith('/'))) {
                     middleware.Add(new ServerConfiguration.Middleware {
-                        Handler = typeof(DevMiddleware).FullName!,
+                        Handler = typeof(DevRepositoryMiddleware).FullName!,
                         Path = appBasePath + "/_resources/DProjects.XShell",
                         Options = JsonSerializer.SerializeToElement(new { directory = AppMiddleware.GetResourcePath(true) })
                     });

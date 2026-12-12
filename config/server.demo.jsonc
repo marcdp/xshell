@@ -134,7 +134,7 @@
     "middlewares": [
         {
             "path": "/_resources/DProjects.XShell",
-            "handler": "DProjects.XShell.Middlewares.DevMiddleware",
+            "handler": "DProjects.XShell.Middlewares.DevRepositoryMiddleware",
             "options": {
                 "directory": "../src/DProjects.XShell/Resources/DProjects.XShell",
                 "id": "xshell-dev",

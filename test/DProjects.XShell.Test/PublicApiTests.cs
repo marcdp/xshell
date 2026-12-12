@@ -17,7 +17,7 @@ namespace DProjects.XShell.Test {
             var exportedTypes = typeof(XShellExtensions).Assembly.GetExportedTypes();
 
             // keep host and documented renderer extension points available to applications
-            Assert.Contains(typeof(DProjects.XShell.Middlewares.DevMiddleware.Options), exportedTypes);
+            Assert.Contains(typeof(DProjects.XShell.Middlewares.DevRepositoryMiddleware.Options), exportedTypes);
             Assert.Contains(typeof(DProjects.XShell.Middlewares.StaticFilesMiddleware.Options), exportedTypes);
             Assert.Contains(typeof(XShellExtensions), exportedTypes);
             Assert.Contains(typeof(DProjects.XShell.Middlewares.AppMiddleware.Options), exportedTypes);
