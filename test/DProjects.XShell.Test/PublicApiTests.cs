@@ -1,4 +1,5 @@
 using DProjects.XShell.Configuration;
+using DProjects.XShell.Endpoints;
 using DProjects.XShell.Services;
 using DProjects.XShell.Services.Auth.Authentication;
 using DProjects.XShell.Services.Auth.IdentityStore;
@@ -20,7 +21,8 @@ namespace DProjects.XShell.Test {
             Assert.Contains(typeof(DProjects.XShell.Middlewares.StaticFilesMiddleware.Options), exportedTypes);
             Assert.Contains(typeof(XShellExtensions), exportedTypes);
             Assert.Contains(typeof(DProjects.XShell.Middlewares.XShellWebMiddleware.Options), exportedTypes);
-            Assert.Contains(typeof(DProjects.XShell.Middlewares.TempMiddleware.Options), exportedTypes);
+            Assert.Contains(typeof(TempEndpoint.Options), exportedTypes);
+            Assert.Contains(typeof(IEndpoint), exportedTypes);
             Assert.Contains(typeof(Commands.Server), exportedTypes);
             Assert.Contains(typeof(Commands.Pack), exportedTypes);
             Assert.Contains(typeof(Assembly), exportedTypes);
@@ -32,9 +34,9 @@ namespace DProjects.XShell.Test {
             Assert.Contains(typeof(IIdentityStoreRegistrar), exportedTypes);
             Assert.Contains(typeof(JsonIdentityStoreRegistrar), exportedTypes);
 
-            // Keep the configuration model and both nested types public and sealed.
+            // Keep the host configuration declarations public and sealed.
             foreach (var type in new[] { typeof(ServerConfiguration), typeof(ServerConfiguration.ServerOptions), typeof(ServerConfiguration.Middleware),
-                typeof(RegistrarOptions) }) {
+                typeof(ServerConfiguration.Endpoint), typeof(RegistrarOptions) }) {
                 Assert.Contains(type, exportedTypes);
                 Assert.True(type.IsSealed);
             }
@@ -42,7 +44,7 @@ namespace DProjects.XShell.Test {
             // keep hosting and compiler implementation details out of the exported surface
             foreach (var type in new[] {
                 typeof(BootstrapFilesBuilder), typeof(PhysicalPaths), typeof(RequestPaths), typeof(ClientConfiguration),
-                typeof(MiddlewareRegistration), typeof(ConfiguredType), typeof(IdentityStoreRegistration), typeof(FilesIndexer), typeof(ModuleFileCompiler),
+                typeof(MiddlewareRegistration), typeof(EndpointRegistration), typeof(ConfiguredType), typeof(IdentityStoreRegistration), typeof(FilesIndexer), typeof(ModuleFileCompiler),
                 typeof(ModuleFileCompilerContext), typeof(ModuleFileCompilerJs), typeof(ModuleFileCompilerCss),
                 typeof(ModuleFileCompilerHtml), typeof(ModuleFileCompilerHtmlSfc)
             }) {

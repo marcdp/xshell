@@ -9,7 +9,8 @@
             "additionalProperties": false,
             "properties": {
                 "environment": { "type": ["string", "null"] },
-                "trustedProxies": { "$ref": "#/$defs/stringList", "description": "Exact trusted proxy IP addresses." }
+                "trustedProxies": { "$ref": "#/$defs/stringList", "description": "Exact trusted proxy IP addresses." },
+                "openApi": { "type": "boolean", "default": false, "description": "Expose the native OpenAPI JSON document at /openapi/v1.json." }
             }
         },
         "middlewares": {
@@ -26,6 +27,22 @@
                 },
                 "if": { "properties": { "handler": { "pattern": "^DProjects\\.XShell\\.Middlewares\\.MeMiddleware(?:\\s*,|$)" } } },
                 "then": { "properties": { "options": { "$ref": "#/$defs/meMiddleware" } } }
+            }
+        },
+        "endpoints": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["handler"],
+                "properties": {
+                    "path": { "type": "string", "default": "" },
+                    "handler": { "$ref": "#/$defs/nonempty" },
+                    "options": { "type": "object", "default": {} },
+                    "authorization": { "$ref": "#/$defs/optionalName" }
+                },
+                "if": { "properties": { "handler": { "pattern": "^DProjects\\.XShell\\.Endpoints\\.TempEndpoint(?:\\s*,|$)" } } },
+                "then": { "required": ["options"], "properties": { "options": { "$ref": "#/$defs/tempEndpoint" } } }
             }
         },
         "auth": {
@@ -77,6 +94,16 @@
         "name": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$" },
         "optionalName": { "anyOf": [{ "$ref": "#/$defs/name" }, { "type": "null" }] },
         "stringList": { "type": "array", "items": { "type": "string" }, "uniqueItems": true, "default": [] },
+        "tempEndpoint": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["directory"],
+            "properties": {
+                "directory": { "$ref": "#/$defs/nonempty" },
+                "expirationTime": { "type": "string", "default": "01:00:00" },
+                "fileSizeLimit": { "type": "integer", "minimum": 1, "default": 104857600 }
+            }
+        },
         "meMiddleware": {
             "type": "object",
             "additionalProperties": false,

@@ -370,11 +370,6 @@ namespace DProjects.XShell.Test {
                         Options = JsonSerializer.SerializeToElement(new { directory = XShellWebMiddleware.GetResourcePath(true) })
                     });
                 }
-                if (enableTemp) middleware.Add(new ServerConfiguration.Middleware {
-                    Handler = typeof(TempMiddleware).FullName!,
-                    Path = "/temp",
-                    Options = JsonSerializer.SerializeToElement(new { directory = tempPath })
-                });
                 middleware.Add(new ServerConfiguration.Middleware {
                     Handler = typeof(XShellWebMiddleware).FullName!,
                     Path = appBasePath,
@@ -384,7 +379,14 @@ namespace DProjects.XShell.Test {
                         unhandledPrefixes = unhandledPrefixes ?? new XShellWebMiddleware.Options().UnhandledPrefixes
                     })
                 });
-                builder.AddXShell(new ServerConfiguration { Middlewares = [.. middleware] });
+                builder.AddXShell(new ServerConfiguration {
+                    Middlewares = [.. middleware],
+                    Endpoints = enableTemp ? [new ServerConfiguration.Endpoint {
+                        Handler = typeof(Endpoints.TempEndpoint).FullName!,
+                        Path = "/temp",
+                        Options = JsonSerializer.SerializeToElement(new { directory = tempPath })
+                    }] : []
+                });
                 var app = builder.Build();
                 try {
                     configureEndpoints?.Invoke(app);

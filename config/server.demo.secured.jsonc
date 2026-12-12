@@ -71,7 +71,9 @@
                                     "secretHash": "zJSii9o1mSb7+mB8Cuu+kWngTu/voFu5x5bsDqLGGlk=" // SHA-256 of the fixed localhost demo key
                                 }
                             ],
-                            "password": {"hash": "${env:TEST_USER_PASSWORD_HASH}"},
+                            "password": {
+                                "hash": "${env:TEST_USER_PASSWORD_HASH}"
+                            },
                             "httpSignatures": [
                                 {
                                     "keyId": "demo-p256",

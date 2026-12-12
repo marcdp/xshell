@@ -9,9 +9,19 @@ namespace DProjects.XShell.Configuration {
         public sealed class ServerOptions {
             public string? Environment { get; init; }
             public string[] TrustedProxies { get; init; } = [];
+            public bool OpenApi { get; init; }
         }
 
         public sealed class Middleware {
+            private static readonly JsonElement EmptyOptions = JsonSerializer.SerializeToElement(new { });
+
+            public string Path { get; init; } = "";
+            public string Handler { get; init; } = "";
+            public JsonElement Options { get; init; } = EmptyOptions;
+            public string? Authorization { get; init; }
+        }
+
+        public sealed class Endpoint {
             private static readonly JsonElement EmptyOptions = JsonSerializer.SerializeToElement(new { });
 
             public string Path { get; init; } = "";
@@ -70,6 +80,7 @@ namespace DProjects.XShell.Configuration {
         // props
         public ServerOptions Server { get; init; } = new();
         public Middleware[] Middlewares { get; init; } = [];
+        public Endpoint[] Endpoints { get; init; } = [];
         public AuthOptions Auth { get; init; } = new();
         public CorsOptions? Cors { get; init; }
     }

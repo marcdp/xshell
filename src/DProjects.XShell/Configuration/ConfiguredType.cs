@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Json;
 
 namespace DProjects.XShell.Configuration {
 
@@ -14,6 +15,28 @@ namespace DProjects.XShell.Configuration {
                 NotSupportedException or AmbiguousMatchException) {
                 // Loader diagnostics can contain the supplied name or assembly location.
                 return null;
+            }
+        }
+
+        internal static object[] BindHandlerOptions(Type? optionsType, Type[] parameters, JsonElement options, string field, string kind) {
+            // Give each declaration its own options instance and require an unambiguous constructor slot.
+            if (optionsType == null) {
+                if (options.EnumerateObject().Any()) {
+                    throw new ServerConfigurationException($"{field}.options: This {kind} does not accept configuration options.");
+                }
+                return [];
+            }
+            if (!optionsType.IsClass || !optionsType.IsVisible || optionsType.IsAbstract || optionsType.ContainsGenericParameters ||
+                parameters.Count(parameter => parameter == optionsType) != 1 ||
+                parameters.Count(parameter => parameter.IsAssignableFrom(optionsType)) != 1) {
+                throw new ServerConfigurationException($"{field}.options: Expected a public, concrete nested Options class with one unambiguous constructor parameter of that type.");
+            }
+            try {
+                var boundOptions = ServerConfigurationLoader.Deserialize(options, optionsType, field + ".options");
+                if (boundOptions == null) throw new ServerConfigurationException($"{field}.options: Options must bind to an instance of the Options class.");
+                return [boundOptions];
+            } catch (Exception exception) when (exception is not (ServerConfigurationException or OperationCanceledException)) {
+                throw new ServerConfigurationException($"{field}.options: Could not bind {kind} options. Check the options class and its configuration.");
             }
         }
 

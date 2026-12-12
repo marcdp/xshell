@@ -11,7 +11,7 @@ export default {
     `,
 
     template: `
-        <p>The <code>temp</code> service sends local files to XShell's ASP.NET Temp middleware. Select one or several files; this Page uses the real
+        <p>The <code>temp</code> service sends local files to XShell's ASP.NET Core Temp endpoint. Select one or several files; this Page uses the real
         <code>temp.upload()</code> implementation and does not add another upload path.</p>
 
         <h2>Select and upload</h2>

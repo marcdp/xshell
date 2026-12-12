@@ -1592,9 +1592,9 @@ async function runDevelopment() {
                 "connect-src 'self' " + productionOrigin + "; object-src 'none'; base-uri 'self'; frame-src 'self' blob:"}};
     await writeFile(configPath, JSON.stringify({
         server:{environment:"Development"},
+        endpoints:[{path:"/temp", handler:"DProjects.XShell.Endpoints.TempEndpoint", options:{directory:"./temp"}}],
         middlewares:[
             {path:"/repository", handler:"DProjects.XShell.Middlewares.DevelopmentMiddleware", options:{directory}},
-            {path:"/temp", handler:"DProjects.XShell.Middlewares.TempMiddleware", options:{directory:"./temp"}},
             ...(scenario === "charts" ? [{path:prefix, ...chartApp}] : []),
             {path:"/", ...chartApp}
         ]

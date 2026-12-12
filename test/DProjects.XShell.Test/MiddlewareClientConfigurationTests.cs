@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DProjects.XShell.Configuration;
+using DProjects.XShell.Endpoints;
 using DProjects.XShell.Middlewares;
 using DProjects.XShell.Services;
 using Microsoft.AspNetCore.Builder;
@@ -174,15 +175,19 @@ namespace DProjects.XShell.Test {
         [InlineData("/uploads", "/uploads")]
         [InlineData("/demo/documents/temp", "/demo/documents/temp")]
         public void Prepare_TempPublishesOnlyItsHttpMount(string mountPath, string expected) {
-            var prepared = MiddlewareRegistration.Prepare([
-                Declaration<TempMiddleware>(mountPath, """{"directory":"private-marker"}"""),
-                Declaration<TempMiddleware>(mountPath, """{"directory":"other-private-marker"}""")
-            ]);
+            var contributions = new Dictionary<string, (JsonElement Value, string Source)>(StringComparer.Ordinal);
+            var registrations = EndpointRegistration.Prepare([
+                new ServerConfiguration.Endpoint {
+                    Handler = typeof(TempEndpoint).FullName!,
+                    Path = mountPath,
+                    Options = JsonSerializer.SerializeToElement(new { directory = "private-marker" })
+                }
+            ], contributions);
 
-            var contribution = Assert.Single(prepared.ClientConfiguration);
+            var contribution = Assert.Single(ClientConfiguration.Snapshot(contributions));
             Assert.Equal("services.temp.options.url", contribution.Key);
             Assert.Equal(expected, contribution.Value.GetString());
-            Assert.Equal(2, prepared.Registrations.Length);
+            Assert.Single(registrations);
         }
 
         // methods (private)

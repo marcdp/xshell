@@ -326,15 +326,16 @@ Vault’s `httpBearer` provider. Token issuance and refresh are handled by your 
 
 ## Protecting HTTP resources
 
-Set a declaration’s `authorization` to a named policy. The host checks protected URL prefixes before dispatching functional middleware.
+Set a middleware declaration’s `authorization` to a named policy. The host checks protected URL prefixes before dispatching functional middleware.
 An earlier catch-all or the SPA fallback cannot serve a protected URL anonymously. Matching protected mounts are cumulative. A route within
 two protected mounts must satisfy both policies. Each protected middleware receives its policy’s principal. ASP.NET Core issues a challenge
 (typically HTTP 401) for missing or invalid credentials and a forbid response (typically HTTP 403) when a principal lacks permission.
-Protected mount responses use `Cache-Control: private, no-store`. Use `RequireAuthorization("policy-name")` for native ASP.NET Core endpoints.
+Set an endpoint declaration’s `authorization` to apply the policy to its ASP.NET Core route group. Independently mapped native endpoints can
+use `RequireAuthorization("policy-name")`. XShell uses `Cache-Control: private, no-store` on protected middleware mounts and configured route groups.
 
 Resources outside protected mounts preserve their declared access rules, including an embedding application’s native fallback policy and
 any access checks a handler already performs. Place XShell before terminal middleware that serves the same URL space. XShell checks for
-overlapping built-in physical resource directories and local `file:` filesystem roots under different mount policies. Protect aliases
+overlapping built-in physical resource directories, Temp storage, and local `file:` filesystem roots under different policies. Protect aliases
 for custom handlers or remote filesystem providers in their own configuration. Keep the private server configuration and protected data
 outside public directory trees, public module packages, bootstrap metadata, client configuration contributions, and external caches.
 

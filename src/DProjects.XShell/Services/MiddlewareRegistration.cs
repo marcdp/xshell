@@ -3,6 +3,7 @@ using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using DProjects.Fs.Http;
 using DProjects.XShell.Configuration;
+using DProjects.XShell.Endpoints;
 using DProjects.XShell.Middlewares;
 using DProjects.XShell.Services.Auth;
 using DProjects.XShell.Services.Auth.Authorization;
@@ -25,10 +26,15 @@ namespace DProjects.XShell.Services {
 
         // methods
         internal static Prepared Prepare(ServerConfiguration.Middleware[] declarations) {
+            var contributions = new Dictionary<string, (JsonElement Value, string Source)>(StringComparer.Ordinal);
+            return new Prepared(Prepare(declarations, contributions), ClientConfiguration.Snapshot(contributions));
+        }
+
+        internal static MiddlewareRegistration[] Prepare(ServerConfiguration.Middleware[] declarations,
+            Dictionary<string, (JsonElement Value, string Source)> contributions) {
             // Resolve and bind every declaration before any middleware can be initialized.
             ValidateMiddlewares(declarations);
             var registrations = new MiddlewareRegistration[declarations.Length];
-            var contributions = new Dictionary<string, (JsonElement Value, int Index)>(StringComparer.Ordinal);
             for (var index = 0; index < declarations.Length; index++) {
                 var field = $"middlewares[{index}]";
                 var declaration = declarations[index];
@@ -37,18 +43,18 @@ namespace DProjects.XShell.Services {
                 var mountPath = new PathString(declaration.Path);
                 var optionsType = type.GetNestedType("Options", BindingFlags.Public | BindingFlags.NonPublic);
                 var arguments = BindArguments(type, optionsType, declaration.Options, field);
-                ClientConfiguration.Collect(type, optionsType, declaration.Path, arguments, index, contributions);
+                ClientConfiguration.Collect(type, optionsType, declaration.Path, arguments, field, contributions);
                 registrations[index] = new MiddlewareRegistration(type, mountPath, arguments, dependencies, declaration.Authorization);
             }
-            return new Prepared(registrations, contributions.ToDictionary(item => item.Key, item => item.Value.Value, StringComparer.Ordinal).AsReadOnly());
+            return registrations;
         }
 
         internal bool Matches(PathString path) => !mountPath.HasValue || mountPath == "/" || path.StartsWithSegments(mountPath);
 
-        internal static void ValidatePhysicalMounts(IServiceProvider services, MiddlewareRegistration[] registrations) {
+        internal static void ValidatePhysicalMounts(IServiceProvider services, MiddlewareRegistration[] registrations, EndpointRegistration[] endpoints) {
             // Prevent public or differently protected aliases of the same built-in file tree.
             var configuration = services.GetService<ServerConfigurationContext>();
-            var hasProtectedMounts = registrations.Any(middleware => middleware.Authorization != null);
+            var hasProtectedMounts = registrations.Any(middleware => middleware.Authorization != null) || endpoints.Any(endpoint => endpoint.Authorization != null);
             if (!hasProtectedMounts && configuration == null) return;
             var environment = services.GetRequiredService<IHostEnvironment>();
             var baseDirectory = configuration?.DirectoryPath ?? environment.ContentRootPath;
@@ -56,12 +62,22 @@ namespace DProjects.XShell.Services {
             foreach (var registration in registrations) {
                 var filesystem = registration.FilesystemOptions;
                 if (!hasProtectedMounts && filesystem == null) continue;
+                AddDirectory(() => registration.GetPhysicalDirectory(baseDirectory, environment.IsDevelopment()), registration.Authorization, filesystem != null);
+            }
+            if (hasProtectedMounts) {
+                foreach (var endpoint in endpoints) {
+                    if (endpoint.Options is not TempEndpoint.Options options) continue;
+                    AddDirectory(() => PhysicalPaths.ResolvePhysicalDirectory(options.Directory, baseDirectory), endpoint.Authorization, false);
+                }
+            }
+
+            void AddDirectory(Func<string?> resolveDirectory, string? authorization, bool filesystem) {
                 string? directory;
                 try {
-                    directory = registration.GetPhysicalDirectory(baseDirectory, environment.IsDevelopment());
-                    if (directory == null) continue;
+                    directory = resolveDirectory();
+                    if (directory == null) return;
                     var physicalPath = PhysicalPaths.ResolveLinks(new DirectoryInfo(directory));
-                    if (filesystem != null && configuration != null && (PhysicalPaths.IsInside(configuration.SelectedPath, directory) ||
+                    if (filesystem && configuration != null && (PhysicalPaths.IsInside(configuration.SelectedPath, directory) ||
                         PhysicalPaths.IsInside(configuration.FilePath, physicalPath))) {
                         throw new ServerConfigurationException("A hosted filesystem must not contain the private server configuration file.");
                     }
@@ -69,11 +85,11 @@ namespace DProjects.XShell.Services {
                 } catch (Exception exception) when (exception is IOException or ArgumentException or UnauthorizedAccessException or NotSupportedException) {
                     throw new ServerConfigurationException("Could not validate a middleware resource directory.");
                 }
-                if (hasProtectedMounts && roots.Any(root => !string.Equals(root.Policy, registration.Authorization, StringComparison.OrdinalIgnoreCase) &&
+                if (hasProtectedMounts && roots.Any(root => !string.Equals(root.Policy, authorization, StringComparison.OrdinalIgnoreCase) &&
                     (PhysicalPaths.IsInside(directory, root.Directory) || PhysicalPaths.IsInside(root.Directory, directory)))) {
-                    throw new ServerConfigurationException("Overlapping middleware resource directories must use the same authorization policy.");
+                    throw new ServerConfigurationException("Overlapping middleware resource directories and endpoint storage must use the same authorization policy.");
                 }
-                roots.Add((directory, registration.Authorization));
+                roots.Add((directory, authorization));
             }
         }
 
@@ -135,7 +151,6 @@ namespace DProjects.XShell.Services {
             var directory = arguments.FirstOrDefault() switch {
                 StaticFilesMiddleware.Options options => options.Directory,
                 DevelopmentMiddleware.Options options => options.Directory,
-                TempMiddleware.Options options => options.Directory,
                 XShellWebMiddleware.Options => Path.Combine(XShellWebMiddleware.GetResourcePath(development), "bootstrap"),
                 FilesystemHttpMiddleware.Options options when options.FilesystemUrl?.StartsWith("file:", StringComparison.OrdinalIgnoreCase) == true &&
                     Uri.TryCreate(options.FilesystemUrl, UriKind.Absolute, out var uri) && uri.IsFile =>
@@ -155,8 +170,7 @@ namespace DProjects.XShell.Services {
                 if (string.IsNullOrWhiteSpace(middleware.Handler)) {
                     throw new ServerConfigurationException($"middlewares[{index}].handler is required and must be a nonempty string.");
                 }
-                if (middleware.Path != "/" && (!RequestPaths.IsRequestBasePath(middleware.Path, true) ||
-                    middleware.Path.Split('/').Skip(1).Any(segment => segment is "" or "." or ".."))) {
+                if (!RequestPaths.IsMountPath(middleware.Path)) {
                     throw new ServerConfigurationException($"middlewares[{index}].path: Expected a valid HTTP mount path.");
                 }
                 if (middleware.Options.ValueKind != JsonValueKind.Object) {
@@ -264,25 +278,7 @@ namespace DProjects.XShell.Services {
                 throw new ServerConfigurationException($"{field}.handler: The constructor must accept one unambiguous RequestDelegate parameter.");
             }
 
-            // Bind the optional nested Options class independently for each declaration.
-            if (optionsType == null) {
-                if (options.EnumerateObject().Any()) {
-                    throw new ServerConfigurationException($"{field}.options: This middleware does not accept configuration options.");
-                }
-                return [];
-            }
-            if (!optionsType.IsClass || !optionsType.IsVisible || optionsType.IsAbstract || optionsType.ContainsGenericParameters ||
-                parameters.Count(parameter => parameter == optionsType) != 1 ||
-                parameters.Count(parameter => parameter.IsAssignableFrom(optionsType)) != 1) {
-                throw new ServerConfigurationException($"{field}.options: Expected a public, concrete nested Options class with one unambiguous constructor parameter of that type.");
-            }
-            try {
-                var boundOptions = ServerConfigurationLoader.Deserialize(options, optionsType, field + ".options");
-                if (boundOptions == null) throw new ServerConfigurationException($"{field}.options: Options must bind to an instance of the Options class.");
-                return [boundOptions];
-            } catch (Exception exception) when (exception is not (ServerConfigurationException or OperationCanceledException)) {
-                throw new ServerConfigurationException($"{field}.options: Could not bind middleware options. Check the options class and its configuration.");
-            }
+            return ConfiguredType.BindHandlerOptions(optionsType, parameters, options, field, "middleware");
         }
     }
 }

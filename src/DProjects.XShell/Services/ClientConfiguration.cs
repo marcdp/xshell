@@ -5,6 +5,8 @@ using DProjects.XShell.Configuration;
 
 namespace DProjects.XShell.Services {
 
+    using Contributions = Dictionary<string, (JsonElement Value, string Source)>;
+
     internal static class ClientConfiguration {
 
         // consts
@@ -14,10 +16,12 @@ namespace DProjects.XShell.Services {
         private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
         // methods
-        internal static void Collect(Type type, Type? optionsType, string mountPath, object[] arguments, int index,
-            Dictionary<string, (JsonElement Value, int Index)> contributions) {
+        internal static IReadOnlyDictionary<string, JsonElement> Snapshot(Contributions contributions) =>
+            contributions.ToDictionary(item => item.Key, item => item.Value.Value, StringComparer.Ordinal).AsReadOnly();
+
+        internal static void Collect(Type type, Type? optionsType, string mountPath, object[] arguments, string source, Contributions contributions) {
             // Invoke the public convention once with the same options instance used for activation.
-            var field = $"middlewares[{index}].GetClientConfiguration";
+            var field = $"{source}.GetClientConfiguration";
             Dictionary<string, object?> values;
             try {
                 var methods = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static |
@@ -55,14 +59,14 @@ namespace DProjects.XShell.Services {
                 }
                 if (contributions.TryGetValue(path, out var existing)) {
                     if (JsonElement.DeepEquals(existing.Value, snapshot)) continue;
-                    throw new ServerConfigurationException($"{field}: Conflicting contribution at '{path}' from middlewares[{existing.Index}].");
+                    throw new ServerConfigurationException($"{field}: Conflicting contribution at '{path}' from {existing.Source}.");
                 }
                 foreach (var (otherPath, other) in contributions) {
                     if (PathsOverlap(path, otherPath)) {
-                        throw new ServerConfigurationException($"{field}: Contribution at '{path}' overlaps '{otherPath}' from middlewares[{other.Index}].");
+                        throw new ServerConfigurationException($"{field}: Contribution at '{path}' overlaps '{otherPath}' from {other.Source}.");
                     }
                 }
-                contributions.Add(path, (snapshot, index));
+                contributions.Add(path, (snapshot, source));
             }
         }
 

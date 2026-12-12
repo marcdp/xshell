@@ -212,7 +212,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
     const signatureVerifier = createHash("sha256").update("test-signature-bootstrap-privacy").digest("base64");
     const passwordVerifier = "AQAAAAIAAYagAAAAEJ/wbKCkjewyfU3SzVwsKPvD8Im44aMPU2OOwzRAqKOllsRKmpMSq0DYtIoMWIkglA==";
     const config = writeConfig("private-host.jsonc", {
-        server: { environment: "Development" },
+        server: { environment: "Development", openApi: true },
         auth: {
             identityStore: { handler: identityStoreHandler, options: {
                 issuer: "https://private-store-issuer.test", identities: {
@@ -231,6 +231,11 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
                 signed: { handler: httpSignatureHandler, options: { origin: "https://private-store-issuer.test" } }
             } }
         },
+        endpoints: [{
+            handler: "DProjects.XShell.Endpoints.TempEndpoint",
+            path: "/demo/api/temp",
+            options: { directory: "./${env:XSHELL_TEST_TEMP_DIR}", fileSizeLimit: 100 }
+        }],
         middlewares: [{
             handler: dynamicResourcesHandler,
             path: "/demo/_resources/DProjects.XShell",
@@ -239,10 +244,6 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
             handler: staticFilesHandler,
             path: "/demo/published",
             options: { directory: "./published-repository" }
-        }, {
-            handler: "DProjects.XShell.Middlewares.TempMiddleware",
-            path: "/demo/api/temp",
-            options: { directory: "./${env:XSHELL_TEST_TEMP_DIR}", fileSizeLimit: 100 }
         }, {
             handler: filesystemHandler,
             path: "/demo/api/filesystems/documents",
@@ -281,6 +282,9 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.match(html, /name="xshell:services.temp.options.url" content="&quot;\/demo\/api\/temp&quot;"/);
         assert.equal(html.match(/name="xshell:services.temp.options.url"/g).length, 1);
         assert.equal(await (await fetch(base + "/cookbook/route")).text(), html);
+        const document = await (await fetch(url + "/openapi/v1.json")).json();
+        assert.ok(document.paths["/demo/api/temp"].post.requestBody.content["multipart/form-data"]);
+        assert.ok(document.paths["/demo/api/temp/{id}/{filename}"].get.responses["200"]);
         assert.equal((await fetch(base + "/private-api/missing")).status, 404);
 
         const resources = base + "/_resources/DProjects.XShell";
@@ -464,32 +468,34 @@ test("the removed ResourcesMiddleware handler no longer resolves", () => {
 test("an explicit override cannot hide conflicting Temp publications", () => {
     const config = writeConfig("conflicting-temp.jsonc", {
 
-        middlewares: ["/temp", "/demo/uploads"].map(path => ({
-            handler: "DProjects.XShell.Middlewares.TempMiddleware",
+        endpoints: ["/temp", "/demo/uploads"].map(path => ({
+            handler: "DProjects.XShell.Endpoints.TempEndpoint",
             path,
             options: { directory: "./private-storage-marker" }
-        })).concat({
+        })),
+        middlewares: [{
             handler: webHandler, path: "/",
             options: { module: "module:x-demo:0.9.0", repositories: ["/repository/index.json"], client: { "services.temp.options.url": "/override" } }
-        })
+        }]
     });
     const result = command(["--config", config]);
     assert.equal(result.status, 126, result.error ?? result.stderr);
-    assert.match(result.stderr, /middlewares\[1\].GetClientConfiguration: Conflicting contribution at 'services.temp.options.url' from middlewares\[0\]/);
+    assert.match(result.stderr, /endpoints\[1\].GetClientConfiguration: Conflicting contribution at 'services.temp.options.url' from endpoints\[0\]/);
     assert.doesNotMatch(result.stdout + result.stderr, /private-storage-marker|Now listening on:/);
 });
 
 test("root-mounted Temp accepts uploads and serves their downloads at the origin root", async () => {
     const config = writeConfig("root-temp.jsonc", {
-        middlewares: [{ handler: "DProjects.XShell.Middlewares.TempMiddleware", path: "/", options: { directory: "./root-store" } }]
+        endpoints: [{ handler: "DProjects.XShell.Endpoints.TempEndpoint", path: "/", options: { directory: "./root-store" } }]
     });
     const { child, url } = await startServer(config);
     try {
         const payload = new FormData();
-        payload.set("file", new Blob(["root-mounted content"]), "test.txt");
+        payload.set("file", new Blob(["root-mounted content"]), "literal%20name.txt");
         const uploaded = await fetch(url + "/", { method: "POST", body: payload });
         assert.equal(uploaded.status, 201);
         const file = new URL(await uploaded.text());
+        assert.match(file.pathname, /literal%2520name\.txt$/);
         assert.equal(await (await fetch(url + file.pathname)).text(), "root-mounted content");
         assert.equal((await fetch(url + "/index.js")).status, 404);
     } finally {
@@ -498,13 +504,13 @@ test("root-mounted Temp accepts uploads and serves their downloads at the origin
 });
 
 test("server rejects invalid mount paths before listening", () => {
-    const config = writeConfig("invalid-middleware.jsonc", {
+    const config = writeConfig("invalid-endpoint.jsonc", {
 
-        middlewares: [{ handler: "DProjects.XShell.Middlewares.TempMiddleware", path: "private-options-marker", options: { directory: "./data" } }]
+        endpoints: [{ handler: "DProjects.XShell.Endpoints.TempEndpoint", path: "private-options-marker", options: { directory: "./data" } }]
     });
     const result = command(["--config", config]);
     assert.equal(result.status, 126, result.error ?? result.stderr);
-    assert.match(result.stderr, /middlewares\[0\]\.path: Expected a valid HTTP mount path/);
+    assert.match(result.stderr, /endpoints\[0\]\.path: Expected a valid literal HTTP mount path/);
     assert.doesNotMatch(result.stdout + result.stderr, /private-options-marker|Now listening on:/);
 });
 
@@ -529,11 +535,11 @@ test("server refuses Temp storage that contains the selected private configurati
     mkdirSync(uploadDirectory, { recursive: true });
     const config = writeConfig(join("private-config-location", "0898cb9771744ff4852d6c8528deea420", "server.jsonc"), {
 
-        middlewares: [{ handler: "DProjects.XShell.Middlewares.TempMiddleware", path: "/temp", options: { directory: ".." } }]
+        endpoints: [{ handler: "DProjects.XShell.Endpoints.TempEndpoint", path: "/temp", options: { directory: ".." } }]
     });
     const result = command(["--config", config]);
     assert.equal(result.status, 126, result.error ?? result.stderr);
-    assert.match(result.stderr, /middlewares\[0\]\.handler: Middleware initialization failed/);
+    assert.match(result.stderr, /endpoints\[0\]: Temporary storage must not contain the private server configuration file/);
     assert.doesNotMatch(result.stdout + result.stderr, /private-config-location|Now listening on:/);
 });
 
@@ -541,15 +547,15 @@ test("server rejects unknown and obsolete Temp options without echoing their val
     for (const property of ["path", "basePath", "typo"]) {
         const config = writeConfig("unknown-temp-option.jsonc", {
 
-            middlewares: [{
-                handler: "DProjects.XShell.Middlewares.TempMiddleware",
+            endpoints: [{
+                handler: "DProjects.XShell.Endpoints.TempEndpoint",
                 path: "/temp",
                 options: { directory: "./data", [property]: "private-options-marker" }
             }]
         });
         const result = command(["--config", config]);
         assert.equal(result.status, 126, result.error ?? result.stderr);
-        assert.ok(result.stderr.includes(`middlewares[0].options.${property}`), result.stderr);
+        assert.ok(result.stderr.includes(`endpoints[0].options.${property}`), result.stderr);
         assert.doesNotMatch(result.stdout + result.stderr, /private-options-marker|Now listening on:/);
     }
 });

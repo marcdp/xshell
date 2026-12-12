@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using DProjects.XShell.Configuration;
+using DProjects.XShell.Endpoints;
 using DProjects.XShell.Services.Auth.Authentication;
 using DProjects.XShell.Services.Auth.IdentityStore;
 using Microsoft.AspNetCore.Authentication;
@@ -31,7 +32,8 @@ namespace DProjects.XShell.Services.Auth {
             var defaults = new[] { settings.DefaultScheme, settings.DefaultAuthenticateScheme, settings.DefaultChallengeScheme, settings.DefaultForbidScheme };
             if (defaults.Any(value => value != null && !IsName(value))) throw new ServerConfigurationException("auth.authentication: Invalid default scheme name.");
             if (settings.Schemes.Count != 0 || authorization.Policies.Count != 0 || defaults.Any(value => value != null) ||
-                configuration.Middlewares.Any(middleware => middleware.Authorization != null)) {
+                configuration.Middlewares.Any(middleware => middleware.Authorization != null) ||
+                configuration.Endpoints.Any(endpoint => endpoint.Authorization != null)) {
                 if (builder.Configuration.GetValue<bool>("ForwardedHeaders_Enabled")) {
                     throw new ServerConfigurationException("Configure trusted proxies explicitly before enabling authentication.");
                 }
@@ -55,7 +57,8 @@ namespace DProjects.XShell.Services.Auth {
             AddTrustedProxies(services, configuration.Server.TrustedProxies);
         }
 
-        internal static AuthorizationPolicy?[] Use(WebApplication app, MiddlewareRegistration[] registrations, string[] schemeNames, string[] policyNames, bool hasCors) {
+        internal static AuthorizationPolicy?[] Use(WebApplication app, MiddlewareRegistration[] registrations, EndpointRegistration[] endpoints,
+            string[] schemeNames, string[] policyNames, bool hasCors) {
             // Resolve names against the final ASP.NET Core DI registrations, including schemes supplied by the embedding host.
             var services = app.Services;
             StartupValidation.Run(services);
@@ -63,6 +66,7 @@ namespace DProjects.XShell.Services.Auth {
             var provider = services.GetService<IAuthorizationPolicyProvider>();
             var result = new AuthorizationPolicy?[registrations.Length];
             var references = registrations.Select(middleware => middleware.Authorization)
+                .Concat(endpoints.Select(endpoint => endpoint.Authorization))
                 .Concat(policyNames).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase);
             var resolved = new Dictionary<string, AuthorizationPolicy>(StringComparer.OrdinalIgnoreCase);
             foreach (var name in schemeNames) {

@@ -1,7 +1,7 @@
 # ASP.NET Hosting
 
-An XShell server runs its middleware declarations in order. Add `XShellWebMiddleware` to host a browser application. A server can also serve
-repositories, files, or uploads on their own.
+An XShell server runs its middleware declarations in order and maps endpoint declarations through ASP.NET Core routing.
+Add `XShellWebMiddleware` to host a browser application. A server can also serve repositories, files, or uploads on their own.
 
 ```csharp
 using DProjects.XShell;
@@ -31,7 +31,7 @@ app.UseXShell();
 app.Run();
 ```
 
-`AddXShell` prepares declarations and snapshots client contributions before the host is built. `UseXShell` installs the prepared middleware.
+`AddXShell` prepares declarations and snapshots client contributions before the host is built. `UseXShell` installs the middleware and maps the endpoints.
 The application handler uses its public request path base, including any upstream path base, for bootstrap URLs and the Service Worker scope.
 
 ## Generated startup files
@@ -203,10 +203,10 @@ xshell server --config config/server.demo.jsonc
 ```
 
 The demo serves the application at `/`, the development repository at `/_resources/DProjects.XShell`, temporary files at `/api/temp`, and an in-memory
-filesystem at `/api/filesystems/documents`. Temp middleware publishes its configured URL to the browser.
+filesystem at `/api/filesystems/documents`. The Temp endpoint publishes its configured URL to the browser.
 
-The `server` section can set the host `environment` and trusted proxy addresses. `middlewares` lists handlers in declaration order
-and defaults to empty. Include `XShellWebMiddleware` when the server hosts a browser application. The optional `auth` section groups
+The `server` section can set the host `environment`, trusted proxy addresses, and OpenAPI exposure. `middlewares` lists handlers in declaration order.
+`endpoints` lists native HTTP route groups. Both arrays default to empty. Include `XShellWebMiddleware` when the server hosts a browser application. The optional `auth` section groups
 `auth.identityStore`, `auth.authentication`, and `auth.authorization`. Configure CORS separately in the top-level `cors` section.
 See [server authentication and access policies](../30-subsystems/65-server-authentication.md).
 
@@ -245,8 +245,8 @@ See [server authentication and access policies](../30-subsystems/65-server-authe
 | `contentSecurityPolicy` | HTML CSP meta value. The default allows same-origin resources, data and blob images, and same-origin and blob frames. |
 | `unhandledPrefixes` | SPA exclusions. Defaults to `["/_", "/api"]`. |
 
-For multiple applications, declare a handler per mount with its own options. Put resource, API, and upload middleware before a root application
-whose fallback could otherwise handle their URLs. A standalone server can declare only `StaticFilesMiddleware` at `/` with a `directory` such as
+For multiple applications, declare a handler per mount with its own options. Put resource and API middleware before a root application
+whose fallback could otherwise handle their URLs. Registered ASP.NET Core routes bypass the SPA fallback. A standalone server can declare only `StaticFilesMiddleware` at `/` with a `directory` such as
 `./wwwroot`, or only `DevelopmentMiddleware` at `/repository` with its source directory. These servers start without bundled bootstrap resources.
 
 For existing middleware configurations, rename `options.sources` to `options.repositories`. Custom bootstrap HTML must use
@@ -318,6 +318,28 @@ own rules. Middleware without a nested `Options` class accepts only empty option
 Treat declarations as trusted host configuration. The host resolves assemblies by name from its runtime dependencies. Startup errors identify
 the failing declaration by array index and report the property when available. Bound options remain private to the host.
 
+## Declarative endpoints
+
+Each entry in `endpoints` has the same `path`, `handler`, `options`, and `authorization` fields as a middleware declaration.
+Use a literal mount such as `/api/files`. An empty path or `/` maps a group at the host root. Use the full type name for an XShell endpoint
+and an assembly-qualified name for endpoint types in the host's runtime dependencies.
+
+The handler implements `DProjects.XShell.Endpoints.IEndpoint` and has one public constructor. Its optional public nested `Options` class
+is bound using the same rules as middleware options and passed to that constructor. ASP.NET Core DI supplies other constructor dependencies.
+XShell activates one instance per declaration, calls `Map(IEndpointRouteBuilder endpoints)` with its route group, and disposes owned
+instances when the host is disposed. Resolve request-scoped dependencies in the route handler.
+
+A declaration's `authorization` names a native policy for endpoints in the group. Routing uses the ASP.NET Core rules for route selection.
+The host resolves named policies at startup and marks responses from protected declarations `private, no-store`.
+If an embedding host rewrites the request path or sets a path base, place that middleware before an explicit `UseRouting()` call.
+
+### OpenAPI
+
+Set `"server": { "openApi": true }` to expose the native OpenAPI 3.0 JSON document at `/openapi/v1.json`. Exposure defaults to disabled in
+every environment. The document describes mapped ASP.NET Core operations and derives security requirements from their native authorization metadata.
+Additional access checks implemented in middleware do not appear in the document.
+For authentication handlers with no known OpenAPI representation, the operation description gives the registered scheme name.
+
 ## Hosted filesystems
 
 Hosted filesystems are optional. Declare `DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http` once per filesystem. Set `path` to the
@@ -356,14 +378,13 @@ are followed during file operations.
 
 ## Temporary storage
 
-Temporary storage is optional. In a `DProjects.XShell.Middlewares.TempMiddleware` declaration, move the former `options.basePath` to
-the declaration's `path` and rename the former physical `options.path` to `options.directory`. For an application hosted at `/demo`,
-configure its full HTTP endpoint. Temp publishes that mount as `services.temp.options.url`.
+Temporary storage is optional. Migrate an existing Temp declaration to `endpoints` and use the handler below with the same mount, options, and
+authorization policy. For an application hosted at `/demo`, configure the full HTTP endpoint. Temp publishes that mount as `services.temp.options.url`.
 
 ```jsonc
-"middlewares": [
+"endpoints": [
     {
-        "handler": "DProjects.XShell.Middlewares.TempMiddleware",
+        "handler": "DProjects.XShell.Endpoints.TempEndpoint",
         "path": "/demo/api/temp",
         "options": { "directory": "./temp" }
     }
@@ -374,16 +395,16 @@ configure its full HTTP endpoint. Temp publishes that mount as `services.temp.op
 DI-provided `ServerConfigurationContext.DirectoryPath`. Programmatic hosting uses the host content root as the fallback.
 `path` controls the HTTP mount independently of the application handler’s mount. `expirationTime` defaults to `"01:00:00"` and
 `fileSizeLimit` to `104857600` bytes. Both limits must be positive.
-An empty or root mount publishes `/`, relative to the origin. A root-mounted Temp handles requests at the root ahead of XShell's bootstrap routes.
+An empty or root mount publishes `/`, relative to the origin. A root-mounted Temp can take precedence over XShell's bootstrap and SPA fallback.
 Each Temp registration publishes its endpoint. Registrations that publish different endpoints conflict at startup.
 An explicit `services.temp.options.url` override can replace the published endpoint.
 The Temp storage tree must be separate from the private server configuration file. See [Temporary Files](../30-subsystems/50-temp.md).
 
 ## Middleware client configuration
 
-Middleware can publish client values through one optional public static `GetClientConfiguration` method. The method receives the configured mount
-path as authored, or an empty string when omitted. When a middleware declares a nested `Options` class, the same instance is passed to the method
-and to middleware activation. The host calls the method once per declaration during preparation, before activating any middleware.
+Middleware and endpoints can publish client values through one optional public static `GetClientConfiguration` method. The method receives the configured
+mount path as authored, or an empty string when omitted. When a handler declares a nested `Options` class, the same instance is passed to the method and to
+the constructor. The host calls the method once per declaration during preparation, before activating handlers.
 
 ```csharp
 public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) => new() {
@@ -392,7 +413,7 @@ public static Dictionary<string, object?> GetClientConfiguration(string path, Op
 };
 ```
 
-Middleware without options uses the one-parameter signature. A contribution may replace a complete object.
+A handler without options uses the one-parameter signature. A contribution may replace a complete object.
 
 ```csharp
 public static Dictionary<string, object?> GetClientConfiguration(string path) => new() {
@@ -402,7 +423,7 @@ public static Dictionary<string, object?> GetClientConfiguration(string path) =>
 
 Keys are dotted paths relative to `config.xshell`. Values may be strings, numbers, booleans, null, arrays, dictionaries, serializable objects,
 or JSON elements. An empty dictionary publishes nothing. The host snapshots the returned values as JSON and HTML-encodes them in the existing
-metadata transport so strings resembling JSON literals retain their string type. Middleware authors must return public data only.
+metadata transport so strings resembling JSON literals retain their string type. Return public data only.
 
 Equal contributions to the same path coexist, including objects whose keys appear in different orders. Different values at the same path and
 ancestor/descendant paths fail startup. Host metadata paths, paths prefixed with `xshell`, and prototype-sensitive keys in paths or nested values
@@ -411,7 +432,7 @@ are rejected. The host checks these conflicts before applying explicit applicati
 ## Configuration overrides
 
 Use typed JSON values under the application handler’s `options.client`, keyed by dotted paths relative to `config.xshell`. An exact path in
-that map overrides a middleware contribution. Parent/child overlaps fail startup, and contribution conflicts are checked before applying
+that map overrides a middleware or endpoint contribution. Parent/child overlaps fail startup, and contribution conflicts are checked before applying
 application settings. Bootstrap applies the resulting values after manifest merging and resolver generation, before initialization.
 See [Configuration](20-configuration.md#host-overrides) for the browser metadata format.
 
