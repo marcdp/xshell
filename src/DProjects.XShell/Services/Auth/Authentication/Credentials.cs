@@ -14,7 +14,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         public required string Value { get; init; }
     }
 
-    /// <summary>Retrieves credentials scoped to an exact, case-sensitive authentication scheme name.</summary>
+    // Retrieves credentials scoped to an exact, case-sensitive authentication scheme name.
     public interface ICredentialSource<T> {
         ValueTask<IReadOnlyDictionary<string, T>> GetAsync(string scheme, CancellationToken cancellationToken);
     }

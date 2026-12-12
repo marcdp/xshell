@@ -28,7 +28,9 @@ See [Configuration](../10-architecture/20-configuration.md) and [ADR-0002](../60
 
 ## Repository index schemas
 
-`xshell/schemas/repository-index.schema.json` describes the root `index.json` shared by Development and Production. The `modules` map contains
+`xshell/schemas/authored-repository-index.schema.json` describes the optional source repository's root `index.json`. It accepts repository metadata only.
+Development and Production share the metadata vocabulary and use `xshell/schemas/repository-index.schema.json` for their generated catalogs.
+The generated `modules` map contains
 a `versions` map for each Module and the XShell framework. Every version entry carries a manifest URL, the selected generation hash, and direct
 dependency references in declaration order. Production entries use the full 64-character lowercase hexadecimal SHA-256 generation hash and require
 an `integrity` string for the exact published manifest bytes. Bootstrap requires native Fetch verification with this digest before consuming a

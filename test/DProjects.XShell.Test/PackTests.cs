@@ -122,97 +122,98 @@ namespace DProjects.XShell.Test {
             foreach (var id in new[] { ModuleId, "xshell" }) AssertPackageFiles(Assert.Single(Directory.GetDirectories(Path.Combine(output, id))));
         }
         [Fact]
-        public async Task RepositoryMetadata_CliPreservesMetadataAcrossPublicationAndGenerationReplacement() {
-            // Verify that repository metadata cli preserves metadata across publication and generation replacement.
+        public async Task RepositoryMetadata_IsReplacedOrPreservedAccordingToTheSource() {
+            // Publish all authored metadata and compare the Development and Production representations.
             using var workspace = new TemporaryDirectory();
-            var source = CreateModuleSource(workspace.PathFor("source"));
-            var extra = CreateModuleSource(workspace.PathFor("extra"), moduleId: "extra");
+            var source = workspace.PathFor("source");
+            var module = CreateModuleSource(Path.Combine(source, ModuleId));
+            var extra = CreateModuleSource(Path.Combine(workspace.PathFor("extra-source"), "extra"), moduleId: "extra");
             var output = workspace.PathFor("repository");
             var catalogPath = Path.Combine(output, "index.json");
+            var sourceIndex = Path.Combine(source, "index.json");
+            const string authored = """
+                {
+                    "id": "test", "label": "Test", "description": "Original modules.", "author": "Author",
+                    "website": "https://example.test", "icon": "x-module", "tags": ["ui", "framework"]
+                }
+                """;
+            File.WriteAllText(sourceIndex, authored);
+            var token = TestContext.Current.CancellationToken;
+            using var development = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(source, token));
 
-            // Publish a new catalog with all metadata and retain it when a second module is added.
-            await RunPackAsync(source, "--id", "xshell-official", "--label", "Official", "--description", "Production modules.",
-                "--author", "XShell Team", "--website", "https://example.test", "--icon", "x-module", "--tags", "ui", "--tags=framework");
-            var initial = AssertOfficialMetadata().GetProperty("modules").GetProperty(ModuleId);
-            await RunPackAsync(extra);
-            var modules = AssertOfficialMetadata().GetProperty("modules");
+            await ExecutePackAsync(source, output);
+            var initial = ReadCatalog();
+            Assert.Equal(Metadata(development.RootElement), Metadata(initial));
+            Assert.Equal(authored, File.ReadAllText(sourceIndex));
+
+            // A standalone module preserves the destination and treats its own index as a resource.
+            File.WriteAllText(Path.Combine(Path.GetDirectoryName(extra)!, "index.json"), """{ "label": "Parent metadata" }""");
+            File.WriteAllText(Path.Combine(extra, "index.json"), """{ "label": "Module resource" }""");
+            await ExecutePackAsync(extra, output);
+            Assert.Equal(Metadata(initial), Metadata(ReadCatalog()));
+            var standalone = workspace.PathFor("standalone");
+            await ExecutePackAsync(extra, standalone);
+            using var standaloneIndex = JsonDocument.Parse(File.ReadAllText(Path.Combine(standalone, "index.json")));
+            Assert.Equal("", standaloneIndex.RootElement.GetProperty("label").GetString());
+            Assert.Empty(standaloneIndex.RootElement.GetProperty("tags").EnumerateArray());
+
+            // A repository without an index preserves metadata while replacing a package generation.
+            File.Delete(sourceIndex);
+            File.WriteAllText(Path.Combine(module, "data", "value.txt"), "replacement content");
+            await ExecutePackAsync(source, output);
+            var replacement = ReadCatalog();
+            Assert.Equal(Metadata(initial), Metadata(replacement));
+            var modules = replacement.GetProperty("modules");
             Assert.Equal(["extra", ModuleId], modules.EnumerateObject().Select(item => item.Name));
-            Assert.Equal(initial.GetRawText(), modules.GetProperty(ModuleId).GetRawText());
+            Assert.NotEqual(initial.GetProperty("modules").GetProperty(ModuleId).GetRawText(), modules.GetProperty(ModuleId).GetRawText());
+            Assert.Single(Directory.GetDirectories(Path.Combine(output, ModuleId)));
 
-            // Replace the selected generation at the same version with every metadata flag omitted.
-            File.WriteAllText(Path.Combine(source, "data", "value.txt"), "replacement content");
-            await RunPackAsync(source);
-            var replacementModules = AssertOfficialMetadata().GetProperty("modules");
-            var replacement = replacementModules.GetProperty(ModuleId);
-            var replacementVersion = Assert.Single(replacement.GetProperty("versions").EnumerateObject());
-            Assert.Equal(ModuleVersion, replacementVersion.Name);
-            Assert.NotEqual(initial.GetProperty("versions").GetProperty(ModuleVersion).GetProperty("hash").GetString(),
-                replacementVersion.Value.GetProperty("hash").GetString());
-            Assert.NotEqual(initial.GetProperty("versions").GetProperty(ModuleVersion).GetProperty("integrity").GetString(),
-                replacementVersion.Value.GetProperty("integrity").GetString());
-            Assert.Equal(modules.GetProperty("extra").GetRawText(), replacementModules.GetProperty("extra").GetRawText());
+            // An authored partial index replaces the complete metadata and retains unrelated package selections.
+            File.WriteAllText(sourceIndex, """{ "label": "Updated" }""");
+            await ExecutePackAsync(source, output);
+            Assert.Equal(("Updated", ""), (ReadCatalog().GetProperty("label").GetString(), ReadCatalog().GetProperty("description").GetString()));
+            Assert.Empty(ReadCatalog().GetProperty("tags").EnumerateArray());
+            File.WriteAllText(sourceIndex, "{}");
+            await ExecutePackAsync(source, output);
+            var cleared = ReadCatalog();
+            Assert.All(Metadata(cleared), property => Assert.Equal(property.Name == "tags" ? "[]" : "\"\"", property.Value));
+            Assert.Equal(modules.GetRawText(), cleared.GetProperty("modules").GetRawText());
 
-            // Update and explicitly clear individual metadata fields through the CLI.
-            await RunPackAsync(source, "--label", "Stable", "--tags", "stable");
-            AssertTags(AssertMetadata("xshell-official", "Stable", "Production modules.", "XShell Team", "https://example.test", "x-module"), "stable");
-            await RunPackAsync(source, "--description", "Stable modules.");
-            AssertMetadata("xshell-official", "Stable", "Stable modules.", "XShell Team", "https://example.test", "x-module");
-            await RunPackAsync(source, "--website", "https://stable.example.test");
-            AssertMetadata("xshell-official", "Stable", "Stable modules.", "XShell Team", "https://stable.example.test", "x-module");
-            await RunPackAsync(source, "--id", "xshell-stable");
-            AssertMetadata("xshell-stable", "Stable", "Stable modules.", "XShell Team", "https://stable.example.test", "x-module");
-            await RunPackAsync(source, "--label=");
-            AssertMetadata("xshell-stable", "", "Stable modules.", "XShell Team", "https://stable.example.test", "x-module");
-            await RunPackAsync(source, "--description", "");
-            AssertMetadata("xshell-stable", "", "", "XShell Team", "https://stable.example.test", "x-module");
-            await RunPackAsync(source, "--author=", "--website=", "--icon=");
-            AssertMetadata("xshell-stable", "", "");
-            await RunPackAsync(source, "--id=", "--tags=");
-            AssertTags(AssertMetadata("", "", ""));
-            Assert.Equal(replacement.GetRawText(), AssertMetadata("", "", "").GetProperty("modules").GetProperty(ModuleId).GetRawText());
-            Assert.False(File.Exists(Path.Combine(output, ModuleId, "index.json")));
-
-            async Task RunPackAsync(string input, params string[] flags) {
-                // Execute Pack against the fixture source and require a successful exit.
-                Assert.Equal(0, await Program.Main(["pack", input, output, .. flags]));
-            }
-            JsonElement AssertOfficialMetadata() {
-                // Check that the official catalog's published identity and presentation metadata match the fixture.
-                var catalog = AssertMetadata("xshell-official", "Official", "Production modules.", "XShell Team", "https://example.test", "x-module");
-                AssertTags(catalog, "ui", "framework");
-                return catalog;
-            }
-            JsonElement AssertMetadata(string id, string label, string description, string author = "", string website = "", string icon = "") {
-                // Compare the resource metadata and its properties with the expected descriptor.
+            JsonElement ReadCatalog() {
+                // Capture a snapshot of the published catalog.
                 using var document = JsonDocument.Parse(File.ReadAllText(catalogPath));
-                var root = document.RootElement;
-                Assert.Equal(id, root.GetProperty("id").GetString());
-                Assert.Equal(label, root.GetProperty("label").GetString());
-                Assert.Equal(description, root.GetProperty("description").GetString());
-                Assert.Equal(author, root.GetProperty("author").GetString());
-                Assert.Equal(website, root.GetProperty("website").GetString());
-                Assert.Equal(icon, root.GetProperty("icon").GetString());
-                return root.Clone();
+                return document.RootElement.Clone();
             }
-            static void AssertTags(JsonElement catalog, params string[] tags) {
-                // Compare the catalog's tag sequence with the fixture's expected order.
-                Assert.Equal(tags, catalog.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()));
+            static (string Name, string Value)[] Metadata(JsonElement catalog) {
+                // Compare metadata independently of the Development and Production module entries.
+                return catalog.EnumerateObject().Where(property => property.Name != "modules")
+                    .Select(property => (property.Name, property.Value.GetRawText())).ToArray();
             }
         }
-        [Theory]
-        [InlineData("--tags=UI", "invalid")]
-        [InlineData("--tags=framework", "duplicate")]
-        [InlineData("--tags=", "invalid")]
-        public async Task RepositoryTags_CliRejectsInvalidValuesWithoutPublishing(string flag, string error) {
-            // Verify that repository tags cli rejects invalid values without publishing.
+        [Fact]
+        public async Task InvalidAuthoredIndex_LeavesExistingPublicationIntact() {
+            // Verify that invalid metadata stops publication even when module content has changed.
             using var workspace = new TemporaryDirectory();
-            var source = CreateModuleSource(workspace.PathFor("source"));
+            var source = workspace.PathFor("source");
+            var module = CreateModuleSource(Path.Combine(source, ModuleId));
             var output = workspace.PathFor("repository");
+            await ExecutePackAsync(source, output);
+            var catalogPath = Path.Combine(output, "index.json");
+            var originalCatalog = File.ReadAllText(catalogPath);
+            var generation = Assert.Single(Directory.GetDirectories(Path.Combine(output, ModuleId)));
+            var manifest = File.ReadAllBytes(Path.Combine(generation, "manifest.json"));
+            var archive = File.ReadAllBytes(Path.Combine(generation, "module.zip"));
 
-            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => Program.Main(["pack", source, output, "--tags=framework", flag]));
+            File.WriteAllText(Path.Combine(module, "data", "value.txt"), "replacement content");
+            File.WriteAllText(Path.Combine(source, "index.json"), """{ "modules": {} }""");
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutePackAsync(source, output));
 
-            Assert.Contains($"{error} tag", exception.Message);
-            Assert.False(Directory.Exists(output));
+            Assert.Contains("Authored repository index", exception.Message);
+            Assert.Contains("'modules'", exception.Message);
+            Assert.Equal(originalCatalog, File.ReadAllText(catalogPath));
+            Assert.Equal(generation, Assert.Single(Directory.GetDirectories(Path.Combine(output, ModuleId))));
+            Assert.Equal(manifest, File.ReadAllBytes(Path.Combine(generation, "manifest.json")));
+            Assert.Equal(archive, File.ReadAllBytes(Path.Combine(generation, "module.zip")));
         }
         [Fact]
         public async Task Repository_RejectsDuplicateAuthoredIdentitiesBeforePublishing() {

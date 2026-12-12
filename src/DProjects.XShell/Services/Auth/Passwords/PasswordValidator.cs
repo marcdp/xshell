@@ -8,7 +8,7 @@ using Microsoft.Extensions.Options;
 
 namespace DProjects.XShell.Services.Auth.Passwords {
 
-    /// <summary>Validates a password and returns the current enabled identity, or null on failure.</summary>
+    // Validates a password and returns the current enabled identity, or null on failure.
     public interface IPasswordValidator {
         ValueTask<IdentityRecord?> ValidateAsync(string subject, string password, CancellationToken cancellationToken = default);
     }

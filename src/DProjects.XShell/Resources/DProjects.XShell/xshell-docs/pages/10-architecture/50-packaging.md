@@ -30,18 +30,9 @@ Run Pack with a source directory and a destination local package repository. Ser
 
 ```bash
 xshell pack ./resources/x-demo ./repository
+xshell pack ./resources ./repository
 xshell pack ./resources ./repository --keep-generations
-xshell pack ./resources ./repository --id xshell-official --label "XShell Official" --description "Official XShell modules."
-xshell pack ./resources ./repository --author "XShell Team" --website "https://example.test" --icon "x-module"
-xshell pack ./resources ./repository --tags framework --tags ui --tags utilities
 ```
-
-The optional `--id`, `--label`, `--description`, `--author`, `--website`, and `--icon` flags set repository metadata independently. Omitting a flag
-preserves its field on incremental publication and defaults it to an empty string in a new repository. Use an empty value, such as `--id=`, to clear it.
-Repeat `--tags` once per tag to replace the entire ordered collection. Omit `--tags` to preserve the published tags or to use `[]` for a new repository.
-Use `--tags=` by itself to clear all tags. Pack rejects invalid identifiers and duplicates.
-If stored tags are invalid, supply valid replacement tags or clear them explicitly to publish. Pack uses the default empty string for an
-omitted flag whose stored descriptive value is missing or has a different type.
 
 When the source has a `manifest.json` or `manifest.jsonc`, Pack builds that module. Otherwise, Pack checks the source directory's immediate children
 for manifests and skips directories without one, such as `bootstrap`. Pack rejects ambiguous or invalid manifests, duplicate module IDs, and empty
@@ -117,6 +108,20 @@ Both environments publish dependencies in declaration order. Bootstrap traverses
 dependency map retains its declaration order in canonical and published manifests and in the metadata returned by the package builder. Other JSON
 object keys are still sorted for canonical hashing. A package produced by an earlier Pack that sorted its dependency map can now have a new hash
 for the same authored source. Use `--keep-generations` to keep the earlier generation available.
+
+## Source repository metadata
+
+The optional `index.json` in the source repository root contains the strings `id`, `label`, `description`, `author`, `website`, and `icon`,
+and the ordered `tags` array. Use strict JSON with unique properties and unique lowercase tag identifiers such as `ui` or `file-management`.
+The authored file permits only metadata fields. Development middleware and Pack generate the `modules` dictionary from module manifests.
+
+Development reads that file on each catalog request and uses empty defaults for any omitted field. When Pack publishes a repository with an
+authored index, it replaces the destination's complete metadata. Omitted strings become `""`, omitted tags become `[]`, and `{}` clears all fields.
+Invalid authored metadata stops Pack before publication.
+
+When the source repository has no authored index, Pack preserves the destination metadata. Publishing an individual module also preserves
+destination metadata and reads neither the module's own index nor its parent's index as repository metadata. In either case a new destination
+starts with empty metadata.
 
 ## Production index documents
 
@@ -213,8 +218,9 @@ through that mapping may fail. Cached ZIPs may still serve requests, but continu
 
 Production repositories using legacy 16-character hashes or missing artifact integrity require regeneration. Pack rejects their catalogs and leaves
 their selections and immutable artifacts intact. Build into a fresh destination and pack every required semantic version from its corresponding
-source revision. To preserve repository metadata, pass the old `id`, `label`, `description`, `author`, `website`, and `icon` through their
-matching Pack flags. Repeat `--tags` in the published order. Subsequent invocations preserve metadata fields whose flags are omitted.
+source revision. To preserve repository metadata, copy the previous catalog's metadata fields into the
+[authored source index](#source-repository-metadata), keeping tags in their published order. Move metadata from existing Pack scripts into
+the same file and remove the metadata arguments.
 
 XShell is alpha software. Deploy the updated host bootstrap with the regenerated catalog and its packages. The full digest gives regenerated
 packages distinct manifest URLs and virtual asset paths. Reload existing tabs after an incompatible Service Worker update.

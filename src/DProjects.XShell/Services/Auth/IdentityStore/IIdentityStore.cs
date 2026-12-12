@@ -1,6 +1,6 @@
 namespace DProjects.XShell.Services.Auth.IdentityStore {
 
-    /// <summary>Reads local identities in the trust scope of one issuer.</summary>
+    // Reads local identities in the trust scope of one issuer.
     public interface IIdentityStore {
         string Issuer { get; }
 

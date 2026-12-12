@@ -91,8 +91,13 @@ namespace DProjects.XShell.Test {
 
             var catalog = RepositoryIndexBuilder.ParseProduction(File.ReadAllText(catalogPath));
             Assert.Equal(package.Hash, catalog.Modules["demo"][package.Version].Hash);
-            Assert.Equal(initial with { Label = "After", Tags = catalog.Metadata.Tags }, catalog.Metadata);
-            Assert.Equal(initial.Tags, catalog.Metadata.Tags);
+            Assert.Equal("After", catalog.Metadata.Label);
+            Assert.Equal("", catalog.Metadata.Id);
+            Assert.Equal("", catalog.Metadata.Description);
+            Assert.Equal("", catalog.Metadata.Author);
+            Assert.Equal("", catalog.Metadata.Website);
+            Assert.Equal("", catalog.Metadata.Icon);
+            Assert.Empty(catalog.Metadata.Tags!);
             Assert.Equal(publishedBytes, File.ReadAllBytes(manifest));
             Assert.Equal(modified, File.GetLastWriteTimeUtc(manifest));
             Assert.False(Directory.Exists(staging));
@@ -201,7 +206,7 @@ namespace DProjects.XShell.Test {
             // Verify that invalid catalog tags can be replaced explicitly.
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
             try {
-                // Preserve the catalog when omitted tags would retain invalid metadata.
+                // Preserve the catalog when no authored metadata can replace the invalid tags.
                 var repository = Directory.CreateDirectory(Path.Combine(workspace.FullName, "repository")).FullName;
                 var catalogPath = Path.Combine(repository, "index.json");
                 var original = $$"""{ "label": "Existing", "tags": {{tags}}, "modules": {} }""";
@@ -214,11 +219,11 @@ namespace DProjects.XShell.Test {
                 Assert.Equal(original, File.ReadAllText(catalogPath));
                 Assert.False(Directory.Exists(Path.Combine(repository, "demo")));
 
-                // Preserve the existing label and publish valid replacement tags in the supplied order.
+                // Replace the metadata and publish valid tags in the supplied order.
                 var metadata = default(RepositoryMetadata) with { Tags = ["ui", "framework"] };
                 await publisher.PublishAsync(repository, async (_, _) => [await BuildAsync(workspace.FullName, "demo")], token, metadata);
                 using var catalog = JsonDocument.Parse(File.ReadAllText(catalogPath));
-                Assert.Equal("Existing", catalog.RootElement.GetProperty("label").GetString());
+                Assert.Equal("", catalog.RootElement.GetProperty("label").GetString());
                 Assert.Equal(metadata.Tags, catalog.RootElement.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()));
                 Assert.True(catalog.RootElement.GetProperty("modules").TryGetProperty("demo", out _));
             } finally {

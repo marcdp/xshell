@@ -3,7 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Services.Auth.IdentityStore {
 
-    /// <summary>Registers a local identity store and its supported credential sources during startup.</summary>
+    // Registers a local identity store and its supported credential sources during startup.
     public interface IIdentityStoreRegistrar {
         void Register(IServiceCollection services, RegistrarOptions options);
     }

@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Cryptography.KeyDerivation;
 
 namespace DProjects.XShell.Services.Auth.Passwords {
 
-    /// <summary>Retrieves a password verifier for an exact identity subject.</summary>
+    // Retrieves a password verifier for an exact identity subject.
     public interface IPasswordCredentialSource {
         ValueTask<PasswordCredential?> FindAsync(string subject, CancellationToken cancellationToken = default);
     }

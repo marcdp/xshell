@@ -221,13 +221,13 @@ When generating, modifying, or refactoring code for XShell, follow these convent
 
    Add additional single-line comments before meaningful functional blocks when necessary. Avoid redundant comments that merely describe individual statements or repeat the method name.
 
-   Apply these rules to all implemented methods, constructors, operators, and local functions, regardless of their accessibility, complexity, or containing class. This includes methods declared inside nested classes and records.
+   Apply these rules to all implemented methods, operators, and local functions, regardless of their accessibility, complexity, or containing class. This includes methods declared inside nested classes and records.
 
    Do not introduce method bodies for abstract, extern, or interface method declarations that do not provide an implementation.
 
    Preserve functionality, signatures, accessibility, and public APIs when converting expression-bodied methods to block-bodied methods.
 
-10. **C# class documentation:** Place a short, meaningful single-line `//` comment before each top-level class declaration, describing its purpose and primary responsibility.
+10. **C# class documentation:** Place a short, meaningful single-line `//` comment before each top-level class or interface declaration, describing its purpose and primary responsibility.
 
     Do not prefix the comment with `class:` or repeat the class name unnecessarily. Focus on what the class does and why it exists rather than how it implements its functionality.
 

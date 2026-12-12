@@ -632,10 +632,11 @@ test("pack rejects incompatible legacy catalogs and preserves their selections a
 
 test("pack rejects truncated generation catalogs without changing legacy files or metadata", t => {
     const root = fixture(t);
-    const source = join(root, "demo");
+    const source = join(root, "source");
     const output = join(root, "repository");
-    module(source, "demo");
-    const [current] = successfulPack(source, output, "--label", "Existing repository", "--tags", "demo");
+    module(join(source, "demo"), "demo");
+    writeFileSync(join(source, "index.json"), JSON.stringify({ label: "Existing repository", tags: ["demo"] }));
+    const [current] = successfulPack(source, output);
     const catalogPath = join(output, "index.json");
     const catalog = readDescriptor(catalogPath);
     const entry = catalog.modules.demo.versions["1.0.0"];

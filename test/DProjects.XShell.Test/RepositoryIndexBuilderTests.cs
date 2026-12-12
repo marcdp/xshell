@@ -28,6 +28,71 @@ namespace DProjects.XShell.Test {
 
         // methods
         [Fact]
+        public async Task AuthoredMetadata_DistinguishesMissingEmptyAndPartialIndexes() {
+            // Read the optional source file without applying defaults until serialization.
+            using var files = new Files();
+            Directory.CreateDirectory(files.Root);
+            var token = TestContext.Current.CancellationToken;
+            Assert.Null(await RepositoryIndexBuilder.ReadAuthoredMetadataAsync(files.Root, token));
+
+            files.Write("index.json", "{}");
+            Assert.Equal(default(RepositoryMetadata), (await RepositoryIndexBuilder.ReadAuthoredMetadataAsync(files.Root, token))!.Value);
+
+            files.Write("index.json", """{ "label": "", "tags": [] }""");
+            var partial = (await RepositoryIndexBuilder.ReadAuthoredMetadataAsync(files.Root, token))!.Value;
+            Assert.Equal("", partial.Label);
+            Assert.Null(partial.Description);
+            Assert.Empty(partial.Tags!);
+        }
+        [Theory]
+        [InlineData("{", "invalid JSON")]
+        [InlineData("[]", "must contain an object")]
+        [InlineData("""{ "label": "first", "label": "second" }""", "invalid JSON")]
+        [InlineData("""{ "id": 123 }""", "'id' must be a string")]
+        [InlineData("""{ "author": null }""", "'author' must be a string")]
+        [InlineData("""{ "tags": "framework" }""", "array of strings")]
+        [InlineData("""{ "tags": [123] }""", "array of strings")]
+        [InlineData("""{ "tags": ["Framework"] }""", "invalid tag")]
+        [InlineData("""{ "tags": ["framework", "framework"] }""", "duplicate tag")]
+        [InlineData("""{ "other": true }""", "unexpected property 'other'")]
+        [InlineData("""{ "modules": {} }""", "unexpected property 'modules'")]
+        public async Task AuthoredMetadata_RejectsInvalidIndexes(string json, string message) {
+            // Include the path and reason when authored metadata is invalid.
+            using var files = new Files();
+            files.Write("index.json", json);
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                RepositoryIndexBuilder.ReadAuthoredMetadataAsync(files.Root, TestContext.Current.CancellationToken));
+
+            Assert.Contains($"Authored repository index '{files.PathFor("index.json")}'", exception.Message);
+            Assert.Contains(message, exception.Message);
+        }
+        [Fact]
+        public async Task AuthoredMetadata_RejectsDirectoryInPlaceOfIndex() {
+            // Distinguish an occupied index path from a missing file.
+            using var files = new Files();
+            Directory.CreateDirectory(files.PathFor("index.json"));
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                RepositoryIndexBuilder.ReadAuthoredMetadataAsync(files.Root, TestContext.Current.CancellationToken));
+
+            Assert.Contains("must be a file within the source repository", exception.Message);
+        }
+        [Fact]
+        public async Task AuthoredMetadata_RejectsSymbolicLinksOutsideTheSourceRoot() {
+            // Prevent the metadata reader from following an index to a sibling directory.
+            using var files = new Files();
+            files.Write("external/index.json", """{ "label": "Outside" }""");
+            var source = Directory.CreateDirectory(files.PathFor("source"));
+            try {
+                File.CreateSymbolicLink(Path.Combine(source.FullName, "index.json"), files.PathFor("external/index.json"));
+            } catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or PlatformNotSupportedException) {
+                Assert.Skip($"Symbolic link creation is unavailable: {exception.Message}");
+            }
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                RepositoryIndexBuilder.ReadAuthoredMetadataAsync(source.FullName, TestContext.Current.CancellationToken));
+            Assert.Contains("must be a file within the source repository", error.Message);
+        }
+        [Fact]
         public async Task EmptyRepository_ProducesEmptyModules() {
             // Verify that empty repository produces empty modules.
             using var files = new Files();

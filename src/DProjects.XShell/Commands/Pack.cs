@@ -9,7 +9,6 @@ namespace DProjects.XShell.Commands {
     [Description("Build and incrementally publish a local XShell module repository")]
     [Example("xshell pack ./resources/x-demo ./repository", "Package a single source module")]
     [Example("xshell pack ./resources ./repository", "Package every module in a source repository")]
-    [Example("xshell pack ./resources ./repository --tags framework --tags ui", "Publish a repository with ordered tags")]
     [Example("xshell pack ./resources ./repository --keep-generations", "Publish and keep superseded generations")]
     public class Pack(IEnvironment environment) : ICommand {
 
@@ -18,21 +17,6 @@ namespace DProjects.XShell.Commands {
         public string Source { get; init; } = "";
         [Argument(1, "Destination local package repository directory", "")]
         public string Output { get; init; } = "";
-        // An empty array represents an omitted flag, leaving an explicit empty string available to clear the value.
-        [Flag('r', "Repository ID (pass an empty string to clear it)", new string[] { })]
-        public string[] Id { get; init; } = [];
-        [Flag('l', "Repository label (pass an empty string to clear it)", new string[] { })]
-        public string[] Label { get; init; } = [];
-        [Flag('d', "Repository description (pass an empty string to clear it)", new string[] { })]
-        public string[] Description { get; init; } = [];
-        [Flag('a', "Repository author (pass an empty string to clear it)", new string[] { })]
-        public string[] Author { get; init; } = [];
-        [Flag('w', "Repository website (pass an empty string to clear it)", new string[] { })]
-        public string[] Website { get; init; } = [];
-        [Flag('i', "Repository icon (pass an empty string to clear it)", new string[] { })]
-        public string[] Icon { get; init; } = [];
-        [Flag('t', "Repository tags (repeat for each tag, or use --tags= alone to clear all tags)", new string[] { })]
-        public string[] Tags { get; init; } = [];
         [Flag('k', "Keep superseded generations of published versions", false)]
         public bool KeepGenerations { get; init; }
 
@@ -48,14 +32,16 @@ namespace DProjects.XShell.Commands {
                 throw new InvalidOperationException("Source and output directories must not contain one another.");
             }
 
+            // A manifest at the source root identifies an individual module.
+            cancellationToken.ThrowIfCancellationRequested();
+            var manifest = ModuleManifest.FindManifest(sourcePath);
+            var metadata = manifest == null ? await RepositoryIndexBuilder.ReadAuthoredMetadataAsync(sourcePath, cancellationToken) : null;
+
             // Pass the source location so publication can protect it before recovering staging.
-            string[]? tags = Tags switch { [] => null, [""] => [], _ => Tags };
-            var metadata = new RepositoryMetadata(Id.LastOrDefault(), Label.LastOrDefault(), Description.LastOrDefault(), Author.LastOrDefault(),
-                Website.LastOrDefault(), Icon.LastOrDefault(), tags);
             var packages = await new RepositoryPublisher().PublishAsync(outputPath, async (workspace, token) => {
                 // Validate every source manifest before building the canonical packages.
                 var builder = new PackageBuilder();
-                var modules = await FindSourceModulesAsync(sourcePath, builder, token);
+                var modules = await FindSourceModulesAsync(sourcePath, manifest, builder, token);
                 var staged = new List<BuiltPackage>();
                 foreach (var module in modules) {
                     token.ThrowIfCancellationRequested();
@@ -70,10 +56,9 @@ namespace DProjects.XShell.Commands {
         }
 
         // methods private
-        private static async Task<SourceModule[]> FindSourceModulesAsync(string sourcePath, PackageBuilder builder, CancellationToken cancellationToken) {
+        private static async Task<SourceModule[]> FindSourceModulesAsync(string sourcePath, string? manifest, PackageBuilder builder, CancellationToken cancellationToken) {
             // a manifest in the source directory takes precedence over its immediate children
             cancellationToken.ThrowIfCancellationRequested();
-            var manifest = ModuleManifest.FindManifest(sourcePath);
             var directories = manifest != null ? [sourcePath] : Directory.GetDirectories(sourcePath).Order(StringComparer.Ordinal).ToArray();
             var modules = new Dictionary<string, SourceModule>(StringComparer.Ordinal);
             foreach (var directory in directories) {

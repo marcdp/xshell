@@ -13,25 +13,16 @@ namespace DProjects.XShell.Middlewares {
         // inner classes
         public sealed class Options {
             public string Directory { get; init; } = "";
-            public string? Id { get; init; }
-            public string? Label { get; init; }
-            public string? Description { get; init; }
-            public string? Author { get; init; }
-            public string? Website { get; init; }
-            public string? Icon { get; init; }
-            public string[]? Tags { get; init; }
         }
 
         // fields
         private readonly Func<HttpContext, PathString, Task> mServePhysicalFiles;
         private readonly PhysicalFilePipeline mFiles;
-        private readonly Options mOptions;
         private readonly Services.Packaging.RepositoryIndexBuilder mRepositoryIndexBuilder = new();
 
         // ctor
         public DevRepositoryMiddleware(RequestDelegate next, IServiceProvider services, Options options, IHostEnvironment environment,
             IHostApplicationLifetime lifetime, ServerConfigurationContext? configuration = null) {
-            mOptions = options;
             mFiles = new PhysicalFilePipeline(options.Directory, environment, configuration);
             mServePhysicalFiles = mFiles.Build(services, next, lifetime, SetNoCacheHeaders);
         }
@@ -163,12 +154,9 @@ namespace DProjects.XShell.Middlewares {
         }
         private async Task<bool> TryServeRepositoryIndexAsync(HttpContext context, string relativePath) {
             // Generate the repository catalog from the current descriptors on disk.
-            if (relativePath != "/index.json") return false;
+            if (!relativePath.TrimStart('/').Equals("index.json", StringComparison.OrdinalIgnoreCase)) return false;
             try {
-                // generate the repository catalog on demand
-                var metadata = new Services.Packaging.RepositoryMetadata(mOptions.Id, mOptions.Label, mOptions.Description, mOptions.Author, mOptions.Website,
-                    mOptions.Icon, mOptions.Tags);
-                var json = await mRepositoryIndexBuilder.BuildAsync(mFiles.DirectoryPath, context.RequestAborted, mFiles.Contains, metadata);
+                var json = await mRepositoryIndexBuilder.BuildAsync(mFiles.DirectoryPath, context.RequestAborted, mFiles.Contains);
                 await WriteGeneratedResponseAsync(context, json, "application/json");
             } catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException) {
                 context.Response.StatusCode = StatusCodes.Status500InternalServerError;

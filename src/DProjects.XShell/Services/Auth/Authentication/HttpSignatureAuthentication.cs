@@ -33,7 +33,6 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         }
 
         // fields
-        /// <summary>DI service key for the identity store signature credential source.</summary>
         public const string IdentityStoreCredentialSource = "identityStore";
 
         // methods
@@ -90,7 +89,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         public bool UseIdentityStore { get; set; }
     }
 
-    /// <summary>A validated signature verification key associated with an identity subject.</summary>
+    // A validated signature verification key associated with an identity subject.
     public sealed class HttpSignatureCredential {
 
         // fields

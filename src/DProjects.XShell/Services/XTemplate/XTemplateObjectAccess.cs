@@ -11,7 +11,7 @@ namespace DProjects.XShell.Services.XTemplate {
         IEnumerable<KeyValuePair<string, object?>> GetMembers(object value);
     }
 
-    /// <summary>Explicitly exposes public instance properties and fields as XTemplate members.</summary>
+    // Explicitly exposes public instance properties and fields as XTemplate members.
     public sealed class XTemplateReflectionObjectAdapter : IXTemplateObjectAdapter {
 
         // methods

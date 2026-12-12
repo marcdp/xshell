@@ -70,7 +70,7 @@ The [development demo configuration](config/server.demo.jsonc) supports the Cook
 From the `xshell` repository root:
 
 ```bash
-dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- pack src/DProjects.XShell/Resources/DProjects.XShell dist --id xshell-demo
+dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- pack src/DProjects.XShell/Resources/DProjects.XShell dist
 ```
 
 Follow the [production hosting instructions](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/40-hosting.md#static-production-hosting)

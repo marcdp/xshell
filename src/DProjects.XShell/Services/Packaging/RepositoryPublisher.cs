@@ -14,7 +14,7 @@ namespace DProjects.XShell.Services.Packaging {
         // methods
         internal async Task<IReadOnlyList<BuiltPackage>> PublishAsync(string repositoryPath,
             Func<string, CancellationToken, Task<IReadOnlyList<BuiltPackage>>> buildPackages, CancellationToken cancellationToken,
-            RepositoryMetadata metadata = default, bool keepGenerations = false, Func<string, Task>? reportWarning = null, string? sourcePath = null) {
+            RepositoryMetadata? metadata = null, bool keepGenerations = false, Func<string, Task>? reportWarning = null, string? sourcePath = null) {
             // Hold the stable sibling lock from catalog read through post-commit cleanup.
             cancellationToken.ThrowIfCancellationRequested();
             repositoryPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(repositoryPath));
@@ -28,7 +28,7 @@ namespace DProjects.XShell.Services.Packaging {
             var catalogPath = Path.Combine(repositoryPath, IndexName);
             RequireFilePath(catalogPath);
             var previousContent = File.Exists(catalogPath) ? await File.ReadAllTextAsync(catalogPath, cancellationToken) : null;
-            var previous = previousContent == null ? null : RepositoryIndexBuilder.ParseProduction(previousContent, readTags: metadata.Tags == null);
+            var previous = previousContent == null ? null : RepositoryIndexBuilder.ParseProduction(previousContent, readTags: metadata == null);
             var directories = Directory.Exists(repositoryPath) ? Directory.GetDirectories(repositoryPath) : [];
             if ((previous == null || previous.Modules.Count == 0) && directories.Any(directory => ModuleIds.IsValid(Path.GetFileName(directory))
                 && File.Exists(Path.Combine(directory, IndexName)))) {

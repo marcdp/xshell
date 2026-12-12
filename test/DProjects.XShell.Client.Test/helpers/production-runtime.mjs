@@ -2604,10 +2604,8 @@ async function runSite(packages, name, prefix) {
         assert.equal(config.app.environment, "Production");
         assert.equal(config.app.basePath, prefix);
         assert.equal(config.app.params.integration, "packed + static");
-        assert.deepEqual(config.app.repositories, [
-            { id: packageOrigin + "/repository/index.json", url: packageOrigin + "/repository/index.json",
-                label: "", description: "", author: "", website: "", icon: "", tags: developmentCatalog.tags }
-        ]);
+        const { modules, ...repositoryMetadata } = developmentCatalog;
+        assert.deepEqual(config.app.repositories, [{ ...repositoryMetadata, url: packageOrigin + "/repository/index.json" }]);
         assert.equal(config.xshell.services.temp.options.url, prefix + "/temp");
         assert.equal(config.xshell.services.areas.options.default, "cookbook");
         assert.ok(config.xshell.services.menus.options.definitions.cookbook);
@@ -2756,7 +2754,7 @@ try {
     const [ready] = await once(input, "line");
     input.close();
     assert.equal(ready, "ready");
-    const first = await pack(resources, ...developmentCatalog.tags.flatMap(tag => ["--tags", tag]));
+    const first = await pack(resources);
     const {files, packages} = await verifyRepository();
     assert.deepEqual(first, [...packages.keys()].sort().map(id => packages.get(id).manifestPath));
     const original = await snapshot(files);

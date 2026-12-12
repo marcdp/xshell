@@ -21,10 +21,10 @@ namespace DProjects.XShell.Services.Packaging {
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
         // methods
-        public async Task<string> BuildAsync(string repositoryPath, CancellationToken cancellationToken = default, Func<string, bool>? isContained = null,
-            RepositoryMetadata metadata = default) {
+        public async Task<string> BuildAsync(string repositoryPath, CancellationToken cancellationToken = default, Func<string, bool>? isContained = null) {
             // Build the repository catalog from the currently available module descriptors.
             ArgumentException.ThrowIfNullOrWhiteSpace(repositoryPath);
+            var metadata = await ReadAuthoredMetadataAsync(repositoryPath, cancellationToken);
 
             // Discover the authored generation of every module in the Development repository.
             var modules = new Dictionary<string, Dictionary<string, RepositoryVersionEntry>>(StringComparer.Ordinal);
@@ -37,27 +37,36 @@ namespace DProjects.XShell.Services.Packaging {
                 var info = await ModuleManifest.ReadManifestAsync(manifest, cancellationToken);
                 modules.Add(info.Module, new(StringComparer.Ordinal) { [info.Version] = new("dev", info.Dependencies) });
             }
-            return CreateJson(new(metadata, modules));
+            return CreateJson(new(metadata ?? default, modules));
+        }
+        internal static async Task<RepositoryMetadata?> ReadAuthoredMetadataAsync(string repositoryPath, CancellationToken cancellationToken) {
+            // Locate the optional source file inside the physical repository root.
+            cancellationToken.ThrowIfCancellationRequested();
+            var root = PhysicalPaths.ResolveLinks(new DirectoryInfo(repositoryPath));
+            var file = new FileInfo(Path.Combine(root, "index.json"));
+            var context = $"Authored repository index '{file.FullName}'";
+            FileAttributes attributes;
+            try {
+                attributes = File.GetAttributes(file.FullName);
+            } catch (FileNotFoundException) {
+                return null;
+            }
+            var resolved = PhysicalPaths.ResolveLinks(file);
+            if ((attributes & FileAttributes.Directory) != 0 || !PhysicalPaths.IsStrictlyInside(resolved, root) || !File.Exists(resolved)) {
+                throw new InvalidOperationException($"{context} must be a file within the source repository.");
+            }
+
+            // Validate present metadata independently of the generated module catalog.
+            using var document = ParseIndex(await File.ReadAllTextAsync(resolved, cancellationToken), context);
+            return ReadMetadata(document.RootElement, context, authored: true);
         }
         internal static RepositoryIndex ParseProduction(string json, bool readTags = true) {
-            // Read the authoritative catalog as strict JSON, with unique names in every object.
+            // Read the published selections and the metadata that may be retained.
             const string context = "Production repository index";
-            JsonDocument document;
-            try {
-                document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
-            } catch (JsonException exception) {
-                throw new InvalidOperationException($"{context} contains invalid JSON: {exception.Message}", exception);
-            }
-            using (document) {
+            using (var document = ParseIndex(json, context)) {
                 var root = document.RootElement;
-                if (root.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"{context} must contain an object.");
-                foreach (var property in root.EnumerateObject()) {
-                    if (property.Name is not ("id" or "label" or "description" or "author" or "website" or "icon" or "tags" or "modules")) {
-                        throw new InvalidOperationException($"{context} contains unexpected property '{property.Name}'.");
-                    }
-                }
+                var metadata = ReadMetadata(root, context, authored: false, readTags);
                 var declaredModules = RequireProperty(root, "modules", JsonValueKind.Object, context);
-                var metadata = ReadMetadata(root, readTags);
                 var modules = new Dictionary<string, Dictionary<string, RepositoryVersionEntry>>(StringComparer.Ordinal);
                 foreach (var module in declaredModules.EnumerateObject()) {
                     ValidateModuleId(module.Name);
@@ -91,7 +100,7 @@ namespace DProjects.XShell.Services.Packaging {
                 return new(metadata, modules);
             }
         }
-        internal static RepositoryIndex MergeProduction(RepositoryIndex? existing, IEnumerable<BuiltPackage> packages, RepositoryMetadata metadata = default) {
+        internal static RepositoryIndex MergeProduction(RepositoryIndex? existing, IEnumerable<BuiltPackage> packages, RepositoryMetadata? metadata = null) {
             // Preserve all existing selections and require one incoming selection per module and version.
             var modules = existing?.Modules.ToDictionary(module => module.Key, module => new Dictionary<string, RepositoryVersionEntry>(module.Value, StringComparer.Ordinal),
                 StringComparer.Ordinal) ?? new(StringComparer.Ordinal);
@@ -115,11 +124,7 @@ namespace DProjects.XShell.Services.Packaging {
                 }
                 versions[package.Version] = new(package.Hash, package.Dependencies.ToArray(), package.ManifestIntegrity);
             }
-            var previousMetadata = existing?.Metadata ?? default;
-            return new(new RepositoryMetadata(
-                metadata.Id ?? previousMetadata.Id, metadata.Label ?? previousMetadata.Label, metadata.Description ?? previousMetadata.Description,
-                metadata.Author ?? previousMetadata.Author, metadata.Website ?? previousMetadata.Website, metadata.Icon ?? previousMetadata.Icon,
-                metadata.Tags ?? previousMetadata.Tags), modules);
+            return new(metadata ?? existing?.Metadata ?? default, modules);
         }
         internal static string CreateJson(RepositoryIndex index) {
             // Sort module and version keys ordinally while retaining authored dependency order.
@@ -190,19 +195,37 @@ namespace DProjects.XShell.Services.Packaging {
             }
             return property;
         }
-        private static RepositoryMetadata ReadMetadata(JsonElement root, bool readTags) {
-            // Treat non-string descriptive values like omitted fields and validate only the tags being retained.
+        private static JsonDocument ParseIndex(string json, string context) {
+            // Require strict JSON, with unique names in every object.
+            try {
+                return JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            } catch (JsonException exception) {
+                throw new InvalidOperationException($"{context} contains invalid JSON: {exception.Message}", exception);
+            }
+        }
+        private static RepositoryMetadata ReadMetadata(JsonElement root, string context, bool authored, bool readTags = true) {
+            // Share field validation while retaining compatibility with older published catalogs.
+            if (root.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"{context} must contain an object.");
+            foreach (var property in root.EnumerateObject()) {
+                if (property.Name is "id" or "label" or "description" or "author" or "website" or "icon" or "tags") continue;
+                if (!authored && property.Name == "modules") continue;
+                throw new InvalidOperationException($"{context} contains unexpected property '{property.Name}'.");
+            }
             string? ReadString(string name) {
-                // Consume the quoted literal and decode its escape sequences.
-                return root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+                // Allow omitted strings and require supplied authored values to be strings.
+                if (!root.TryGetProperty(name, out var value)) return null;
+                if (value.ValueKind == JsonValueKind.String) return value.GetString();
+                if (authored) throw new InvalidOperationException($"{context} property '{name}' must be a string.");
+                return null;
             }
             string[]? tags = null;
             if (readTags && root.TryGetProperty("tags", out var declared)) {
+                var tagContext = authored ? $"{context} property 'tags'" : "Repository metadata 'tags'";
                 if (declared.ValueKind != JsonValueKind.Array || declared.EnumerateArray().Any(tag => tag.ValueKind != JsonValueKind.String)) {
-                    throw new InvalidOperationException("Repository metadata 'tags' must be an array of strings.");
+                    throw new InvalidOperationException($"{tagContext} must be an array of strings.");
                 }
                 tags = declared.EnumerateArray().Select(tag => tag.GetString()!).ToArray();
-                MetadataTags.Validate(tags, "Repository metadata 'tags'");
+                MetadataTags.Validate(tags, tagContext);
             }
             return new(ReadString("id"), ReadString("label"), ReadString("description"), ReadString("author"),
                 ReadString("website"), ReadString("icon"), tags);

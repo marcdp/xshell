@@ -4,15 +4,9 @@
   "title": "XShell Repository Index",
   "description": "Catalog of modules and their selected versions in an XShell repository.",
   "type": "object",
+  "$ref": "#/$defs/repositoryMetadata",
   "required": ["modules"],
   "properties": {
-    "id": { "type": "string", "description": "Advertised repository identifier." },
-    "label": { "type": "string", "description": "Human-readable repository label." },
-    "description": { "type": "string", "description": "Summary of the repository and its contents." },
-    "author": { "type": "string", "description": "Repository author or publisher." },
-    "website": { "type": "string", "description": "Advertised repository website." },
-    "icon": { "type": "string", "description": "Icon representing the repository." },
-    "tags": { "$ref": "./contract.schema.json#/$defs/tags", "description": "Ordered machine-readable repository classifications." },
     "modules": {
       "type": "object",
       "description": "Version maps keyed by canonical Module ID.",
@@ -20,8 +14,20 @@
       "additionalProperties": { "$ref": "#/$defs/moduleEntry" }
     }
   },
-  "additionalProperties": false,
+  "unevaluatedProperties": false,
   "$defs": {
+    "repositoryMetadata": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Advertised repository identifier." },
+        "label": { "type": "string", "description": "Human-readable repository label." },
+        "description": { "type": "string", "description": "Summary of the repository and its contents." },
+        "author": { "type": "string", "description": "Repository author or publisher." },
+        "website": { "type": "string", "description": "Advertised repository website." },
+        "icon": { "type": "string", "description": "Icon representing the repository." },
+        "tags": { "$ref": "./contract.schema.json#/$defs/tags", "description": "Ordered machine-readable repository classifications." }
+      }
+    },
     "moduleEntry": {
       "type": "object",
       "required": ["versions"],

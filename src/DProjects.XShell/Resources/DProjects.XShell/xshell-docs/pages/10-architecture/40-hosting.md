@@ -126,14 +126,7 @@ Declare `DProjects.XShell.Middlewares.DevRepositoryMiddleware` to expose a repos
     "handler": "DProjects.XShell.Middlewares.DevRepositoryMiddleware",
     "path": "/_resources/DProjects.XShell",
     "options": {
-        "directory": "../src/DProjects.XShell/Resources/DProjects.XShell",
-        "id": "xshell-dev",
-        "label": "XShell Development",
-        "description": "Local development modules.",
-        "author": "XShell Team",
-        "website": "https://example.test",
-        "icon": "x-module",
-        "tags": ["development", "local"]
+        "directory": "../src/DProjects.XShell/Resources/DProjects.XShell"
     }
 }
 ```
@@ -143,9 +136,9 @@ hosting, from the host content root. Keep the private server configuration outsi
 that traverse outside the root, including through symbolic links. Mount additional repositories by adding declarations with their own paths
 and directories. Add each repository index URL you want the application to use to the application middleware’s `options.repositories`.
 
-The optional string options `id`, `label`, `description`, `author`, `website`, and `icon` supply metadata for the generated
-[repository index](50-packaging.md#production-index-documents). Each field defaults to an empty string.
-The optional `tags` array uses the same validation as Pack. Tags retain their configured order and default to `[]`.
+Place optional repository metadata in `index.json` at the root of `directory`. The middleware reads it on each catalog request and combines it
+with discovered module versions. Missing metadata fields default to empty strings and an empty tag list. For existing server configurations,
+move repository metadata from the middleware's `options` into that file. Pack uses the same [authored index](50-packaging.md#source-repository-metadata).
 
 The dynamic handler generates:
 

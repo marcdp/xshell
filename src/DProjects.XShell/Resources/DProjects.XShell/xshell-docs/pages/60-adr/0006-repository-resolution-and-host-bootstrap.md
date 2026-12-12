@@ -55,7 +55,8 @@ Each repository version entry includes its dependency map in declaration order.
 The virtual resource namespace remains `/_assets`. The current host sets it explicitly. The Service Worker registry can retain multiple selected
 generations without changing effective application configuration.
 
-Development middleware generates the root catalog on demand. Pack holds a local publication lock, installs immutable packages, then atomically
+Development middleware generates the root catalog on demand. Both Development and repository-wide Pack read metadata from the optional
+[authored source index](../10-architecture/50-packaging.md#source-repository-metadata). Pack holds a local publication lock, installs immutable packages, then atomically
 replaces the root catalog. The catalog is the publication boundary for every selection in the batch. The developer supplies hosting and
 application startup files.
 

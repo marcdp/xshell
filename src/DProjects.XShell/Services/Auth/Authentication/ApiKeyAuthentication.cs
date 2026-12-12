@@ -29,7 +29,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         }
 
         // fields
-        /// <summary>DI service key for the identity store API key source.</summary>
+        // DI service key for the identity store API key source.
         public const string IdentityStoreCredentialSource = "identityStore";
         internal const int CredentialLimit = 1024;
 
@@ -83,7 +83,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         public bool UseIdentityStore { get; set; }
     }
 
-    /// <summary>An API key verifier associated with a local identity subject.</summary>
+    // An API key verifier associated with a local identity subject.
     public sealed class ApiKeyCredential {
 
         // fields

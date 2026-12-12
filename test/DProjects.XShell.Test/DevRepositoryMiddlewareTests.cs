@@ -788,21 +788,30 @@ namespace DProjects.XShell.Test {
             Assert.Equal(0, get.NextCalls + head.NextCalls + updated.NextCalls + removed.NextCalls);
         }
         [Fact]
-        public async Task DevelopmentRepositoryIndex_PreservesMiddlewareMetadataAcrossDiscovery() {
-            // Verify that development repository index preserves middleware metadata across discovery.
+        public async Task DevelopmentRepositoryIndex_ReflectsAuthoredMetadataAndModules() {
+            // Verify that the generated catalog combines the authored metadata with live module selections.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
+            const string authored = """
+                {
+                    "id": "xshell-dev", "label": "Development", "description": "Local modules.",
+                    "author": "XShell Team", "website": "https://example.test", "icon": "x-module", "tags": ["local", "development"]
+                }
+                """;
+            workspace.Write("resources/index.json", authored);
             var root = workspace.PathFor("resources");
 
-            // Bind metadata from the same JSON options used by configured middleware.
-            var options = JsonSerializer.SerializeToElement(new {
-                directory = root, id = "xshell-dev", label = "Development", description = "Local modules.",
-                author = "XShell Team", website = "https://example.test", icon = "x-module", tags = new[] { "local", "development" }
-            });
-            var response = await SendAsync(root, "/_resources/index.json", options: options);
+            var response = await SendAsync(root, "/_resources/index.json");
+            var head = await SendAsync(root, "/_resources/index.json", HttpMethods.Head);
             using var index = JsonDocument.Parse(response.Text);
 
             Assert.Equal(200, response.StatusCode);
+            Assert.Equal(200, head.StatusCode);
+            Assert.Equal(response.Body.Length, head.Headers.ContentLength);
+            Assert.Equal(response.ContentType, head.ContentType);
+            Assert.Empty(head.Body);
+            AssertNoCache(response);
+            AssertNoCache(head);
             Assert.Equal("xshell-dev", index.RootElement.GetProperty("id").GetString());
             Assert.Equal("Development", index.RootElement.GetProperty("label").GetString());
             Assert.Equal("Local modules.", index.RootElement.GetProperty("description").GetString());
@@ -812,19 +821,22 @@ namespace DProjects.XShell.Test {
             Assert.Equal(["local", "development"], index.RootElement.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()));
             Assert.Equal("demo/0.9.0.dev/manifest.json", index.RootElement.GetProperty("modules").GetProperty("demo")
                 .GetProperty("versions").GetProperty("0.9.0").GetProperty("url").GetString());
+            Assert.Equal(authored, File.ReadAllText(workspace.PathFor("resources/index.json")));
 
-            // Rediscover the module after changing its authored version.
+            // Read fresh metadata and rediscover the module after the source changes.
+            const string updatedMetadata = """{ "label": "Updated" }""";
+            workspace.Write("resources/index.json", updatedMetadata);
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor.Replace("0.9.0", "1.0.0"));
-            var updated = await SendAsync(root, "/_resources/index.json", options: options);
+            var updated = await SendAsync(root, "/_resources/index.json");
             Assert.Equal(200, updated.StatusCode);
             using var updatedIndex = JsonDocument.Parse(updated.Text);
             var version = Assert.Single(updatedIndex.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("versions").EnumerateObject());
             Assert.Equal("1.0.0", version.Name);
             Assert.Equal("demo/1.0.0.dev/manifest.json", version.Value.GetProperty("url").GetString());
-            var metadata = index.RootElement.EnumerateObject().Where(property => property.Name != "modules");
-            var updatedMetadata = updatedIndex.RootElement.EnumerateObject().Where(property => property.Name != "modules");
-            Assert.Equal(metadata.Select(property => (property.Name, property.Value.GetRawText())),
-                updatedMetadata.Select(property => (property.Name, property.Value.GetRawText())));
+            Assert.Equal("Updated", updatedIndex.RootElement.GetProperty("label").GetString());
+            Assert.Equal("", updatedIndex.RootElement.GetProperty("description").GetString());
+            Assert.Empty(updatedIndex.RootElement.GetProperty("tags").EnumerateArray());
+            Assert.Equal(updatedMetadata, File.ReadAllText(workspace.PathFor("resources/index.json")));
         }
         [Theory]
         [InlineData("Development")]
@@ -834,9 +846,9 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             var root = workspace.PathFor("resources");
-            var options = JsonSerializer.SerializeToElement(new { directory = root, tags = new[] { "local", tag } });
+            workspace.Write("resources/index.json", JsonSerializer.Serialize(new { tags = new[] { "local", tag } }));
 
-            var response = await SendAsync(root, "/_resources/index.json", options: options);
+            var response = await SendAsync(root, "/_resources/index.json");
 
             Assert.Equal(StatusCodes.Status500InternalServerError, response.StatusCode);
             Assert.Empty(response.Body);

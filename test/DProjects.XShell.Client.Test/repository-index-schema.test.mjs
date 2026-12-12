@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import AuthoredIndex from "../../src/DProjects.XShell/Resources/DProjects.XShell/index.json" with { type: "json" };
+import AuthoredIndexSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/authored-repository-index.schema.json" with { type: "json" };
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
 import RepositoryIndexSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/repository-index.schema.json" with { type: "json" };
 import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/vendor/json-schema/4.1.1/json-schema.js";
@@ -12,6 +14,21 @@ const manifest = { url: "x/0.9.0.dev/manifest.json", hash: "dev", dependencies: 
 const integrity = "sha256-" + "A".repeat(43) + "=";
 const production = { ...manifest, url: `x/0.9.0.${"a".repeat(64)}/manifest.json`, hash: "a".repeat(64), integrity };
 const catalog = (entry = manifest, version = "0.9.0") => ({ modules: { x: { versions: { [version]: entry } } } });
+
+test("authored index schema validates bundled and partial metadata and rejects generated fields", () => {
+    // Validate the source contract with the same metadata definitions as the generated catalog.
+    const validator = new Validator(AuthoredIndexSchema, "2020-12");
+    validator.addSchema(RepositoryIndexSchema, RepositoryIndexSchema.$id);
+    validator.addSchema(ContractSchema, ContractSchema.$id);
+    for (const index of [AuthoredIndex, {}, { label: "" }, { tags: ["framework", "ui"] }]) {
+        const result = validator.validate(index);
+        assert.equal(result.valid, true, JSON.stringify(result.errors));
+    }
+    for (const index of [[], { modules: {} }, { extra: true }, { author: null }, { tags: "framework" },
+        { tags: ["Framework"] }, { tags: ["ui", "ui"] }]) {
+        assert.equal(validator.validate(index).valid, false, JSON.stringify(index));
+    }
+});
 
 test("repository index schema accepts minimal catalogs, complete metadata and empty catalogs", () => {
     // Validate catalog forms shared by Development and Production.
