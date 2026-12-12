@@ -83,8 +83,96 @@ namespace DProjects.XShell.Test {
             using var nested = JsonDocument.Parse(await client.GetStringAsync(outer + "/nested/openapi.json", Cancellation));
             Assert.Equal(outer + "/nested", nested.RootElement.GetProperty("servers")[0].GetProperty("url").GetString());
             Assert.Equal("/inner", Assert.Single(nested.RootElement.GetProperty("paths").EnumerateObject()).Name);
+            foreach (var root in new[] { document.RootElement, nested.RootElement }) {
+                var info = root.GetProperty("info");
+                Assert.Equal("Probe API", info.GetProperty("title").GetString());
+                Assert.Equal("Read a probe value.", info.GetProperty("description").GetString());
+                Assert.Equal("2.4.0", info.GetProperty("version").GetString());
+                Assert.StartsWith("3.0.", root.GetProperty("openapi").GetString());
+            }
             using var oldGlobal = await client.GetAsync(pathBase + "/openapi/v1.json", Cancellation);
             Assert.Equal(HttpStatusCode.NotFound, oldGlobal.StatusCode);
+        }
+
+        [Fact]
+        public async Task SelectedDocumentSkipsConfiguredHandlersAndRetainsSecurityAndHostMiddleware() {
+            const string path = "/docs/openapi.json";
+            const string origin = "https://client.example";
+            var directory = Directory.CreateTempSubdirectory("xshell-openapi-routing-");
+            try {
+                await File.WriteAllTextAsync(Path.Combine(directory.FullName, "openapi.json"), """{"source":"static file"}""", Cancellation);
+                await File.WriteAllTextAsync(Path.Combine(directory.FullName, "manual.txt"), "static file", Cancellation);
+                var builder = CreateBuilder();
+                builder.AddXShell(new ServerConfiguration {
+                    Server = new() { TrustedProxies = ["192.0.2.10"] },
+                    Auth = Auth(),
+                    Cors = new() { Origins = [origin], Methods = ["GET"], Headers = ["X-Temp-Key"] },
+                    Endpoints = [Endpoint<PayloadEndpoint>("/docs", new { }, "signed-in", openApi: true)],
+                    Middlewares = [
+                        new() {
+                            Path = "/docs", Handler = typeof(StaticFilesMiddleware).FullName!, Authorization = "uploads",
+                            Options = JsonSerializer.SerializeToElement(new { directory = directory.FullName })
+                        },
+                        Spa()
+                    ]
+                });
+                await using var app = builder.Build();
+                app.Use(async (context, next) => {
+                    // Set the immediate connection peer for the forwarding tests.
+                    if (IPAddress.TryParse(context.Request.Headers["X-Test-Peer"], out var peer)) context.Connection.RemoteIpAddress = peer;
+                    context.Response.Headers["X-Host-Before"] = "passed";
+                    await next(context);
+                });
+                app.UseXShell();
+                app.Use(async (context, next) => {
+                    context.Response.Headers["X-Host-After"] = "passed";
+                    // A host middleware can still end the request before native endpoint dispatch.
+                    if (context.Request.Query.ContainsKey("stop")) context.Response.StatusCode = StatusCodes.Status418ImATeapot;
+                    else await next(context);
+                });
+                await app.StartAsync(Cancellation);
+                using var client = app.GetTestClient();
+                client.BaseAddress = new Uri("https://localhost");
+
+                // Preflight passes through CORS and the selected document still enforces the static mount's writer policy.
+                using var preflight = new HttpRequestMessage(HttpMethod.Options, path);
+                preflight.Headers.Add("Origin", origin);
+                preflight.Headers.Add("Access-Control-Request-Method", "GET");
+                preflight.Headers.Add("Access-Control-Request-Headers", "X-Temp-Key");
+                using var preflightResponse = await client.SendAsync(preflight, Cancellation);
+                Assert.Equal(HttpStatusCode.NoContent, preflightResponse.StatusCode);
+                Assert.Contains("X-Temp-Key", Assert.Single(preflightResponse.Headers.GetValues("Access-Control-Allow-Headers")));
+                using var reader = await Request(client, HttpMethod.Get, path, "reader-key");
+                Assert.Equal(HttpStatusCode.Forbidden, reader.StatusCode);
+
+                // Trusted forwarding enables HTTPS authentication and host middleware runs on both sides of XShell.
+                using var untrusted = await ForwardedRequest("192.0.2.11");
+                Assert.Equal(HttpStatusCode.Unauthorized, untrusted.StatusCode);
+                using var document = await ForwardedRequest("192.0.2.10");
+                Assert.Equal(HttpStatusCode.OK, document.StatusCode);
+                Assert.Equal(origin, Assert.Single(document.Headers.GetValues("Access-Control-Allow-Origin")));
+                Assert.Equal("passed", Assert.Single(document.Headers.GetValues("X-Host-Before")));
+                Assert.Equal("passed", Assert.Single(document.Headers.GetValues("X-Host-After")));
+                using var json = JsonDocument.Parse(await document.Content.ReadAsStringAsync(Cancellation));
+                Assert.Equal("/probe", Assert.Single(json.RootElement.GetProperty("paths").EnumerateObject()).Name);
+
+                using var stopped = await Request(client, HttpMethod.Get, path + "?stop", "writer-key");
+                Assert.Equal(418, (int)stopped.StatusCode);
+                using var asset = await Request(client, HttpMethod.Get, "/docs/manual.txt", "writer-key");
+                Assert.Equal("static file", await asset.Content.ReadAsStringAsync(Cancellation));
+
+                async Task<HttpResponseMessage> ForwardedRequest(string peer) {
+                    using var request = new HttpRequestMessage(HttpMethod.Get, "http://localhost" + path);
+                    request.Headers.Add("Origin", origin);
+                    request.Headers.Add("X-Test-Peer", peer);
+                    request.Headers.Add("X-Forwarded-For", "192.0.2.20");
+                    request.Headers.Add("X-Forwarded-Proto", "https");
+                    request.Headers.Add("X-Temp-Key", "writer-key");
+                    return await client.SendAsync(request, Cancellation);
+                }
+            } finally {
+                directory.Delete(recursive: true);
+            }
         }
 
         [Theory]
@@ -198,7 +286,10 @@ namespace DProjects.XShell.Test {
                 var root = parsed.RootElement;
                 var paths = root.GetProperty("paths");
                 Assert.Equal("/demo/uploads", root.GetProperty("servers")[0].GetProperty("url").GetString());
-                Assert.Contains("TempEndpoint", root.GetProperty("info").GetProperty("title").GetString());
+                var info = root.GetProperty("info");
+                Assert.Equal("Temporary Files API", info.GetProperty("title").GetString());
+                Assert.Contains("Upload temporary files", info.GetProperty("description").GetString());
+                Assert.Equal("1.0.0", info.GetProperty("version").GetString());
                 Assert.Equal(2, paths.EnumerateObject().Count());
                 var post = paths.GetProperty("/").GetProperty("post");
                 var get = paths.GetProperty("/{id}/{filename}").GetProperty("get");
@@ -226,6 +317,10 @@ namespace DProjects.XShell.Test {
                 Assert.Equal("header", scheme.GetProperty("in").GetString());
                 Assert.Equal("X-Temp-Key", scheme.GetProperty("name").GetString());
                 using var publicDocument = JsonDocument.Parse(await client.GetStringAsync("/unprotected/openapi.json", Cancellation));
+                var publicInfo = publicDocument.RootElement.GetProperty("info");
+                Assert.Equal(nameof(PayloadEndpoint), publicInfo.GetProperty("title").GetString());
+                Assert.Equal("1.0.0", publicInfo.GetProperty("version").GetString());
+                Assert.False(publicInfo.TryGetProperty("description", out _));
                 Assert.Equal("/probe", Assert.Single(publicDocument.RootElement.GetProperty("paths").EnumerateObject()).Name);
                 var publicComponents = publicDocument.RootElement.GetProperty("components");
                 Assert.False(publicComponents.TryGetProperty("securitySchemes", out _));
@@ -275,7 +370,10 @@ namespace DProjects.XShell.Test {
                     }
                 }
             },
-            Authorization = new() { Policies = new() { ["uploads"] = new() { Schemes = ["key"], Roles = ["writer"] } } }
+            Authorization = new() { Policies = new() {
+                ["uploads"] = new() { Schemes = ["key"], Roles = ["writer"] },
+                ["signed-in"] = new() { Schemes = ["key"] }
+            } }
         };
 
         private static string Hash(string key) => Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
@@ -292,6 +390,7 @@ namespace DProjects.XShell.Test {
         }
 
         // External endpoint and middleware fixtures exercise configured type resolution and the contribution convention.
+        [OpenApiMetadata("Probe API", "2.4.0", Description = "Read a probe value.")]
         public sealed class ProbeEndpoint(ProbeEndpoint.Options options, List<string> disposals) : IEndpoint, IDisposable {
             public sealed class Options {
                 public required string Value { get; init; }

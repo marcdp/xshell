@@ -102,6 +102,7 @@
             "path": "/api/temp",
             "handler": "DProjects.XShell.Endpoints.TempEndpoint",
             "openApi": true,
+            "authorization": null,
             "options": {
                 "directory": "../obj/demo-temp"
             }

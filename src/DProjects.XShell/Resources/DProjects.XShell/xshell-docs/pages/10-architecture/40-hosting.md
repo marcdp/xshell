@@ -342,10 +342,20 @@ a service at `/api/temp` serves its document at `/api/temp/openapi.json`, while 
 Exposure defaults to disabled in every environment. XShell reserves this route for the document while exposure is enabled and rejects conflicting
 literal routes at startup. The declaration's authorization policy also applies to document requests.
 
+The document route is a native ASP.NET Core endpoint owned by the service declaration. A selected document takes precedence over XShell's
+configured functional middleware, including static resources and the SPA fallback. Trusted proxy processing, CORS, authentication, and both
+mount and endpoint authorization still apply where configured. Middleware registered independently by the embedding host runs in its usual
+pipeline order and can short-circuit a document request.
+
 Each document describes the operations from its declaration. Operation paths are relative to the service mount, and the server URL includes the
 ASP.NET Core request path base. The document derives security requirements from the operations' native authorization metadata.
 For authentication handlers with no known OpenAPI representation, the operation description gives the registered scheme name.
 Additional middleware access checks are outside the document.
+
+An endpoint class can declare its document metadata with the optional `OpenApiMetadata` attribute in `DProjects.XShell.Endpoints`.
+For example, `[OpenApiMetadata("Catalog API", "2.0.0", Description = "Browse the catalog.")]` supplies the title, API version, and description
+for every mount of that class. By default XShell uses the class name, API version `1.0.0`, and no description. The API version populates
+`info.version` independently of the OpenAPI 3.0 specification version.
 
 ## Hosted filesystems
 

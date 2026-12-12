@@ -85,8 +85,7 @@ verified manifests before serving resources. Existing tabs may need to reload af
 Pack builds under the system temporary directory and copies validated ZIP packages through a stable `.dist.pack.tmp` sibling for installation,
 including when the temporary directory and repository are on different drives. Pack recovers abandoned publication staging under its lock.
 [Temporary storage and recovery](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/50-packaging.md#temporary-storage-and-recovery)
-From `src/DProjects.XShell`, you can also run the `DProjects.XShell pack` and `DProjects.XShell x-demo Production` launch profiles
-with `dotnet run --launch-profile "<profile name>"`.
+From `src/DProjects.XShell`, you can also run `dotnet run --launch-profile "DProjects.XShell pack"`.
 
 ## Build and test
 

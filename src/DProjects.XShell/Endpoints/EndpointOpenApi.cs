@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using DProjects.XShell.Configuration;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -9,11 +10,12 @@ using Microsoft.OpenApi;
 
 namespace DProjects.XShell.Endpoints {
 
-    internal sealed class EndpointOpenApi(int index, string mount, string title) {
+    internal sealed class EndpointOpenApi(int index, string mount, Type handler) {
 
         private const OpenApiSpecVersion Version = OpenApiSpecVersion.OpenApi3_0;
         private const string DocumentPath = "/openapi.json";
         private readonly string mName = $"xshell-service-{index.ToString(CultureInfo.InvariantCulture)}";
+        private readonly OpenApiMetadataAttribute mMetadata = handler.GetCustomAttribute<OpenApiMetadataAttribute>() ?? new(handler.Name, "1.0.0");
 
         // methods
         internal void Add(IServiceCollection services) {
@@ -23,7 +25,10 @@ namespace DProjects.XShell.Endpoints {
                 options.ShouldInclude = description => description.ActionDescriptor.EndpointMetadata.Contains(this);
                 options.AddOperationTransformer<OpenApiAuthorization>();
                 options.AddDocumentTransformer((document, _, _) => {
-                    document.Info.Title = mount.Length == 0 ? title : $"{title} ({mount})";
+                    // Describe the API independently of its deployment and rebase its operation paths to the service mount.
+                    document.Info.Title = mMetadata.Title;
+                    document.Info.Description = mMetadata.Description;
+                    document.Info.Version = mMetadata.ApiVersion;
                     var paths = new OpenApiPaths();
                     foreach (var (path, operations) in document.Paths) {
                         var relative = path[mount.Length..];

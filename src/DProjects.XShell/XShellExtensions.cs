@@ -44,11 +44,12 @@ namespace DProjects.XShell {
             }
             foreach (var endpoint in settings.Endpoints) endpoint.Map(app);
             if (settings.Endpoints.Any(endpoint => endpoint.HasOpenApi)) {
-                // Validate at pipeline build and let selected documents skip functional middleware after authorization.
+                // Validate the completed routes at pipeline build.
                 app.Use(next => {
                     EndpointOpenApi.ValidateRoutes(app);
                     return next;
                 });
+                // Give selected service documents precedence over configured middleware after security processing.
                 app.UseWhen(context => !EndpointOpenApi.IsDocument(context), RegisterMiddlewares);
             } else {
                 RegisterMiddlewares(app);

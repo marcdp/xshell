@@ -14,6 +14,7 @@ using Microsoft.OpenApi;
 namespace DProjects.XShell.Endpoints {
 
 
+    [OpenApiMetadata("Temporary Files API", "1.0.0", Description = "Upload temporary files and download them using the identifiers returned by the upload operation.")]
     public sealed class TempEndpoint : IEndpoint, IDisposable {
 
         // options
