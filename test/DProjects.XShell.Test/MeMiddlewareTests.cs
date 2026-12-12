@@ -33,10 +33,12 @@ namespace DProjects.XShell.Test {
             const string path = "/api/auth/me";
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
-                Authentication = new() { Schemes = new() { ["api"] = api } },
-                Authorization = new() { Policies = new() {
-                    ["authenticated"] = new() { Schemes = ["api"] }, ["writer"] = new() { Schemes = ["api"], Roles = ["writer"] }
-                } },
+                Auth = new() {
+                    Authentication = new() { Schemes = new() { ["api"] = api } },
+                    Authorization = new() { Policies = new() {
+                        ["authenticated"] = new() { Schemes = ["api"] }, ["writer"] = new() { Schemes = ["api"], Roles = ["writer"] }
+                    } }
+                },
                 Middlewares = [
                     MeMount(path, "authenticated", new { claims = new[] { "role", "name" } }),
                     MeMount("/api/default-claims", "authenticated"), MeMount("/api/empty-claims", "authenticated", new { claims = Array.Empty<string>() }),
@@ -105,7 +107,10 @@ namespace DProjects.XShell.Test {
             } });
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
-                Authentication = new() { Schemes = new() { ["api"] = api } }, Middlewares = [MeMount("/me", null)]
+                Auth = new() {
+                    Authentication = new() { Schemes = new() { ["api"] = api } }
+                },
+                Middlewares = [MeMount("/me", null)]
             });
             await using var app = builder.Build();
             app.UseXShell();
@@ -121,10 +126,12 @@ namespace DProjects.XShell.Test {
             using var rsa = RSA.Create(2048);
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
-                Authentication = new() { Schemes = new() { ["api"] = ApiScheme(), ["jwt"] = JwtScheme() } },
-                Authorization = new() { Policies = new() {
-                    ["token"] = new() { Schemes = ["jwt"] }, ["multi"] = new() { Schemes = ["api", "jwt"] }
-                } },
+                Auth = new() {
+                    Authentication = new() { Schemes = new() { ["api"] = ApiScheme(), ["jwt"] = JwtScheme() } },
+                    Authorization = new() { Policies = new() {
+                        ["token"] = new() { Schemes = ["jwt"] }, ["multi"] = new() { Schemes = ["api", "jwt"] }
+                    } }
+                },
                 Middlewares = [MeMount("/me", "token", new { claims = new[] { "name" } }), MeMount("/multi", "multi")]
             });
             UseIssuer(builder, rsa);

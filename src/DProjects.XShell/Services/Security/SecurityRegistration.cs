@@ -27,14 +27,14 @@ namespace DProjects.XShell.Services.Security {
 
         internal static void Add(WebApplicationBuilder builder, ServerConfiguration configuration) {
             // Register native policies and schemes before the builder creates the host's service provider.
-            var settings = configuration.Authentication;
-            var authorization = configuration.Authorization;
-            if (settings?.Schemes == null || authorization?.Policies == null) {
-                throw new ServerConfigurationException("Expected authentication.schemes and authorization.policies objects.");
-            }
+            var auth = configuration.Auth ?? throw new ServerConfigurationException("auth: Expected an object.");
+            var settings = auth.Authentication;
+            var authorization = auth.Authorization;
+            if (settings?.Schemes == null) throw new ServerConfigurationException("auth.authentication: Expected an object with a schemes object.");
+            if (authorization?.Policies == null) throw new ServerConfigurationException("auth.authorization: Expected an object with a policies object.");
             var services = builder.Services;
             var defaults = new[] { settings.DefaultScheme, settings.DefaultAuthenticateScheme, settings.DefaultChallengeScheme, settings.DefaultForbidScheme };
-            if (defaults.Any(value => value != null && !IsName(value))) throw new ServerConfigurationException("Invalid authentication default scheme name.");
+            if (defaults.Any(value => value != null && !IsName(value))) throw new ServerConfigurationException("auth.authentication: Invalid default scheme name.");
             if (settings.Schemes.Count != 0 || authorization.Policies.Count != 0 || defaults.Any(value => value != null) ||
                 configuration.Middlewares.Any(middleware => middleware.Authorization != null)) {
                 if (builder.Configuration.GetValue<bool>("ForwardedHeaders_Enabled")) {
@@ -51,7 +51,7 @@ namespace DProjects.XShell.Services.Security {
                 var policies = BindPolicies(authorization.Policies);
                 services.AddAuthorization(options => {
                     foreach (var (name, policy) in policies) {
-                        if (options.GetPolicy(name) != null) throw new ServerConfigurationException("A configured authorization policy is already registered.");
+                        if (options.GetPolicy(name) != null) throw new ServerConfigurationException($"auth.authorization.policies.{name}: Policy is already registered.");
                         options.AddPolicy(name, policy);
                     }
                 });
@@ -71,14 +71,17 @@ namespace DProjects.XShell.Services.Security {
             var resolved = new Dictionary<string, AuthorizationPolicy>(StringComparer.OrdinalIgnoreCase);
             if (schemes != null) {
                 var options = services.GetRequiredService<IOptions<AuthenticationOptions>>().Value;
-                foreach (var name in new[] { options.DefaultScheme, options.DefaultAuthenticateScheme, options.DefaultChallengeScheme, options.DefaultForbidScheme }) {
-                    if (name != null) ValidateScheme(schemes, name);
+                foreach (var (name, field) in new[] {
+                    (options.DefaultScheme, "defaultScheme"), (options.DefaultAuthenticateScheme, "defaultAuthenticateScheme"),
+                    (options.DefaultChallengeScheme, "defaultChallengeScheme"), (options.DefaultForbidScheme, "defaultForbidScheme")
+                }) {
+                    if (name != null) ValidateScheme(schemes, name, $"auth.authentication.{field}");
                 }
             }
             foreach (var name in references) {
                 var policy = provider?.GetPolicyAsync(name).GetAwaiter().GetResult();
                 if (policy == null || schemes == null) throw new ServerConfigurationException($"Authorization policy '{name}' is not registered.");
-                ValidatePolicySchemes(schemes, policy);
+                ValidatePolicySchemes(schemes, policy, $"auth.authorization.policies.{name}");
                 resolved.Add(name, policy);
             }
             // Hosted filesystems can also reference a native policy evaluated by that handler against the current principal.
@@ -110,25 +113,25 @@ namespace DProjects.XShell.Services.Security {
         // methods (private)
         private static string? MergeDefault(string? existing, string? configured) {
             if (existing != null && configured != null && existing != configured) {
-                throw new ServerConfigurationException("An authentication default conflicts with the embedding application's configuration.");
+                throw new ServerConfigurationException("auth.authentication: A default conflicts with the embedding application's configuration.");
             }
             return configured ?? existing;
         }
 
-        private static void ValidateScheme(IAuthenticationSchemeProvider provider, string name) {
+        private static void ValidateScheme(IAuthenticationSchemeProvider provider, string name, string field) {
             if (provider.GetSchemeAsync(name).GetAwaiter().GetResult() == null) {
-                throw new ServerConfigurationException("An authentication default or authorization policy references an unregistered scheme.");
+                throw new ServerConfigurationException($"{field}: References an unregistered scheme.");
             }
         }
 
-        private static void ValidatePolicySchemes(IAuthenticationSchemeProvider provider, AuthorizationPolicy policy) {
+        private static void ValidatePolicySchemes(IAuthenticationSchemeProvider provider, AuthorizationPolicy policy, string field) {
             // With explicit schemes native authorization handlers issue the challenges. Otherwise native defaults must resolve.
-            foreach (var name in policy.AuthenticationSchemes) ValidateScheme(provider, name);
+            foreach (var name in policy.AuthenticationSchemes) ValidateScheme(provider, name, $"{field}.schemes");
             if (policy.AuthenticationSchemes.Count == 0 &&
                 (provider.GetDefaultAuthenticateSchemeAsync().GetAwaiter().GetResult() == null ||
                  provider.GetDefaultChallengeSchemeAsync().GetAwaiter().GetResult() == null ||
                  provider.GetDefaultForbidSchemeAsync().GetAwaiter().GetResult() == null)) {
-                throw new ServerConfigurationException("A policy without explicit schemes requires unambiguous authentication, challenge and forbid defaults.");
+                throw new ServerConfigurationException($"{field}: A policy without explicit schemes requires unambiguous authentication, challenge and forbid defaults.");
             }
         }
 
@@ -137,11 +140,11 @@ namespace DProjects.XShell.Services.Security {
             var signatures = new Dictionary<string, IReadOnlyDictionary<string, HttpSignatureCredential>>(StringComparer.Ordinal);
             foreach (var (name, scheme) in schemes) {
                 if (!IsName(name) || scheme == null || scheme.Options.ValueKind != JsonValueKind.Object) {
-                    throw new ServerConfigurationException("Each authentication scheme requires a valid name, an implementation and an options object.");
+                    throw new ServerConfigurationException("auth.authentication.schemes: Each scheme requires a valid name, an implementation and an options object.");
                 }
 
                 // Bind each supported implementation to its own configuration type.
-                var field = $"authentication.schemes.{name}.options";
+                var field = $"auth.authentication.schemes.{name}.options";
                 switch (scheme.Implementation) {
                     case "api-key":
                         var api = (ApiKeyConfiguration)ServerConfigurationLoader.Deserialize(scheme.Options, typeof(ApiKeyConfiguration), field);
@@ -166,7 +169,7 @@ namespace DProjects.XShell.Services.Security {
                         AddJwt(builder, name, (JwtConfiguration)ServerConfigurationLoader.Deserialize(scheme.Options, typeof(JwtConfiguration), field), field);
                         break;
                     default:
-                        throw new ServerConfigurationException($"authentication.schemes.{name}.implementation: Unsupported authentication implementation.");
+                        throw new ServerConfigurationException($"auth.authentication.schemes.{name}.implementation: Unsupported authentication implementation.");
                 }
             }
             if (apiKeys.Count != 0) builder.Services.TryAddSingleton<ICredentialSource<ApiKeyCredential>>(new ConfiguredCredentials<ApiKeyCredential>(apiKeys));
@@ -305,7 +308,8 @@ namespace DProjects.XShell.Services.Security {
                     declaration.Claims == null || declaration.Claims.Any(claim => claim == null || string.IsNullOrWhiteSpace(claim.Type) ||
                         !ValidList(claim.Values, false, value => value != null)) ||
                     (!declaration.RequireAuthenticatedUser && declaration.Roles.Length == 0 && declaration.Claims.Length == 0)) {
-                    throw new ServerConfigurationException("Invalid authorization policy name or requirements.");
+                    var field = IsName(name) ? $"auth.authorization.policies.{name}" : "auth.authorization.policies";
+                    throw new ServerConfigurationException($"{field}: Invalid authorization policy name or requirements.");
                 }
 
                 // Native requirements are cumulative. Each role or claim value list is a set of alternatives.

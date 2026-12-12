@@ -36,50 +36,53 @@ either protected URL without credentials return `401`. Use `Stop-Job $demoServer
 
 ## Private configuration
 
-Declare `authentication.schemes`, `authorization.policies`, and optional `cors` in the private
+Declare `auth.authentication.schemes`, `auth.authorization.policies`, and optional top-level `cors` in the private
 [server JSONC file](../10-architecture/40-hosting.md#server-command). The repository’s `config/schemas/server.schema.json` describes its shape.
-The host validates resolved settings and security references before listening. The CLI expands `${env:NAME}` inside string values.
+Omit `auth` when no XShell schemes or policies are needed. The host rejects top-level `authentication` and `authorization`
+and validates resolved settings and security references before listening. The CLI expands `${env:NAME}` inside string values.
 When using `AddXShell` with C# objects, construct the values from the embedding host’s private configuration.
 
 ```jsonc
 {
-    "authentication": {
-        "defaultScheme": "api",
-        "schemes": {
-            "api": {
-                "implementation": "api-key",
-                "options": {
-                    "headerName": "X-API-Key",
-                    "credentials": {
-                        "backup-agent": {
-                            "secretHash": "${env:BACKUP_API_KEY_HASH}",
-                            "claims": [{ "type": "name", "value": "Backup agent" }, { "type": "role", "value": "backup" }]
+    "auth": {
+        "authentication": {
+            "defaultScheme": "api",
+            "schemes": {
+                "api": {
+                    "implementation": "api-key",
+                    "options": {
+                        "headerName": "X-API-Key",
+                        "credentials": {
+                            "backup-agent": {
+                                "secretHash": "${env:BACKUP_API_KEY_HASH}",
+                                "claims": [{ "type": "name", "value": "Backup agent" }, { "type": "role", "value": "backup" }]
+                            }
                         }
                     }
-                }
-            },
-            "signature": {
-                "implementation": "http-signature",
-                "options": {
-                    "origin": "https://backup.example",
-                    "credentials": {
-                        "backup-p256": {
-                            "algorithm": "ecdsa-p256-sha256",
-                            "key": "${env:BACKUP_P256_PUBLIC_KEY}",
-                            "claims": [{ "type": "role", "value": "backup" }]
+                },
+                "signature": {
+                    "implementation": "http-signature",
+                    "options": {
+                        "origin": "https://backup.example",
+                        "credentials": {
+                            "backup-p256": {
+                                "algorithm": "ecdsa-p256-sha256",
+                                "key": "${env:BACKUP_P256_PUBLIC_KEY}",
+                                "claims": [{ "type": "role", "value": "backup" }]
+                            }
                         }
                     }
+                },
+                "partner": {
+                    "implementation": "jwt-bearer",
+                    "options": { "authority": "https://identity.example", "audience": "xshell-backup" }
                 }
-            },
-            "partner": {
-                "implementation": "jwt-bearer",
-                "options": { "authority": "https://identity.example", "audience": "xshell-backup" }
             }
-        }
-    },
-    "authorization": {
-        "policies": {
-            "backup": { "schemes": ["api", "signature", "partner"], "roles": ["backup"] }
+        },
+        "authorization": {
+            "policies": {
+                "backup": { "schemes": ["api", "signature", "partner"], "roles": ["backup"] }
+            }
         }
     },
     "cors": {
@@ -187,8 +190,10 @@ receives one authenticated Identity. This example uses the `api` scheme from the
 
 ```jsonc
 {
-    "authorization": {
-        "policies": { "me": { "schemes": ["api"], "requireAuthenticatedUser": true } }
+    "auth": {
+        "authorization": {
+            "policies": { "me": { "schemes": ["api"], "requireAuthenticatedUser": true } }
+        }
     },
     "middlewares": [
         {

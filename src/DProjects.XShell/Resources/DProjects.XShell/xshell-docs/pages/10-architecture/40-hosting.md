@@ -205,8 +205,9 @@ The demo serves the application at `/`, the development repository at `/_resourc
 filesystem at `/api/filesystems/documents`. Temp middleware publishes its configured URL to the browser.
 
 The `server` section can set the host `environment` and trusted proxy addresses. `middlewares` lists handlers in declaration order
-and defaults to empty. Include `XShellWebMiddleware` when the server hosts a browser application. Optional `authentication`,
-`authorization`, and `cors` sections configure [server authentication and access policies](../30-subsystems/65-server-authentication.md).
+and defaults to empty. Include `XShellWebMiddleware` when the server hosts a browser application. The optional `auth` section groups
+`auth.authentication` and `auth.authorization`. Configure CORS separately in the top-level `cors` section.
+See [server authentication and access policies](../30-subsystems/65-server-authentication.md).
 
 ```jsonc
 {

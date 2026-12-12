@@ -21,7 +21,7 @@ This section records significant XShell design decisions, their context, and imp
 - [ADR-0013: First-class Identities and Vault resource ownership](0013-first-class-identities-and-vault-ownership.md) — Accepted and implemented.
   Independent Identities own Vault resources. Profile-scoped generations protect internal replacement.
 - [ADR-0014: Identity Providers](0014-identity-providers.md) — Provider registration, scoped workflows, and recoverable provisioning.
-- [ADR-0015: Server Auth subsystem](0015-server-auth-subsystem.md) — Proposed configuration, optional Login Provider, and challenge-based authentication.
+- [ADR-0015: Server Auth subsystem](0015-server-auth-subsystem.md) — Configuration consolidation implemented. Login Provider and challenge-based authentication proposed.
 
 ## Conventions
 

@@ -1,52 +1,12 @@
-# ADR-0014: Identity Providers
-
-## Status
-
-Accepted and implemented.
-
-## Decision
-
-Every Identity records an immutable local provider identifier. Ordinary modules configure providers through Identities service options.
-A provider implements `create({input, signal})` and `manage(identity, {input, signal})`. Creation returns a local metadata draft and may
-include a callback for associated Vault writes. The Manual provider uses the stacked Identity and Vault editors. Existing editors load by UUID
-and submit their own changes when the user saves.
-
-The Identities Service validates and publishes local records, dispatches management to the recorded provider, and coordinates local deletion
-with Vault. Workflow handles bind writes to the original generation, UUID, and provider. The Vault proxy and worker verify that scope and enforce
-session and record preconditions. These are cooperative ownership checks for trusted, installed same-origin application code. Vault stores
-confidential resources and performs cryptography. Each Connection selects its own HTTP authentication provider.
-
-Metadata-only creation commits directly. Creation with resources reserves a pending UUID and name, provisions through that scope, and publishes
-the Identity after the Vault operations complete. Pending records remain unavailable to ordinary consumers. An authenticated cascade cleans up
-failure or abandonment. The application retries interrupted cleanup when the Vault worker next admits an unlocked session or document.
-
-The independent [Identity registry](../30-subsystems/70-identity.md#storage-and-privacy) supports only schema 3. Valid records keep their UUIDs,
-metadata, and revisions. Vault ownership references use those same UUIDs. Incompatible Identity databases remain untouched.
-
-Vault supports only database schema 6 and worker protocol 32. The protocol requires an Identity UUID for every operational resource and carries
-the management scope and pending-owner state. Incompatible Vault databases remain untouched until an explicit
-[Vault reset](../30-subsystems/100-vault.md#resetting-the-vault), which deletes Vault resources and authentication registrations and preserves
-the independent Identity registry. The encrypted record formats remain unchanged.
-
-## Consequences
-
-Local inspection, removal, and valid resource consumption remain available when a provider is missing. A replacement implementation keeps
-ownership under its existing registration identifier. Local metadata and claims remain informational and unencrypted.
-
-Interactive sign-in, authentication factors, protocol state, token handling, and remote sessions belong to external authorities and standard
-clients. The optional [OpenID Connect module](../40-extensions/x-oidc.md) uses those clients and maps selected validated claims into a local
-draft. Its implementation can serve multiple independently configured authorities. The core `x` module supplies the Manual provider.
-
-See [Identity](../30-subsystems/70-identity.md) for the contract, configuration, and lifecycle.
 # ADR-0015: Server Auth subsystem
 
 ## Status
 
-Proposed — 2026-12-12. The configuration changes, Login Provider and token lifecycle described here are not yet implemented.
+Configuration consolidation implemented. The Login Provider, challenge protocol and token lifecycle remain proposed.
 
 ## Context
 
-XShell already registers named ASP.NET Core HTTP authentication schemes and authorization policies from private server configuration. Middleware consumes the authenticated `HttpContext.User`. Authentication and authorization currently have separate top-level configuration sections.
+XShell already registered named ASP.NET Core HTTP authentication schemes and authorization policies from private server configuration. Middleware consumes the authenticated `HttpContext.User`. Before phase one, authentication and authorization had separate top-level configuration sections.
 
 Small standalone deployments should optionally authenticate local users without external infrastructure. Enterprise deployments should retain support for external authorities and host-provided authentication. Interactive authentication should accommodate new methods without requiring a dedicated login interface for every provider.
 
@@ -81,7 +41,8 @@ Group private server security configuration under an optional `auth` section:
 }
 ```
 
-This proposed configuration is illustrative. Preserve existing authentication defaults and authorization policy semantics.
+The example includes the proposed `loginProvider` field. Phase one accepts `auth.authentication` and `auth.authorization` and preserves the
+existing authentication defaults and authorization policy semantics.
 
 - **Authentication** validates incoming HTTP credentials using native ASP.NET Core schemes where applicable and establishes a standard `ClaimsPrincipal`.
 - **Authorization** evaluates named access policies against authenticated claims, roles and other requirements.
@@ -124,7 +85,8 @@ Client token handling belongs behind the Vault Connection and authenticated requ
 
 ## Consequences
 
-The proposed `auth` nesting is a breaking configuration change. Update schemas, consumers, validation, tests, examples and canonical documentation together. Existing host integration and policy references should retain their semantics.
+The `auth` nesting is a breaking configuration change. The schema and host reject the former top-level sections. Existing host integration and
+middleware policy references retain their semantics.
 
 The optional Login Provider permits standalone deployments and future authentication mechanisms without coupling functional middleware to credential issuance. Local password validation, token issuance and challenge integrity are security-sensitive responsibilities.
 
@@ -134,13 +96,13 @@ Membership administration, registration, account recovery, MFA, passkeys, federa
 
 ## Implementation and validation
 
-1. Consolidate server configuration while preserving existing behavior.
+1. Implemented the server configuration consolidation while preserving existing behavior.
 2. Define the optional Login Provider and challenge protocol with HTTP exposure.
 3. Implement the local password provider and shared validation capabilities where needed.
 4. Implement token issuance, independent validation, bounded renewal and Vault integration.
 5. Extend existing security, configuration and middleware tests. Add tests for login failure, rate limiting, challenge integrity, token purpose and expiry, claim changes during refresh, optional-provider deployments and Vault locking.
 
-Review this proposal after implementation and validation. Do not treat it as evidence of implemented behavior.
+Review the remaining proposal as later phases are implemented and validated.
 
 ## Related documentation
 

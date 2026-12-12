@@ -35,21 +35,23 @@ namespace DProjects.XShell.Test {
             using var rsa = RSA.Create(2048);
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
-                Authentication = new() {
-                    DefaultAuthenticateScheme = "first",
-                    DefaultChallengeScheme = "jwt",
-                    Schemes = new() {
-                        ["first"] = ApiScheme(),
-                        ["second"] = ApiScheme("X-Backup-Key"),
-                        ["jwt"] = JwtScheme()
-                    }
-                },
-                Authorization = new() { Policies = new() {
-                    ["write"] = new() {
-                        Schemes = ["second"], Roles = ["owner", "writer"], Claims = [new() { Type = "scope", Values = ["write"] }]
+                Auth = new() {
+                    Authentication = new() {
+                        DefaultAuthenticateScheme = "first",
+                        DefaultChallengeScheme = "jwt",
+                        Schemes = new() {
+                            ["first"] = ApiScheme(),
+                            ["second"] = ApiScheme("X-Backup-Key"),
+                            ["jwt"] = JwtScheme()
+                        }
                     },
-                    ["default"] = new()
-                } },
+                    Authorization = new() { Policies = new() {
+                        ["write"] = new() {
+                            Schemes = ["second"], Roles = ["owner", "writer"], Claims = [new() { Type = "scope", Values = ["write"] }]
+                        },
+                        ["default"] = new()
+                    } }
+                },
                 Middlewares = [
                     Mount("/write", null), // An earlier public declaration cannot handle the protected URL anonymously.
                     Mount("/write", "write"), Mount("/default", "default"), Mount("/public", null), Mount("/second", "write")
@@ -101,8 +103,10 @@ namespace DProjects.XShell.Test {
             using var other = RSA.Create(2048);
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
-                Authentication = new() { Schemes = new() { ["jwt"] = JwtScheme() } },
-                Authorization = new() { Policies = new() { ["token"] = new() { Roles = ["writer"] } } },
+                Auth = new() {
+                    Authentication = new() { Schemes = new() { ["jwt"] = JwtScheme() } },
+                    Authorization = new() { Policies = new() { ["token"] = new() { Roles = ["writer"] } } }
+                },
                 Middlewares = [Mount("/jwt", "token")]
             });
             UseIssuer(builder, rsa);
@@ -130,8 +134,10 @@ namespace DProjects.XShell.Test {
         public async Task Cors_PreflightBypassesTheGateAndActualRequestsStillRequireAuthentication() {
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
-                Authentication = new() { Schemes = new() { ["key"] = ApiScheme() } },
-                Authorization = new() { Policies = new() { ["key"] = new() } },
+                Auth = new() {
+                    Authentication = new() { Schemes = new() { ["key"] = ApiScheme() } },
+                    Authorization = new() { Policies = new() { ["key"] = new() } }
+                },
                 Cors = new() { Origins = [Origin], Methods = ["POST"], Headers = ["X-API-Key", "Content-Type"] },
                 Middlewares = [Mount("/write", "key")]
             });
@@ -164,8 +170,10 @@ namespace DProjects.XShell.Test {
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
                 Server = new() { TrustedProxies = ["192.0.2.10"] },
-                Authentication = new() { Schemes = new() { ["key"] = ApiScheme() } },
-                Authorization = new() { Policies = new() { ["key"] = new() } },
+                Auth = new() {
+                    Authentication = new() { Schemes = new() { ["key"] = ApiScheme() } },
+                    Authorization = new() { Policies = new() { ["key"] = new() } }
+                },
                 Middlewares = [Mount("/write", "key")]
             });
             await using var app = builder.Build();
@@ -187,15 +195,16 @@ namespace DProjects.XShell.Test {
         }
 
         [Theory]
-        [InlineData("""{"authentication":{"schemes":{"example":{"implementation":"unknown","options":{}}}}}""", "Unsupported authentication implementation")]
-        [InlineData("""{"authentication":{"schemes":{"example":{"implementation":"api-key","options":{"password":"private-marker"}}}}}""", "invalid value")]
-        [InlineData("""{"authentication":{"defaultScheme":"absent"}}""", "unregistered scheme")]
-        [InlineData("""{"authorization":{"policies":{"one":{"schemes":["absent"]}}}}""", "unregistered scheme")]
+        [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"implementation":"unknown","options":{}}}}}}""", "auth.authentication.schemes.example.implementation")]
+        [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"implementation":"api-key","options":{"password":"private-marker"}}}}}}""", "auth.authentication.schemes.example.options.password")]
+        [InlineData("""{"auth":{"authentication":{"defaultScheme":"absent"}}}""", "auth.authentication.defaultScheme: References an unregistered scheme")]
+        [InlineData("""{"auth":{"authorization":{"policies":{"one":{"schemes":["absent"]}}}}}""", "auth.authorization.policies.one.schemes: References an unregistered scheme")]
+        [InlineData("""{"auth":{"authorization":{"policies":{"one":{"requireAuthenticatedUser":false}}}}}""", "auth.authorization.policies.one: Invalid authorization policy")]
         [InlineData("""{"middlewares":[{"handler":"DProjects.XShell.Middlewares.StaticFilesMiddleware","authorization":"absent"}]}""", "not registered")]
         [InlineData("""{"middlewares":[{"handler":"DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http","options":{"filesystemUrl":"mem:","authorizationPolicy":"absent"}}]}""", "unregistered authorization policy")]
         [InlineData("""{"cors":{"origins":["*"],"methods":["GET"]}}""", "explicit origins")]
-        [InlineData("""{"authentication":{"schemes":{"example":{"implementation":"jwt-bearer","options":{"authority":"http://issuer.example","audience":"xshell"}}}}}""", "HTTPS authority")]
-        [InlineData("""{"authentication":{"schemes":{"example":{"implementation":"http-signature","options":{"origin":"https://service.example","credentials":{"key":{"algorithm":"ml-dsa-65","key":"private-marker"}}}}}}}""", "Unsupported HTTP Message Signature algorithm")]
+        [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"implementation":"jwt-bearer","options":{"authority":"http://issuer.example","audience":"xshell"}}}}}}""", "HTTPS authority")]
+        [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"implementation":"http-signature","options":{"origin":"https://service.example","credentials":{"key":{"algorithm":"ml-dsa-65","key":"private-marker"}}}}}}}}""", "Unsupported HTTP Message Signature algorithm")]
         public void InvalidConfigurationFailsBeforeListening(string json, string expected) {
             var configuration = (ServerConfiguration)ServerConfigurationLoader.Deserialize(JsonSerializer.Deserialize<JsonElement>(json), typeof(ServerConfiguration));
             var error = Assert.Throws<ServerConfigurationException>(() => {
@@ -212,8 +221,10 @@ namespace DProjects.XShell.Test {
         public async Task MultipleSchemesRequireExplicitPolicySchemesOrNativeDefaults() {
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
-                Authentication = new() { Schemes = new() { ["first"] = ApiScheme(), ["second"] = ApiScheme() } },
-                Authorization = new() { Policies = new() { ["ambiguous"] = new() } }
+                Auth = new() {
+                    Authentication = new() { Schemes = new() { ["first"] = ApiScheme(), ["second"] = ApiScheme() } },
+                    Authorization = new() { Policies = new() { ["ambiguous"] = new() } }
+                }
             });
             await using var app = builder.Build();
             Assert.Contains("unambiguous", Assert.Throws<ServerConfigurationException>(app.UseXShell).Message);
@@ -228,7 +239,9 @@ namespace DProjects.XShell.Test {
                 options.FallbackPolicy = new AuthorizationPolicyBuilder("host").RequireAuthenticatedUser().Build();
             });
             builder.AddXShell(new ServerConfiguration {
-                Authentication = new() { Schemes = new() { ["key"] = ApiScheme() } },
+                Auth = new() {
+                    Authentication = new() { Schemes = new() { ["key"] = ApiScheme() } }
+                },
                 Middlewares = [Mount("/host", "host-only"), Mount("/fallback", null)]
             });
             await using var app = builder.Build();
@@ -256,7 +269,7 @@ namespace DProjects.XShell.Test {
                 var hash = Hash(WriterKey);
                 await File.WriteAllTextAsync(path, """
                     {
-                        "authentication": {"schemes":{"key":{"implementation":"api-key","options":{"credentials":{"writer":{"secretHash":"HASH"}}}}}},
+                        "auth": {"authentication": {"schemes":{"key":{"implementation":"api-key","options":{"credentials":{"writer":{"secretHash":"HASH"}}}}}}},
                         "middlewares":[{"handler":"DProjects.XShell.Middlewares.XShellWebMiddleware","options":{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"]}}]
                     }
                     """.Replace("HASH", hash, StringComparison.Ordinal), cancellation);
@@ -276,8 +289,10 @@ namespace DProjects.XShell.Test {
                 builder = CreateBuilder();
                 builder.Services.AddSingleton(configuration);
                 builder.AddXShell(new ServerConfiguration {
-                    Authentication = new() { Schemes = new() { ["key"] = ApiScheme() } },
-                    Authorization = new() { Policies = new() { ["private"] = new() } },
+                    Auth = new() {
+                        Authentication = new() { Schemes = new() { ["key"] = ApiScheme() } },
+                        Authorization = new() { Policies = new() { ["private"] = new() } }
+                    },
                     Middlewares = [Files("/protected", "private", workspace.FullName), Files("/alias", null, workspace.FullName)]
                 });
                 await using var alias = builder.Build();
@@ -314,20 +329,22 @@ namespace DProjects.XShell.Test {
             var builder = WebApplication.CreateBuilder();
             builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, port, listener => listener.UseHttps(certificate)));
             builder.AddXShell(new ServerConfiguration {
-                Authentication = new() { Schemes = new() {
-                    ["api"] = ApiScheme(), ["jwt"] = JwtScheme(),
-                    ["signature"] = Scheme("http-signature", new {
-                        origin, maxBodyBytes = 256, requiredHeaders = new[] { "x-test-content" },
-                        credentials = new Dictionary<string, object> {
-                            ["hmac"] = new { algorithm = "hmac-sha256", key = Convert.ToBase64String(hmac), claims = Claims("hmac", "writer", "write") },
-                            ["ECDSA \"\\"] = new { algorithm = "ecdsa-p256-sha256", key = Convert.ToBase64String(ecdsa.ExportSubjectPublicKeyInfo()),
-                                claims = Claims("ecdsa", "writer", "write") }
-                        }
-                    })
-                } },
-                Authorization = new() { Policies = new() {
-                    ["api"] = new() { Schemes = ["api"] }, ["jwt"] = new() { Schemes = ["jwt"] }, ["signature"] = new() { Schemes = ["signature"] }
-                } },
+                Auth = new() {
+                    Authentication = new() { Schemes = new() {
+                        ["api"] = ApiScheme(), ["jwt"] = JwtScheme(),
+                        ["signature"] = Scheme("http-signature", new {
+                            origin, maxBodyBytes = 256, requiredHeaders = new[] { "x-test-content" },
+                            credentials = new Dictionary<string, object> {
+                                ["hmac"] = new { algorithm = "hmac-sha256", key = Convert.ToBase64String(hmac), claims = Claims("hmac", "writer", "write") },
+                                ["ECDSA \"\\"] = new { algorithm = "ecdsa-p256-sha256", key = Convert.ToBase64String(ecdsa.ExportSubjectPublicKeyInfo()),
+                                    claims = Claims("ecdsa", "writer", "write") }
+                            }
+                        })
+                    } },
+                    Authorization = new() { Policies = new() {
+                        ["api"] = new() { Schemes = ["api"] }, ["jwt"] = new() { Schemes = ["jwt"] }, ["signature"] = new() { Schemes = ["signature"] }
+                    } }
+                },
                 Middlewares = [
                     Mount("/api-key", "api"), Mount("/bearer", "jwt"),
                     MeMount("/signed/hmac/me", "signature", new { claims = new[] { "name", "role" } }), Mount("/signed", "signature")

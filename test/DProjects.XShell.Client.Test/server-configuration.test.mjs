@@ -100,6 +100,24 @@ test("server requires one explicit configuration path and retains command help",
     }
 });
 
+test("server rejects obsolete and invalid auth declarations before listening", () => {
+    for (const [config, path] of [
+        [{ authentication: {} }, "$.authentication"],
+        [{ auth: {}, authorization: {} }, "$.authorization"],
+        [{ auth: null }, "$.auth"],
+        [{ auth: [] }, "$.auth"],
+        [{ auth: { authentication: null } }, "$.auth.authentication"],
+        [{ auth: { authorization: { policies: null } } }, "$.auth.authorization.policies"],
+        [{ auth: { loginProvider: {} } }, "$.auth.loginProvider"],
+        [{ auth: { authentication: { defaultScheme: "missing" } } }, "auth.authentication.defaultScheme"]
+    ]) {
+        const result = command(["--config", writeConfig("invalid-auth.jsonc", config)]);
+        assert.equal(result.status, 126, result.error ?? result.stderr);
+        assert.ok(result.stderr.includes(path), result.stderr);
+        assert.doesNotMatch(result.stdout + result.stderr, /Now listening on:/);
+    }
+});
+
 test("the checked-in demo starts with its repository and API mounts", async () => {
     const config = fileURLToPath(new URL("../../config/server.demo.jsonc", import.meta.url));
     const { child, url } = await startServer(config);

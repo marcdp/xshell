@@ -3,40 +3,42 @@
         "environment": "Development"
     },
 
-    // authentication schemes available
-    "authentication": {
-        "schemes": {
-            "api-key": {
-                "implementation": "api-key",
-                "options": {
-                    "headerName": "X-API-Key",
-                    "credentials": {
-                        "test-user": {
-                            "secretHash": "zJSii9o1mSb7+mB8Cuu+kWngTu/voFu5x5bsDqLGGlk=", // SHA-256 of the demo key: xshell-security-demo-key
-                            "claims": [
-                                {"type": "iss", "value": "${env:XSHELL_DEMO_ORIGIN}"},
-                                {"type": "sub", "value": "test-user"},
-                                {"type": "name", "value": "Test User"},
-                                {"type": "role", "value": "admin"}
-                            ]
+    "auth": {
+        // authentication schemes available
+        "authentication": {
+            "schemes": {
+                "api-key": {
+                    "implementation": "api-key",
+                    "options": {
+                        "headerName": "X-API-Key",
+                        "credentials": {
+                            "test-user": {
+                                "secretHash": "zJSii9o1mSb7+mB8Cuu+kWngTu/voFu5x5bsDqLGGlk=", // SHA-256 of the demo key: xshell-security-demo-key
+                                "claims": [
+                                    {"type": "iss", "value": "${env:XSHELL_DEMO_ORIGIN}"},
+                                    {"type": "sub", "value": "test-user"},
+                                    {"type": "name", "value": "Test User"},
+                                    {"type": "role", "value": "admin"}
+                                ]
+                            }
                         }
                     }
                 }
             }
-        }
-    },
+        },
 
-    // authorization configuration for the demo server
-    "authorization": {
-        "policies": {
-            "authenticated": {
-                "schemes": ["api-key"],
-                "requireAuthenticatedUser": true
-            },
-            "admin-only": {
-                "schemes": ["api-key"],
-                "requireAuthenticatedUser": true,
-                "roles": ["admin"]
+        // authorization configuration for the demo server
+        "authorization": {
+            "policies": {
+                "authenticated": {
+                    "schemes": ["api-key"],
+                    "requireAuthenticatedUser": true
+                },
+                "admin-only": {
+                    "schemes": ["api-key"],
+                    "requireAuthenticatedUser": true,
+                    "roles": ["admin"]
+                }
             }
         }
     },

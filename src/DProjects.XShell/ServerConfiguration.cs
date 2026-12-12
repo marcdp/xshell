@@ -19,6 +19,11 @@ namespace DProjects.XShell {
             public string? Authorization { get; init; }
         }
 
+        public sealed class AuthOptions {
+            public AuthenticationOptions Authentication { get; init; } = new();
+            public AuthorizationOptions Authorization { get; init; } = new();
+        }
+
         public sealed class AuthenticationOptions {
             public string? DefaultScheme { get; init; }
             public string? DefaultAuthenticateScheme { get; init; }
@@ -57,8 +62,7 @@ namespace DProjects.XShell {
         // props
         public ServerOptions Server { get; init; } = new();
         public Middleware[] Middlewares { get; init; } = [];
-        public AuthenticationOptions Authentication { get; init; } = new();
-        public AuthorizationOptions Authorization { get; init; } = new();
+        public AuthOptions Auth { get; init; } = new();
         public CorsOptions? Cors { get; init; }
     }
 }

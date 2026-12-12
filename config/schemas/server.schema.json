@@ -28,29 +28,35 @@
                 "then": { "properties": { "options": { "$ref": "#/$defs/meMiddleware" } } }
             }
         },
-        "authentication": {
+        "auth": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                "defaultScheme": { "$ref": "#/$defs/optionalName" },
-                "defaultAuthenticateScheme": { "$ref": "#/$defs/optionalName" },
-                "defaultChallengeScheme": { "$ref": "#/$defs/optionalName" },
-                "defaultForbidScheme": { "$ref": "#/$defs/optionalName" },
-                "schemes": {
+                "authentication": {
                     "type": "object",
-                    "propertyNames": { "$ref": "#/$defs/name" },
-                    "additionalProperties": { "$ref": "#/$defs/scheme" }
-                }
-            }
-        },
-        "authorization": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-                "policies": {
+                    "additionalProperties": false,
+                    "properties": {
+                        "defaultScheme": { "$ref": "#/$defs/optionalName" },
+                        "defaultAuthenticateScheme": { "$ref": "#/$defs/optionalName" },
+                        "defaultChallengeScheme": { "$ref": "#/$defs/optionalName" },
+                        "defaultForbidScheme": { "$ref": "#/$defs/optionalName" },
+                        "schemes": {
+                            "type": "object",
+                            "propertyNames": { "$ref": "#/$defs/name" },
+                            "additionalProperties": { "$ref": "#/$defs/scheme" }
+                        }
+                    }
+                },
+                "authorization": {
                     "type": "object",
-                    "propertyNames": { "$ref": "#/$defs/name" },
-                    "additionalProperties": { "$ref": "#/$defs/policy" }
+                    "additionalProperties": false,
+                    "properties": {
+                        "policies": {
+                            "type": "object",
+                            "propertyNames": { "$ref": "#/$defs/name" },
+                            "additionalProperties": { "$ref": "#/$defs/policy" }
+                        }
+                    }
                 }
             }
         },
