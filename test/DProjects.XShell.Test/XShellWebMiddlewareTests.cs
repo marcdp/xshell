@@ -1,6 +1,6 @@
 using System.Text.Json;
 using DProjects.XShell.Middlewares;
-using DProjects.XShell.Services;
+using DProjects.XShell.Configuration;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;

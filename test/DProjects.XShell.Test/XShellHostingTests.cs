@@ -1,3 +1,4 @@
+using DProjects.XShell.Configuration;
 using DProjects.XShell.Middlewares;
 using System.Net;
 using System.Collections.Specialized;
@@ -201,7 +202,7 @@ namespace DProjects.XShell.Test {
         [InlineData("resources")]
         [InlineData("/prefix/")]
         public async Task InvalidAppBasePath_IsRejected(string appBasePath) {
-            var exception = await Assert.ThrowsAsync<DProjects.XShell.Services.ServerConfigurationException>(() =>
+            var exception = await Assert.ThrowsAsync<ServerConfigurationException>(() =>
                 HostingApplication.StartAsync(appBasePath: appBasePath));
 
             Assert.Contains("middlewares[0].path", exception.Message);

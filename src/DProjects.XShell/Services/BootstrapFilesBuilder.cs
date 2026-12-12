@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using DProjects.XShell.Configuration;
 using DProjects.XShell.Middlewares;
 
 namespace DProjects.XShell.Services {

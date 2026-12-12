@@ -9,7 +9,7 @@ using System.Text;
 using System.Text.Json;
 using DProjects.XShell.Middlewares;
 using DProjects.XShell.Services.Auth.Authentication;
-using DProjects.XShell.Services;
+using DProjects.XShell.Configuration;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;

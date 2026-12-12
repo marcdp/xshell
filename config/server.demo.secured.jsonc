@@ -3,6 +3,7 @@
         "environment": "Development"
     },
 
+    // auth
     "auth": {
         // authentication schemes available
         "authentication": {

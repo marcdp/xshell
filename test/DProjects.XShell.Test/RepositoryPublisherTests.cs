@@ -1,5 +1,6 @@
 using System.Text.Json;
 
+using DProjects.XShell.Configuration;
 using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {

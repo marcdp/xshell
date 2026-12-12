@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DProjects.XShell.Configuration;
 using DProjects.XShell.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;

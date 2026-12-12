@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using DProjects.Utils;
+using DProjects.XShell.Configuration;
 using DProjects.XShell.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -147,7 +148,7 @@ namespace DProjects.XShell.Middlewares {
             if (options.Params == null || options.Params.ContainsValue(null!)) {
                 throw new ServerConfigurationException("XShellWebMiddleware options.params must contain string values.");
             }
-            if (options.UnhandledPrefixes == null || options.UnhandledPrefixes.Any(prefix => !Extensions.IsRequestBasePath(prefix, false, true))) {
+            if (options.UnhandledPrefixes == null || options.UnhandledPrefixes.Any(prefix => !RequestPaths.IsRequestBasePath(prefix, false, true))) {
                 throw new ServerConfigurationException("XShellWebMiddleware options.unhandledPrefixes must contain nonempty rooted request paths.");
             }
         }

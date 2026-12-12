@@ -1,3 +1,4 @@
+using DProjects.XShell.Configuration;
 using DProjects.XShell.Services.Modules;
 
 namespace DProjects.XShell.Services.Packaging {

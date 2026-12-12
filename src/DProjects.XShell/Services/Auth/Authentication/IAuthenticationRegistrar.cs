@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DProjects.XShell.Configuration;
 using Microsoft.AspNetCore.Authentication;
 
 namespace DProjects.XShell.Services.Auth.Authentication {

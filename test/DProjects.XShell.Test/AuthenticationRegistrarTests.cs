@@ -1,6 +1,6 @@
 using System.Net;
 using System.Text.Json;
-using DProjects.XShell.Services;
+using DProjects.XShell.Configuration;
 using DProjects.XShell.Services.Auth.Authentication;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;

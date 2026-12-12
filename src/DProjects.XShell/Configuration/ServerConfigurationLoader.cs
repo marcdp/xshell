@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
 
-namespace DProjects.XShell.Services {
+namespace DProjects.XShell.Configuration {
 
     internal sealed class ServerConfigurationException(string message) : Exception(message);
 

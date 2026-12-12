@@ -2,7 +2,7 @@ using DProjects.Commands;
 using DProjects.Commands.Attributes;
 using DProjects.Factories;
 using DProjects.Fs;
-using DProjects.XShell.Services;
+using DProjects.XShell.Configuration;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;

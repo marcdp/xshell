@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
+using DProjects.XShell.Configuration;
 using DProjects.XShell.Middlewares;
 using DProjects.XShell.Services;
 using Microsoft.AspNetCore.Builder;

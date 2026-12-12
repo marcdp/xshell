@@ -136,12 +136,15 @@ updates to known consumers, schemas, tests/demo code, documentation, and relevan
 Generated file inventories belong to the owning module or framework descriptor. Do not manually maintain generated `files` metadata in authored
 manifests, put `files` on module references, or contribute `xshell.files` from module/root descriptors.
 
-## Server-side service organization
+## Server-side project and service organization
 
+- Keep the application entry point, assembly declarations, project definition, and primary hosting integration extensions at the project root.
+- Organize cohesive subsystems into responsibility-based directories. Keep supporting types alongside their owning subsystem.
+- Keep server configuration contracts, loading, context, and configured-type resolution together under `Configuration/`.
 - Keep independent, single-file services directly under `Services/`.
-- Group closely related files into responsibility-based subdirectories and align namespaces with their directories.
-- Keep supporting types alongside their owning subsystem.
-- Introduce additional nested directories only when justified by subsystem complexity.
+- Align namespaces with their corresponding directories, including for public types.
+- Keep shared implementation outside public extension classes when it falls outside their primary responsibility.
+- Split files or add directory levels only when justified by subsystem complexity.
 - Use generic directories such as `Helpers`, `Utilities`, `Models`, or `Interfaces` only with a clear architectural justification.
 - Preserve architectural boundaries. Avoid introducing abstractions solely to simplify directory dependencies.
 

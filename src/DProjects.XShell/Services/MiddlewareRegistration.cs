@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using DProjects.Fs.Http;
+using DProjects.XShell.Configuration;
 using DProjects.XShell.Middlewares;
 using DProjects.XShell.Services.Auth;
 using DProjects.XShell.Services.Auth.Authorization;
@@ -160,7 +161,7 @@ namespace DProjects.XShell.Services {
                 if (string.IsNullOrWhiteSpace(middleware.Handler)) {
                     throw new ServerConfigurationException($"middlewares[{index}].handler is required and must be a nonempty string.");
                 }
-                if (middleware.Path != "/" && (!Extensions.IsRequestBasePath(middleware.Path, true) ||
+                if (middleware.Path != "/" && (!RequestPaths.IsRequestBasePath(middleware.Path, true) ||
                     middleware.Path.Split('/').Skip(1).Any(segment => segment is "" or "." or ".."))) {
                     throw new ServerConfigurationException($"middlewares[{index}].path: Expected a valid HTTP mount path.");
                 }

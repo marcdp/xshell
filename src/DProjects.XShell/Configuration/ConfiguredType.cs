@@ -1,6 +1,6 @@
 using System.Reflection;
 
-namespace DProjects.XShell.Services {
+namespace DProjects.XShell.Configuration {
 
     internal static class ConfiguredType {
 

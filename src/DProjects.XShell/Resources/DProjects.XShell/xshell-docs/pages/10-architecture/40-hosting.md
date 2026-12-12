@@ -5,6 +5,7 @@ repositories, files, or uploads on their own.
 
 ```csharp
 using DProjects.XShell;
+using DProjects.XShell.Configuration;
 
 var configuration = new ServerConfiguration {
     Server = new ServerConfiguration.ServerOptions { Environment = "Development" },

@@ -1,3 +1,4 @@
+using DProjects.XShell.Configuration;
 using DProjects.XShell.Services.XTemplate;
 
 namespace DProjects.XShell.Test {

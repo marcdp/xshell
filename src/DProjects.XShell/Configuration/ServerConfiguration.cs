@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace DProjects.XShell {
+namespace DProjects.XShell.Configuration {
 
     public sealed class ServerConfiguration {
 

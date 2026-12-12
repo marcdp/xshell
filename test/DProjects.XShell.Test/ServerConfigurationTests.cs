@@ -1,6 +1,7 @@
 using DProjects.XShell.Middlewares;
 using System.Text.Json;
 using DProjects.Fs.Http;
+using DProjects.XShell.Configuration;
 using DProjects.XShell.Services;
 
 namespace DProjects.XShell.Test {

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using DProjects.XShell.Configuration;
 using DProjects.XShell.Services;
 using DProjects.XShell.Services.Auth;
 using DProjects.XShell.Services.Auth.Authorization;
@@ -40,13 +41,5 @@ namespace DProjects.XShell {
                 prepared.Registrations[index].Register(app, index, policies[index]);
             }
         }
-
-        // methods (internal)
-        internal static bool IsRequestBasePath(string? path, bool allowEmpty, bool allowTrailingSlash = false) {
-            if (path == "" && allowEmpty) return true;
-            return !string.IsNullOrEmpty(path) && path.StartsWith('/') && !path.StartsWith("//", StringComparison.Ordinal) && (allowTrailingSlash || !path.EndsWith('/')) &&
-                path.IndexOfAny(['?', '#', '\\']) < 0 && !path.Any(char.IsWhiteSpace);
-        }
-
     }
 }

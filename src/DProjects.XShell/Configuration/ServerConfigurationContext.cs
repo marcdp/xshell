@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace DProjects.XShell {
+namespace DProjects.XShell.Configuration {
 
     public sealed class ServerConfigurationContext {
 

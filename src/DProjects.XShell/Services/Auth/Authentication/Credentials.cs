@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using DProjects.XShell.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
