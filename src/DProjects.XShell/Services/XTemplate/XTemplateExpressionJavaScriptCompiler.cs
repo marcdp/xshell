@@ -110,7 +110,7 @@ namespace DProjects.XShell.Services.XTemplate {
 
     internal sealed class XTemplateExpressionJavaScriptScope {
 
-        // vars
+        // fields
         private readonly HashSet<string> _identifiers;
 
         // ctor

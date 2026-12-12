@@ -15,6 +15,82 @@ namespace DProjects.XShell.Test {
 
     public sealed class TempEndpointTests {
 
+        // inner classes
+        private sealed record UploadFile(string Filename, byte[] Contents);
+        private sealed record EndpointResponse(int StatusCode, byte[] Body, string? ContentType, long? ContentLength,
+            ContentDispositionHeaderValue? Disposition, string? ContentTypeOptions) {
+
+            // props
+            public string Text => Encoding.UTF8.GetString(Body);
+        }
+        private sealed class TempHarness(WebApplication app, TemporaryDirectory workspace) : IAsyncDisposable {
+
+            // fields
+            public static readonly TimeSpan Expiration = TimeSpan.FromHours(1);
+            private readonly HttpClient mClient = app.GetTestClient();
+
+            // props
+            public string Root => workspace.Root;
+
+            // methods
+            public static async Task<TempHarness> StartAsync(long fileSizeLimit = 104857600) {
+                // Exercise the configured endpoint through routing and multipart parsing.
+                var workspace = new TemporaryDirectory();
+                var builder = WebApplication.CreateBuilder();
+                builder.WebHost.UseTestServer();
+                builder.AddXShell(new ServerConfiguration {
+                    Endpoints = [new ServerConfiguration.Endpoint {
+                        Path = "/temp",
+                        Handler = typeof(TempEndpoint).FullName!,
+                        Options = JsonSerializer.SerializeToElement(new { directory = workspace.Root, fileSizeLimit })
+                    }]
+                });
+                var app = builder.Build();
+                try {
+                    app.UseXShell();
+                    await app.StartAsync(TestContext.Current.CancellationToken);
+                    return new TempHarness(app, workspace);
+                } catch {
+                    await app.DisposeAsync();
+                    workspace.Dispose();
+                    throw;
+                }
+            }
+
+            public async Task<EndpointResponse> SendAsync(string method, string path, params UploadFile[]? files) {
+                using var request = new HttpRequestMessage(new HttpMethod(method), "/temp" + path);
+                if (files is { Length: > 0 }) {
+                    var form = new MultipartFormDataContent();
+                    foreach (var file in files) form.Add(new ByteArrayContent(file.Contents), "arbitrary-field", file.Filename);
+                    request.Content = form;
+                } else if (files != null && method == HttpMethods.Post) {
+                    var form = new MultipartFormDataContent();
+                    form.Add(new StringContent("no file"), "text");
+                    request.Content = form;
+                }
+                using var response = await mClient.SendAsync(request, TestContext.Current.CancellationToken);
+                return new EndpointResponse((int)response.StatusCode, await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken),
+                    response.Content.Headers.ContentType?.ToString(), response.Content.Headers.ContentLength,
+                    response.Content.Headers.ContentDisposition, response.Headers.TryGetValues("X-Content-Type-Options", out var options) ? options.Single() : null);
+            }
+
+            public async ValueTask DisposeAsync() {
+                mClient.Dispose();
+                await app.DisposeAsync();
+                workspace.Dispose();
+            }
+        }
+        private sealed class TemporaryDirectory : IDisposable {
+
+            // props
+            public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
+
+            // methods
+            public void Dispose() {
+                if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
+            }
+        }
+
         // methods
         [Theory]
         [InlineData("")]
@@ -271,82 +347,6 @@ namespace DProjects.XShell.Test {
             File.WriteAllText(path, "");
             var environment = new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { ContentRootPath = workspace.Root };
             Assert.ThrowsAny<IOException>(() => new TempEndpoint(new TempEndpoint.Options { Directory = path }, environment));
-        }
-
-        // inner classes
-        private sealed record UploadFile(string Filename, byte[] Contents);
-        private sealed record EndpointResponse(int StatusCode, byte[] Body, string? ContentType, long? ContentLength,
-            ContentDispositionHeaderValue? Disposition, string? ContentTypeOptions) {
-
-            // props
-            public string Text => Encoding.UTF8.GetString(Body);
-        }
-        private sealed class TempHarness(WebApplication app, TemporaryDirectory workspace) : IAsyncDisposable {
-
-            // vars
-            public static readonly TimeSpan Expiration = TimeSpan.FromHours(1);
-            private readonly HttpClient mClient = app.GetTestClient();
-
-            // props
-            public string Root => workspace.Root;
-
-            // methods
-            public static async Task<TempHarness> StartAsync(long fileSizeLimit = 104857600) {
-                // Exercise the configured endpoint through routing and multipart parsing.
-                var workspace = new TemporaryDirectory();
-                var builder = WebApplication.CreateBuilder();
-                builder.WebHost.UseTestServer();
-                builder.AddXShell(new ServerConfiguration {
-                    Endpoints = [new ServerConfiguration.Endpoint {
-                        Path = "/temp",
-                        Handler = typeof(TempEndpoint).FullName!,
-                        Options = JsonSerializer.SerializeToElement(new { directory = workspace.Root, fileSizeLimit })
-                    }]
-                });
-                var app = builder.Build();
-                try {
-                    app.UseXShell();
-                    await app.StartAsync(TestContext.Current.CancellationToken);
-                    return new TempHarness(app, workspace);
-                } catch {
-                    await app.DisposeAsync();
-                    workspace.Dispose();
-                    throw;
-                }
-            }
-
-            public async Task<EndpointResponse> SendAsync(string method, string path, params UploadFile[]? files) {
-                using var request = new HttpRequestMessage(new HttpMethod(method), "/temp" + path);
-                if (files is { Length: > 0 }) {
-                    var form = new MultipartFormDataContent();
-                    foreach (var file in files) form.Add(new ByteArrayContent(file.Contents), "arbitrary-field", file.Filename);
-                    request.Content = form;
-                } else if (files != null && method == HttpMethods.Post) {
-                    var form = new MultipartFormDataContent();
-                    form.Add(new StringContent("no file"), "text");
-                    request.Content = form;
-                }
-                using var response = await mClient.SendAsync(request, TestContext.Current.CancellationToken);
-                return new EndpointResponse((int)response.StatusCode, await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken),
-                    response.Content.Headers.ContentType?.ToString(), response.Content.Headers.ContentLength,
-                    response.Content.Headers.ContentDisposition, response.Headers.TryGetValues("X-Content-Type-Options", out var options) ? options.Single() : null);
-            }
-
-            public async ValueTask DisposeAsync() {
-                mClient.Dispose();
-                await app.DisposeAsync();
-                workspace.Dispose();
-            }
-        }
-        private sealed class TemporaryDirectory : IDisposable {
-
-            // props
-            public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
-
-            // methods
-            public void Dispose() {
-                if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
-            }
         }
     }
 }

@@ -4,7 +4,7 @@ namespace DProjects.XShell.Services.Packaging {
 
     internal sealed class RepositoryPublisher {
 
-        // consts
+        // fields
         private const string IndexName = "index.json";
         private const int WindowsAccessDenied = unchecked((int)0x80070005);
         private const int WindowsSharingViolation = unchecked((int)0x80070020);

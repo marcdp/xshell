@@ -9,7 +9,7 @@ namespace DProjects.XShell.Test {
 
     public sealed class XTemplateRepositoryTests {
 
-        // methods 
+        // methods
         [Fact]
         public async Task StaticResourceTemplatesCompile() {
             var resourceDirectory = GetResourceDirectory();

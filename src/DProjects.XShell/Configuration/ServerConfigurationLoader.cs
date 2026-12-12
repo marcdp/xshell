@@ -10,7 +10,32 @@ namespace DProjects.XShell.Configuration {
 
     internal static partial class ServerConfigurationLoader {
 
-        // vars
+        // inner classes
+        private sealed partial class EnvironmentStringConverter : JsonConverter<string> {
+
+            // methods
+            // Resolve explicit references once, within strings, after parsing JSON.
+            public override string Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+                Reference().Replace(reader.GetString()!, match => {
+                    if (!match.Groups["name"].Success) {
+                        throw new EnvironmentReferenceException("Use ${env:NAME} for environment variable references.");
+                    }
+                    var name = match.Groups["name"].Value;
+                    return Environment.GetEnvironmentVariable(name) ??
+                        throw new EnvironmentReferenceException($"Set environment variable '{name}' before starting XShell.");
+                });
+
+            public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options) => writer.WriteStringValue(value);
+
+            [GeneratedRegex(@"\$\{env:(?<name>[A-Za-z_][A-Za-z0-9_]*)\}|\$\{env:")]
+            private static partial Regex Reference();
+        }
+
+        private sealed class EnvironmentReferenceException(string detail) : JsonException {
+            internal string Detail { get; } = detail;
+        }
+
+        // fields
         private static readonly JsonSerializerOptions SerializerOptions = new() {
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
             ReadCommentHandling = JsonCommentHandling.Skip,
@@ -89,29 +114,6 @@ namespace DProjects.XShell.Configuration {
             if (!includePropertyPath) return field ?? "$";
             var path = exception.Path;
             return field == null ? path ?? "$" : path?.StartsWith('$') == true ? field + path[1..] : field;
-        }
-
-        private sealed partial class EnvironmentStringConverter : JsonConverter<string> {
-
-            // Resolve explicit references once, within strings, after parsing JSON.
-            public override string Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-                Reference().Replace(reader.GetString()!, match => {
-                    if (!match.Groups["name"].Success) {
-                        throw new EnvironmentReferenceException("Use ${env:NAME} for environment variable references.");
-                    }
-                    var name = match.Groups["name"].Value;
-                    return Environment.GetEnvironmentVariable(name) ??
-                        throw new EnvironmentReferenceException($"Set environment variable '{name}' before starting XShell.");
-                });
-
-            public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options) => writer.WriteStringValue(value);
-
-            [GeneratedRegex(@"\$\{env:(?<name>[A-Za-z_][A-Za-z0-9_]*)\}|\$\{env:")]
-            private static partial Regex Reference();
-        }
-
-        private sealed class EnvironmentReferenceException(string detail) : JsonException {
-            internal string Detail { get; } = detail;
         }
 
     }

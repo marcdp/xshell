@@ -5,7 +5,7 @@ namespace DProjects.XShell.Services.XTemplate {
 
     internal sealed class XTemplateJavaScriptCompiler {
 
-        // vars
+        // fields
         private readonly XTemplateCompiler _templateCompiler;
 
         // ctor

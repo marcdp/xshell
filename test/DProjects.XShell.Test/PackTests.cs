@@ -12,7 +12,33 @@ namespace DProjects.XShell.Test {
 
     public sealed class PackTests {
 
-        // consts
+        // inner classes
+        private sealed record FileEntry(string Path, long Size, string Hash);
+        private sealed class TemporaryDirectory : IDisposable {
+
+            // props
+            public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
+
+            // methods
+            public string PathFor(string name) => Path.Combine(Root, name);
+            public void Dispose() {
+                if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
+            }
+        }
+        private sealed class TestEnvironment : IEnvironment {
+
+            // props
+            public IInput In => throw new NotSupportedException();
+            public IOutput Out { get; } = new DProjects.Commands.Environment.Output(DProjects.Commands.Environment.Output.Mode.Output);
+            public IOutput Err => throw new NotSupportedException();
+
+            // methods
+            public void GetVariable(string name) => throw new NotSupportedException();
+            public void SetVariable(string name, string value) => throw new NotSupportedException();
+            public Task<int> ExecuteAsync(string[] args, CancellationToken cancellationToken) => throw new NotSupportedException();
+        }
+
+        // fields
         private const string ModuleId = "sample";
         private const string ModuleVersion = "1.2.3";
         private const string XShellVersion = "2.3.4";
@@ -558,32 +584,6 @@ namespace DProjects.XShell.Test {
                 Assert.Equal(contents.LongLength, item.Size);
                 Assert.Equal(Convert.ToHexString(SHA256.HashData(contents)).ToLowerInvariant(), item.Hash);
             }
-        }
-
-        // inner classes
-        private sealed record FileEntry(string Path, long Size, string Hash);
-        private sealed class TemporaryDirectory : IDisposable {
-
-            // props
-            public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
-
-            // methods
-            public string PathFor(string name) => Path.Combine(Root, name);
-            public void Dispose() {
-                if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
-            }
-        }
-        private sealed class TestEnvironment : IEnvironment {
-
-            // props
-            public IInput In => throw new NotSupportedException();
-            public IOutput Out { get; } = new DProjects.Commands.Environment.Output(DProjects.Commands.Environment.Output.Mode.Output);
-            public IOutput Err => throw new NotSupportedException();
-
-            // methods
-            public void GetVariable(string name) => throw new NotSupportedException();
-            public void SetVariable(string name, string value) => throw new NotSupportedException();
-            public Task<int> ExecuteAsync(string[] args, CancellationToken cancellationToken) => throw new NotSupportedException();
         }
     }
 }

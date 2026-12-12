@@ -21,7 +21,7 @@ namespace DProjects.XShell.Services.Packaging {
 
     internal sealed class PackageBuilder {
 
-        // consts
+        // fields
         internal const string ArchiveName = "module.zip";
         private const long MaxZipEntrySize = 256L * 1024 * 1024;
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };

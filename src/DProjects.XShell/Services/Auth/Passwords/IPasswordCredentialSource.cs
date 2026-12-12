@@ -11,6 +11,7 @@ namespace DProjects.XShell.Services.Auth.Passwords {
 
     public sealed class PasswordCredential {
 
+        // fields
         internal const int Iterations = 100_000;
         internal string Hash { get; }
 

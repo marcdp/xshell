@@ -32,10 +32,12 @@ namespace DProjects.XShell.Services.XTemplate {
     internal sealed record XTemplateSelectModel(object? Value, int Offset);
     internal sealed record XTemplateElementNode(string Name, List<XTemplateElementAttribute> Attributes, List<XTemplateNode> Children, int Offset, XTemplateExpression? If, XTemplateExpression? ElseIf, bool IsElse, XTemplateForDefinition? For, XTemplateRecursiveDefinition? Recursive, XTemplateExpression? Text, XTemplateExpression? Html, XTemplateExpression? Model, XTemplateExpression? ChildrenExpression, XTemplateExpression? ElementName) : XTemplateNode(Offset);
     internal sealed class OrderedAttributes {
+        // fields
         private readonly List<KeyValuePair<string, string?>> _items;
         public List<KeyValuePair<string, string?>> Items => _items;
         public OrderedAttributes() { _items = new(); }
         public OrderedAttributes(IEnumerable<KeyValuePair<string, string?>> items) { _items = new(items); }
+        // methods
         public void Set(string name, string? value) { var index = _items.FindIndex(item => string.Equals(item.Key, name, StringComparison.OrdinalIgnoreCase)); if (index < 0) _items.Add(new(name, value)); else _items[index] = new(name, value); }
         public void Remove(string name) { var index = _items.FindIndex(item => string.Equals(item.Key, name, StringComparison.OrdinalIgnoreCase)); if (index >= 0) _items.RemoveAt(index); }
         public void AddClass(string name) { var current = _items.FirstOrDefault(item => string.Equals(item.Key, "class", StringComparison.OrdinalIgnoreCase)); var classes = (current.Value ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList(); if (!classes.Contains(name, StringComparer.Ordinal)) classes.Add(name); Set("class", string.Join(' ', classes)); }
@@ -43,8 +45,10 @@ namespace DProjects.XShell.Services.XTemplate {
         public string? GetValue(string name) => _items.FirstOrDefault(item => string.Equals(item.Key, name, StringComparison.OrdinalIgnoreCase)).Value;
     }
     internal sealed class OrderedStyles {
+        // fields
         private readonly List<XTemplateStyleDeclaration> mItems = new();
         public IReadOnlyList<XTemplateStyleDeclaration> Items => mItems;
+        // methods
         public void Set(string name, string value, string priority) {
             var index = mItems.FindIndex(item => string.Equals(item.Name, name, StringComparison.Ordinal));
             var declaration = new XTemplateStyleDeclaration(name, value, priority);
@@ -62,7 +66,7 @@ namespace DProjects.XShell.Services.XTemplate {
     // class
     public sealed class XTemplateRenderer {
 
-        // consts
+        // fields
         private const string CollectionSourceError = "XTemplate collection source must be null, a collection, string, object, or non-negative integer number";
         private static readonly HashSet<string> VoidElements = new(StringComparer.OrdinalIgnoreCase) { "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr" };
 

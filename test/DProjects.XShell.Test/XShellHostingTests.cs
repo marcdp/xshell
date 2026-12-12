@@ -13,6 +13,73 @@ namespace DProjects.XShell.Test {
 
     public sealed class XShellHostingTests {
 
+        // inner classes
+        private sealed class HostingApplication : IAsyncDisposable {
+
+            // fields
+            private readonly WebApplication mApp;
+            private readonly string mTempPath;
+
+            // props
+            public HttpClient Client { get; }
+
+            // ctor
+            private HostingApplication(WebApplication app, string tempPath) {
+                mApp = app;
+                mTempPath = tempPath;
+                Client = app.GetTestClient();
+            }
+
+            // methods
+            public static async Task<HostingApplication> StartAsync(string appBasePath = "/app", string[]? unhandledPrefixes = null, string[]? repositories = null,
+                Action<WebApplication>? configureEndpoints = null, bool enableTemp = false) {
+                var tempPath = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
+                var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+                builder.WebHost.UseTestServer();
+                var middleware = new List<ServerConfiguration.Middleware>();
+                if (appBasePath.Length == 0 || (appBasePath.StartsWith('/') && !appBasePath.EndsWith('/'))) {
+                    middleware.Add(new ServerConfiguration.Middleware {
+                        Handler = typeof(DevRepositoryMiddleware).FullName!,
+                        Path = appBasePath + "/_resources/DProjects.XShell",
+                        Options = JsonSerializer.SerializeToElement(new { directory = AppMiddleware.GetResourcePath(true) })
+                    });
+                }
+                middleware.Add(new ServerConfiguration.Middleware {
+                    Handler = typeof(AppMiddleware).FullName!,
+                    Path = appBasePath,
+                    Options = JsonSerializer.SerializeToElement(new {
+                        module = "module:x-demo:0.9.0",
+                        repositories = repositories ?? [appBasePath + "/_resources/DProjects.XShell/index.json"],
+                        unhandledPrefixes = unhandledPrefixes ?? new AppMiddleware.Options().UnhandledPrefixes
+                    })
+                });
+                builder.AddXShell(new ServerConfiguration {
+                    Middlewares = [.. middleware],
+                    Endpoints = enableTemp ? [new ServerConfiguration.Endpoint {
+                        Handler = typeof(Endpoints.TempEndpoint).FullName!,
+                        Path = "/temp",
+                        Options = JsonSerializer.SerializeToElement(new { directory = tempPath })
+                    }] : []
+                });
+                var app = builder.Build();
+                try {
+                    configureEndpoints?.Invoke(app);
+                    app.UseXShell();
+                    await app.StartAsync(TestContext.Current.CancellationToken);
+                    return new HostingApplication(app, tempPath);
+                } catch {
+                    await app.DisposeAsync();
+                    if (Directory.Exists(tempPath)) Directory.Delete(tempPath, recursive: true);
+                    throw;
+                }
+            }
+            public async ValueTask DisposeAsync() {
+                Client.Dispose();
+                await mApp.DisposeAsync();
+                if (Directory.Exists(mTempPath)) Directory.Delete(mTempPath, recursive: true);
+            }
+        }
+
         // methods
         [Fact]
         public async Task AppBasePath_RedirectsToTrailingSlash() {
@@ -337,73 +404,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
             Assert.Contains("xshell:app.basePath", body);
             Assert.Contains("/index.js", body);
-        }
-
-        // inner classes
-        private sealed class HostingApplication : IAsyncDisposable {
-
-            // vars
-            private readonly WebApplication mApp;
-            private readonly string mTempPath;
-
-            // props
-            public HttpClient Client { get; }
-
-            // ctor
-            private HostingApplication(WebApplication app, string tempPath) {
-                mApp = app;
-                mTempPath = tempPath;
-                Client = app.GetTestClient();
-            }
-
-            // methods
-            public static async Task<HostingApplication> StartAsync(string appBasePath = "/app", string[]? unhandledPrefixes = null, string[]? repositories = null,
-                Action<WebApplication>? configureEndpoints = null, bool enableTemp = false) {
-                var tempPath = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
-                var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
-                builder.WebHost.UseTestServer();
-                var middleware = new List<ServerConfiguration.Middleware>();
-                if (appBasePath.Length == 0 || (appBasePath.StartsWith('/') && !appBasePath.EndsWith('/'))) {
-                    middleware.Add(new ServerConfiguration.Middleware {
-                        Handler = typeof(DevRepositoryMiddleware).FullName!,
-                        Path = appBasePath + "/_resources/DProjects.XShell",
-                        Options = JsonSerializer.SerializeToElement(new { directory = AppMiddleware.GetResourcePath(true) })
-                    });
-                }
-                middleware.Add(new ServerConfiguration.Middleware {
-                    Handler = typeof(AppMiddleware).FullName!,
-                    Path = appBasePath,
-                    Options = JsonSerializer.SerializeToElement(new {
-                        module = "module:x-demo:0.9.0",
-                        repositories = repositories ?? [appBasePath + "/_resources/DProjects.XShell/index.json"],
-                        unhandledPrefixes = unhandledPrefixes ?? new AppMiddleware.Options().UnhandledPrefixes
-                    })
-                });
-                builder.AddXShell(new ServerConfiguration {
-                    Middlewares = [.. middleware],
-                    Endpoints = enableTemp ? [new ServerConfiguration.Endpoint {
-                        Handler = typeof(Endpoints.TempEndpoint).FullName!,
-                        Path = "/temp",
-                        Options = JsonSerializer.SerializeToElement(new { directory = tempPath })
-                    }] : []
-                });
-                var app = builder.Build();
-                try {
-                    configureEndpoints?.Invoke(app);
-                    app.UseXShell();
-                    await app.StartAsync(TestContext.Current.CancellationToken);
-                    return new HostingApplication(app, tempPath);
-                } catch {
-                    await app.DisposeAsync();
-                    if (Directory.Exists(tempPath)) Directory.Delete(tempPath, recursive: true);
-                    throw;
-                }
-            }
-            public async ValueTask DisposeAsync() {
-                Client.Dispose();
-                await mApp.DisposeAsync();
-                if (Directory.Exists(mTempPath)) Directory.Delete(mTempPath, recursive: true);
-            }
         }
     }
 }

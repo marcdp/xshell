@@ -8,6 +8,7 @@ namespace DProjects.XShell.Commands {
     [Synopsis("xshell hash-password", "Enter and confirm the password at an interactive terminal")]
     public sealed class HashPassword(IEnvironment environment) : ICommand {
 
+        // methods
         public async Task<int> ExecuteAsync(CancellationToken cancellationToken) {
             // Read only from an interactive terminal. Keep stdout reserved for the verifier.
             if (Console.IsInputRedirected) {

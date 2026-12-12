@@ -25,12 +25,40 @@ namespace DProjects.XShell.Test {
 
     public sealed partial class ServerSecurityTests {
 
+        // inner classes
+        public sealed class EchoMiddleware(RequestDelegate next) {
+            // methods
+            public async Task InvokeAsync(HttpContext context) {
+                if (context.GetEndpoint() != null) {
+                    await next(context);
+                    return;
+                }
+                using var reader = new StreamReader(context.Request.Body, leaveOpen: true);
+                var body = await reader.ReadToEndAsync(context.RequestAborted);
+                await context.Response.WriteAsync($"{context.User.Identity?.Name}|{context.User.FindFirst("role")?.Value}|" +
+                    $"{string.Join(',', context.User.FindAll("scope").Select(claim => claim.Value))}|{body}");
+            }
+        }
+
+        public sealed class HostHandler(Microsoft.Extensions.Options.IOptionsMonitor<AuthenticationSchemeOptions> options,
+            Microsoft.Extensions.Logging.ILoggerFactory logger, System.Text.Encodings.Web.UrlEncoder encoder) :
+            AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder) {
+
+            protected override Task<AuthenticateResult> HandleAuthenticateAsync() {
+                var result = !Request.Headers.ContainsKey("X-Test-Host") ? AuthenticateResult.NoResult() :
+                    AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([], Scheme.Name)), Scheme.Name));
+                return Task.FromResult(result);
+            }
+        }
+
+        // fields
         private const string Issuer = "https://issuer.example";
         private const string Audience = "xshell-tests";
         private const string WriterKey = "test-writer-credential";
         private const string ReaderKey = "test-reader-credential";
         private const string Origin = "https://application.example";
 
+        // methods
         [Fact]
         public async Task NamedSchemes_EnforceRolesClaimsAndNativeDefaultsBeforeMiddleware() {
             const string backupWriter = "backup-writer-credential";
@@ -475,30 +503,6 @@ namespace DProjects.XShell.Test {
             using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
             // Import the key through the platform store so Windows Schannel can use it for the listener.
             return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pkcs12), null, X509KeyStorageFlags.DefaultKeySet);
-        }
-
-        public sealed class EchoMiddleware(RequestDelegate next) {
-            public async Task InvokeAsync(HttpContext context) {
-                if (context.GetEndpoint() != null) {
-                    await next(context);
-                    return;
-                }
-                using var reader = new StreamReader(context.Request.Body, leaveOpen: true);
-                var body = await reader.ReadToEndAsync(context.RequestAborted);
-                await context.Response.WriteAsync($"{context.User.Identity?.Name}|{context.User.FindFirst("role")?.Value}|" +
-                    $"{string.Join(',', context.User.FindAll("scope").Select(claim => claim.Value))}|{body}");
-            }
-        }
-
-        public sealed class HostHandler(Microsoft.Extensions.Options.IOptionsMonitor<AuthenticationSchemeOptions> options,
-            Microsoft.Extensions.Logging.ILoggerFactory logger, System.Text.Encodings.Web.UrlEncoder encoder) :
-            AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder) {
-
-            protected override Task<AuthenticateResult> HandleAuthenticateAsync() {
-                var result = !Request.Headers.ContainsKey("X-Test-Host") ? AuthenticateResult.NoResult() :
-                    AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([], Scheme.Name)), Scheme.Name));
-                return Task.FromResult(result);
-            }
         }
     }
 }

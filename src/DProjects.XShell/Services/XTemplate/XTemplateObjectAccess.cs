@@ -40,34 +40,7 @@ namespace DProjects.XShell.Services.XTemplate {
 
     internal sealed class XTemplateObjectAccess {
 
-        // vars
-        private readonly IReadOnlyList<IXTemplateObjectAdapter> _adapters;
-
-        // ctor
-        public XTemplateObjectAccess(IEnumerable<IXTemplateObjectAdapter>? adapters = null) {
-            _adapters = new[] { new DictionaryAdapter() }.Concat(adapters ?? Array.Empty<IXTemplateObjectAdapter>()).ToArray();
-        }
-
-        // props
-        public IEnumerable<IXTemplateObjectAdapter> Adapters => _adapters.Skip(1);
-
-        // methods
-        public bool CanAdapt(object value) => _adapters.Any(adapter => adapter.CanAdapt(value));
-        public bool TryGetMember(object value, string name, out object? member) {
-            var adapter = _adapters.FirstOrDefault(adapter => adapter.CanAdapt(value));
-            if (adapter == null) {
-                member = null;
-                return false;
-            }
-            return adapter.TryGetMember(value, name, out member);
-        }
-        public IEnumerable<KeyValuePair<string, object?>> GetMembers(object value) {
-            var adapter = _adapters.FirstOrDefault(adapter => adapter.CanAdapt(value));
-            if (adapter == null) throw new XTemplateObjectAccessException($"Type '{value.GetType().FullName}' is not exposed to XTemplate. Register an IXTemplateObjectAdapter to expose its members.");
-            return adapter.GetMembers(value);
-        }
-
-        // private methods
+        // inner classes
         private sealed class DictionaryAdapter : IXTemplateObjectAdapter {
 
             // methods
@@ -93,6 +66,33 @@ namespace DProjects.XShell.Services.XTemplate {
                 }
                 foreach (var entry in (IReadOnlyDictionary<string, object?>)value) yield return entry;
             }
+        }
+
+        // fields
+        private readonly IReadOnlyList<IXTemplateObjectAdapter> _adapters;
+
+        // ctor
+        public XTemplateObjectAccess(IEnumerable<IXTemplateObjectAdapter>? adapters = null) {
+            _adapters = new[] { new DictionaryAdapter() }.Concat(adapters ?? Array.Empty<IXTemplateObjectAdapter>()).ToArray();
+        }
+
+        // props
+        public IEnumerable<IXTemplateObjectAdapter> Adapters => _adapters.Skip(1);
+
+        // methods
+        public bool CanAdapt(object value) => _adapters.Any(adapter => adapter.CanAdapt(value));
+        public bool TryGetMember(object value, string name, out object? member) {
+            var adapter = _adapters.FirstOrDefault(adapter => adapter.CanAdapt(value));
+            if (adapter == null) {
+                member = null;
+                return false;
+            }
+            return adapter.TryGetMember(value, name, out member);
+        }
+        public IEnumerable<KeyValuePair<string, object?>> GetMembers(object value) {
+            var adapter = _adapters.FirstOrDefault(adapter => adapter.CanAdapt(value));
+            if (adapter == null) throw new XTemplateObjectAccessException($"Type '{value.GetType().FullName}' is not exposed to XTemplate. Register an IXTemplateObjectAdapter to expose its members.");
+            return adapter.GetMembers(value);
         }
     }
 

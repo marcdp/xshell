@@ -11,6 +11,45 @@ namespace DProjects.XShell.Test {
 
     public sealed partial class ServerSecurityTests {
 
+        // inner classes
+        public sealed class TestRegistrar : IAuthenticationRegistrar {
+            // inner classes
+            private sealed class Options {
+                public required string Issuer { get; init; }
+            }
+
+            // methods
+            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) {
+                // Configure a native test handler and simulate a failure containing an option value.
+                var config = options.Bind<Options>();
+                if (config.Issuer == "private-marker") throw new InvalidOperationException(config.Issuer);
+                builder.AddScheme<AuthenticationSchemeOptions, HostHandler>(scheme, handler => handler.ClaimsIssuer = config.Issuer);
+            }
+        }
+
+        public abstract class AbstractRegistrar : IAuthenticationRegistrar {
+            // methods
+            public abstract void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options);
+        }
+
+        public sealed class NoPublicConstructorRegistrar : IAuthenticationRegistrar {
+            private NoPublicConstructorRegistrar() { }
+            // methods
+            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) { }
+        }
+
+        public sealed class FailingConstructorRegistrar : IAuthenticationRegistrar {
+            public FailingConstructorRegistrar() => throw new InvalidOperationException("private-marker");
+            // methods
+            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) { }
+        }
+
+        public sealed class EmptyRegistrar : IAuthenticationRegistrar {
+            // methods
+            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) { }
+        }
+
+        // methods
         [Fact]
         public async Task ConfiguredRegistrarFromAnotherAssemblyProtectsAnXShellMount() {
             // Use an assembly-qualified name and bind a private option at startup through the shared binder.
@@ -121,37 +160,6 @@ namespace DProjects.XShell.Test {
             var options = app.Services.GetRequiredService<IOptionsMonitor<HttpSignatureOptions>>();
             Assert.Equal(10, options.Get("first").MaxBodyBytes);
             Assert.Equal(20, options.Get("second").MaxBodyBytes);
-        }
-
-        public sealed class TestRegistrar : IAuthenticationRegistrar {
-            private sealed class Options {
-                public required string Issuer { get; init; }
-            }
-
-            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) {
-                // Configure a native test handler and simulate a failure containing an option value.
-                var config = options.Bind<Options>();
-                if (config.Issuer == "private-marker") throw new InvalidOperationException(config.Issuer);
-                builder.AddScheme<AuthenticationSchemeOptions, HostHandler>(scheme, handler => handler.ClaimsIssuer = config.Issuer);
-            }
-        }
-
-        public abstract class AbstractRegistrar : IAuthenticationRegistrar {
-            public abstract void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options);
-        }
-
-        public sealed class NoPublicConstructorRegistrar : IAuthenticationRegistrar {
-            private NoPublicConstructorRegistrar() { }
-            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) { }
-        }
-
-        public sealed class FailingConstructorRegistrar : IAuthenticationRegistrar {
-            public FailingConstructorRegistrar() => throw new InvalidOperationException("private-marker");
-            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) { }
-        }
-
-        public sealed class EmptyRegistrar : IAuthenticationRegistrar {
-            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) { }
         }
     }
 }

@@ -8,6 +8,10 @@ namespace DProjects.XShell.Services.Auth.Authentication {
 
     internal static partial class HttpSignatureProfile {
 
+        // inner classes
+        internal sealed record Input(string KeyId, string Algorithm, string Nonce, long Expires, byte[] Payload, byte[] Digest, byte[] Signature);
+
+        // fields
         internal const string Ecdsa = "ecdsa-p256-sha256";
         internal const string Hmac = "hmac-sha256";
         internal const int MaximumBodyBytes = 8 * 1024 * 1024;
@@ -18,8 +22,6 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             "date", "dnt", "expect", "host", "keep-alive", "origin", "permissions-policy", "priority", "referer", "repr-digest",
             "set-cookie", "signature", "signature-input", "te", "trailer", "transfer-encoding", "upgrade", "user-agent", "via"
         };
-
-        internal sealed record Input(string KeyId, string Algorithm, string Nonce, long Expires, byte[] Payload, byte[] Digest, byte[] Signature);
 
         internal static bool IsCoveredHeader(string? name) =>
             name is { Length: > 0 and <= 128 } && HeaderName().IsMatch(name) && !UnstableHeaders.Contains(name) &&

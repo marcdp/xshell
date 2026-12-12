@@ -4,7 +4,7 @@ namespace DProjects.XShell.Services.Compilation {
 
     internal class ModuleFileCompilerHtml {
 
-        // vars
+        // fields
         // keep these built-in selectors aligned with utils/html.js; runtime-added rules have no server counterpart
         internal static readonly (string Selector, string Attribute)[] UrlRules = [
             ("a", "href"), ("area", "href"), ("form", "action"), ("button[formaction]", "formaction"),

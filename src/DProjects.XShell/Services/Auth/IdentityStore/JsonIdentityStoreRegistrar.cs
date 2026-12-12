@@ -12,6 +12,7 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
     public sealed class JsonIdentityStoreRegistrar : IIdentityStoreRegistrar {
 
         // options
+        // inner classes
         private sealed class Options {
             public required string Issuer { get; init; }
             public required Dictionary<string, IdentityDefinition> Identities { get; init; }

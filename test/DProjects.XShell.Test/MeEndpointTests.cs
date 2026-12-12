@@ -19,6 +19,26 @@ namespace DProjects.XShell.Test {
 
     public sealed partial class ServerSecurityTests {
 
+        // inner classes
+        public sealed class MeHostHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder) :
+            AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder) {
+
+            // fields
+            internal static readonly DateTimeOffset Expires = new(2031, 1, 2, 3, 4, 5, TimeSpan.FromHours(2));
+
+            protected override Task<AuthenticateResult> HandleAuthenticateAsync() {
+                // Include an unrelated unauthenticated identity and private ticket properties to exercise response boundaries.
+                var anonymous = new ClaimsIdentity([new Claim("sub", "anonymous"), new Claim("role", "anonymous")]);
+                var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "native-subject", ClaimValueTypes.String, Issuer),
+                    new Claim("role", "reader")], Scheme.Name);
+                var properties = new AuthenticationProperties { ExpiresUtc = Expires };
+                properties.StoreTokens([new AuthenticationToken { Name = "access_token", Value = "private-ticket-token" }]);
+                var ticket = new AuthenticationTicket(new ClaimsPrincipal(new[] { anonymous, identity }), properties, Scheme.Name);
+                return Task.FromResult(AuthenticateResult.Success(ticket));
+            }
+        }
+
+        // methods
         [Fact]
         public async Task Me_ApiKeyReturnsOnlySelectedClaimsAndEnforcesTransportPolicyAndRoute() {
             var api = Scheme<ApiKeyAuthentication>(new { credentials = new {
@@ -286,23 +306,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(status, response.StatusCode);
             Assert.Equal("private, no-store", response.Headers.NonValidated["Cache-Control"].ToString());
             Assert.Empty(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-        }
-
-        public sealed class MeHostHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder) :
-            AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder) {
-
-            internal static readonly DateTimeOffset Expires = new(2031, 1, 2, 3, 4, 5, TimeSpan.FromHours(2));
-
-            protected override Task<AuthenticateResult> HandleAuthenticateAsync() {
-                // Include an unrelated unauthenticated identity and private ticket properties to exercise response boundaries.
-                var anonymous = new ClaimsIdentity([new Claim("sub", "anonymous"), new Claim("role", "anonymous")]);
-                var identity = new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "native-subject", ClaimValueTypes.String, Issuer),
-                    new Claim("role", "reader")], Scheme.Name);
-                var properties = new AuthenticationProperties { ExpiresUtc = Expires };
-                properties.StoreTokens([new AuthenticationToken { Name = "access_token", Value = "private-ticket-token" }]);
-                var ticket = new AuthenticationTicket(new ClaimsPrincipal(new[] { anonymous, identity }), properties, Scheme.Name);
-                return Task.FromResult(AuthenticateResult.Success(ticket));
-            }
         }
     }
 }

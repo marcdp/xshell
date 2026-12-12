@@ -16,6 +16,44 @@ namespace DProjects.XShell.Test {
 
     public sealed class EndpointRegistrationTests {
 
+        // inner classes
+        // External endpoint and middleware fixtures exercise configured type resolution and the contribution convention.
+        [OpenApiMetadata("Probe API", "2.4.0", Description = "Read a probe value.")]
+        public sealed class ProbeEndpoint(ProbeEndpoint.Options options, List<string> disposals) : IEndpoint, IDisposable {
+            // inner classes
+            public sealed class Options {
+                public required string Value { get; init; }
+                public string Route { get; init; } = "/probe";
+                internal bool Published { get; set; }
+            }
+
+            // methods
+            public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) {
+                options.Published = true;
+                return new() { [$"services.probe.options.{options.Value}"] = path };
+            }
+
+            public void Map(IEndpointRouteBuilder endpoints) => endpoints.MapGet(options.Route, () => $"{options.Value}:{options.Published}");
+            public void Dispose() => disposals.Add(options.Value);
+        }
+
+        public sealed class PublishingMiddleware {
+            public PublishingMiddleware(RequestDelegate _) { }
+            // methods
+            public static Dictionary<string, object?> GetClientConfiguration(string path) => new() { ["services.temp.options.url"] = path };
+            public Task InvokeAsync(HttpContext context) {
+                context.Response.StatusCode = StatusCodes.Status204NoContent;
+                return Task.CompletedTask;
+            }
+        }
+
+        public sealed class PayloadEndpoint : IEndpoint {
+            // inner classes
+            public sealed record Payload(string Value);
+            // methods
+            public void Map(IEndpointRouteBuilder endpoints) => endpoints.MapGet("/probe", () => new Payload("public"));
+        }
+
         private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
         // methods
@@ -387,38 +425,6 @@ namespace DProjects.XShell.Test {
                 request.Content = multipart;
             }
             return await client.SendAsync(request, Cancellation);
-        }
-
-        // External endpoint and middleware fixtures exercise configured type resolution and the contribution convention.
-        [OpenApiMetadata("Probe API", "2.4.0", Description = "Read a probe value.")]
-        public sealed class ProbeEndpoint(ProbeEndpoint.Options options, List<string> disposals) : IEndpoint, IDisposable {
-            public sealed class Options {
-                public required string Value { get; init; }
-                public string Route { get; init; } = "/probe";
-                internal bool Published { get; set; }
-            }
-
-            public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) {
-                options.Published = true;
-                return new() { [$"services.probe.options.{options.Value}"] = path };
-            }
-
-            public void Map(IEndpointRouteBuilder endpoints) => endpoints.MapGet(options.Route, () => $"{options.Value}:{options.Published}");
-            public void Dispose() => disposals.Add(options.Value);
-        }
-
-        public sealed class PublishingMiddleware {
-            public PublishingMiddleware(RequestDelegate _) { }
-            public static Dictionary<string, object?> GetClientConfiguration(string path) => new() { ["services.temp.options.url"] = path };
-            public Task InvokeAsync(HttpContext context) {
-                context.Response.StatusCode = StatusCodes.Status204NoContent;
-                return Task.CompletedTask;
-            }
-        }
-
-        public sealed class PayloadEndpoint : IEndpoint {
-            public sealed record Payload(string Value);
-            public void Map(IEndpointRouteBuilder endpoints) => endpoints.MapGet("/probe", () => new Payload("public"));
         }
     }
 }

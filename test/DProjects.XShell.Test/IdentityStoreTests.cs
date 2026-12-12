@@ -10,12 +10,71 @@ namespace DProjects.XShell.Test {
 
     public sealed partial class ServerSecurityTests {
 
+        // inner classes
+        public sealed class MutableIdentityStoreRegistrar : IIdentityStoreRegistrar {
+            // inner classes
+            private sealed class Options {
+                public required string Issuer { get; init; }
+                public required string SecretHash { get; init; }
+            }
+
+            // methods
+            public void Register(IServiceCollection services, RegistrarOptions options) {
+                var config = options.Bind<Options>();
+                var credentials = new Dictionary<string, ApiKeyCredential> { ["key"] = new("member", config.SecretHash) };
+                services.AddSingleton<MutableIdentityState>();
+                services.AddScoped<IIdentityStore>(provider => new MutableIdentityStore(config.Issuer, provider.GetRequiredService<MutableIdentityState>()));
+                services.AddKeyedScoped<ICredentialSource<ApiKeyCredential>>(ApiKeyAuthentication.IdentityStoreCredentialSource, (_, _) => new LocalSource(credentials));
+            }
+        }
+
+        public sealed class StoreOnlyRegistrar : IIdentityStoreRegistrar {
+            // methods
+            public void Register(IServiceCollection services, RegistrarOptions options) =>
+                services.AddSingleton<IIdentityStore>(new MutableIdentityStore(LocalIssuer, new()));
+        }
+
+        public sealed class EmptyStoreRegistrar : IIdentityStoreRegistrar {
+            // methods
+            public void Register(IServiceCollection services, RegistrarOptions options) { }
+        }
+
+        private sealed class MutableIdentityState {
+            // fields
+            internal volatile IdentityRecord? Identity;
+            internal volatile bool Unavailable;
+        }
+
+        private sealed class MutableIdentityStore(string issuer, MutableIdentityState state) : IIdentityStore, IAsyncDisposable {
+            public string Issuer { get; } = issuer;
+
+            // methods
+            public async ValueTask<IdentityRecord?> FindAsync(string subject, CancellationToken cancellationToken) {
+                await Task.Yield();
+                cancellationToken.ThrowIfCancellationRequested();
+                if (state.Unavailable) throw new InvalidOperationException("private-store-error-marker");
+                return state.Identity;
+            }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+
+        private sealed class LocalSource(IReadOnlyDictionary<string, ApiKeyCredential> credentials) : ICredentialSource<ApiKeyCredential> {
+            // methods
+            public ValueTask<IReadOnlyDictionary<string, ApiKeyCredential>> GetAsync(string scheme, CancellationToken cancellationToken) {
+                cancellationToken.ThrowIfCancellationRequested();
+                return ValueTask.FromResult(scheme == "local" ? credentials : new Dictionary<string, ApiKeyCredential>());
+            }
+        }
+
+        // fields
         private const string LocalIssuer = "https://local-identity.example";
         private const string LocalKey = "test-local-key";
         private const string RotatedKey = "test-rotated-key";
         private const string OtherSchemeKey = "test-other-scheme-key";
         private const string DisabledKey = "test-disabled-key";
 
+        // methods
         [Fact]
         public async Task IdentityStore_AuthenticatesWithCurrentAuthorityAndKeepsSchemesIndependent() {
             // Configure two independent store-backed schemes, an inline scheme and an external authority.
@@ -280,54 +339,5 @@ namespace DProjects.XShell.Test {
         private static ServerConfiguration.IdentityStoreOptions JsonStore(object options) => new() {
             Handler = typeof(JsonIdentityStoreRegistrar).FullName!, Options = JsonSerializer.SerializeToElement(options)
         };
-
-        public sealed class MutableIdentityStoreRegistrar : IIdentityStoreRegistrar {
-            private sealed class Options {
-                public required string Issuer { get; init; }
-                public required string SecretHash { get; init; }
-            }
-
-            public void Register(IServiceCollection services, RegistrarOptions options) {
-                var config = options.Bind<Options>();
-                var credentials = new Dictionary<string, ApiKeyCredential> { ["key"] = new("member", config.SecretHash) };
-                services.AddSingleton<MutableIdentityState>();
-                services.AddScoped<IIdentityStore>(provider => new MutableIdentityStore(config.Issuer, provider.GetRequiredService<MutableIdentityState>()));
-                services.AddKeyedScoped<ICredentialSource<ApiKeyCredential>>(ApiKeyAuthentication.IdentityStoreCredentialSource, (_, _) => new LocalSource(credentials));
-            }
-        }
-
-        public sealed class StoreOnlyRegistrar : IIdentityStoreRegistrar {
-            public void Register(IServiceCollection services, RegistrarOptions options) =>
-                services.AddSingleton<IIdentityStore>(new MutableIdentityStore(LocalIssuer, new()));
-        }
-
-        public sealed class EmptyStoreRegistrar : IIdentityStoreRegistrar {
-            public void Register(IServiceCollection services, RegistrarOptions options) { }
-        }
-
-        private sealed class MutableIdentityState {
-            internal volatile IdentityRecord? Identity;
-            internal volatile bool Unavailable;
-        }
-
-        private sealed class MutableIdentityStore(string issuer, MutableIdentityState state) : IIdentityStore, IAsyncDisposable {
-            public string Issuer { get; } = issuer;
-
-            public async ValueTask<IdentityRecord?> FindAsync(string subject, CancellationToken cancellationToken) {
-                await Task.Yield();
-                cancellationToken.ThrowIfCancellationRequested();
-                if (state.Unavailable) throw new InvalidOperationException("private-store-error-marker");
-                return state.Identity;
-            }
-
-            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-        }
-
-        private sealed class LocalSource(IReadOnlyDictionary<string, ApiKeyCredential> credentials) : ICredentialSource<ApiKeyCredential> {
-            public ValueTask<IReadOnlyDictionary<string, ApiKeyCredential>> GetAsync(string scheme, CancellationToken cancellationToken) {
-                cancellationToken.ThrowIfCancellationRequested();
-                return ValueTask.FromResult(scheme == "local" ? credentials : new Dictionary<string, ApiKeyCredential>());
-            }
-        }
     }
 }

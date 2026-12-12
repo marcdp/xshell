@@ -17,8 +17,10 @@ namespace DProjects.XShell.Test {
 
     public sealed class FilesystemHttpMiddlewareTests {
 
+        // fields
         private const string Handler = "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http";
 
+        // methods
         [Theory]
         [InlineData(null, FilesystemHttpMiddleware.Modes.ReadOnly)]
         [InlineData("readOnly", FilesystemHttpMiddleware.Modes.ReadOnly)]

@@ -4,7 +4,7 @@ namespace DProjects.XShell.Services.Modules {
 
     internal static class ModuleIds {
 
-        // vars
+        // fields
         private static readonly Regex Pattern = new(@"\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         // methods

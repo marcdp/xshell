@@ -8,6 +8,28 @@ namespace DProjects.XShell.Test {
 
     public sealed class ServerConfigurationTests {
 
+        // inner classes
+        private sealed class EnumOptions {
+            public Features Features { get; init; }
+        }
+
+        private sealed class ConfigFile : IDisposable {
+
+            public string Directory { get; }
+            // fields
+            private readonly string mPath;
+
+            public ConfigFile(string content) {
+                Directory = System.IO.Directory.CreateTempSubdirectory("xshell-server-config-").FullName;
+                mPath = Path.Combine(Directory, "server.jsonc");
+                File.WriteAllText(mPath, content);
+            }
+            // methods
+            public async Task<ServerConfiguration> LoadAsync() => (await ServerConfigurationLoader.LoadAsync(mPath, TestContext.Current.CancellationToken)).Configuration;
+            public void Dispose() => System.IO.Directory.Delete(Directory, recursive: true);
+        }
+
+        // methods
         [Theory]
         [InlineData("https://example.test/server.jsonc")]
         [InlineData("file:///etc/server.jsonc")]
@@ -268,23 +290,5 @@ namespace DProjects.XShell.Test {
 
         [Flags]
         private enum Features { Read = 1, Metadata = 2 }
-
-        private sealed class EnumOptions {
-            public Features Features { get; init; }
-        }
-
-        private sealed class ConfigFile : IDisposable {
-
-            public string Directory { get; }
-            private readonly string mPath;
-
-            public ConfigFile(string content) {
-                Directory = System.IO.Directory.CreateTempSubdirectory("xshell-server-config-").FullName;
-                mPath = Path.Combine(Directory, "server.jsonc");
-                File.WriteAllText(mPath, content);
-            }
-            public async Task<ServerConfiguration> LoadAsync() => (await ServerConfigurationLoader.LoadAsync(mPath, TestContext.Current.CancellationToken)).Configuration;
-            public void Dispose() => System.IO.Directory.Delete(Directory, recursive: true);
-        }
     }
 }

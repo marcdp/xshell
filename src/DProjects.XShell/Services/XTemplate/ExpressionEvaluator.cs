@@ -5,7 +5,7 @@ namespace DProjects.XShell.Services.XTemplate {
 
     internal sealed class ExpressionEvaluator {
 
-        // vars
+        // fields
         private readonly XTemplateExpressionContext _context;
 
         // ctor

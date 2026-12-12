@@ -10,6 +10,7 @@ namespace DProjects.XShell.Middlewares {
     public sealed class DevRepositoryMiddleware {
 
         // options
+        // inner classes
         public sealed class Options {
             public string Directory { get; init; } = "";
             public string? Id { get; init; }
@@ -22,7 +23,7 @@ namespace DProjects.XShell.Middlewares {
         }
 
 
-        // vars
+        // fields
         private readonly Func<HttpContext, PathString, Task> mServePhysicalFiles;
         private readonly PhysicalFilePipeline mFiles;
         private readonly Options mOptions;

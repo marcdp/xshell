@@ -17,8 +17,10 @@ namespace DProjects.XShell.Services.Auth.Authentication {
     }
 
     internal sealed class ConfiguredCredentials<T>(IEnumerable<ConfiguredCredentials<T>.SchemeCredentials> schemes) : ICredentialSource<T> {
+        // inner classes
         internal sealed record SchemeCredentials(string Name, IReadOnlyDictionary<string, T> Credentials);
 
+        // fields
         private readonly Dictionary<string, IReadOnlyDictionary<string, T>> mSchemes =
             schemes.ToDictionary(item => item.Name, item => item.Credentials, StringComparer.Ordinal);
 
@@ -28,12 +30,14 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             services.TryAddSingleton<ICredentialSource<T>, ConfiguredCredentials<T>>();
         }
 
+        // methods
         public ValueTask<IReadOnlyDictionary<string, T>> GetAsync(string scheme, CancellationToken cancellationToken) =>
             ValueTask.FromResult(mSchemes[scheme]);
     }
 
     internal static class Credentials {
 
+        // fields
         internal const string NameClaim = "name";
         internal const string RoleClaim = "role";
 

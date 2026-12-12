@@ -7,6 +7,15 @@ namespace DProjects.XShell.Test {
 
     public sealed class RepositoryPublisherTests {
 
+        // inner classes
+        private sealed class PackTestDirectory : IDisposable {
+            // fields
+            private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("xshell-publication-");
+            public string Path => _directory.FullName;
+            // methods
+            public void Dispose() => _directory.Delete(recursive: true);
+        }
+
         // methods
         [Fact]
         public async Task PrivateWorkspacesAreIsolatedAndAbandonedPublicationStagingIsRecovered() {
@@ -574,12 +583,6 @@ namespace DProjects.XShell.Test {
         }
 
         // private methods
-        private sealed class PackTestDirectory : IDisposable {
-            private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("xshell-publication-");
-            public string Path => _directory.FullName;
-            public void Dispose() => _directory.Delete(recursive: true);
-        }
-
         private static async Task<BuiltPackage> BuildAsync(string workspace, string id, string version = "1.0.0", string label = "Sample", string? stagingPath = null) {
             // prepare a fresh staging directory with an actual package from the builder
             var source = Path.Combine(workspace, $"source-{Guid.NewGuid():N}", id);

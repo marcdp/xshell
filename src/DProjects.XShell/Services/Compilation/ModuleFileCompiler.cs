@@ -6,7 +6,7 @@ namespace DProjects.XShell.Services.Compilation {
     internal sealed class ModuleFileCompiler {
 
 
-        // inner class
+        // inner classes
         public sealed class Config {
             public Dictionary<string, ModuleConfig> Modules { get; init; } = new();
         }

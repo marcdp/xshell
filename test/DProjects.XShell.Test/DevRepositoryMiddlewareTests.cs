@@ -15,7 +15,32 @@ namespace DProjects.XShell.Test {
 
     public sealed class DevRepositoryMiddlewareTests {
 
-        // consts
+        // inner classes
+        private sealed record InventoryEntry(string Path, long Size, string Hash);
+        private sealed record MiddlewareResponse(int StatusCode, byte[] Body, string? ContentType, IHeaderDictionary Headers, int NextCalls) {
+
+            // props
+            public string Text => Encoding.UTF8.GetString(Body);
+        }
+        private sealed class TemporaryDirectory : IDisposable {
+
+            // props
+            public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
+
+            // methods
+            public string PathFor(string name) => Path.Combine(Root, name.Replace('/', Path.DirectorySeparatorChar));
+            public void Write(string name, string contents) => Write(name, Encoding.UTF8.GetBytes(contents));
+            public void Write(string name, byte[] contents) {
+                var path = PathFor(name);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllBytes(path, contents);
+            }
+            public void Dispose() {
+                if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
+            }
+        }
+
+        // fields
         private const string ModuleDescriptor = """
             { "modules": { "demo": { "defaults": { "page": { "renderEngine": "x" } } } } }
             """;
@@ -1061,31 +1086,6 @@ namespace DProjects.XShell.Test {
             return inventory.EnumerateArray().Select(item => new InventoryEntry(
                 item.GetProperty("path").GetString()!, item.GetProperty("size").GetInt64(), item.GetProperty("hash").GetString()!
             )).ToArray();
-        }
-
-        // inner classes
-        private sealed record InventoryEntry(string Path, long Size, string Hash);
-        private sealed record MiddlewareResponse(int StatusCode, byte[] Body, string? ContentType, IHeaderDictionary Headers, int NextCalls) {
-
-            // props
-            public string Text => Encoding.UTF8.GetString(Body);
-        }
-        private sealed class TemporaryDirectory : IDisposable {
-
-            // props
-            public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
-
-            // methods
-            public string PathFor(string name) => Path.Combine(Root, name.Replace('/', Path.DirectorySeparatorChar));
-            public void Write(string name, string contents) => Write(name, Encoding.UTF8.GetBytes(contents));
-            public void Write(string name, byte[] contents) {
-                var path = PathFor(name);
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllBytes(path, contents);
-            }
-            public void Dispose() {
-                if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
-            }
         }
     }
 }

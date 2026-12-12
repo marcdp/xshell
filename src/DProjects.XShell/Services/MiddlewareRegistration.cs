@@ -13,6 +13,7 @@ namespace DProjects.XShell.Services {
 
     internal sealed class MiddlewareRegistration(Type handler, PathString mountPath, object[] arguments, ParameterInfo[] invocationDependencies, string? authorization) {
 
+        // inner classes
         internal sealed record Prepared(MiddlewareRegistration[] Registrations, IReadOnlyDictionary<string, JsonElement> ClientConfiguration);
 
         internal string? Authorization => authorization;

@@ -6,6 +6,9 @@ namespace DProjects.XShell.Test;
 
 public sealed class XTemplateDomRuntimeTests {
 
+    // inner classes
+    private sealed record EventModifierCase(string Template, object Event, bool InvokesHandler);
+
     // methods
     [Fact]
     public void DomRuntimeAppliesEventModifierFilters() {
@@ -535,5 +538,4 @@ public sealed class XTemplateDomRuntimeTests {
             if (File.Exists(modulePath)) File.Delete(modulePath);
         }
     }
-    private sealed record EventModifierCase(string Template, object Event, bool InvokesHandler);
 }

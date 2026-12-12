@@ -184,9 +184,26 @@ When generating, modifying, or refactoring code for XShell, follow these convent
 6. **Complete code:** When asked to generate a Component, Page, or Service, provide complete, directly usable code unless a partial implementation is explicitly requested.
 
 7. **JavaScript class sections:** Place `// class` immediately before each class declaration. Use the applicable labels immediately before each
-   section in this order: `// static` for general static members, `// options schema`, `// options definition`, `// credentials definition`,
+   section in this order: `// static` for general static members, `// options schema`, `// options definition`, `// credentials definition`, `// inner classes/records`,
    `// fields`, `// ctor`, `// props`, `// methods`, and `// methods private`. Omit empty sections. Include private fields under `// fields` and
    place private methods after public methods where practical. Keep meaningful single-line comments inside methods for functional blocks.
+
+8. **C# class sections:** Organize class members into sections using the following exact single-line comments, in this order:
+
+   - `// inner classes` (just before the inner classes or records definition)
+   - `// fields` (just before the fields definition)
+   - `// ctor` (just before the constructor)
+   - `// props` (just before the properties definition)
+   - `// methods` (just before the public methods definition)
+   - `// methods private` (just before the private methods definition)
+
+   Place nested classes and records at the top of their containing class, before fields and other members. Group public methods under `// methods` and private methods under `// methods private`.
+
+   Section comments are mandatory for all applicable non-empty sections, including sections in existing, newly created, and modified classes. Omit empty sections and avoid duplicate section comments. Place each section comment before any documentation or attributes associated with its first member.
+
+   Apply these conventions consistently to implementation and test code. Structural section comments are required regardless of whether the corresponding members are self-explanatory. Preserve initialization order, functionality, and public APIs when reorganizing members.
+
+   Do not leave a blank line between methods, or properties. Use a blank line only before the comments "// inner classes", "// fields", ...
 
 ### UI Composition and CSS
 When generating or modifying XShell Pages, prioritize reusing existing XShell UI Components instead of implementing custom HTML/CSS presentation structures.

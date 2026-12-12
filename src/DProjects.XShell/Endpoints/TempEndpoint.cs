@@ -19,13 +19,14 @@ namespace DProjects.XShell.Endpoints {
     public sealed class TempEndpoint : IEndpoint, IDisposable {
 
         // options
+        // inner classes
         public sealed class Options {
             public string Directory { get; init; } = "";
             public TimeSpan ExpirationTime { get; init; } = TimeSpan.FromHours(1);
             public long FileSizeLimit { get; init; } = 100 * 1024 * 1024;
         }
 
-        // vars
+        // fields
         private static readonly HashSet<string> InlineContentTypes = new(StringComparer.OrdinalIgnoreCase) {"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "text/plain", "application/pdf"};
         private readonly Options mOptions;
         private readonly string mStorageDirectory;
@@ -55,6 +56,7 @@ namespace DProjects.XShell.Endpoints {
             mTimer = new Timer(_ => RemoveExpiredFiles(DateTime.UtcNow), null, TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5));
             mShutdown = lifetime?.ApplicationStopping.Register(mTimer.Dispose) ?? default;
         }
+        // methods
         public void Dispose() {
             // Unregister the shutdown callback and wait for any active cleanup to finish.
             mShutdown.Dispose();
@@ -76,7 +78,6 @@ namespace DProjects.XShell.Endpoints {
         }
 
 
-        // methods
         public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) {
             // Publish the configured HTTP endpoint.
             return new() { ["services.temp.options.url"] = string.IsNullOrEmpty(path) ? "/" : path };

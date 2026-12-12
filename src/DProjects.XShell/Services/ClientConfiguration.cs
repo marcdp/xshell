@@ -9,7 +9,7 @@ namespace DProjects.XShell.Services {
 
     internal static class ClientConfiguration {
 
-        // consts
+        // fields
         internal const string Key = "DProjects.XShell.ClientConfiguration";
 
         // vars

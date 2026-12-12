@@ -4,6 +4,7 @@ using DProjects.XShell.Services.XTemplate;
 namespace DProjects.XShell.Test;
 
 public sealed class CookbookTemplatesTests {
+    // methods
     [Fact]
     public void AllCookbookTemplatesCompile() {
         var root = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell", "x-demo");

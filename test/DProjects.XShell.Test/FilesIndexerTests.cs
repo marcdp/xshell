@@ -5,6 +5,19 @@ namespace DProjects.XShell.Test {
 
     public sealed class FilesIndexerTests {
 
+        // inner classes
+        private sealed class TemporaryDirectory : IDisposable {
+
+            // props
+            public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
+
+            // methods
+            public string PathFor(string name) => Path.Combine(Root, name.Replace('/', Path.DirectorySeparatorChar));
+            public void Dispose() {
+                if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
+            }
+        }
+
         // methods
         [Fact]
         public async Task CreateAsync_IndexesNestedFilesWithNormalizedLogicalPaths() {
@@ -107,18 +120,6 @@ namespace DProjects.XShell.Test {
             var path = Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllBytes(path, contents);
-        }
-        // inner classes
-        private sealed class TemporaryDirectory : IDisposable {
-
-            // props
-            public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
-
-            // methods
-            public string PathFor(string name) => Path.Combine(Root, name.Replace('/', Path.DirectorySeparatorChar));
-            public void Dispose() {
-                if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
-            }
         }
     }
 }

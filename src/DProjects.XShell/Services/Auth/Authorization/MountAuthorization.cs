@@ -11,8 +11,7 @@ namespace DProjects.XShell.Services.Auth.Authorization {
 
     internal static class MountAuthorization {
 
-        private static readonly object PrincipalsKey = new();
-
+        // inner classes
         private sealed class MountAuthenticationResultFeature : IAuthenticateResultFeature {
             public AuthenticateResult? AuthenticateResult { get; set; }
         }
@@ -35,6 +34,9 @@ namespace DProjects.XShell.Services.Auth.Authorization {
                 if (!ReferenceEquals(context.User, User)) context.User = User;
             }
         }
+
+        // fields
+        private static readonly object PrincipalsKey = new();
 
         internal static void Use(IApplicationBuilder app, MiddlewareRegistration[] registrations, AuthorizationPolicy?[] policies,
             EndpointRegistration[] endpoints, IReadOnlyDictionary<string, AuthorizationPolicy> namedPolicies) {

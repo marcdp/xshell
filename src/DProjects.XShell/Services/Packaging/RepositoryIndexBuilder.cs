@@ -13,7 +13,7 @@ namespace DProjects.XShell.Services.Packaging {
 
     internal sealed class RepositoryIndexBuilder {
 
-        // vars
+        // fields
         internal const string LegacyIndexError = "Incompatible legacy repository index. " + RegenerationGuidance;
         private const string MissingIntegrityError = "Production repository index lacks manifest integrity metadata. " + RegenerationGuidance;
         private const string RegenerationGuidance = "Regenerate the production repository from its source versions into a new destination.";

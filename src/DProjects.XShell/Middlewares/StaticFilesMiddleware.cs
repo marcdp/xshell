@@ -7,11 +7,12 @@ namespace DProjects.XShell.Middlewares {
     public sealed class StaticFilesMiddleware {
 
         // options
+        // inner classes
         public sealed class Options {
             public string Directory { get; init; } = "";
         }
 
-        // vars
+        // fields
         private readonly PhysicalFilePipeline mFiles;
         private readonly Func<HttpContext, PathString, Task> mPipeline;
 

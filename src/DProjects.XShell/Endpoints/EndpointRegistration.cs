@@ -11,6 +11,7 @@ namespace DProjects.XShell.Endpoints {
 
     internal sealed class EndpointRegistration(string field, string path, Type handler, object[] arguments, string? authorization, EndpointOpenApi? openApi) {
 
+        // inner classes
         private sealed class ProtectedEndpoint;
 
         internal string? Authorization => authorization;

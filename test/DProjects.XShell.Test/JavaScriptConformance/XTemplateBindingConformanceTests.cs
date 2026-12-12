@@ -6,6 +6,10 @@ namespace DProjects.XShell.Test;
 
 public sealed class XTemplateBindingConformanceTests {
 
+    // inner classes
+    private sealed record RadioCase(object? Model, object? RadioValue, bool Dynamic = false);
+    private sealed record AssignmentCase(string Template, Dictionary<string, object?> State, string Value, bool Fails, bool IsLoop = false);
+
     // methods
     [Fact]
     public void JavaScriptRuntimeRadioModelUsesScalarComparisonResolvedValuesAndRejectsNonScalars() {
@@ -207,6 +211,4 @@ public sealed class XTemplateBindingConformanceTests {
             if (File.Exists(modulePath)) File.Delete(modulePath);
         }
     }
-    private sealed record RadioCase(object? Model, object? RadioValue, bool Dynamic = false);
-    private sealed record AssignmentCase(string Template, Dictionary<string, object?> State, string Value, bool Fails, bool IsLoop = false);
 }

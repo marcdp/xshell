@@ -10,6 +10,7 @@ namespace DProjects.XShell.Test {
 
     public sealed class AppMiddlewareTests {
 
+        // methods
         [Theory]
         [InlineData("basePath", "\"sensitive\"")]
         [InlineData("sources", """["/sensitive/index.json"]""")]

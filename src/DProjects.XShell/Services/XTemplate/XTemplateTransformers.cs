@@ -9,7 +9,7 @@ namespace DProjects.XShell.Services.XTemplate {
 
     internal static partial class XTemplateTransformers {
 
-        // consts
+        // fields
         private const int MaximumDigits = 15;
 
         // vars

@@ -4,6 +4,20 @@ using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
     public sealed class RepositoryIndexBuilderTests {
+        // inner classes
+        private sealed class Files : IDisposable {
+            public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
+            // methods
+            public string PathFor(string name) => Path.Combine(Root, name.Replace('/', Path.DirectorySeparatorChar));
+            public void Write(string name, string content) {
+                var path = PathFor(name);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, content);
+            }
+            public void Dispose() { if (Directory.Exists(Root)) Directory.Delete(Root, true); }
+        }
+
+        // methods
         [Fact]
         public async Task EmptyRepository_ProducesEmptyModules() {
             using var files = new Files();
@@ -107,17 +121,6 @@ namespace DProjects.XShell.Test {
                 new RepositoryIndexBuilder().BuildAsync(files.Root, TestContext.Current.CancellationToken));
 
             Assert.Contains("both manifest.json and manifest.jsonc", exception.Message);
-        }
-
-        private sealed class Files : IDisposable {
-            public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
-            public string PathFor(string name) => Path.Combine(Root, name.Replace('/', Path.DirectorySeparatorChar));
-            public void Write(string name, string content) {
-                var path = PathFor(name);
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllText(path, content);
-            }
-            public void Dispose() { if (Directory.Exists(Root)) Directory.Delete(Root, true); }
         }
     }
 }

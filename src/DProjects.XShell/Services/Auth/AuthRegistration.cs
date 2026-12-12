@@ -16,9 +16,11 @@ namespace DProjects.XShell.Services.Auth {
 
     internal static class AuthRegistration {
 
-        private const string CorsPolicy = "DProjects.XShell.Cors";
-
+        // inner classes
         private sealed record TrustedProxySettings(ForwardedHeadersOptions Options);
+
+        // fields
+        private const string CorsPolicy = "DProjects.XShell.Cors";
 
         internal static void Add(WebApplicationBuilder builder, ServerConfiguration configuration) {
             // Register native policies and schemes before the builder creates the host's service provider.

@@ -4,7 +4,7 @@ namespace DProjects.XShell.Services.Modules {
 
     internal static class MetadataTags {
 
-        // vars
+        // fields
         private static readonly Regex TagPattern = new(@"\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z", RegexOptions.CultureInvariant);
 
         // methods

@@ -2,7 +2,7 @@ namespace DProjects.XShell.Services.XTemplate {
 
     internal static class XTemplateElementNames {
 
-        // consts
+        // fields
         private static readonly HashSet<string> VoidElements = new(StringComparer.OrdinalIgnoreCase) {
             "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"
         };

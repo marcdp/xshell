@@ -12,6 +12,7 @@ namespace DProjects.XShell.Configuration {
         }
 
         public sealed class Middleware {
+            // fields
             private static readonly JsonElement EmptyOptions = JsonSerializer.SerializeToElement(new { });
 
             public string Path { get; init; } = "";
@@ -21,6 +22,7 @@ namespace DProjects.XShell.Configuration {
         }
 
         public sealed class Endpoint {
+            // fields
             private static readonly JsonElement EmptyOptions = JsonSerializer.SerializeToElement(new { });
 
             public string Path { get; init; } = "";

@@ -15,6 +15,7 @@ namespace DProjects.XShell.Middlewares {
     public sealed partial class AppMiddleware {
 
         // options
+        // inner classes
         public sealed class Options {
             public string Module { get; init; } = "";
             public string Description { get; init; } = "";
@@ -25,7 +26,7 @@ namespace DProjects.XShell.Middlewares {
             public string[] UnhandledPrefixes { get; init; } = ["/_", "/api"];
         }
 
-        // vars
+        // fields
         private readonly RequestDelegate mNext;
         private readonly Options mOptions;
         private readonly string mEnvironment;

@@ -6,6 +6,7 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
 
     public sealed class JsonIdentityStore : IIdentityStore, ICredentialSource<ApiKeyCredential>, ICredentialSource<HttpSignatureCredential>, IPasswordCredentialSource {
 
+        // fields
         private readonly FrozenDictionary<string, IdentityRecord> mIdentities;
         private readonly FrozenDictionary<string, FrozenDictionary<string, ApiKeyCredential>> mApiKeys;
         private readonly FrozenDictionary<string, FrozenDictionary<string, HttpSignatureCredential>> mSignatures;
@@ -23,6 +24,7 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
 
         public string Issuer { get; }
 
+        // methods
         public ValueTask<IdentityRecord?> FindAsync(string subject, CancellationToken cancellationToken = default) {
             cancellationToken.ThrowIfCancellationRequested();
             return ValueTask.FromResult(mIdentities.GetValueOrDefault(subject));

@@ -15,21 +15,24 @@ namespace DProjects.XShell.Services.Auth.Authentication {
 
     public sealed class ApiKeyAuthentication : IAuthenticationRegistrar {
 
-        /// <summary>DI service key for the identity store API key source.</summary>
-        public const string IdentityStoreCredentialSource = "identityStore";
-        internal const int CredentialLimit = 1024;
-
         // options
+        // inner classes
         private sealed class Options {
-            public string HeaderName { get; init; } = "X-API-Key";
-            [DisallowNull]
-            public Dictionary<string, Definition>? Credentials { get; init; }
-
+            // inner classes
             internal sealed class Definition {
                 public required string SecretHash { get; init; }
                 public CredentialClaim[] Claims { get; init; } = [];
             }
+
+            public string HeaderName { get; init; } = "X-API-Key";
+            [DisallowNull]
+            public Dictionary<string, Definition>? Credentials { get; init; }
         }
+
+        // fields
+        /// <summary>DI service key for the identity store API key source.</summary>
+        public const string IdentityStoreCredentialSource = "identityStore";
+        internal const int CredentialLimit = 1024;
 
         // methods
         public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) {
@@ -81,6 +84,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
     /// <summary>An API key verifier associated with a local identity subject.</summary>
     public sealed class ApiKeyCredential {
 
+        // fields
         private readonly byte[] mSecretHash;
         public string? Subject { get; }
         internal Claim[]? InlineClaims { get; }

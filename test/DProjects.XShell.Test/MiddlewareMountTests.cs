@@ -9,6 +9,33 @@ namespace DProjects.XShell.Test {
 
     public sealed class MiddlewareMountTests {
 
+        // inner classes
+        public sealed class PathTraceMiddleware(RequestDelegate next, PathTraceMiddleware.Options options) {
+            // inner classes
+            public sealed class Options {
+                public string Name { get; init; } = "";
+                public bool Stop { get; init; }
+                public bool Fail { get; init; }
+            }
+
+            // methods
+            public async Task InvokeAsync(HttpContext context) {
+                // Observe both sides of the continuation and exercise early exits.
+                TracePath(context, options.Name + " before");
+                if (options.Fail) throw new InvalidOperationException();
+                if (options.Stop) {
+                    context.Response.StatusCode = StatusCodes.Status202Accepted;
+                    return;
+                }
+                try {
+                    await next(context);
+                } finally {
+                    TracePath(context, options.Name + " after");
+                }
+            }
+        }
+
+        // methods
         [Theory]
         [InlineData("", "/ordinary", "/gateway", "/ordinary")]
         [InlineData("/", "/ordinary", "/gateway", "/ordinary")]
@@ -114,28 +141,5 @@ namespace DProjects.XShell.Test {
         }
         private static void TracePath(HttpContext context, string label) =>
             context.Response.Headers.Append("X-Path", $"{label}:{context.Request.PathBase}|{context.Request.Path}|{context.Request.QueryString}");
-
-        public sealed class PathTraceMiddleware(RequestDelegate next, PathTraceMiddleware.Options options) {
-            public sealed class Options {
-                public string Name { get; init; } = "";
-                public bool Stop { get; init; }
-                public bool Fail { get; init; }
-            }
-
-            public async Task InvokeAsync(HttpContext context) {
-                // Observe both sides of the continuation and exercise early exits.
-                TracePath(context, options.Name + " before");
-                if (options.Fail) throw new InvalidOperationException();
-                if (options.Stop) {
-                    context.Response.StatusCode = StatusCodes.Status202Accepted;
-                    return;
-                }
-                try {
-                    await next(context);
-                } finally {
-                    TracePath(context, options.Name + " after");
-                }
-            }
-        }
     }
 }

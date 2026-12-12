@@ -11,6 +11,69 @@ namespace DProjects.XShell.Test {
 
     public sealed class MiddlewareRegistrationTests {
 
+        // inner classes
+        // Test middleware follows the same conventions as an external assembly.
+        public sealed class ExampleMiddleware {
+            // inner classes
+            public sealed class Options {
+                public string Message { get; init; } = "default";
+                public string Path { get; init; } = "";
+            }
+            // fields
+            private readonly RequestDelegate mNext;
+            private readonly Options mOptions;
+
+            public ExampleMiddleware(RequestDelegate next, Options options, ActivationLog log) {
+                mNext = next;
+                mOptions = options;
+                log.Options.Add(options);
+            }
+            // methods
+            public async Task InvokeAsync(HttpContext context, RequestDependency dependency) {
+                // Record request order and short-circuit only when the configured path matches.
+                context.Response.Headers.Append("X-Example", mOptions.Message);
+                if (context.Request.Path == mOptions.Path) {
+                    await context.Response.WriteAsync(mOptions.Message + dependency.Suffix);
+                    return;
+                }
+                await mNext(context);
+            }
+        }
+        public sealed class ActivationLog {
+            public List<ExampleMiddleware.Options> Options { get; } = [];
+        }
+        public sealed class RequestDependency {
+            public string Suffix => " from DI";
+        }
+        public sealed class NoOptionsMiddleware(RequestDelegate next) {
+            // methods
+            public Task Invoke(HttpContext context) {
+                context.Response.Headers.Append("X-Example", "no-options");
+                return next(context);
+            }
+        }
+        public abstract class AbstractMiddleware;
+        public sealed class FactoryMiddleware : IMiddleware {
+            // methods
+            public Task InvokeAsync(HttpContext context, RequestDelegate next) => next(context);
+        }
+        public sealed class InvalidInvokeMiddleware {
+            // methods
+            public ValueTask InvokeAsync(HttpContext context) => ValueTask.CompletedTask;
+        }
+        public sealed class AmbiguousConstructorMiddleware(RequestDelegate next) {
+            public AmbiguousConstructorMiddleware(RequestDelegate next, RequestDependency dependency) : this(next) { }
+            // methods
+            public Task InvokeAsync(HttpContext context) => next(context);
+        }
+        public sealed class MismatchedOptionsMiddleware(RequestDelegate next) {
+            // inner classes
+            public sealed class Options;
+            // methods
+            public Task InvokeAsync(HttpContext context) => next(context);
+        }
+
+        // methods
         [Theory]
         [InlineData("DProjects.XShell.UnknownMiddleware", "could not be resolved")]
         [InlineData("Private.Name, https://example.test/secret.dll", "could not be resolved")]
@@ -156,58 +219,6 @@ namespace DProjects.XShell.Test {
             var reference = type.AssemblyQualifiedName!;
             if (options == null) return new ServerConfiguration.Middleware { Handler = reference, Path = path };
             return new ServerConfiguration.Middleware { Handler = reference, Path = path, Options = JsonSerializer.Deserialize<JsonElement>(options) };
-        }
-
-        // Test middleware follows the same conventions as an external assembly.
-        public sealed class ExampleMiddleware {
-            public sealed class Options {
-                public string Message { get; init; } = "default";
-                public string Path { get; init; } = "";
-            }
-            private readonly RequestDelegate mNext;
-            private readonly Options mOptions;
-
-            public ExampleMiddleware(RequestDelegate next, Options options, ActivationLog log) {
-                mNext = next;
-                mOptions = options;
-                log.Options.Add(options);
-            }
-            public async Task InvokeAsync(HttpContext context, RequestDependency dependency) {
-                // Record request order and short-circuit only when the configured path matches.
-                context.Response.Headers.Append("X-Example", mOptions.Message);
-                if (context.Request.Path == mOptions.Path) {
-                    await context.Response.WriteAsync(mOptions.Message + dependency.Suffix);
-                    return;
-                }
-                await mNext(context);
-            }
-        }
-        public sealed class ActivationLog {
-            public List<ExampleMiddleware.Options> Options { get; } = [];
-        }
-        public sealed class RequestDependency {
-            public string Suffix => " from DI";
-        }
-        public sealed class NoOptionsMiddleware(RequestDelegate next) {
-            public Task Invoke(HttpContext context) {
-                context.Response.Headers.Append("X-Example", "no-options");
-                return next(context);
-            }
-        }
-        public abstract class AbstractMiddleware;
-        public sealed class FactoryMiddleware : IMiddleware {
-            public Task InvokeAsync(HttpContext context, RequestDelegate next) => next(context);
-        }
-        public sealed class InvalidInvokeMiddleware {
-            public ValueTask InvokeAsync(HttpContext context) => ValueTask.CompletedTask;
-        }
-        public sealed class AmbiguousConstructorMiddleware(RequestDelegate next) {
-            public AmbiguousConstructorMiddleware(RequestDelegate next, RequestDependency dependency) : this(next) { }
-            public Task InvokeAsync(HttpContext context) => next(context);
-        }
-        public sealed class MismatchedOptionsMiddleware(RequestDelegate next) {
-            public sealed class Options;
-            public Task InvokeAsync(HttpContext context) => next(context);
         }
     }
 }

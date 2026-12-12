@@ -9,6 +9,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
     public sealed class JwtBearerAuthentication : IAuthenticationRegistrar {
 
         // options
+        // inner classes
         private sealed class Options {
             public required string Authority { get; init; }
             public required string Audience { get; init; }

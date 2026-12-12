@@ -13,6 +13,7 @@ namespace DProjects.XShell.Endpoints {
     public sealed class MeEndpoint : IEndpoint {
 
         // options
+        // inner classes
         public sealed class Options {
             public string[] Claims { get; init; } = [];
         }
@@ -25,7 +26,7 @@ namespace DProjects.XShell.Endpoints {
 
         private sealed record IdentityClaim([property: JsonPropertyName("type")] string Type, [property: JsonPropertyName("value")] string Value);
 
-        // vars
+        // fields
         private readonly HashSet<string> mClaimTypes;
 
         // ctor

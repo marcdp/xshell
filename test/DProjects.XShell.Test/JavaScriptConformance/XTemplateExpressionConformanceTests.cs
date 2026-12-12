@@ -6,6 +6,9 @@ namespace DProjects.XShell.Test;
 
 public sealed class XTemplateExpressionConformanceTests {
 
+    // inner classes
+    private sealed record ConformanceCase(string Expression, Dictionary<string, object?> State, string? Locale = null);
+
     // methods
     [Fact]
     public void GeneratedJavaScriptMatchesTheServerEvaluatorForExpressionConformanceCases() {
@@ -169,5 +172,4 @@ public sealed class XTemplateExpressionConformanceTests {
         string text => $"string:{text}",
         _ => "unsupported"
     };
-    private sealed record ConformanceCase(string Expression, Dictionary<string, object?> State, string? Locale = null);
 }

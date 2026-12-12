@@ -13,6 +13,54 @@ namespace DProjects.XShell.Test {
 
     public sealed partial class ServerSecurityTests {
 
+        // inner classes
+        public sealed class SignatureStoreRegistrar : IIdentityStoreRegistrar {
+            // inner classes
+            private sealed class Options {
+                public required string Key { get; init; }
+            }
+
+            // methods
+            public void Register(IServiceCollection services, RegistrarOptions options) {
+                var credential = new HttpSignatureCredential("member", "hmac-sha256", options.Bind<Options>().Key);
+                services.AddSingleton<SignatureStoreState>();
+                services.AddScoped<IIdentityStore, SignatureStoreProvider>();
+                services.AddKeyedScoped<ICredentialSource<HttpSignatureCredential>>(HttpSignatureAuthentication.IdentityStoreCredentialSource,
+                    (_, _) => new SignatureSource(credential));
+            }
+        }
+
+        private sealed class SignatureStoreState {
+            // fields
+            internal volatile IdentityRecord? Identity = new("member", false, []);
+            internal int Lookups;
+            internal volatile bool Unavailable;
+        }
+
+        private sealed class SignatureStoreProvider(SignatureStoreState state) : IIdentityStore {
+            public string Issuer => LocalIssuer;
+
+            // methods
+            public async ValueTask<IdentityRecord?> FindAsync(string subject, CancellationToken cancellationToken) {
+                await Task.Yield();
+                cancellationToken.ThrowIfCancellationRequested();
+                Interlocked.Increment(ref state.Lookups);
+                if (state.Unavailable) throw new InvalidOperationException("private-provider-marker");
+                return state.Identity;
+            }
+        }
+
+        private sealed class SignatureSource(HttpSignatureCredential credential) : ICredentialSource<HttpSignatureCredential> {
+            // methods
+            public async ValueTask<IReadOnlyDictionary<string, HttpSignatureCredential>> GetAsync(string scheme, CancellationToken cancellationToken) {
+                await Task.Yield();
+                cancellationToken.ThrowIfCancellationRequested();
+                return scheme == "signed" ? new Dictionary<string, HttpSignatureCredential> { ["key"] = credential } :
+                    new Dictionary<string, HttpSignatureCredential>();
+            }
+        }
+
+        // methods
         [Fact]
         public async Task StoreSignaturesReadCurrentIdentityFromScopedServices() {
             // Register an asynchronous source and store from a custom registrar with request-scoped lifetimes.
@@ -160,47 +208,6 @@ namespace DProjects.XShell.Test {
             request.Headers.Add("Signature-Input", "xshell=" + parameters);
             request.Headers.Add("Signature", $"xshell=:{signature}:");
             return await client.SendAsync(request, TestContext.Current.CancellationToken);
-        }
-
-        public sealed class SignatureStoreRegistrar : IIdentityStoreRegistrar {
-            private sealed class Options {
-                public required string Key { get; init; }
-            }
-
-            public void Register(IServiceCollection services, RegistrarOptions options) {
-                var credential = new HttpSignatureCredential("member", "hmac-sha256", options.Bind<Options>().Key);
-                services.AddSingleton<SignatureStoreState>();
-                services.AddScoped<IIdentityStore, SignatureStoreProvider>();
-                services.AddKeyedScoped<ICredentialSource<HttpSignatureCredential>>(HttpSignatureAuthentication.IdentityStoreCredentialSource,
-                    (_, _) => new SignatureSource(credential));
-            }
-        }
-
-        private sealed class SignatureStoreState {
-            internal volatile IdentityRecord? Identity = new("member", false, []);
-            internal int Lookups;
-            internal volatile bool Unavailable;
-        }
-
-        private sealed class SignatureStoreProvider(SignatureStoreState state) : IIdentityStore {
-            public string Issuer => LocalIssuer;
-
-            public async ValueTask<IdentityRecord?> FindAsync(string subject, CancellationToken cancellationToken) {
-                await Task.Yield();
-                cancellationToken.ThrowIfCancellationRequested();
-                Interlocked.Increment(ref state.Lookups);
-                if (state.Unavailable) throw new InvalidOperationException("private-provider-marker");
-                return state.Identity;
-            }
-        }
-
-        private sealed class SignatureSource(HttpSignatureCredential credential) : ICredentialSource<HttpSignatureCredential> {
-            public async ValueTask<IReadOnlyDictionary<string, HttpSignatureCredential>> GetAsync(string scheme, CancellationToken cancellationToken) {
-                await Task.Yield();
-                cancellationToken.ThrowIfCancellationRequested();
-                return scheme == "signed" ? new Dictionary<string, HttpSignatureCredential> { ["key"] = credential } :
-                    new Dictionary<string, HttpSignatureCredential>();
-            }
         }
     }
 }

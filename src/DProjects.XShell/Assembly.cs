@@ -4,7 +4,7 @@ namespace DProjects.XShell {
 
     public class Assembly : IAssembly {
 
-        // vars
+        // fields
         public static System.Reflection.Assembly Instance = typeof(Assembly).Assembly;
     }
 

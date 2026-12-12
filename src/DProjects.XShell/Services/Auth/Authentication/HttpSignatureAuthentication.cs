@@ -16,23 +16,26 @@ namespace DProjects.XShell.Services.Auth.Authentication {
 
     public sealed class HttpSignatureAuthentication : IAuthenticationRegistrar {
 
-        /// <summary>DI service key for the identity store signature credential source.</summary>
-        public const string IdentityStoreCredentialSource = "identityStore";
-
         // options
+        // inner classes
         private sealed class Options {
-            public required string Origin { get; init; }
-            [DisallowNull]
-            public Dictionary<string, Definition>? Credentials { get; init; }
-            public int MaxBodyBytes { get; init; } = HttpSignatureProfile.MaximumBodyBytes;
-            public string[] RequiredHeaders { get; init; } = [];
-
+            // inner classes
             internal sealed class Definition {
                 public required string Algorithm { get; init; }
                 public required string Key { get; init; }
                 public CredentialClaim[] Claims { get; init; } = [];
             }
+
+            public required string Origin { get; init; }
+            [DisallowNull]
+            public Dictionary<string, Definition>? Credentials { get; init; }
+            public int MaxBodyBytes { get; init; } = HttpSignatureProfile.MaximumBodyBytes;
+            public string[] RequiredHeaders { get; init; } = [];
         }
+
+        // fields
+        /// <summary>DI service key for the identity store signature credential source.</summary>
+        public const string IdentityStoreCredentialSource = "identityStore";
 
         // methods
         public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) {
@@ -88,6 +91,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
     /// <summary>A validated signature verification key associated with an identity subject.</summary>
     public sealed class HttpSignatureCredential {
 
+        // fields
         private readonly byte[] mKey;
         public string? Subject { get; }
         public string Algorithm { get; }

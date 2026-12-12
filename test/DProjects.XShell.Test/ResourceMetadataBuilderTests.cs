@@ -6,6 +6,23 @@ namespace DProjects.XShell.Test {
 
     public sealed class ResourceMetadataBuilderTests {
 
+        // inner classes
+        private sealed class TemporaryDirectory : IDisposable {
+
+            // props
+            public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
+
+            // methods
+            public void Write(string path, string content) {
+                var target = Path.Combine(Root, path);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.WriteAllText(target, content);
+            }
+            public void Dispose() {
+                if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
+            }
+        }
+
         // methods
         [Fact]
         public async Task JavaScriptResources_ExtractStaticMetadataWithComponentPrecedence() {
@@ -323,23 +340,6 @@ namespace DProjects.XShell.Test {
             var tags = resource!["tags"];
             if (tags == null) return Array.Empty<string>();
             return tags!.AsArray().Select(tag => tag!.GetValue<string>()).ToArray();
-        }
-
-        // inner classes
-        private sealed class TemporaryDirectory : IDisposable {
-
-            // props
-            public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
-
-            // methods
-            public void Write(string path, string content) {
-                var target = Path.Combine(Root, path);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.WriteAllText(target, content);
-            }
-            public void Dispose() {
-                if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
-            }
         }
     }
 }

@@ -5,7 +5,187 @@ namespace DProjects.XShell.Services.XTemplate {
 
     internal sealed class JavaScriptSource {
 
-        // vars
+        // inner classes
+        internal sealed class JavaScriptObject {
+
+            // fields
+            private readonly JavaScriptSource _document;
+            private IReadOnlyList<JavaScriptProperty>? _properties;
+
+            // props
+            public int Start => _document._tokens[OpenBraceTokenIndex].Start;
+            public int ContentStart => _document._tokens[OpenBraceTokenIndex].End;
+            private int OpenBraceTokenIndex { get; }
+            private int CloseBraceTokenIndex { get; }
+            private IReadOnlyList<JavaScriptProperty> Properties => _properties ??= _document.ReadProperties(OpenBraceTokenIndex, CloseBraceTokenIndex);
+
+            // ctor
+            public JavaScriptObject(JavaScriptSource document, int openBraceTokenIndex, int closeBraceTokenIndex) {
+                _document = document;
+                OpenBraceTokenIndex = openBraceTokenIndex;
+                CloseBraceTokenIndex = closeBraceTokenIndex;
+            }
+
+            // methods
+            public JavaScriptProperty? FindProperty(string name) => Properties.FirstOrDefault(property => property.Name == name);
+            public bool HasExplicitProperty(string name) => _document.HasExplicitProperty(OpenBraceTokenIndex, CloseBraceTokenIndex, name);
+        }
+
+        internal sealed class JavaScriptProperty {
+
+            // fields
+            private readonly JavaScriptSource _document;
+            private readonly int _keyTokenIndex;
+            private readonly int _separatorTokenIndex;
+
+            // props
+            public string Name { get; }
+            public int KeyStart => _document._tokens[_keyTokenIndex].Start;
+            public int? SeparatorEnd => _separatorTokenIndex >= 0 ? _document._tokens[_separatorTokenIndex].End : null;
+            public JavaScriptValue Value { get; }
+
+            // ctor
+            public JavaScriptProperty(JavaScriptSource document, string name, int keyTokenIndex, int valueStartTokenIndex, int valueEndTokenIndex, int separatorTokenIndex) {
+                _document = document;
+                _keyTokenIndex = keyTokenIndex;
+                _separatorTokenIndex = separatorTokenIndex;
+                Name = name;
+                Value = new JavaScriptValue(document, valueStartTokenIndex, valueEndTokenIndex);
+            }
+        }
+
+        private sealed record Token(TokenKind Kind, string Text, int Start, int End) {
+            // methods
+            public bool Is(string value) => Text == value;
+        }
+
+        private static class JavaScriptLexer {
+
+            // methods
+            public static List<Token> Tokenize(string source) {
+                var result = new List<Token>();
+                var position = 0;
+                while (position < source.Length) {
+                    if (char.IsWhiteSpace(source[position])) { position++; continue; }
+                    if (source[position] == '/' && position + 1 < source.Length && source[position + 1] == '/') { SkipLineComment(source, ref position); continue; }
+                    if (source[position] == '/' && position + 1 < source.Length && source[position + 1] == '*') { SkipBlockComment(source, ref position); continue; }
+                    var start = position;
+                    if (source[position] is '\'' or '"') {
+                        ScanQuotedString(source, ref position);
+                        result.Add(new Token(TokenKind.String, source[start..position], start, position));
+                    } else if (source[position] == '`') {
+                        ScanTemplate(source, ref position);
+                        result.Add(new Token(TokenKind.Template, source[start..position], start, position));
+                    } else if (IsIdentifierStart(source[position])) {
+                        position++;
+                        while (position < source.Length && IsIdentifierPart(source[position])) position++;
+                        result.Add(new Token(TokenKind.Identifier, source[start..position], start, position));
+                    } else if (char.IsDigit(source[position])) {
+                        position++;
+                        while (position < source.Length && (char.IsLetterOrDigit(source[position]) || source[position] is '.' or '_')) position++;
+                        result.Add(new Token(TokenKind.Number, source[start..position], start, position));
+                    } else if (source[position] == '/' && CanStartRegex(result)) {
+                        ScanRegex(source, ref position);
+                        result.Add(new Token(TokenKind.Regex, source[start..position], start, position));
+                    } else {
+                        position++;
+                        result.Add(new Token(TokenKind.Punctuation, source[start..position], start, position));
+                    }
+                }
+                return result;
+            }
+
+            // private methods
+            private static void SkipLineComment(string source, ref int position) { position += 2; while (position < source.Length && source[position] is not '\r' and not '\n') position++; }
+            private static void SkipBlockComment(string source, ref int position) {
+                var start = position;
+                var end = source.IndexOf("*/", position + 2, StringComparison.Ordinal);
+                if (end < 0) throw new InvalidOperationException($"Malformed JavaScript: block comment at offset {start} is not closed.");
+                position = end + 2;
+            }
+            private static void ScanQuotedString(string source, ref int position) {
+                var start = position;
+                var quote = source[position++];
+                while (position < source.Length) {
+                    if (source[position] == '\\') { position += Math.Min(2, source.Length - position); continue; }
+                    if (source[position++] == quote) return;
+                }
+                throw new InvalidOperationException($"Malformed JavaScript: string at offset {start} is not closed.");
+            }
+            private static void ScanTemplate(string source, ref int position) {
+                var start = position++;
+                while (position < source.Length) {
+                    if (source[position] == '\\') { position += Math.Min(2, source.Length - position); continue; }
+                    if (source[position] == '$' && position + 1 < source.Length && source[position + 1] == '{') {
+                        position += 2;
+                        ScanTemplateExpression(source, ref position, start);
+                        continue;
+                    }
+                    if (source[position++] == '`') return;
+                }
+                throw new InvalidOperationException($"Malformed JavaScript: template literal at offset {start} is not closed.");
+            }
+            private static void ScanTemplateExpression(string source, ref int position, int templateStart) {
+                var depth = 1;
+                var canStartRegex = true;
+                while (position < source.Length) {
+                    if (char.IsWhiteSpace(source[position])) { position++; continue; }
+                    if (source[position] == '/' && position + 1 < source.Length && source[position + 1] == '/') { SkipLineComment(source, ref position); continue; }
+                    if (source[position] == '/' && position + 1 < source.Length && source[position + 1] == '*') { SkipBlockComment(source, ref position); continue; }
+                    if (source[position] is '\'' or '"') { ScanQuotedString(source, ref position); canStartRegex = false; continue; }
+                    if (source[position] == '`') { ScanTemplate(source, ref position); canStartRegex = false; continue; }
+                    if (source[position] == '/' && canStartRegex) { ScanRegex(source, ref position); canStartRegex = false; continue; }
+                    if (source[position] == '{') { depth++; position++; canStartRegex = true; continue; }
+                    if (source[position] == '}') {
+                        position++;
+                        if (--depth == 0) return;
+                        canStartRegex = false;
+                        continue;
+                    }
+                    if (IsIdentifierStart(source[position])) {
+                        var identifierStart = position++;
+                        while (position < source.Length && IsIdentifierPart(source[position])) position++;
+                        var identifier = source[identifierStart..position];
+                        canStartRegex = identifier is "return" or "case" or "throw" or "typeof" or "void" or "delete" or "new" or "in" or "of";
+                        continue;
+                    }
+                    if (char.IsDigit(source[position])) {
+                        position++;
+                        while (position < source.Length && (char.IsLetterOrDigit(source[position]) || source[position] is '.' or '_')) position++;
+                        canStartRegex = false;
+                        continue;
+                    }
+                    canStartRegex = source[position] is '(' or '[' or ',' or ':' or ';' or '=' or '!' or '?' or '+' or '-' or '*' or '%' or '&' or '|' or '^' or '~' or '<' or '>';
+                    position++;
+                }
+                throw new InvalidOperationException($"Malformed JavaScript: template substitution in literal at offset {templateStart} is not closed.");
+            }
+            private static void ScanRegex(string source, ref int position) {
+                var start = position++;
+                var characterClass = false;
+                while (position < source.Length) {
+                    var character = source[position++];
+                    if (character == '\\') { if (position < source.Length) position++; continue; }
+                    if (character == '[') characterClass = true;
+                    else if (character == ']') characterClass = false;
+                    else if (character == '/' && !characterClass) { while (position < source.Length && char.IsLetter(source[position])) position++; return; }
+                    else if (character is '\r' or '\n') break;
+                }
+                throw new InvalidOperationException($"Malformed JavaScript: regular expression at offset {start} is not closed.");
+            }
+            private static bool CanStartRegex(IReadOnlyList<Token> tokens) {
+                if (tokens.Count == 0) return true;
+                var previous = tokens[^1].Text;
+                if (previous is "+" or "-" && tokens.Count > 1 && tokens[^2].Text == previous && tokens[^2].End == tokens[^1].Start) return false;
+                return previous is "(" or "[" or "{" or "," or ":" or ";" or "=" or "!" or "?" or
+                    "+" or "-" or "*" or "%" or "&" or "|" or "^" or "~" or "<" or ">" ||
+                    previous is "return" or "case" or "throw" or "typeof" or "void" or "delete" or "new" or "in" or "of";
+            }
+            private static bool IsIdentifierStart(char character) => char.IsLetter(character) || character is '_' or '$';
+            private static bool IsIdentifierPart(char character) => char.IsLetterOrDigit(character) || character is '_' or '$';
+        }
+
+        // fields
         private readonly IReadOnlyList<Token> _tokens;
 
         // props
@@ -223,54 +403,6 @@ namespace DProjects.XShell.Services.XTemplate {
             return value;
         }
 
-        internal sealed class JavaScriptObject {
-
-            // vars
-            private readonly JavaScriptSource _document;
-            private IReadOnlyList<JavaScriptProperty>? _properties;
-
-            // props
-            public int Start => _document._tokens[OpenBraceTokenIndex].Start;
-            public int ContentStart => _document._tokens[OpenBraceTokenIndex].End;
-            private int OpenBraceTokenIndex { get; }
-            private int CloseBraceTokenIndex { get; }
-            private IReadOnlyList<JavaScriptProperty> Properties => _properties ??= _document.ReadProperties(OpenBraceTokenIndex, CloseBraceTokenIndex);
-
-            // ctor
-            public JavaScriptObject(JavaScriptSource document, int openBraceTokenIndex, int closeBraceTokenIndex) {
-                _document = document;
-                OpenBraceTokenIndex = openBraceTokenIndex;
-                CloseBraceTokenIndex = closeBraceTokenIndex;
-            }
-
-            // methods
-            public JavaScriptProperty? FindProperty(string name) => Properties.FirstOrDefault(property => property.Name == name);
-            public bool HasExplicitProperty(string name) => _document.HasExplicitProperty(OpenBraceTokenIndex, CloseBraceTokenIndex, name);
-        }
-
-        internal sealed class JavaScriptProperty {
-
-            // vars
-            private readonly JavaScriptSource _document;
-            private readonly int _keyTokenIndex;
-            private readonly int _separatorTokenIndex;
-
-            // props
-            public string Name { get; }
-            public int KeyStart => _document._tokens[_keyTokenIndex].Start;
-            public int? SeparatorEnd => _separatorTokenIndex >= 0 ? _document._tokens[_separatorTokenIndex].End : null;
-            public JavaScriptValue Value { get; }
-
-            // ctor
-            public JavaScriptProperty(JavaScriptSource document, string name, int keyTokenIndex, int valueStartTokenIndex, int valueEndTokenIndex, int separatorTokenIndex) {
-                _document = document;
-                _keyTokenIndex = keyTokenIndex;
-                _separatorTokenIndex = separatorTokenIndex;
-                Name = name;
-                Value = new JavaScriptValue(document, valueStartTokenIndex, valueEndTokenIndex);
-            }
-        }
-
         internal readonly struct JavaScriptValue {
 
             // vars
@@ -298,132 +430,5 @@ namespace DProjects.XShell.Services.XTemplate {
         }
 
         private enum TokenKind { Identifier, String, Template, Punctuation, Number, Regex }
-        private sealed record Token(TokenKind Kind, string Text, int Start, int End) { public bool Is(string value) => Text == value; }
-
-        private static class JavaScriptLexer {
-
-            // methods
-            public static List<Token> Tokenize(string source) {
-                var result = new List<Token>();
-                var position = 0;
-                while (position < source.Length) {
-                    if (char.IsWhiteSpace(source[position])) { position++; continue; }
-                    if (source[position] == '/' && position + 1 < source.Length && source[position + 1] == '/') { SkipLineComment(source, ref position); continue; }
-                    if (source[position] == '/' && position + 1 < source.Length && source[position + 1] == '*') { SkipBlockComment(source, ref position); continue; }
-                    var start = position;
-                    if (source[position] is '\'' or '"') {
-                        ScanQuotedString(source, ref position);
-                        result.Add(new Token(TokenKind.String, source[start..position], start, position));
-                    } else if (source[position] == '`') {
-                        ScanTemplate(source, ref position);
-                        result.Add(new Token(TokenKind.Template, source[start..position], start, position));
-                    } else if (IsIdentifierStart(source[position])) {
-                        position++;
-                        while (position < source.Length && IsIdentifierPart(source[position])) position++;
-                        result.Add(new Token(TokenKind.Identifier, source[start..position], start, position));
-                    } else if (char.IsDigit(source[position])) {
-                        position++;
-                        while (position < source.Length && (char.IsLetterOrDigit(source[position]) || source[position] is '.' or '_')) position++;
-                        result.Add(new Token(TokenKind.Number, source[start..position], start, position));
-                    } else if (source[position] == '/' && CanStartRegex(result)) {
-                        ScanRegex(source, ref position);
-                        result.Add(new Token(TokenKind.Regex, source[start..position], start, position));
-                    } else {
-                        position++;
-                        result.Add(new Token(TokenKind.Punctuation, source[start..position], start, position));
-                    }
-                }
-                return result;
-            }
-
-            // private methods
-            private static void SkipLineComment(string source, ref int position) { position += 2; while (position < source.Length && source[position] is not '\r' and not '\n') position++; }
-            private static void SkipBlockComment(string source, ref int position) {
-                var start = position;
-                var end = source.IndexOf("*/", position + 2, StringComparison.Ordinal);
-                if (end < 0) throw new InvalidOperationException($"Malformed JavaScript: block comment at offset {start} is not closed.");
-                position = end + 2;
-            }
-            private static void ScanQuotedString(string source, ref int position) {
-                var start = position;
-                var quote = source[position++];
-                while (position < source.Length) {
-                    if (source[position] == '\\') { position += Math.Min(2, source.Length - position); continue; }
-                    if (source[position++] == quote) return;
-                }
-                throw new InvalidOperationException($"Malformed JavaScript: string at offset {start} is not closed.");
-            }
-            private static void ScanTemplate(string source, ref int position) {
-                var start = position++;
-                while (position < source.Length) {
-                    if (source[position] == '\\') { position += Math.Min(2, source.Length - position); continue; }
-                    if (source[position] == '$' && position + 1 < source.Length && source[position + 1] == '{') {
-                        position += 2;
-                        ScanTemplateExpression(source, ref position, start);
-                        continue;
-                    }
-                    if (source[position++] == '`') return;
-                }
-                throw new InvalidOperationException($"Malformed JavaScript: template literal at offset {start} is not closed.");
-            }
-            private static void ScanTemplateExpression(string source, ref int position, int templateStart) {
-                var depth = 1;
-                var canStartRegex = true;
-                while (position < source.Length) {
-                    if (char.IsWhiteSpace(source[position])) { position++; continue; }
-                    if (source[position] == '/' && position + 1 < source.Length && source[position + 1] == '/') { SkipLineComment(source, ref position); continue; }
-                    if (source[position] == '/' && position + 1 < source.Length && source[position + 1] == '*') { SkipBlockComment(source, ref position); continue; }
-                    if (source[position] is '\'' or '"') { ScanQuotedString(source, ref position); canStartRegex = false; continue; }
-                    if (source[position] == '`') { ScanTemplate(source, ref position); canStartRegex = false; continue; }
-                    if (source[position] == '/' && canStartRegex) { ScanRegex(source, ref position); canStartRegex = false; continue; }
-                    if (source[position] == '{') { depth++; position++; canStartRegex = true; continue; }
-                    if (source[position] == '}') {
-                        position++;
-                        if (--depth == 0) return;
-                        canStartRegex = false;
-                        continue;
-                    }
-                    if (IsIdentifierStart(source[position])) {
-                        var identifierStart = position++;
-                        while (position < source.Length && IsIdentifierPart(source[position])) position++;
-                        var identifier = source[identifierStart..position];
-                        canStartRegex = identifier is "return" or "case" or "throw" or "typeof" or "void" or "delete" or "new" or "in" or "of";
-                        continue;
-                    }
-                    if (char.IsDigit(source[position])) {
-                        position++;
-                        while (position < source.Length && (char.IsLetterOrDigit(source[position]) || source[position] is '.' or '_')) position++;
-                        canStartRegex = false;
-                        continue;
-                    }
-                    canStartRegex = source[position] is '(' or '[' or ',' or ':' or ';' or '=' or '!' or '?' or '+' or '-' or '*' or '%' or '&' or '|' or '^' or '~' or '<' or '>';
-                    position++;
-                }
-                throw new InvalidOperationException($"Malformed JavaScript: template substitution in literal at offset {templateStart} is not closed.");
-            }
-            private static void ScanRegex(string source, ref int position) {
-                var start = position++;
-                var characterClass = false;
-                while (position < source.Length) {
-                    var character = source[position++];
-                    if (character == '\\') { if (position < source.Length) position++; continue; }
-                    if (character == '[') characterClass = true;
-                    else if (character == ']') characterClass = false;
-                    else if (character == '/' && !characterClass) { while (position < source.Length && char.IsLetter(source[position])) position++; return; }
-                    else if (character is '\r' or '\n') break;
-                }
-                throw new InvalidOperationException($"Malformed JavaScript: regular expression at offset {start} is not closed.");
-            }
-            private static bool CanStartRegex(IReadOnlyList<Token> tokens) {
-                if (tokens.Count == 0) return true;
-                var previous = tokens[^1].Text;
-                if (previous is "+" or "-" && tokens.Count > 1 && tokens[^2].Text == previous && tokens[^2].End == tokens[^1].Start) return false;
-                return previous is "(" or "[" or "{" or "," or ":" or ";" or "=" or "!" or "?" or
-                    "+" or "-" or "*" or "%" or "&" or "|" or "^" or "~" or "<" or ">" ||
-                    previous is "return" or "case" or "throw" or "typeof" or "void" or "delete" or "new" or "in" or "of";
-            }
-            private static bool IsIdentifierStart(char character) => char.IsLetter(character) || character is '_' or '$';
-            private static bool IsIdentifierPart(char character) => char.IsLetterOrDigit(character) || character is '_' or '$';
-        }
     }
 }

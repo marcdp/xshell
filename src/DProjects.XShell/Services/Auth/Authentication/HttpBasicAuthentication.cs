@@ -14,10 +14,12 @@ namespace DProjects.XShell.Services.Auth.Authentication {
 
     public sealed class HttpBasicAuthentication : IAuthenticationRegistrar {
 
+        // inner classes
         private sealed class Options {
             public string Realm { get; init; } = "XShell";
         }
 
+        // methods
         public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) {
             // Validate and quote the independent realm for this named challenge.
             var realm = options.Bind<Options>().Realm;
@@ -46,6 +48,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
     internal sealed class HttpBasicHandler(IOptionsMonitor<HttpBasicOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<HttpBasicOptions>(options, logger, encoder) {
 
+        // fields
         private const string Failure = "Invalid Basic credentials.";
         private const int MaxDecodedLength = (PasswordValidator.MaxSubjectLength + PasswordValidator.MaxPasswordLength) * 3 + 1;
         private const int MaxEncodedLength = (MaxDecodedLength + 2) / 3 * 4;

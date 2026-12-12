@@ -5,6 +5,33 @@ namespace DProjects.XShell.Test {
 
     public sealed class XTemplateRendererRun3Tests {
 
+        // inner classes
+        private sealed class ReadOnlyMap : IReadOnlyDictionary<string, object?> {
+
+            // fields
+            private readonly Dictionary<string, object?> _values;
+
+            // props
+            public object? this[string key] => _values[key];
+            public IEnumerable<string> Keys => _values.Keys;
+            public IEnumerable<object?> Values => _values.Values;
+            public int Count => _values.Count;
+
+            // ctor
+            public ReadOnlyMap(Dictionary<string, object?> values) {
+                _values = values;
+            }
+
+            // methods
+            public bool ContainsKey(string key) => _values.ContainsKey(key);
+            public bool TryGetValue(string key, out object? value) => _values.TryGetValue(key, out value);
+            public IEnumerator<KeyValuePair<string, object?>> GetEnumerator() => _values.GetEnumerator();
+            IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+        }
+        private sealed record Node(string name, Node[] children);
+        private sealed record DepthNode(string name, int depth, string[] values, DepthNode[] children);
+        private sealed record Menu(int id, string label, string href, Menu[] children);
+
         // methods
         [Fact]
         public void RendersRecursiveItemsWithDepthFirstScopeAndWrapper() {
@@ -289,30 +316,5 @@ namespace DProjects.XShell.Test {
 
         // methods (private)
         private static string Render(string template, object? state = null) => new XTemplateRenderer(new[] { new XTemplateReflectionObjectAdapter() }).Render(template, state ?? new { });
-        private sealed class ReadOnlyMap : IReadOnlyDictionary<string, object?> {
-
-            // vars
-            private readonly Dictionary<string, object?> _values;
-
-            // props
-            public object? this[string key] => _values[key];
-            public IEnumerable<string> Keys => _values.Keys;
-            public IEnumerable<object?> Values => _values.Values;
-            public int Count => _values.Count;
-
-            // ctor
-            public ReadOnlyMap(Dictionary<string, object?> values) {
-                _values = values;
-            }
-
-            // methods
-            public bool ContainsKey(string key) => _values.ContainsKey(key);
-            public bool TryGetValue(string key, out object? value) => _values.TryGetValue(key, out value);
-            public IEnumerator<KeyValuePair<string, object?>> GetEnumerator() => _values.GetEnumerator();
-            IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-        }
-        private sealed record Node(string name, Node[] children);
-        private sealed record DepthNode(string name, int depth, string[] values, DepthNode[] children);
-        private sealed record Menu(int id, string label, string href, Menu[] children);
     }
 }

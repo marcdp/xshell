@@ -11,6 +11,95 @@ namespace DProjects.XShell.Test {
 
     public sealed class MiddlewareClientConfigurationTests {
 
+        // inner classes
+        // Minimal middleware fixtures exercise discovery without starting a server.
+        public abstract class ForwardingMiddleware(RequestDelegate next) {
+            // methods
+            public Task InvokeAsync(HttpContext context) => next(context);
+        }
+        public sealed class NoContribution(RequestDelegate next) : ForwardingMiddleware(next);
+        public sealed class LifecyclePublisher(RequestDelegate next, LifecyclePublisher.Options options) {
+            // inner classes
+            public sealed class Options {
+                public string Key { get; init; } = "";
+                internal int Calls { get; set; }
+            }
+            // methods
+            public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) {
+                options.Calls++;
+                return new() { [options.Key] = path };
+            }
+            public Task InvokeAsync(HttpContext context) {
+                context.Response.Headers["X-Contribution-Calls"] = options.Calls.ToString();
+                return next(context);
+            }
+        }
+        public sealed class ValuePublisher : ForwardingMiddleware {
+            // inner classes
+            public sealed class Options {
+                public string Key { get; init; } = "";
+                public JsonElement Value { get; init; }
+            }
+            public ValuePublisher(RequestDelegate next, Options options) : base(next) { }
+            // methods
+            public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) => new() { [options.Key] = options.Value };
+        }
+        public sealed class RichPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
+            // inner classes
+            public sealed record Example(string PublicName);
+
+            internal static List<int> Source { get; set; } = [];
+            internal static JsonElement Element { get; set; }
+
+            // methods
+            public static Dictionary<string, object?> GetClientConfiguration(string path) => new() {
+                ["example.path"] = path,
+                ["example.string"] = "true",
+                ["example.number"] = 100,
+                ["example.boolean"] = true,
+                ["example.null"] = null,
+                ["example.array"] = Source,
+                ["example.object"] = new { Features = Source },
+                ["example.dictionary"] = new Dictionary<string, string> { ["MixedCase"] = "mixed" },
+                ["example.record"] = new Example("example"),
+                ["example.element"] = Element
+            };
+        }
+        public sealed class InvalidSignature(RequestDelegate next) : ForwardingMiddleware(next) {
+            // methods
+            public object GetClientConfiguration(string path) => new();
+        }
+        public sealed class AmbiguousPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
+            // methods
+            public static Dictionary<string, object?> GetClientConfiguration(string path) => new();
+            private static Dictionary<string, object?> GetClientConfiguration() => new();
+        }
+        public sealed class NullPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
+            // methods
+            public static Dictionary<string, object?> GetClientConfiguration(string path) => null!;
+        }
+        public sealed class FaultingPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
+            // methods
+            public static Dictionary<string, object?> GetClientConfiguration(string path) => throw new InvalidOperationException("private-marker");
+        }
+        public sealed class CanceledPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
+            // methods
+            public static Dictionary<string, object?> GetClientConfiguration(string path) => throw new OperationCanceledException();
+        }
+        public sealed class UnsupportedPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
+            // methods
+            public static Dictionary<string, object?> GetClientConfiguration(string path) => new() { ["example.value"] = (Action)(() => { }) };
+        }
+        public sealed class CyclicPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
+            // methods
+            public static Dictionary<string, object?> GetClientConfiguration(string path) {
+                var cyclic = new List<object>();
+                cyclic.Add(cyclic);
+                return new() { ["example.value"] = cyclic };
+            }
+        }
+
+        // methods
         [Fact]
         public async Task Prepare_CollectsOnceFromTheOptionsInstanceUsedForActivation() {
             // Preparation precedes pipeline construction and uses the same bound options.
@@ -198,77 +287,5 @@ namespace DProjects.XShell.Test {
         };
         private static ServerConfiguration.Middleware Value(string key, string json) =>
             Declaration<ValuePublisher>(options: JsonSerializer.Serialize(new { key, value = JsonSerializer.Deserialize<JsonElement>(json) }));
-
-        // Minimal middleware fixtures exercise discovery without starting a server.
-        public abstract class ForwardingMiddleware(RequestDelegate next) {
-            public Task InvokeAsync(HttpContext context) => next(context);
-        }
-        public sealed class NoContribution(RequestDelegate next) : ForwardingMiddleware(next);
-        public sealed class LifecyclePublisher(RequestDelegate next, LifecyclePublisher.Options options) {
-            public sealed class Options {
-                public string Key { get; init; } = "";
-                internal int Calls { get; set; }
-            }
-            public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) {
-                options.Calls++;
-                return new() { [options.Key] = path };
-            }
-            public Task InvokeAsync(HttpContext context) {
-                context.Response.Headers["X-Contribution-Calls"] = options.Calls.ToString();
-                return next(context);
-            }
-        }
-        public sealed class ValuePublisher : ForwardingMiddleware {
-            public sealed class Options {
-                public string Key { get; init; } = "";
-                public JsonElement Value { get; init; }
-            }
-            public ValuePublisher(RequestDelegate next, Options options) : base(next) { }
-            public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) => new() { [options.Key] = options.Value };
-        }
-        public sealed class RichPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
-            internal static List<int> Source { get; set; } = [];
-            internal static JsonElement Element { get; set; }
-            public sealed record Example(string PublicName);
-
-            public static Dictionary<string, object?> GetClientConfiguration(string path) => new() {
-                ["example.path"] = path,
-                ["example.string"] = "true",
-                ["example.number"] = 100,
-                ["example.boolean"] = true,
-                ["example.null"] = null,
-                ["example.array"] = Source,
-                ["example.object"] = new { Features = Source },
-                ["example.dictionary"] = new Dictionary<string, string> { ["MixedCase"] = "mixed" },
-                ["example.record"] = new Example("example"),
-                ["example.element"] = Element
-            };
-        }
-        public sealed class InvalidSignature(RequestDelegate next) : ForwardingMiddleware(next) {
-            public object GetClientConfiguration(string path) => new();
-        }
-        public sealed class AmbiguousPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
-            public static Dictionary<string, object?> GetClientConfiguration(string path) => new();
-            private static Dictionary<string, object?> GetClientConfiguration() => new();
-        }
-        public sealed class NullPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
-            public static Dictionary<string, object?> GetClientConfiguration(string path) => null!;
-        }
-        public sealed class FaultingPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
-            public static Dictionary<string, object?> GetClientConfiguration(string path) => throw new InvalidOperationException("private-marker");
-        }
-        public sealed class CanceledPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
-            public static Dictionary<string, object?> GetClientConfiguration(string path) => throw new OperationCanceledException();
-        }
-        public sealed class UnsupportedPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
-            public static Dictionary<string, object?> GetClientConfiguration(string path) => new() { ["example.value"] = (Action)(() => { }) };
-        }
-        public sealed class CyclicPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
-            public static Dictionary<string, object?> GetClientConfiguration(string path) {
-                var cyclic = new List<object>();
-                cyclic.Add(cyclic);
-                return new() { ["example.value"] = cyclic };
-            }
-        }
     }
 }

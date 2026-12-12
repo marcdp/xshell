@@ -12,6 +12,7 @@ namespace DProjects.XShell {
 
     public static class XShellExtensions {
 
+        // inner classes
         private sealed record HostingSettings(MiddlewareRegistration[] Middlewares, EndpointRegistration[] Endpoints,
             string[] SchemeNames, string[] PolicyNames, bool HasCors);
 

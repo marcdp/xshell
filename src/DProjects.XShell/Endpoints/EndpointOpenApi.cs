@@ -12,6 +12,10 @@ namespace DProjects.XShell.Endpoints {
 
     internal sealed class EndpointOpenApi(int index, string mount, Type handler) {
 
+        // inner classes
+        private sealed record DocumentRoute(int Index);
+
+        // fields
         private const OpenApiSpecVersion Version = OpenApiSpecVersion.OpenApi3_0;
         private const string DocumentPath = "/openapi.json";
         private readonly string mName = $"xshell-service-{index.ToString(CultureInfo.InvariantCulture)}";
@@ -61,8 +65,6 @@ namespace DProjects.XShell.Endpoints {
         }
 
         // methods (private)
-        private sealed record DocumentRoute(int Index);
-
         private async Task<IResult> WriteAsync(HttpContext context) {
             // Resolve the fixed document for this route and publish an origin-relative URL with the current path base.
             var provider = context.RequestServices.GetRequiredKeyedService<IOpenApiDocumentProvider>(mName);

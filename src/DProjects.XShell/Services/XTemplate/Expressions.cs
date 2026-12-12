@@ -39,7 +39,7 @@ namespace DProjects.XShell.Services.XTemplate {
 
     public sealed class XTemplateExpressionContext {
 
-        // vars
+        // fields
         private readonly IReadOnlyDictionary<string, object?> _identifiers;
         private readonly XTemplateObjectAccess _objectAccess;
 
@@ -92,7 +92,7 @@ namespace DProjects.XShell.Services.XTemplate {
 
     internal sealed class ExpressionTokenizer {
 
-        // vars
+        // fields
         private readonly string _source;
         private int _position;
 
@@ -186,7 +186,7 @@ namespace DProjects.XShell.Services.XTemplate {
 
     internal sealed class ExpressionParser {
 
-        // vars
+        // fields
         private readonly ExpressionTokenizer _tokenizer;
         private ExpressionToken _current;
 

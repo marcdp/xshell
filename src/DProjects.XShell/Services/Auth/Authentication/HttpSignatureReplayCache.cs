@@ -4,6 +4,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
 
     internal sealed class HttpSignatureReplayCache {
 
+        // fields
         private const int Capacity = 65536;
         private readonly object mLock = new();
         private readonly HashSet<(string Credential, string Nonce)> mActive = [];

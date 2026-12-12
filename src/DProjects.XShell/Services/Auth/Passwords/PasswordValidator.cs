@@ -15,13 +15,7 @@ namespace DProjects.XShell.Services.Auth.Passwords {
 
     internal sealed class PasswordValidator(IIdentityStore store, IPasswordCredentialSource credentials, PasswordValidator.Budget budget) : IPasswordValidator {
 
-        internal const int MaxSubjectLength = 256;
-        internal const int MaxPasswordLength = 512;
-        private static readonly object HashUser = new();
-        private static readonly PasswordHasher<object> Hasher = new(Options.Create(new PasswordHasherOptions {
-            CompatibilityMode = PasswordHasherCompatibilityMode.IdentityV3, IterationCount = PasswordCredential.Iterations
-        }));
-
+        // inner classes
         internal sealed class Budget : IDisposable {
             internal string DummyHash { get; } = HashPassword(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
             internal ConcurrencyLimiter Concurrency { get; } = new(new ConcurrencyLimiterOptions { PermitLimit = 4, QueueLimit = 0 });
@@ -29,11 +23,20 @@ namespace DProjects.XShell.Services.Auth.Passwords {
                 TokenLimit = 16, TokensPerPeriod = 8, ReplenishmentPeriod = TimeSpan.FromSeconds(1), AutoReplenishment = true, QueueLimit = 0
             });
 
+            // methods
             public void Dispose() {
                 Attempts.Dispose();
                 Concurrency.Dispose();
             }
         }
+
+        // fields
+        internal const int MaxSubjectLength = 256;
+        internal const int MaxPasswordLength = 512;
+        private static readonly object HashUser = new();
+        private static readonly PasswordHasher<object> Hasher = new(Options.Create(new PasswordHasherOptions {
+            CompatibilityMode = PasswordHasherCompatibilityMode.IdentityV3, IterationCount = PasswordCredential.Iterations
+        }));
 
         internal static void Add(IServiceCollection services) {
             // Share the fixed-size budget across request scopes and password consumers within the host.
@@ -49,6 +52,7 @@ namespace DProjects.XShell.Services.Auth.Passwords {
 
         internal static bool IsValidPassword(string? password) => password is { Length: > 0 and <= MaxPasswordLength } && !password.Any(char.IsControl);
 
+        // methods
         public async ValueTask<IdentityRecord?> ValidateAsync(string subject, string password, CancellationToken cancellationToken = default) {
             // Reject excess work without a queue or any buckets keyed by user-supplied values.
             cancellationToken.ThrowIfCancellationRequested();

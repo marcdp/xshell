@@ -12,6 +12,7 @@ namespace DProjects.XShell.Endpoints {
 
     internal sealed class OpenApiAuthorization : IOpenApiOperationTransformer {
 
+        // methods
         public async Task TransformAsync(OpenApiOperation operation, OpenApiOperationTransformerContext context, CancellationToken cancellationToken) {
             // Read the same endpoint metadata and policy provider as native authorization.
             var metadata = context.Description.ActionDescriptor.EndpointMetadata;

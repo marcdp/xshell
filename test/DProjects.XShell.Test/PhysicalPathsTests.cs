@@ -4,6 +4,7 @@ namespace DProjects.XShell.Test {
 
     public sealed class PhysicalPathsTests {
 
+        // methods
         [Theory]
         [InlineData("storage", "storage", true, false)]
         [InlineData("storage", "storage/", true, false)]

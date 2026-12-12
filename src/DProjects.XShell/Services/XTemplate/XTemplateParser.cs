@@ -11,7 +11,18 @@ namespace DProjects.XShell.Services.XTemplate {
 
     internal sealed class XTemplateParser {
 
-        // consts
+        // inner classes
+        private sealed record RawAttribute(string Name, string Value, bool HasValue, int Offset);
+        private sealed class MutableElement(string name, int offset, List<RawAttribute> attributes) {
+            public string Name { get; } = name;
+            public int Offset { get; } = offset;
+            public List<RawAttribute> Attributes { get; } = attributes;
+            public List<object> Children { get; } = new();
+            public int ContentStart { get; init; }
+            public int ContentEnd { get; set; }
+        }
+
+        // fields
         private static readonly HashSet<string> VoidElements = new(StringComparer.OrdinalIgnoreCase) { "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr" };
         private const string KeyFieldWhitespace = "\t\n\v\f\r \u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF";
 
@@ -281,14 +292,5 @@ namespace DProjects.XShell.Services.XTemplate {
                 element.Children.OfType<MutableElement>().Any(ContainsStyleAttribute);
         }
         private static XTemplateException Error(string message, int offset) => new(message, offset);
-        private sealed record RawAttribute(string Name, string Value, bool HasValue, int Offset);
-        private sealed class MutableElement(string name, int offset, List<RawAttribute> attributes) {
-            public string Name { get; } = name;
-            public int Offset { get; } = offset;
-            public List<RawAttribute> Attributes { get; } = attributes;
-            public List<object> Children { get; } = new();
-            public int ContentStart { get; init; }
-            public int ContentEnd { get; set; }
-        }
     }
 }

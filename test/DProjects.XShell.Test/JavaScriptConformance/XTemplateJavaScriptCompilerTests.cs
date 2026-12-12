@@ -16,7 +16,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal(offset, exception.Offset);
         }
 
-        // methods
         [Fact]
         public void CompilesExpressionsFromValidatedAstThroughSemanticHelpers() {
             var javascript = new XTemplateCompiler().Compile("<p>{{ state.user.name ?? 'Anonymous' }} {{ state.price + 1 | number(2) }}</p>");

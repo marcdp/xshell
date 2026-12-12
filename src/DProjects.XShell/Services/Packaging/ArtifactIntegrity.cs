@@ -4,7 +4,7 @@ namespace DProjects.XShell.Services.Packaging {
 
     internal static class ArtifactIntegrity {
 
-        // consts
+        // fields
         private const string Prefix = "sha256-";
 
         // methods

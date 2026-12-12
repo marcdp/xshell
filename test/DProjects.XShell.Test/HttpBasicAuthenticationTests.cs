@@ -13,10 +13,49 @@ namespace DProjects.XShell.Test {
 
     public sealed partial class ServerSecurityTests {
 
+        // inner classes
+        public sealed class BasicStoreRegistrar : IIdentityStoreRegistrar {
+            // methods
+            public void Register(IServiceCollection services, RegistrarOptions options) {
+                services.AddSingleton<BasicStoreState>();
+                services.AddScoped<IIdentityStore, BasicStore>();
+                services.AddScoped<IPasswordCredentialSource, BasicStore>();
+            }
+        }
+
+        private sealed class BasicStoreState {
+            // fields
+            internal volatile IdentityRecord Identity = new(BasicSubject, true, [new("name", "Original")]);
+            internal volatile TaskCompletionSource? Hold;
+            internal readonly TaskCompletionSource Saturated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            internal volatile bool Unavailable;
+            internal int Lookups;
+        }
+
+        private sealed class BasicStore(BasicStoreState state) : IIdentityStore, IPasswordCredentialSource {
+            public string Issuer => LocalIssuer;
+
+            async ValueTask<IdentityRecord?> IIdentityStore.FindAsync(string subject, CancellationToken cancellationToken) {
+                await Task.Yield();
+                cancellationToken.ThrowIfCancellationRequested();
+                return subject == state.Identity.Subject ? state.Identity : null;
+            }
+
+            async ValueTask<PasswordCredential?> IPasswordCredentialSource.FindAsync(string subject, CancellationToken cancellationToken) {
+                if (Interlocked.Increment(ref state.Lookups) == 4) state.Saturated.TrySetResult();
+                if (state.Hold is { } hold) await hold.Task.WaitAsync(cancellationToken);
+                await Task.Yield();
+                if (state.Unavailable) throw new InvalidOperationException("private-provider-marker");
+                return subject == BasicSubject ? new PasswordCredential(BasicHash) : null;
+            }
+        }
+
+        // fields
         private const string BasicSubject = "équipe";
         private const string BasicPassword = "test:clé-密碼";
         private static readonly string BasicHash = PasswordValidator.HashPassword(BasicPassword);
 
+        // methods
         [Fact]
         public async Task BasicAndApiKeyUseTheSameIdentityThroughIndependentPolicies() {
             // Enroll a UTF-8 username with both credential types and isolate policies and Basic realms.
@@ -231,40 +270,6 @@ namespace DProjects.XShell.Test {
             var app = builder.Build();
             app.UseXShell();
             return app;
-        }
-
-        public sealed class BasicStoreRegistrar : IIdentityStoreRegistrar {
-            public void Register(IServiceCollection services, RegistrarOptions options) {
-                services.AddSingleton<BasicStoreState>();
-                services.AddScoped<IIdentityStore, BasicStore>();
-                services.AddScoped<IPasswordCredentialSource, BasicStore>();
-            }
-        }
-
-        private sealed class BasicStoreState {
-            internal volatile IdentityRecord Identity = new(BasicSubject, true, [new("name", "Original")]);
-            internal volatile TaskCompletionSource? Hold;
-            internal readonly TaskCompletionSource Saturated = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            internal volatile bool Unavailable;
-            internal int Lookups;
-        }
-
-        private sealed class BasicStore(BasicStoreState state) : IIdentityStore, IPasswordCredentialSource {
-            public string Issuer => LocalIssuer;
-
-            async ValueTask<IdentityRecord?> IIdentityStore.FindAsync(string subject, CancellationToken cancellationToken) {
-                await Task.Yield();
-                cancellationToken.ThrowIfCancellationRequested();
-                return subject == state.Identity.Subject ? state.Identity : null;
-            }
-
-            async ValueTask<PasswordCredential?> IPasswordCredentialSource.FindAsync(string subject, CancellationToken cancellationToken) {
-                if (Interlocked.Increment(ref state.Lookups) == 4) state.Saturated.TrySetResult();
-                if (state.Hold is { } hold) await hold.Task.WaitAsync(cancellationToken);
-                await Task.Yield();
-                if (state.Unavailable) throw new InvalidOperationException("private-provider-marker");
-                return subject == BasicSubject ? new PasswordCredential(BasicHash) : null;
-            }
         }
     }
 }

@@ -26,7 +26,7 @@ namespace DProjects.XShell.Services.Modules {
 
     internal sealed class DescriptorInventory {
 
-        // consts
+        // fields
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
         // methods

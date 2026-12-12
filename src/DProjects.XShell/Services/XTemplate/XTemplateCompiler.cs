@@ -6,7 +6,161 @@ namespace DProjects.XShell.Services.XTemplate {
 
     public sealed class XTemplateCompiler {
 
-        // consts
+        // inner classes
+        private abstract record TemplateNode(int Offset);
+        private sealed record TextNode(string Text, int SourceOffset) : TemplateNode(SourceOffset);
+        private sealed record ExpressionNode(string Expression, int SourceOffset) : TemplateNode(SourceOffset);
+        private sealed record CommentNode(string Text, int SourceOffset) : TemplateNode(SourceOffset);
+        private sealed record TemplateAttribute(string Name, string Value, bool HasValue, int Offset);
+        private sealed record StructuralDirectiveInfo(StructuralDirectiveKind Kind, TemplateAttribute? Attribute);
+        private sealed record LoopDefinition(string Item, string Index, string AbsoluteIndex, string Indent, string Collection);
+        private sealed record ElementNode(string Name, List<TemplateAttribute> Attributes, List<TemplateNode> Children, int SourceOffset) : TemplateNode(SourceOffset) {
+            // methods
+            public bool HasAttribute(string name) => Attributes.Any(attribute => attribute.Name == name);
+            public string? GetAttribute(string name) => Attributes.FirstOrDefault(attribute => attribute.Name == name)?.Value;
+        }
+
+        private sealed class HtmlParser(string source) {
+
+            // fields
+            private int mPosition;
+
+            // methods
+            public ElementNode Parse() {
+                var root = new ElementNode("#root", new(), new(), 0);
+                var stack = new Stack<ElementNode>();
+                stack.Push(root);
+                while (mPosition < source.Length) {
+                    if (source.AsSpan(mPosition).StartsWith("<!--", StringComparison.Ordinal)) ParseComment(stack.Peek());
+                    else if (source[mPosition] == '<' && mPosition + 1 < source.Length && source[mPosition + 1] == '/') ParseClosingTag(stack);
+                    else if (source[mPosition] == '<' && mPosition + 1 < source.Length && IsTagNameStart(source[mPosition + 1])) ParseElement(stack);
+                    else ParseText(stack.Peek());
+                }
+                if (stack.Count != 1) throw new InvalidOperationException($"Malformed X template: element <{stack.Peek().Name}> is not closed.");
+                return root;
+            }
+
+            // private methods
+            private void ParseComment(ElementNode parent) {
+                var offset = mPosition;
+                var end = source.IndexOf("-->", mPosition + 4, StringComparison.Ordinal);
+                if (end < 0) throw new InvalidOperationException($"Malformed X template: comment at offset {offset} is not closed.");
+                parent.Children.Add(new CommentNode(source[(mPosition + 4)..end], offset));
+                mPosition = end + 3;
+            }
+
+            private void ParseClosingTag(Stack<ElementNode> stack) {
+                var offset = mPosition;
+                mPosition += 2;
+                SkipWhitespace();
+                var name = ReadName().ToLowerInvariant();
+                SkipWhitespace();
+                if (mPosition >= source.Length || source[mPosition] != '>') throw new InvalidOperationException($"Malformed X template closing tag at offset {offset}.");
+                mPosition++;
+                if (stack.Count == 1 || stack.Peek().Name != name) throw new InvalidOperationException($"Malformed X template: unexpected closing tag </{name}> at offset {offset}.");
+                stack.Pop();
+            }
+
+            private void ParseElement(Stack<ElementNode> stack) {
+                var offset = mPosition++;
+                var name = ReadName().ToLowerInvariant();
+                if (name is "script" or "style") throw new XTemplateException($"Element <{name}> is not allowed in an XTemplate", offset);
+                var attributes = new List<TemplateAttribute>();
+                var selfClosing = false;
+                while (mPosition < source.Length) {
+                    SkipWhitespace();
+                    if (mPosition >= source.Length) break;
+                    if (source[mPosition] == '>') { mPosition++; break; }
+                    if (source[mPosition] == '/' && mPosition + 1 < source.Length && source[mPosition + 1] == '>') { selfClosing = true; mPosition += 2; break; }
+                    var attributeOffset = mPosition;
+                    var attributeName = NormalizeAttributeName(ReadAttributeName());
+                    if (attributeName.Length == 0) throw new InvalidOperationException($"Malformed X template attribute at offset {mPosition}.");
+                    if (attributes.Any(attribute => attribute.Name == attributeName)) throw new InvalidOperationException($"Malformed X template: duplicate attribute '{attributeName}' on <{name}>.");
+                    SkipWhitespace();
+                    var hasValue = mPosition < source.Length && source[mPosition] == '=';
+                    var value = "";
+                    if (hasValue) { mPosition++; SkipWhitespace(); value = WebUtility.HtmlDecode(ReadAttributeValue()); }
+                    attributes.Add(new TemplateAttribute(attributeName, value, hasValue, attributeOffset));
+                }
+                var element = new ElementNode(name, attributes, new(), offset);
+                stack.Peek().Children.Add(element);
+                if (selfClosing || VoidElements.Contains(name)) return;
+                stack.Push(element);
+            }
+
+            private void ParseText(ElementNode parent) {
+                var offset = mPosition;
+                var end = FindNextMarkupStart();
+                var value = WebUtility.HtmlDecode(source[mPosition..end]);
+                mPosition = end;
+                AddInterpolatedText(parent, value, offset);
+            }
+
+            private int FindNextMarkupStart() {
+                var position = mPosition;
+                while (position < source.Length) {
+                    position = source.IndexOf('<', position);
+                    if (position < 0) return source.Length;
+                    if (source.AsSpan(position).StartsWith("<!--", StringComparison.Ordinal) ||
+                        position + 1 < source.Length && (source[position + 1] == '/' || IsTagNameStart(source[position + 1]))) return position;
+                    position++;
+                }
+                return source.Length;
+            }
+
+            private static void AddInterpolatedText(ElementNode parent, string value, int offset) {
+                var position = 0;
+                while (position < value.Length) {
+                    var start = value.IndexOf("{{", position, StringComparison.Ordinal);
+                    if (start < 0) { if (position < value.Length) parent.Children.Add(new TextNode(value[position..], offset + position)); return; }
+                    if (start > position) parent.Children.Add(new TextNode(value[position..start], offset + position));
+                    var end = value.IndexOf("}}", start + 2, StringComparison.Ordinal);
+                    if (end < 0) throw new InvalidOperationException($"Malformed X template interpolation at offset {offset + start}: missing '}}'.");
+                    var expression = value[(start + 2)..end];
+                    if (string.IsNullOrWhiteSpace(expression)) throw new InvalidOperationException($"Malformed X template interpolation at offset {offset + start}: expression is empty.");
+                    parent.Children.Add(new ExpressionNode(expression, offset + start));
+                    position = end + 2;
+                }
+            }
+
+            private string ReadName() {
+                var start = mPosition;
+                while (mPosition < source.Length && (char.IsLetterOrDigit(source[mPosition]) || source[mPosition] is '-' or ':' or '_')) mPosition++;
+                if (start == mPosition) throw new InvalidOperationException($"Malformed X template name at offset {start}.");
+                return source[start..mPosition];
+            }
+            private string ReadAttributeName() {
+                var start = mPosition;
+                while (mPosition < source.Length && !char.IsWhiteSpace(source[mPosition]) && source[mPosition] is not '=' and not '>' && !(source[mPosition] == '/' && mPosition + 1 < source.Length && source[mPosition + 1] == '>')) mPosition++;
+                return source[start..mPosition];
+            }
+            private static string NormalizeAttributeName(string rawName) {
+                var bracket = rawName.IndexOf('[', StringComparison.Ordinal);
+                if (bracket > 0 && (rawName[..bracket].Equals("x-attr:", StringComparison.OrdinalIgnoreCase) || rawName[..bracket].Equals("x-prop:", StringComparison.OrdinalIgnoreCase))) {
+                    return rawName[..bracket].ToLowerInvariant() + rawName[bracket..];
+                }
+                return rawName.ToLowerInvariant();
+            }
+            private string ReadAttributeValue() {
+                if (mPosition >= source.Length) throw new InvalidOperationException("Malformed X template: attribute value is missing.");
+                if (source[mPosition] is '\'' or '"') {
+                    var quote = source[mPosition++];
+                    var start = mPosition;
+                    while (mPosition < source.Length && source[mPosition] != quote) mPosition++;
+                    if (mPosition >= source.Length) throw new InvalidOperationException($"Malformed X template: quoted attribute at offset {start - 1} is not closed.");
+                    var value = source[start..mPosition];
+                    mPosition++;
+                    return value;
+                }
+                var startUnquoted = mPosition;
+                while (mPosition < source.Length && !char.IsWhiteSpace(source[mPosition]) && source[mPosition] != '>') mPosition++;
+                return source[startUnquoted..mPosition];
+            }
+            private void SkipWhitespace() { while (mPosition < source.Length && char.IsWhiteSpace(source[mPosition])) mPosition++; }
+            private static bool IsTagNameStart(char character) => char.IsLetter(character) || character is '_' or ':';
+        }
+
+        // fields
         private static readonly HashSet<string> VoidElements = new(StringComparer.OrdinalIgnoreCase) {
             "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"
         };
@@ -502,158 +656,6 @@ namespace DProjects.XShell.Services.XTemplate {
                 foreach (var child in element.Children) SerializeNode(child, result);
                 if (!VoidElements.Contains(element.Name)) result.Append("</").Append(element.Name).Append('>');
             }
-        }
-
-        private abstract record TemplateNode(int Offset);
-        private sealed record TextNode(string Text, int SourceOffset) : TemplateNode(SourceOffset);
-        private sealed record ExpressionNode(string Expression, int SourceOffset) : TemplateNode(SourceOffset);
-        private sealed record CommentNode(string Text, int SourceOffset) : TemplateNode(SourceOffset);
-        private sealed record TemplateAttribute(string Name, string Value, bool HasValue, int Offset);
-        private sealed record StructuralDirectiveInfo(StructuralDirectiveKind Kind, TemplateAttribute? Attribute);
-        private sealed record LoopDefinition(string Item, string Index, string AbsoluteIndex, string Indent, string Collection);
-        private sealed record ElementNode(string Name, List<TemplateAttribute> Attributes, List<TemplateNode> Children, int SourceOffset) : TemplateNode(SourceOffset) {
-            public bool HasAttribute(string name) => Attributes.Any(attribute => attribute.Name == name);
-            public string? GetAttribute(string name) => Attributes.FirstOrDefault(attribute => attribute.Name == name)?.Value;
-        }
-
-        private sealed class HtmlParser(string source) {
-
-            // vars
-            private int mPosition;
-
-            // methods
-            public ElementNode Parse() {
-                var root = new ElementNode("#root", new(), new(), 0);
-                var stack = new Stack<ElementNode>();
-                stack.Push(root);
-                while (mPosition < source.Length) {
-                    if (source.AsSpan(mPosition).StartsWith("<!--", StringComparison.Ordinal)) ParseComment(stack.Peek());
-                    else if (source[mPosition] == '<' && mPosition + 1 < source.Length && source[mPosition + 1] == '/') ParseClosingTag(stack);
-                    else if (source[mPosition] == '<' && mPosition + 1 < source.Length && IsTagNameStart(source[mPosition + 1])) ParseElement(stack);
-                    else ParseText(stack.Peek());
-                }
-                if (stack.Count != 1) throw new InvalidOperationException($"Malformed X template: element <{stack.Peek().Name}> is not closed.");
-                return root;
-            }
-
-            // private methods
-            private void ParseComment(ElementNode parent) {
-                var offset = mPosition;
-                var end = source.IndexOf("-->", mPosition + 4, StringComparison.Ordinal);
-                if (end < 0) throw new InvalidOperationException($"Malformed X template: comment at offset {offset} is not closed.");
-                parent.Children.Add(new CommentNode(source[(mPosition + 4)..end], offset));
-                mPosition = end + 3;
-            }
-
-            private void ParseClosingTag(Stack<ElementNode> stack) {
-                var offset = mPosition;
-                mPosition += 2;
-                SkipWhitespace();
-                var name = ReadName().ToLowerInvariant();
-                SkipWhitespace();
-                if (mPosition >= source.Length || source[mPosition] != '>') throw new InvalidOperationException($"Malformed X template closing tag at offset {offset}.");
-                mPosition++;
-                if (stack.Count == 1 || stack.Peek().Name != name) throw new InvalidOperationException($"Malformed X template: unexpected closing tag </{name}> at offset {offset}.");
-                stack.Pop();
-            }
-
-            private void ParseElement(Stack<ElementNode> stack) {
-                var offset = mPosition++;
-                var name = ReadName().ToLowerInvariant();
-                if (name is "script" or "style") throw new XTemplateException($"Element <{name}> is not allowed in an XTemplate", offset);
-                var attributes = new List<TemplateAttribute>();
-                var selfClosing = false;
-                while (mPosition < source.Length) {
-                    SkipWhitespace();
-                    if (mPosition >= source.Length) break;
-                    if (source[mPosition] == '>') { mPosition++; break; }
-                    if (source[mPosition] == '/' && mPosition + 1 < source.Length && source[mPosition + 1] == '>') { selfClosing = true; mPosition += 2; break; }
-                    var attributeOffset = mPosition;
-                    var attributeName = NormalizeAttributeName(ReadAttributeName());
-                    if (attributeName.Length == 0) throw new InvalidOperationException($"Malformed X template attribute at offset {mPosition}.");
-                    if (attributes.Any(attribute => attribute.Name == attributeName)) throw new InvalidOperationException($"Malformed X template: duplicate attribute '{attributeName}' on <{name}>.");
-                    SkipWhitespace();
-                    var hasValue = mPosition < source.Length && source[mPosition] == '=';
-                    var value = "";
-                    if (hasValue) { mPosition++; SkipWhitespace(); value = WebUtility.HtmlDecode(ReadAttributeValue()); }
-                    attributes.Add(new TemplateAttribute(attributeName, value, hasValue, attributeOffset));
-                }
-                var element = new ElementNode(name, attributes, new(), offset);
-                stack.Peek().Children.Add(element);
-                if (selfClosing || VoidElements.Contains(name)) return;
-                stack.Push(element);
-            }
-
-            private void ParseText(ElementNode parent) {
-                var offset = mPosition;
-                var end = FindNextMarkupStart();
-                var value = WebUtility.HtmlDecode(source[mPosition..end]);
-                mPosition = end;
-                AddInterpolatedText(parent, value, offset);
-            }
-
-            private int FindNextMarkupStart() {
-                var position = mPosition;
-                while (position < source.Length) {
-                    position = source.IndexOf('<', position);
-                    if (position < 0) return source.Length;
-                    if (source.AsSpan(position).StartsWith("<!--", StringComparison.Ordinal) ||
-                        position + 1 < source.Length && (source[position + 1] == '/' || IsTagNameStart(source[position + 1]))) return position;
-                    position++;
-                }
-                return source.Length;
-            }
-
-            private static void AddInterpolatedText(ElementNode parent, string value, int offset) {
-                var position = 0;
-                while (position < value.Length) {
-                    var start = value.IndexOf("{{", position, StringComparison.Ordinal);
-                    if (start < 0) { if (position < value.Length) parent.Children.Add(new TextNode(value[position..], offset + position)); return; }
-                    if (start > position) parent.Children.Add(new TextNode(value[position..start], offset + position));
-                    var end = value.IndexOf("}}", start + 2, StringComparison.Ordinal);
-                    if (end < 0) throw new InvalidOperationException($"Malformed X template interpolation at offset {offset + start}: missing '}}'.");
-                    var expression = value[(start + 2)..end];
-                    if (string.IsNullOrWhiteSpace(expression)) throw new InvalidOperationException($"Malformed X template interpolation at offset {offset + start}: expression is empty.");
-                    parent.Children.Add(new ExpressionNode(expression, offset + start));
-                    position = end + 2;
-                }
-            }
-
-            private string ReadName() {
-                var start = mPosition;
-                while (mPosition < source.Length && (char.IsLetterOrDigit(source[mPosition]) || source[mPosition] is '-' or ':' or '_')) mPosition++;
-                if (start == mPosition) throw new InvalidOperationException($"Malformed X template name at offset {start}.");
-                return source[start..mPosition];
-            }
-            private string ReadAttributeName() {
-                var start = mPosition;
-                while (mPosition < source.Length && !char.IsWhiteSpace(source[mPosition]) && source[mPosition] is not '=' and not '>' && !(source[mPosition] == '/' && mPosition + 1 < source.Length && source[mPosition + 1] == '>')) mPosition++;
-                return source[start..mPosition];
-            }
-            private static string NormalizeAttributeName(string rawName) {
-                var bracket = rawName.IndexOf('[', StringComparison.Ordinal);
-                if (bracket > 0 && (rawName[..bracket].Equals("x-attr:", StringComparison.OrdinalIgnoreCase) || rawName[..bracket].Equals("x-prop:", StringComparison.OrdinalIgnoreCase))) {
-                    return rawName[..bracket].ToLowerInvariant() + rawName[bracket..];
-                }
-                return rawName.ToLowerInvariant();
-            }
-            private string ReadAttributeValue() {
-                if (mPosition >= source.Length) throw new InvalidOperationException("Malformed X template: attribute value is missing.");
-                if (source[mPosition] is '\'' or '"') {
-                    var quote = source[mPosition++];
-                    var start = mPosition;
-                    while (mPosition < source.Length && source[mPosition] != quote) mPosition++;
-                    if (mPosition >= source.Length) throw new InvalidOperationException($"Malformed X template: quoted attribute at offset {start - 1} is not closed.");
-                    var value = source[start..mPosition];
-                    mPosition++;
-                    return value;
-                }
-                var startUnquoted = mPosition;
-                while (mPosition < source.Length && !char.IsWhiteSpace(source[mPosition]) && source[mPosition] != '>') mPosition++;
-                return source[startUnquoted..mPosition];
-            }
-            private void SkipWhitespace() { while (mPosition < source.Length && char.IsWhiteSpace(source[mPosition])) mPosition++; }
-            private static bool IsTagNameStart(char character) => char.IsLetter(character) || character is '_' or ':';
         }
     }
 }

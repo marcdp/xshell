@@ -3,6 +3,7 @@ using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
     public sealed class ProductionRepositoryIndexTests {
+        // methods
         [Fact]
         public void Production_UsesDefaultsForOmittedAndNonStringDescriptiveFields() {
             // A published catalog can omit descriptive fields and tags. Preserve the strings it supplies.
@@ -211,6 +212,7 @@ namespace DProjects.XShell.Test {
         }
 
         // private members
+        // fields
         private const string FirstHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         private const string SecondHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
         private const string ManifestIntegrity = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
