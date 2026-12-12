@@ -269,7 +269,7 @@ The host resolves and binds all declarations before starting the HTTP pipeline. 
 can handle a request or call the next delegate using the native ASP.NET Core pipeline.
 
 Set `authorization` on a declaration to enforce a [named policy](../30-subsystems/65-server-authentication.md#protecting-http-resources)
-on requests to its mount before functional middleware runs.
+on the entire URL mount before functional middleware runs. Requests within overlapping protected middleware mounts must satisfy every matching policy.
 
 Set the optional `path` to an HTTP mount such as `/uploads` or `/filesystems/documents`. Omit it or use `""` for global middleware.
 A root mount (`"/"`) also leaves the request path intact. Other mounts match complete segments, so `/uploads` matches `/uploads/file.txt`
@@ -326,8 +326,14 @@ is bound using the same rules as middleware options and passed to that construct
 XShell activates one instance per declaration, calls `Map(IEndpointRouteBuilder endpoints)` with its route group, and disposes owned
 instances when the host is disposed. Resolve request-scoped dependencies in the route handler.
 
-A declaration's `authorization` names a native policy for endpoints in the group. Routing uses the ASP.NET Core rules for route selection.
-The host resolves named policies at startup and marks responses from protected declarations `private, no-store`.
+A declaration's `authorization` names a native ASP.NET Core policy for the operations registered by that service, including its OpenAPI document.
+Independent services must declare their own authorization requirements, even when their paths are nested under another service. Unregistered URLs
+follow the host's normal routing and access rules. The host resolves named policies at startup and marks responses from protected declarations
+`private, no-store`.
+
+Me previously applied its policy across the entire URL mount. When upgrading, give any independent resource that relied on that protection
+its own policy. See [the Me endpoint contract](../30-subsystems/65-server-authentication.md#describe-the-authenticated-identity).
+
 If an embedding host rewrites the request path or sets a path base, place that middleware before an explicit `UseRouting()` call.
 
 ### OpenAPI
@@ -335,7 +341,7 @@ If an embedding host rewrites the request path or sets a path base, place that m
 Set `"openApi": true` on an endpoint declaration to expose its OpenAPI 3.0 JSON at its mount followed by `/openapi.json`. For example,
 a service at `/api/temp` serves its document at `/api/temp/openapi.json`, while an empty or root mount serves it at `/openapi.json`.
 Exposure defaults to disabled in every environment. XShell reserves this route for the document while exposure is enabled and rejects conflicting
-literal routes at startup. The declaration's authorization policy also applies to document requests.
+literal routes at startup.
 
 The document route is a native ASP.NET Core endpoint owned by the service declaration. A selected document takes precedence over XShell's
 configured functional middleware, including static resources and the SPA fallback. Trusted proxy processing, CORS, authentication, and both

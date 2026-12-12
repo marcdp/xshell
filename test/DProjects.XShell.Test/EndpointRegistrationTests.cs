@@ -14,7 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Test {
 
-    // Exercises endpoint activation, mount authorization, and the OpenAPI documents scoped to endpoint declarations.
+    // Exercises endpoint activation, native authorization, and the OpenAPI documents scoped to endpoint declarations.
     public sealed class EndpointRegistrationTests {
 
         // inner classes
@@ -143,6 +143,41 @@ namespace DProjects.XShell.Test {
             }
             using var oldGlobal = await client.GetAsync(pathBase + "/openapi/v1.json", Cancellation);
             Assert.Equal(HttpStatusCode.NotFound, oldGlobal.StatusCode);
+        }
+        [Fact]
+        public async Task NestedEndpointServicesEnforceTheirOwnPoliciesForOperationsAndDocuments() {
+            // Mount a reader-accessible service below a Me service that requires the writer role.
+            const string outer = "/api/me";
+            const string nested = outer + "/nested";
+            var builder = CreateBuilder();
+            builder.AddXShell(new ServerConfiguration {
+                Auth = Auth(),
+                Endpoints = [
+                    Endpoint<MeEndpoint>(outer, new { }, "uploads", openApi: true),
+                    Endpoint<PayloadEndpoint>(nested, new { }, "signed-in", openApi: true)
+                ]
+            });
+            await using var app = builder.Build();
+            app.UseXShell();
+            await app.StartAsync(Cancellation);
+            using var client = app.GetTestClient();
+            client.BaseAddress = new Uri("https://localhost");
+
+            // Both services challenge anonymous requests, and only the outer service forbids the reader.
+            foreach (var (target, readerStatus) in new[] {
+                (outer, HttpStatusCode.Forbidden), (outer + "/openapi.json", HttpStatusCode.Forbidden),
+                (nested + "/probe", HttpStatusCode.OK), (nested + "/openapi.json", HttpStatusCode.OK)
+            }) {
+                using var anonymous = await Request(client, HttpMethod.Get, target);
+                using var reader = await Request(client, HttpMethod.Get, target, "reader-key");
+                using var writer = await Request(client, HttpMethod.Get, target, "writer-key");
+                Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+                Assert.Equal(readerStatus, reader.StatusCode);
+                Assert.Equal(HttpStatusCode.OK, writer.StatusCode);
+                AssertPrivate(anonymous);
+                AssertPrivate(reader);
+                AssertPrivate(writer);
+            }
         }
         [Fact]
         public async Task SelectedDocumentSkipsConfiguredHandlersAndRetainsSecurityAndHostMiddleware() {

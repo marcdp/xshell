@@ -93,8 +93,11 @@ namespace DProjects.XShell.Test {
             UseIssuer(builder, rsa);
             await using var app = builder.Build();
             app.UseXShell();
-            app.MapGet("/second/host-ticket", (HttpContext context) =>
-                context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Ticket?.AuthenticationScheme ?? "missing");
+            app.MapGet("/second/host-ticket", (HttpContext context) => {
+                // Confirm that both the default principal and its ticket survive the mount gate.
+                var authentication = context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult;
+                return ReferenceEquals(authentication?.Principal, context.User) ? authentication!.Ticket!.AuthenticationScheme : "missing";
+            });
             var cancellation = TestContext.Current.CancellationToken;
             await app.StartAsync(cancellation);
             using var client = Client(app);
@@ -132,6 +135,48 @@ namespace DProjects.XShell.Test {
             Assert.Equal("first", await routedResponse.Content.ReadAsStringAsync(cancellation));
             using var plaintext = await Send(client, "http://localhost/default", "X-API-Key", WriterKey);
             Assert.Equal(HttpStatusCode.Unauthorized, plaintext.StatusCode);
+        }
+        [Fact]
+        public async Task OverlappingMiddlewareMountsRequireEveryMatchingPolicy() {
+            // Give each mount its own scheme and let the outer handler serve requests before the inner one runs.
+            const string outer = "/protected";
+            const string nested = outer + "/nested/file";
+            const string backupWriter = "backup-writer-credential";
+            const string backupReader = "backup-reader-credential";
+            var builder = CreateBuilder();
+            builder.AddXShell(new ServerConfiguration {
+                Auth = new() {
+                    Authentication = new() { Schemes = new() {
+                        ["primary"] = ApiScheme(), ["backup"] = ApiScheme("X-Backup-Key", backupWriter, backupReader)
+                    } },
+                    Authorization = new() { Policies = new() {
+                        ["reader"] = new() { Schemes = ["primary"], Roles = ["reader"] },
+                        ["writer"] = new() { Schemes = ["backup"], Roles = ["writer"] }
+                    } }
+                },
+                Middlewares = [Mount(outer, "reader"), Mount(outer + "/nested", "writer")]
+            });
+            await using var app = builder.Build();
+            app.UseXShell();
+            var cancellation = TestContext.Current.CancellationToken;
+            await app.StartAsync(cancellation);
+            using var client = Client(app);
+
+            // A request outside the inner mount needs only the outer credential.
+            using var outerResponse = await Send(client, outer + "/file", "X-API-Key", ReaderKey);
+            Assert.Equal(HttpStatusCode.OK, outerResponse.StatusCode);
+            foreach (var (primary, backup, status) in new (string?, string?, HttpStatusCode)[] {
+                (ReaderKey, null, HttpStatusCode.Unauthorized), (null, backupWriter, HttpStatusCode.Unauthorized),
+                (ReaderKey, backupReader, HttpStatusCode.Forbidden), (ReaderKey, backupWriter, HttpStatusCode.OK)
+            }) {
+                using var request = new HttpRequestMessage(HttpMethod.Get, nested);
+                if (primary != null) request.Headers.Add("X-API-Key", primary);
+                if (backup != null) request.Headers.Add("X-Backup-Key", backup);
+                using var response = await client.SendAsync(request, cancellation);
+                Assert.Equal(status, response.StatusCode);
+                Assert.True(response.Headers.CacheControl is { Private: true, NoStore: true });
+                if (status == HttpStatusCode.OK) Assert.Equal("reader|reader||", await response.Content.ReadAsStringAsync(cancellation));
+            }
         }
         [Fact]
         public async Task Jwt_UsesNativeSignatureIssuerAudienceAndLifetimeValidation() {
@@ -237,6 +282,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"auth":{"authorization":{"policies":{"one":{"schemes":["absent"]}}}}}""", "auth.authorization.policies.one.schemes: References an unregistered scheme")]
         [InlineData("""{"auth":{"authorization":{"policies":{"one":{"requireAuthenticatedUser":false}}}}}""", "auth.authorization.policies.one: Invalid authorization policy")]
         [InlineData("""{"middlewares":[{"handler":"DProjects.XShell.Middlewares.StaticFilesMiddleware","authorization":"absent"}]}""", "not registered")]
+        [InlineData("""{"endpoints":[{"handler":"DProjects.XShell.Endpoints.MeEndpoint","authorization":"absent"}]}""", "Authorization policy 'absent' is not registered")]
         [InlineData("""{"middlewares":[{"handler":"DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http","options":{"filesystemUrl":"mem:","authorizationPolicy":"absent"}}]}""", "unregistered authorization policy")]
         [InlineData("""{"cors":{"origins":["*"],"methods":["GET"]}}""", "explicit origins")]
         [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"handler":"DProjects.XShell.Services.Auth.Authentication.JwtBearerAuthentication","options":{"authority":"http://issuer.example","audience":"xshell"}}}}}}""", "HTTPS authority")]

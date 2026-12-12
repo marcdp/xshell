@@ -143,6 +143,8 @@ manifests, put `files` on module references, or contribute `xshell.files` from m
 - Keep server configuration contracts, loading, context, and configured-type resolution together under `Configuration/`.
 - Keep independent, single-file services directly under `Services/`. Keep shared physical filesystem and HTTP request path operations separate.
 - Delegate client configuration processing from middleware registration to the dedicated client configuration implementation.
+- Middleware authorization protects a URL mount. Endpoint authorization protects the operations registered by a service, including its OpenAPI
+  document. Independent services must declare their own authorization requirements. Keep generic endpoint hosting independent of endpoint implementations.
 - Align namespaces with their corresponding directories, including for public types.
 - Keep shared implementation outside public extension classes when it falls outside their primary responsibility.
 - Split files or add directory levels only when justified by subsystem complexity.

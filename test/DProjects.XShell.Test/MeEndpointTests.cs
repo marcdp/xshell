@@ -73,7 +73,7 @@ namespace DProjects.XShell.Test {
             });
             await using var app = builder.Build();
             app.UseXShell();
-            app.MapGet(path + "/child", () => "downstream");
+            app.MapGet(path + "/child", () => "downstream").RequireAuthorization("writer");
             var cancellation = TestContext.Current.CancellationToken;
             await app.StartAsync(cancellation);
             using var client = Client(app);
@@ -98,34 +98,47 @@ namespace DProjects.XShell.Test {
                 AssertIdentity(json.RootElement, Issuer, "writer-id", null);
             }
 
-            // The mount policy owns challenges and forbids. Me also requires authentication without a policy.
+            // The service policy owns challenges and forbids. Me also requires authentication without a policy.
             using var missing = await Send(client, path);
+            using var missingTrailingSlash = await Send(client, path + "/");
             using var invalid = await Send(client, path, "X-API-Key", "invalid-key");
             using var noPolicy = await Send(client, "/api/no-policy");
             using var insecure = await Send(client, "http://localhost" + path, "X-API-Key", WriterKey);
-            foreach (var rejected in new[] { missing, invalid, noPolicy, insecure }) {
+            foreach (var rejected in new[] { missing, missingTrailingSlash, invalid, noPolicy, insecure }) {
                 await AssertRejected(rejected, HttpStatusCode.Unauthorized);
             }
             using var denied = await Send(client, "/api/writer", "X-API-Key", ReaderKey);
             await AssertRejected(denied, HttpStatusCode.Forbidden);
 
-            // Unsupported methods stop at the mount, while child and sibling paths continue through the server unchanged.
-            foreach (var method in new[] { HttpMethod.Post, HttpMethod.Head }) {
-                using var anonymousRequest = new HttpRequestMessage(method, path);
+            // The exact-root fallback enforces the service policy before returning 405.
+            foreach (var (method, target) in new[] { (HttpMethod.Post, "/api/writer"), (HttpMethod.Head, "/api/writer/") }) {
+                using var anonymousRequest = new HttpRequestMessage(method, target);
                 using var anonymousResponse = await client.SendAsync(anonymousRequest, cancellation);
                 await AssertRejected(anonymousResponse, HttpStatusCode.Unauthorized);
-                using var request = new HttpRequestMessage(method, path);
+                using var forbiddenRequest = new HttpRequestMessage(method, target);
+                forbiddenRequest.Headers.Add("X-API-Key", ReaderKey);
+                using var forbiddenResponse = await client.SendAsync(forbiddenRequest, cancellation);
+                await AssertRejected(forbiddenResponse, HttpStatusCode.Forbidden);
+                using var request = new HttpRequestMessage(method, target);
                 request.Headers.Add("X-API-Key", WriterKey);
                 using var response = await client.SendAsync(request, cancellation);
                 await AssertRejected(response, HttpStatusCode.MethodNotAllowed);
                 Assert.Equal("GET", Assert.Single(response.Content.Headers.Allow));
             }
+
+            // The independent child uses its own policy. Unregistered URLs under the API prefix reach the host's 404.
             using var child = await Send(client, path + "/child", "X-API-Key", WriterKey);
+            Assert.Equal(HttpStatusCode.OK, child.StatusCode);
             Assert.Equal("downstream", await child.Content.ReadAsStringAsync(cancellation));
             using var anonymousChild = await Send(client, path + "/child");
-            await AssertRejected(anonymousChild, HttpStatusCode.Unauthorized);
-            using var sibling = await Send(client, path + "-other", "X-API-Key", WriterKey);
-            Assert.Equal(HttpStatusCode.NotFound, sibling.StatusCode);
+            using var forbiddenChild = await Send(client, path + "/child", "X-API-Key", ReaderKey);
+            Assert.Equal(HttpStatusCode.Unauthorized, anonymousChild.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, forbiddenChild.StatusCode);
+            foreach (var target in new[] { path + "/unregistered", path + "-other" }) {
+                using var unmatched = await Send(client, target);
+                Assert.Equal(HttpStatusCode.NotFound, unmatched.StatusCode);
+                Assert.Null(unmatched.Headers.CacheControl);
+            }
 
             // Both the document and SPA fallback remain reachable through their normal paths.
             using var friendly = await Send(client, "/friendly");
@@ -179,7 +192,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Me_UsesTheValidatedJwtTicketAndRejectsAggregatedIdentities() {
-            // There is no default scheme. The JWT ticket is established by the explicit mount policy.
+            // The explicit endpoint policy establishes the JWT ticket without a default scheme.
             using var rsa = RSA.Create(2048);
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
@@ -195,7 +208,8 @@ namespace DProjects.XShell.Test {
             await using var app = builder.Build();
             app.UseXShell();
             app.MapGet("/me/downstream", (HttpContext context) =>
-                context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult == null ? "no ticket" : "unexpected ticket");
+                context.User.Identities.Any(identity => identity.IsAuthenticated) || context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult != null
+                    ? "unexpected authentication" : "anonymous");
             var cancellation = TestContext.Current.CancellationToken;
             await app.StartAsync(cancellation);
             using var client = Client(app);
@@ -207,8 +221,14 @@ namespace DProjects.XShell.Test {
             AssertIdentity(json.RootElement, Issuer, "token-subject", expiration, ("name", "token-user"));
             Assert.DoesNotContain(jwt, json.RootElement.GetRawText());
 
+            // The public descendant receives neither the Me principal nor its ticket, even with credentials supplied.
+            using var publicResponse = await Send(client, "/me/downstream");
             using var downstream = await Send(client, "/me/downstream", "Authorization", "Bearer " + jwt);
-            Assert.Equal("no ticket", await downstream.Content.ReadAsStringAsync(cancellation));
+            foreach (var result in new[] { publicResponse, downstream }) {
+                Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+                Assert.Equal("anonymous", await result.Content.ReadAsStringAsync(cancellation));
+                Assert.Null(result.Headers.CacheControl);
+            }
             using var expired = await Send(client, "/me", "Authorization", "Bearer " + Token(rsa, expires: DateTime.UtcNow.AddMinutes(-3)));
             await AssertRejected(expired, HttpStatusCode.Unauthorized);
 
@@ -273,7 +293,7 @@ namespace DProjects.XShell.Test {
                 ? document.GetProperty("components").GetProperty("schemas").GetProperty(reference.GetString()!.Split('/')[^1]) : schema;
         }
         private static ServerConfiguration.Endpoint MeMount(string path, string? policy, object? options = null, bool openApi = false) {
-            // Build the middleware mount declaration with the policy that the test exercises.
+            // Declare a Me service with the policy and options that the test exercises.
             return new() {
                 Path = path, Handler = typeof(MeEndpoint).FullName!, Authorization = policy, OpenApi = openApi,
                 Options = JsonSerializer.SerializeToElement(options ?? new { })

@@ -58,7 +58,7 @@ namespace DProjects.XShell.Endpoints {
 
         // methods private
         private Results<Ok<IdentityResponse>, UnauthorizedHttpResult, StatusCodeHttpResult> GetIdentity(HttpContext context) {
-            // Use one authenticated identity from the principal established by the host or mount policy.
+            // Use one authenticated identity from the principal established by the host or endpoint policy.
             context.Response.Headers.CacheControl = "private, no-store";
             var principal = context.User;
             var identities = principal.Identities.Where(identity => identity.IsAuthenticated).Take(2).ToArray();

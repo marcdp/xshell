@@ -327,12 +327,16 @@ Vault’s `httpBearer` provider. Token issuance and refresh are handled by your 
 
 ## Protecting HTTP resources
 
-Set a middleware declaration’s `authorization` to a named policy. The host checks protected URL prefixes before dispatching functional middleware.
+Set a middleware declaration’s `authorization` to a named policy to protect the entire URL mount. The host checks protected URL prefixes before
+dispatching functional middleware.
 An earlier catch-all or the SPA fallback cannot serve a protected URL anonymously. Matching protected mounts are cumulative. A route within
 two protected mounts must satisfy both policies. Each protected middleware receives its policy’s principal. ASP.NET Core issues a challenge
 (typically HTTP 401) for missing or invalid credentials and a forbid response (typically HTTP 403) when a principal lacks permission.
-Set an endpoint declaration’s `authorization` to apply the policy to its ASP.NET Core route group. Independently mapped native endpoints can
-use `RequireAuthorization("policy-name")`. XShell uses `Cache-Control: private, no-store` on protected middleware mounts and configured route groups.
+
+Set an endpoint declaration’s `authorization` to protect the operations registered by that service, including its OpenAPI document, through native
+ASP.NET Core route-group authorization. Independent services must declare their own authorization requirements, even at nested URLs. Endpoints
+mapped by the embedding host can use `RequireAuthorization("policy-name")`. XShell uses `Cache-Control: private, no-store` on protected middleware
+mounts and configured route groups.
 
 Resources outside protected mounts preserve their declared access rules, including an embedding application’s native fallback policy and
 any access checks a handler already performs. Place XShell before terminal middleware that serves the same URL space. XShell checks for
@@ -369,10 +373,13 @@ receives one authenticated Identity. This example uses the `api` scheme from the
 ```
 
 GET matches the configured mount and its trailing-slash form through ASP.NET Core routing. Unmatched methods at that URL return `405` with
-`Allow: GET` after the mount policy succeeds. Other routes under the mount, including descendant paths, still pass through the declared
-prefix authorization policy. A GET without an authenticated
-Identity returns `401` even when the policy is omitted. More than one authenticated Identity or conflicting issuer or subject values returns
-`403` without Identity data. Unauthenticated identities contribute no claims.
+`Allow: GET` after the service policy succeeds. The configured policy also protects the OpenAPI document when enabled.
+A GET without an authenticated Identity returns `401` even when the policy is omitted. More than one authenticated Identity or conflicting issuer
+or subject values returns `403` without Identity data. Unauthenticated identities contribute no claims.
+
+Me previously applied its policy across the entire URL mount. Unregistered descendants now follow the host's normal routing and authorization rules.
+When upgrading, declare a policy on each independently registered descendant resource that relied on the former prefix protection.
+Apply the appropriate cache controls to any host-mapped descendant that previously inherited `Cache-Control: private, no-store` from that prefix.
 
 ```json
 {

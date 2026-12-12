@@ -1,7 +1,10 @@
+using System.Reflection;
+using System.Text.RegularExpressions;
 using DProjects.XShell.Configuration;
 using DProjects.XShell.Endpoints;
 using DProjects.XShell.Services;
 using DProjects.XShell.Services.Auth.Authentication;
+using DProjects.XShell.Services.Auth.Authorization;
 using DProjects.XShell.Services.Auth.IdentityStore;
 using DProjects.XShell.Services.Compilation;
 using DProjects.XShell.Services.Modules;
@@ -53,6 +56,20 @@ namespace DProjects.XShell.Test {
             }) {
                 Assert.DoesNotContain(type, exportedTypes);
             }
+        }
+        [Fact]
+        public void GenericAuthorizationInfrastructureDoesNotReferenceConcreteEndpoints() {
+            // Check both hosting sources for references to the assembly's concrete endpoint types.
+            var assembly = typeof(XShellExtensions).Assembly;
+            var project = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(item => item.Key == "ProjectDirectory").Value!;
+            var registration = File.ReadAllText(Path.Combine(project, "Endpoints", nameof(EndpointRegistration) + ".cs"));
+            var mountAuthorization = File.ReadAllText(Path.Combine(project, "Services", "Auth", "Authorization", nameof(MountAuthorization) + ".cs"));
+            foreach (var endpoint in assembly.GetTypes().Where(type => type.IsClass && !type.IsAbstract && typeof(IEndpoint).IsAssignableFrom(type))) {
+                var name = $@"\b{Regex.Escape(endpoint.Name)}\b";
+                Assert.DoesNotMatch(name, registration);
+                Assert.DoesNotMatch(name, mountAuthorization);
+            }
+            Assert.DoesNotMatch($@"\b{nameof(EndpointRegistration)}\b", mountAuthorization);
         }
     }
 }
