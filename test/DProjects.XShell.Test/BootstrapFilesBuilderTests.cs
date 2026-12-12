@@ -108,7 +108,7 @@ namespace DProjects.XShell.Test {
                 ["services.other.options.value"] = JsonSerializer.SerializeToElement(false)
             };
             var files = BootstrapFilesBuilder.Load(GetBootstrapPath());
-            var html = BootstrapFilesBuilder.RenderIndex(files["/index.html"], config, "", "Development", XShellWebMiddleware.MergeClient(config.Client, contributions));
+            var html = BootstrapFilesBuilder.RenderIndex(files["/index.html"], config, "", "Development", ClientConfiguration.Merge(config.Client, contributions));
             Assert.DoesNotContain(markup, html);
             Assert.Contains("&quot;", html);
             Assert.Equal(["\"true\""], GetOverrideValues(html, "services.other.options.value"));

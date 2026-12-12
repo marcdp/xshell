@@ -67,6 +67,21 @@ namespace DProjects.XShell.Test {
         }
 
         [Fact]
+        public void AuthenticationRegistrar_BindingErrorIncludesPropertyPath() {
+            // Report the invalid option location without surfacing its value.
+            var builder = CreateBuilder();
+            var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration {
+                Auth = new() { Authentication = new() { Schemes = new() {
+                    ["custom"] = new() {
+                        Handler = typeof(TestRegistrar).AssemblyQualifiedName!,
+                        Options = JsonSerializer.SerializeToElement(new { issuer = new { value = "private-marker" } })
+                    }
+                } } }
+            }));
+            Assert.Equal("Unknown property or invalid value at auth.authentication.schemes.custom.options.issuer. Check the property name and value.", error.Message);
+        }
+
+        [Fact]
         public async Task RegistrarMustRegisterTheConfiguredSchemeName() {
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
@@ -113,7 +128,7 @@ namespace DProjects.XShell.Test {
                 public required string Issuer { get; init; }
             }
 
-            public void Register(AuthenticationBuilder builder, string scheme, AuthenticationRegistrarOptions options) {
+            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) {
                 // Configure a native test handler and simulate a failure containing an option value.
                 var config = options.Bind<Options>();
                 if (config.Issuer == "private-marker") throw new InvalidOperationException(config.Issuer);
@@ -122,21 +137,21 @@ namespace DProjects.XShell.Test {
         }
 
         public abstract class AbstractRegistrar : IAuthenticationRegistrar {
-            public abstract void Register(AuthenticationBuilder builder, string scheme, AuthenticationRegistrarOptions options);
+            public abstract void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options);
         }
 
         public sealed class NoPublicConstructorRegistrar : IAuthenticationRegistrar {
             private NoPublicConstructorRegistrar() { }
-            public void Register(AuthenticationBuilder builder, string scheme, AuthenticationRegistrarOptions options) { }
+            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) { }
         }
 
         public sealed class FailingConstructorRegistrar : IAuthenticationRegistrar {
             public FailingConstructorRegistrar() => throw new InvalidOperationException("private-marker");
-            public void Register(AuthenticationBuilder builder, string scheme, AuthenticationRegistrarOptions options) { }
+            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) { }
         }
 
         public sealed class EmptyRegistrar : IAuthenticationRegistrar {
-            public void Register(AuthenticationBuilder builder, string scheme, AuthenticationRegistrarOptions options) { }
+            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) { }
         }
     }
 }

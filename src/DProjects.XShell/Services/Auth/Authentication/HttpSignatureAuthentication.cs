@@ -28,7 +28,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         }
 
         // methods
-        public void Register(AuthenticationBuilder builder, string scheme, AuthenticationRegistrarOptions options) {
+        public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) {
             // Validate the request profile and share replay protection across signature schemes.
             var signature = options.Bind<Options>();
             var field = options.Path;

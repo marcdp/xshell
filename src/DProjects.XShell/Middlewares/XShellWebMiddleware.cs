@@ -40,7 +40,7 @@ namespace DProjects.XShell.Middlewares {
             ServerConfigurationContext? configuration = null) {
             // Validate application options and merge client settings before loading bundled resources.
             Validate(options);
-            mClient = MergeClient(options.Client, contributions);
+            mClient = ClientConfiguration.Merge(options.Client, contributions);
             mNext = next;
             mOptions = options;
             mEnvironment = environment.EnvironmentName;
@@ -103,22 +103,6 @@ namespace DProjects.XShell.Middlewares {
         }
 
         // methods (internal)
-        internal static IReadOnlyDictionary<string, JsonElement> MergeClient(Dictionary<string, JsonElement> client,
-            IReadOnlyDictionary<string, JsonElement> contributions) {
-            // Exact app settings override contributions. Parent and child paths would depend on application order.
-            var result = new Dictionary<string, JsonElement>(contributions, StringComparer.Ordinal);
-            foreach (var (path, value) in client) {
-                if (!ClientConfiguration.IsValidPath(path) || !ClientConfiguration.IsValidValue(value)) {
-                    throw new ServerConfigurationException("XShellWebMiddleware options.client: Expected safe dotted paths and JSON values. Host app metadata is reserved.");
-                }
-                if (result.Keys.Any(other => ClientConfiguration.PathsOverlap(path, other))) {
-                    throw new ServerConfigurationException("XShellWebMiddleware options.client: A client setting overlaps a parent or child path.");
-                }
-                result[path] = value.Clone();
-            }
-            return result.AsReadOnly();
-        }
-
         internal static string GetResourcePath(bool development) {
             // Development builds use the source tree. Deployed builds use files beside the assembly.
             var assembly = typeof(XShellWebMiddleware).Assembly;

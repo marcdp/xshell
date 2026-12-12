@@ -37,7 +37,7 @@ namespace DProjects.XShell.Middlewares {
 
             // Keep the private configuration outside the storage tree and check directory writability.
             var directory = Directory.CreateDirectory(mStorageDirectory);
-            if (configuration != null && IsInside(configuration.FilePath, PhysicalPaths.ResolveLinks(directory))) {
+            if (configuration != null && PhysicalPaths.IsStrictlyInside(configuration.FilePath, PhysicalPaths.ResolveLinks(directory))) {
                 throw new ArgumentException("Temporary storage must not contain the private server configuration file.", nameof(options.Directory));
             }
             using (new FileStream(Path.Combine(mStorageDirectory, Guid.NewGuid().ToString("N") + ".probe"), FileMode.CreateNew,
@@ -177,7 +177,8 @@ namespace DProjects.XShell.Middlewares {
             var filePath = Path.Combine(directory, filename);
 
             // ensure the file exists and the path does not escape the intended directory
-            if (!IsInside(filePath, directory) || !File.Exists(filePath) || new DirectoryInfo(directory).LinkTarget != null || new FileInfo(filePath).LinkTarget != null) {
+            if (!PhysicalPaths.IsStrictlyInside(filePath, directory) || !File.Exists(filePath) ||
+                new DirectoryInfo(directory).LinkTarget != null || new FileInfo(filePath).LinkTarget != null) {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;
             }
@@ -216,17 +217,6 @@ namespace DProjects.XShell.Middlewares {
             if (filename.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
             return filename;
         }
-        private static bool IsInside(string path, string root) {
-            // use case-insensitive comparison on Windows
-            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            // normalize both paths and ensure root ends with a directory separator
-            root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            path = Path.GetFullPath(path);
-            // confirm path starts with the normalized root
-            return path.StartsWith(root, comparison);
-        }
-
-
     }
 
 }

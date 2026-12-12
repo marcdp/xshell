@@ -124,10 +124,10 @@ An authentication `handler` identifies a startup registrar. Use a fully qualifie
 assembly-qualified name for a registrar in another assembly that the host's .NET loader can resolve. The class must be public and concrete,
 implement `DProjects.XShell.Services.Auth.Authentication.IAuthenticationRegistrar`, and have a public parameterless constructor.
 
-XShell calls `Register` during startup with the native `AuthenticationBuilder` and the configured scheme name. Use `options.Bind<T>()` with a
-typed options model to apply the server's strict binding rules and `${env:NAME}` expansion. Validate any additional constraints and register
-the native ASP.NET Core handler and its dependencies under that scheme name. Deploy trusted registrar assemblies and keep their options in
-private server configuration.
+Implement `void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options)` using `DProjects.XShell.Configuration.RegistrarOptions`.
+Use `options.Bind<T>()` with a typed options model to apply the server's strict binding rules and `${env:NAME}` expansion. Binding diagnostics can
+include the invalid option's property path. Validate any additional constraints and register the native ASP.NET Core handler and its dependencies
+under the configured scheme name. Deploy trusted registrar assemblies and keep their options in private server configuration.
 
 ## API keys
 
@@ -200,8 +200,11 @@ Changes to JSON-backed accounts also take effect on restart. The server keeps st
 ### Custom Identity Store registration
 
 An Identity Store `handler` identifies a public concrete `DProjects.XShell.Services.Auth.IdentityStore.IIdentityStoreRegistrar` with a public
-parameterless constructor. Use an assembly-qualified name for a registrar outside XShell. The registrar runs before scheme registration and can
-bind its typed options with `options.Bind<T>()`. Register `IIdentityStore` with the native `IServiceCollection`. To support API keys, register a
+parameterless constructor. Use an assembly-qualified name for a registrar outside XShell. Implement
+`void Register(IServiceCollection services, RegistrarOptions options)` using the same options type as an authentication registrar.
+The Identity Store registrar runs before scheme registration and can bind typed options with `options.Bind<T>()`. Binding diagnostics use
+`auth.identityStore.options` as the location to protect private identity subjects in nested JSON keys.
+Register `IIdentityStore` with the native `IServiceCollection`. To support API keys, register a
 keyed `ICredentialSource<ApiKeyCredential>` with `ApiKeyAuthentication.IdentityStoreCredentialSource` as the key. Sources return only credentials
 for the requested scheme, and each `ApiKeyCredential` associates its verifier with an identity subject. The store and source can be scoped to the
 request and perform asynchronous lookups. XShell validates the required registrations and issuer before listening.

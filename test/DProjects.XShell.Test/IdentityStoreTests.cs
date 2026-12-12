@@ -214,6 +214,20 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain("private-marker", error.Message);
         }
 
+        [Fact]
+        public void IdentityStoreRegistrar_BindingErrorSuppressesPropertyPath() {
+            // A nested path could include a private identity subject.
+            var builder = CreateBuilder();
+            var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration {
+                Auth = new() {
+                    IdentityStore = JsonStore(new { issuer = LocalIssuer, identities = new {
+                        privateSubject = new { enabled = "private-value" }
+                    } })
+                }
+            }));
+            Assert.Equal("Unknown property or invalid value at auth.identityStore.options. Check the property name and value.", error.Message);
+        }
+
         [Theory]
         [InlineData("key", "local", RotatedKey, "distinct credential IDs")]
         [InlineData("rotated", "local", LocalKey, "distinct Base64 SHA-256 verifiers")]
@@ -272,7 +286,7 @@ namespace DProjects.XShell.Test {
                 public required string SecretHash { get; init; }
             }
 
-            public void Register(IServiceCollection services, IdentityStoreRegistrarOptions options) {
+            public void Register(IServiceCollection services, RegistrarOptions options) {
                 var config = options.Bind<Options>();
                 var credentials = new Dictionary<string, ApiKeyCredential> { ["key"] = new("member", config.SecretHash) };
                 services.AddSingleton<MutableIdentityState>();
@@ -282,12 +296,12 @@ namespace DProjects.XShell.Test {
         }
 
         public sealed class StoreOnlyRegistrar : IIdentityStoreRegistrar {
-            public void Register(IServiceCollection services, IdentityStoreRegistrarOptions options) =>
+            public void Register(IServiceCollection services, RegistrarOptions options) =>
                 services.AddSingleton<IIdentityStore>(new MutableIdentityStore(LocalIssuer, new()));
         }
 
         public sealed class EmptyStoreRegistrar : IIdentityStoreRegistrar {
-            public void Register(IServiceCollection services, IdentityStoreRegistrarOptions options) { }
+            public void Register(IServiceCollection services, RegistrarOptions options) { }
         }
 
         private sealed class MutableIdentityState {

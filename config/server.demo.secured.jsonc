@@ -5,7 +5,7 @@
 
     // auth
     "auth": {
-        // authentication schemes available
+        // authentication schemas
         "authentication": {
             "schemes": {
                 "api-key": {
@@ -16,8 +16,7 @@
                 }
             }
         },
-
-        // authorization configuration for the demo server
+        // authorization policies
         "authorization": {
             "policies": {
                 "authenticated": {
@@ -31,7 +30,7 @@
                 }
             }
         },
-        // local identities and their API key enrollments
+        // identity store
         "identityStore": {
             "handler": "DProjects.XShell.Services.Auth.IdentityStore.JsonIdentityStoreRegistrar",
             "options": {

@@ -17,12 +17,9 @@ namespace DProjects.XShell.Services {
             return absolute;
         }
 
-        internal static bool IsInside(string path, string root) {
-            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            path = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            return path.StartsWith(root, comparison);
-        }
+        internal static bool IsInside(string path, string root) => Contains(path, root, includeRoot: true);
+
+        internal static bool IsStrictlyInside(string path, string root) => Contains(path, root, includeRoot: false);
 
         internal static string ResolveLinks(FileSystemInfo item) {
             // Resolve parent links as well as a link at the selected path.
@@ -39,6 +36,14 @@ namespace DProjects.XShell.Services {
         }
 
         // methods (private)
+        private static bool Contains(string path, string root, bool includeRoot) {
+            // Compare whole directory segments and treat trailing separators as equivalent.
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            path = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            return (includeRoot || path.Length > root.Length) && path.StartsWith(root, comparison);
+        }
+
         [GeneratedRegex(@"\A[a-zA-Z][a-zA-Z0-9+.-]*:")]
         private static partial Regex Scheme();
     }

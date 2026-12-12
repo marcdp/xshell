@@ -15,7 +15,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         }
 
         // methods
-        public void Register(AuthenticationBuilder builder, string scheme, AuthenticationRegistrarOptions registrationOptions) {
+        public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions registrationOptions) {
             // Resolve issuer metadata and signing keys through the native HTTPS discovery handler.
             var config = registrationOptions.Bind<Options>();
             if (!Uri.TryCreate(config.Authority, UriKind.Absolute, out var authority) || authority.Scheme != "https" ||

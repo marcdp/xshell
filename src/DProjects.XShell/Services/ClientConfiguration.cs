@@ -66,15 +66,31 @@ namespace DProjects.XShell.Services {
             }
         }
 
-        internal static bool IsValidPath(string path) =>
+        internal static IReadOnlyDictionary<string, JsonElement> Merge(Dictionary<string, JsonElement> client, IReadOnlyDictionary<string, JsonElement> contributions) {
+            // Exact app settings override contributions. Parent and child paths would depend on application order.
+            var result = new Dictionary<string, JsonElement>(contributions, StringComparer.Ordinal);
+            foreach (var (path, value) in client) {
+                if (!IsValidPath(path) || !IsValidValue(value)) {
+                    throw new ServerConfigurationException("XShellWebMiddleware options.client: Expected safe dotted paths and JSON values. Host app metadata is reserved.");
+                }
+                if (result.Keys.Any(other => PathsOverlap(path, other))) {
+                    throw new ServerConfigurationException("XShellWebMiddleware options.client: A client setting overlaps a parent or child path.");
+                }
+                result[path] = value.Clone();
+            }
+            return result.AsReadOnly();
+        }
+
+        // methods (private)
+        private static bool IsValidPath(string path) =>
             path is not ("app" or "xshell") &&
             !path.StartsWith("app.", StringComparison.Ordinal) && !path.StartsWith("xshell.", StringComparison.Ordinal) &&
             !path.Split('.').Any(part => part.Length == 0 || IsUnsafeKey(part));
 
-        internal static bool PathsOverlap(string first, string second) =>
+        private static bool PathsOverlap(string first, string second) =>
             first.StartsWith(second + ".", StringComparison.Ordinal) || second.StartsWith(first + ".", StringComparison.Ordinal);
 
-        internal static bool IsValidValue(JsonElement value) => value.ValueKind switch {
+        private static bool IsValidValue(JsonElement value) => value.ValueKind switch {
             JsonValueKind.Object => value.EnumerateObject().All(property =>
                 !IsUnsafeKey(property.Name) && IsValidValue(property.Value)),
             JsonValueKind.Array => value.EnumerateArray().All(IsValidValue),
@@ -82,7 +98,6 @@ namespace DProjects.XShell.Services {
             _ => true
         };
 
-        // methods (private)
         private static bool IsUnsafeKey(string key) => key is "__proto__" or "prototype" or "constructor";
     }
 }

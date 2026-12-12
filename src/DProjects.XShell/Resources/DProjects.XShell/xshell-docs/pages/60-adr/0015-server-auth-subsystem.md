@@ -53,13 +53,15 @@ Request authentication and interactive login remain independent. API-key and ext
 Functional middleware continues to consume `HttpContext.User` and existing authorization boundaries. Browser-local Identity metadata and Vault unlock do not establish server trust.
 
 Each declared authentication scheme names a `handler` class and its `options`. XShell resolves `IAuthenticationRegistrar` implementations at
-startup using the same class resolution as middleware. Each registrar binds and validates its options and registers a native ASP.NET Core
-handler under the configured scheme name. Authorization policies continue to refer to scheme names.
+startup using the same class resolution as middleware. Each registrar receives `DProjects.XShell.Configuration.RegistrarOptions`, binds and
+validates its options, and registers a native ASP.NET Core handler under the configured scheme name. Authorization policies continue to refer
+to scheme names.
 
 ### Local identities and API keys
 
 XShell resolves the optional `IIdentityStoreRegistrar` from trusted private configuration and installed assemblies at startup, before registering
-authentication schemes. The registrar owns its options and registers the store and supported credential sources through native DI. The built-in
+authentication schemes. It receives the shared `RegistrarOptions`, configured to report binding errors at the options section to protect
+private identity keys. The registrar owns its options and registers the store and supported credential sources through native DI. The built-in
 JSON registrar validates enrollments and holds an immutable snapshot. The final host validates the runtime registrations and named scheme references
 before listening.
 

@@ -147,14 +147,25 @@ namespace DProjects.XShell.Test {
         [InlineData("example.constructor", "true")]
         [InlineData("example.options", """{"nested":[{"__proto__":"private-marker"}]}""")]
         [InlineData("example.options", null)]
-        public void MergeClient_RejectsInvalidPathsAndValues(string path, string? json) {
+        public void Merge_RejectsInvalidPathsAndValues(string path, string? json) {
             // Programmatic options can supply an undefined JsonElement.
             Dictionary<string, JsonElement> client = new() { [path] = json == null ? default : JsonSerializer.Deserialize<JsonElement>(json) };
             var contributions = MiddlewareRegistration.Prepare([]).ClientConfiguration;
-            var exception = Assert.Throws<ServerConfigurationException>(() => XShellWebMiddleware.MergeClient(client, contributions));
+            var exception = Assert.Throws<ServerConfigurationException>(() => ClientConfiguration.Merge(client, contributions));
 
             Assert.StartsWith("XShellWebMiddleware options.client: Expected safe dotted paths and JSON values.", exception.Message);
             Assert.DoesNotContain("private-marker", exception.Message);
+        }
+
+        [Theory]
+        [InlineData("example.options", "example.options.url")]
+        [InlineData("example.options.url", "example.options")]
+        public void Merge_RejectsOverlapsBetweenApplicationSettingsAndContributions(string appPath, string contributionPath) {
+            // Reject parent and child paths regardless of which source supplies the parent.
+            var contributions = MiddlewareRegistration.Prepare([Value(contributionPath, "true")]).ClientConfiguration;
+            var client = new Dictionary<string, JsonElement> { [appPath] = JsonSerializer.SerializeToElement(false) };
+            var exception = Assert.Throws<ServerConfigurationException>(() => ClientConfiguration.Merge(client, contributions));
+            Assert.Equal("XShellWebMiddleware options.client: A client setting overlaps a parent or child path.", exception.Message);
         }
 
         [Theory]

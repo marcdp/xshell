@@ -1,4 +1,9 @@
 using DProjects.XShell.Configuration;
+using DProjects.XShell.Services;
+using DProjects.XShell.Services.Auth.Authentication;
+using DProjects.XShell.Services.Auth.IdentityStore;
+using DProjects.XShell.Services.Compilation;
+using DProjects.XShell.Services.Modules;
 using DProjects.XShell.Services.XTemplate;
 
 namespace DProjects.XShell.Test {
@@ -8,50 +13,41 @@ namespace DProjects.XShell.Test {
         // methods
         [Fact]
         public void ExportedTypes_PreserveHostAndXTemplateApisWithoutImplementationTypes() {
-            var assembly = typeof(XShellExtensions).Assembly;
-            var exportedNames = assembly.GetExportedTypes().Select(GetRequiredFullName).ToHashSet(StringComparer.Ordinal);
-
-            Assert.Null(assembly.GetType("DProjects.XShell.Services.BoostrapFilesBuilder"));
+            var exportedTypes = typeof(XShellExtensions).Assembly.GetExportedTypes();
 
             // keep host and documented renderer extension points available to applications
-            Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.DevelopmentMiddleware.Options)), exportedNames);
-            Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.StaticFilesMiddleware.Options)), exportedNames);
-            Assert.Contains(GetRequiredFullName(typeof(XShellExtensions)), exportedNames);
-            Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.XShellWebMiddleware.Options)), exportedNames);
-            Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.TempMiddleware.Options)), exportedNames);
-            Assert.Contains(GetRequiredFullName(typeof(Commands.Server)), exportedNames);
-            Assert.Contains(GetRequiredFullName(typeof(Commands.Pack)), exportedNames);
-            Assert.Contains(GetRequiredFullName(typeof(Assembly)), exportedNames);
-            Assert.Contains(GetRequiredFullName(typeof(XTemplateRenderer)), exportedNames);
-            Assert.Contains(GetRequiredFullName(typeof(XTemplateRendererOptions)), exportedNames);
-            Assert.Contains(GetRequiredFullName(typeof(IXTemplateObjectAdapter)), exportedNames);
-            Assert.Contains(GetRequiredFullName(typeof(XTemplateReflectionObjectAdapter)), exportedNames);
+            Assert.Contains(typeof(DProjects.XShell.Middlewares.DevelopmentMiddleware.Options), exportedTypes);
+            Assert.Contains(typeof(DProjects.XShell.Middlewares.StaticFilesMiddleware.Options), exportedTypes);
+            Assert.Contains(typeof(XShellExtensions), exportedTypes);
+            Assert.Contains(typeof(DProjects.XShell.Middlewares.XShellWebMiddleware.Options), exportedTypes);
+            Assert.Contains(typeof(DProjects.XShell.Middlewares.TempMiddleware.Options), exportedTypes);
+            Assert.Contains(typeof(Commands.Server), exportedTypes);
+            Assert.Contains(typeof(Commands.Pack), exportedTypes);
+            Assert.Contains(typeof(Assembly), exportedTypes);
+            Assert.Contains(typeof(XTemplateRenderer), exportedTypes);
+            Assert.Contains(typeof(XTemplateRendererOptions), exportedTypes);
+            Assert.Contains(typeof(IXTemplateObjectAdapter), exportedTypes);
+            Assert.Contains(typeof(XTemplateReflectionObjectAdapter), exportedTypes);
+            Assert.Contains(typeof(IAuthenticationRegistrar), exportedTypes);
+            Assert.Contains(typeof(IIdentityStoreRegistrar), exportedTypes);
+            Assert.Contains(typeof(JsonIdentityStoreRegistrar), exportedTypes);
 
             // Keep the configuration model and both nested types public and sealed.
-            foreach (var type in new[] { typeof(ServerConfiguration), typeof(ServerConfiguration.ServerOptions), typeof(ServerConfiguration.Middleware) }) {
-                Assert.Contains(GetRequiredFullName(type), exportedNames);
+            foreach (var type in new[] { typeof(ServerConfiguration), typeof(ServerConfiguration.ServerOptions), typeof(ServerConfiguration.Middleware),
+                typeof(RegistrarOptions) }) {
+                Assert.Contains(type, exportedTypes);
                 Assert.True(type.IsSealed);
             }
 
             // keep hosting and compiler implementation details out of the exported surface
-            foreach (var name in new[] {
-                "DProjects.XShell.Services.BoostrapFilesBuilder",
-                "DProjects.XShell.Services.BoostrapFilesBuilder",
-                "DProjects.XShell.Services.Modules.FilesIndexer",
-                "DProjects.XShell.Services.Compilation.ModuleFileCompiler",
-                "DProjects.XShell.Services.Compilation.ModuleFileCompilerContext",
-                "DProjects.XShell.Services.Compilation.ModuleFileCompilerJs",
-                "DProjects.XShell.Services.Compilation.ModuleFileCompilerCss",
-                "DProjects.XShell.Services.Compilation.ModuleFileCompilerHtml",
-                "DProjects.XShell.Services.Compilation.ModuleFileCompilerHtmlSfc"
+            foreach (var type in new[] {
+                typeof(BootstrapFilesBuilder), typeof(PhysicalPaths), typeof(RequestPaths), typeof(ClientConfiguration),
+                typeof(MiddlewareRegistration), typeof(ConfiguredType), typeof(IdentityStoreRegistration), typeof(FilesIndexer), typeof(ModuleFileCompiler),
+                typeof(ModuleFileCompilerContext), typeof(ModuleFileCompilerJs), typeof(ModuleFileCompilerCss),
+                typeof(ModuleFileCompilerHtml), typeof(ModuleFileCompilerHtmlSfc)
             }) {
-                Assert.DoesNotContain(name, exportedNames);
+                Assert.DoesNotContain(type, exportedTypes);
             }
-        }
-
-        // methods (private)
-        private static string GetRequiredFullName(Type type) {
-            return type.FullName ?? throw new InvalidOperationException($"Type '{type}' does not have a full name.");
         }
     }
 }

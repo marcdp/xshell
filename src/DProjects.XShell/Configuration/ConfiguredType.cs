@@ -16,5 +16,22 @@ namespace DProjects.XShell.Configuration {
                 return null;
             }
         }
+
+        internal static T CreateRegistrar<T>(string handler, string field, string kind) where T : class {
+            // Resolve and activate only a configured public registrar using the same class resolution as middleware.
+            var type = Resolve(handler);
+            if (type == null) {
+                throw new ServerConfigurationException($"{field}.handler: Registrar type could not be resolved. Use a full type name for XShell types or an assembly-qualified name.");
+            }
+            if (!type.IsClass || !type.IsVisible || type.IsAbstract || type.ContainsGenericParameters ||
+                !typeof(T).IsAssignableFrom(type) || type.GetConstructor(Type.EmptyTypes) == null) {
+                throw new ServerConfigurationException($"{field}.handler: Expected a public, concrete {typeof(T).Name} with a public parameterless constructor.");
+            }
+            try {
+                return (T)Activator.CreateInstance(type)!;
+            } catch (Exception exception) when (exception is not OperationCanceledException) {
+                throw new ServerConfigurationException($"{field}.handler: Could not initialize the {kind} registrar.");
+            }
+        }
     }
 }

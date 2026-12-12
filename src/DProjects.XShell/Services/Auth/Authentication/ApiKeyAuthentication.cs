@@ -32,7 +32,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         }
 
         // methods
-        public void Register(AuthenticationBuilder builder, string scheme, AuthenticationRegistrarOptions options) {
+        public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) {
             // Validate credentials and configure the native handler for this scheme.
             var api = options.Bind<Options>();
             if (!ApiKeyHandler.IsHeaderName(api.HeaderName)) throw new ServerConfigurationException($"{options.Path}.headerName: Expected a custom API key header.");
@@ -41,9 +41,9 @@ namespace DProjects.XShell.Services.Auth.Authentication {
                 ConfiguredCredentials<ApiKeyCredential>.Add(builder.Services, scheme, BindApiKeys(inline, options.Path));
             } else {
                 var field = options.Path;
-                builder.Services.AddSingleton(new AuthRegistration.StartupValidation(services => {
-                    AuthRegistration.ValidateIdentityStore(services, field);
-                    AuthRegistration.RequireService<ICredentialSource<ApiKeyCredential>>(services, field, IdentityStoreCredentialSource);
+                builder.Services.AddSingleton(new StartupValidation(services => {
+                    IdentityStoreRegistration.Validate(services, field);
+                    StartupValidation.RequireService<ICredentialSource<ApiKeyCredential>>(services, field, IdentityStoreCredentialSource);
                 }));
             }
             var headerName = api.HeaderName;
