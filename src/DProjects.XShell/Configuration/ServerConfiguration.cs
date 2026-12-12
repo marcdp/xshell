@@ -9,7 +9,6 @@ namespace DProjects.XShell.Configuration {
         public sealed class ServerOptions {
             public string? Environment { get; init; }
             public string[] TrustedProxies { get; init; } = [];
-            public bool OpenApi { get; init; }
         }
 
         public sealed class Middleware {
@@ -26,6 +25,7 @@ namespace DProjects.XShell.Configuration {
 
             public string Path { get; init; } = "";
             public string Handler { get; init; } = "";
+            public bool OpenApi { get; init; }
             public JsonElement Options { get; init; } = EmptyOptions;
             public string? Authorization { get; init; }
         }

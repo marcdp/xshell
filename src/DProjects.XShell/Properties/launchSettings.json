@@ -5,16 +5,6 @@
             "workingDirectory": "$(ProjectDir)",
             "commandLineArgs": "server --config ../../config/server.demo.jsonc"
         },
-        "DProjects.XShell server --config ../../config/server.demo-prod.json": {
-            "commandName": "Project",
-            "workingDirectory": "$(ProjectDir)",
-            "commandLineArgs": "server --config ../../config/server.demo-prod.json"
-        },
-        "DProjects.XShell server --config ../../config/server.demo.secured.jsonc": {
-            "commandName": "Project",
-            "workingDirectory": "$(ProjectDir)",
-            "commandLineArgs": "server --config ../../config/server.demo.secured.jsonc"
-        },
         "DProjects.XShell pack": {
             "commandName": "Project",
             "workingDirectory": "$(ProjectDir)",

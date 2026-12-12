@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -8,6 +8,7 @@ import { after, before, test } from "node:test";
 
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
 import RepositoryIndexSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/repository-index.schema.json" with { type: "json" };
+import ServerSchema from "../../config/schemas/server.schema.json" with { type: "json" };
 import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/vendor/json-schema/4.1.1/json-schema.js";
 
 const projectDirectory = dirname(fileURLToPath(new URL("../../src/DProjects.XShell/DProjects.XShell.csproj", import.meta.url)));
@@ -21,6 +22,7 @@ const identityStoreHandler = "DProjects.XShell.Services.Auth.IdentityStore.JsonI
 const apiKeyHandler = "DProjects.XShell.Services.Auth.Authentication.ApiKeyAuthentication";
 const httpSignatureHandler = "DProjects.XShell.Services.Auth.Authentication.HttpSignatureAuthentication";
 const httpBasicHandler = "DProjects.XShell.Services.Auth.Authentication.HttpBasicAuthentication";
+const passwordVerifier = "AQAAAAIAAYagAAAAEJ/wbKCkjewyfU3SzVwsKPvD8Im44aMPU2OOwzRAqKOllsRKmpMSq0DYtIoMWIkglA==";
 let directory;
 
 before(() => {
@@ -82,6 +84,20 @@ async function stopServer(child) {
     });
 }
 
+test("the server schema places boolean OpenAPI exposure on endpoint declarations", () => {
+    const validator = new Validator(ServerSchema, "2020-12");
+    const endpoint = { handler: "DProjects.XShell.Endpoints.TempEndpoint", path: "/api/temp", options: { directory: "./temp" } };
+    for (const exposure of [{}, { openApi: false }, { openApi: true }]) {
+        assert.equal(validator.validate({ endpoints: [{ ...endpoint, ...exposure }] }).valid, true);
+    }
+    assert.equal(validator.validate({ endpoints: [{ ...endpoint, openApi: "true" }] }).valid, false);
+    assert.equal(validator.validate({ server: { openApi: true } }).valid, false);
+    assert.equal(validator.validate({ endpoints: [{ ...endpoint, options: { ...endpoint.options, openApi: true } }] }).valid, false);
+    const rejected = command(["--config", writeConfig("legacy-openapi.jsonc", { server: { openApi: true } })]);
+    assert.equal(rejected.status, 126, rejected.error ?? rejected.stderr);
+    assert.match(rejected.stderr, /\$\.server\.openApi/);
+});
+
 test("server requires one explicit configuration path and retains command help", () => {
     writeConfig("server.jsonc", { middlewares: [] });
     const help = command(["--help"]);
@@ -140,7 +156,14 @@ test("password hash provisioning requires a terminal and emits no verifier on re
 
 test("the checked-in demo starts with its repository and API mounts", async () => {
     const config = fileURLToPath(new URL("../../config/server.demo.jsonc", import.meta.url));
-    const { child, url } = await startServer(config);
+    const { publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1", publicKeyEncoding: { type: "spki", format: "der" } });
+    const { child, url } = await startServer(config, {
+        ...env,
+        XSHELL_DEMO_ORIGIN: "https://localhost:7443",
+        TEST_USER_PASSWORD_HASH: passwordVerifier,
+        XSHELL_DEMO_SIGNATURE_P256_PUBLIC_KEY: publicKey.toString("base64"),
+        XSHELL_DEMO_SIGNATURE_HMAC_KEY: randomBytes(32).toString("base64")
+    });
     try {
         // Validate the catalog and follow the selected manifests for the demo and framework.
         const catalogUrl = url + "/_resources/DProjects.XShell/index.json";
@@ -175,6 +198,9 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         assert.match(html, /name="xshell:app.repository" content="\/_resources\/DProjects.XShell\/index.json"/);
         assert.match(html, /name="xshell:services.temp.options.url" content="&quot;\/api\/temp&quot;"/);
         assert.equal((await fetch(url + "/api/temp/missing.txt")).status, 404);
+        const document = await (await fetch(url + "/api/temp/openapi.json")).json();
+        assert.deepEqual(document.servers, [{ url: "/api/temp" }]);
+        assert.deepEqual(Object.keys(document.paths).sort(), ["/", "/{id}/{filename}"]);
         const filesystemUrl = url + "/api/filesystems/documents";
         const folderUrl = filesystemUrl + "/reports";
         const put = await fetch(folderUrl, { method: "PUT", headers: { "content-type": "application/vnd.dprojects.fs.entry.directory+json" } });
@@ -210,9 +236,8 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
     writeFileSync(join(repositoryDirectory, "index.json"), '{"modules":{}}');
     const verifier = createHash("sha256").update("test-bootstrap-privacy").digest("base64");
     const signatureVerifier = createHash("sha256").update("test-signature-bootstrap-privacy").digest("base64");
-    const passwordVerifier = "AQAAAAIAAYagAAAAEJ/wbKCkjewyfU3SzVwsKPvD8Im44aMPU2OOwzRAqKOllsRKmpMSq0DYtIoMWIkglA==";
     const config = writeConfig("private-host.jsonc", {
-        server: { environment: "Development", openApi: true },
+        server: { environment: "Development" },
         auth: {
             identityStore: { handler: identityStoreHandler, options: {
                 issuer: "https://private-store-issuer.test", identities: {
@@ -234,6 +259,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         endpoints: [{
             handler: "DProjects.XShell.Endpoints.TempEndpoint",
             path: "/demo/api/temp",
+            openApi: true,
             options: { directory: "./${env:XSHELL_TEST_TEMP_DIR}", fileSizeLimit: 100 }
         }],
         middlewares: [{
@@ -282,9 +308,11 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.match(html, /name="xshell:services.temp.options.url" content="&quot;\/demo\/api\/temp&quot;"/);
         assert.equal(html.match(/name="xshell:services.temp.options.url"/g).length, 1);
         assert.equal(await (await fetch(base + "/cookbook/route")).text(), html);
-        const document = await (await fetch(url + "/openapi/v1.json")).json();
-        assert.ok(document.paths["/demo/api/temp"].post.requestBody.content["multipart/form-data"]);
-        assert.ok(document.paths["/demo/api/temp/{id}/{filename}"].get.responses["200"]);
+        const document = await (await fetch(base + "/api/temp/openapi.json")).json();
+        assert.deepEqual(document.servers, [{ url: "/demo/api/temp" }]);
+        assert.ok(document.paths["/"].post.requestBody.content["multipart/form-data"]);
+        assert.ok(document.paths["/{id}/{filename}"].get.responses["200"]);
+        assert.equal((await fetch(url + "/openapi/v1.json")).status, 404);
         assert.equal((await fetch(base + "/private-api/missing")).status, 404);
 
         const resources = base + "/_resources/DProjects.XShell";

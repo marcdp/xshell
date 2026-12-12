@@ -10,12 +10,13 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Endpoints {
 
-    internal sealed class EndpointRegistration(string field, string path, Type handler, object[] arguments, string? authorization) {
+    internal sealed class EndpointRegistration(string field, string path, Type handler, object[] arguments, string? authorization, EndpointOpenApi? openApi) {
 
         private sealed class ProtectedEndpoint;
 
         internal string? Authorization => authorization;
         internal object? Options => arguments.FirstOrDefault();
+        internal bool HasOpenApi => openApi != null;
 
         // methods
         internal static EndpointRegistration[] Prepare(ServerConfiguration.Endpoint[] declarations,
@@ -51,7 +52,9 @@ namespace DProjects.XShell.Endpoints {
                 var parameters = constructors[0].GetParameters().Select(parameter => parameter.ParameterType).ToArray();
                 var arguments = ConfiguredType.BindHandlerOptions(optionsType, parameters, declaration.Options, field, "endpoint");
                 ClientConfiguration.Collect(type, optionsType, declaration.Path, arguments, field, contributions);
-                registrations[index] = new EndpointRegistration(field, declaration.Path, type, arguments, declaration.Authorization);
+                var mount = declaration.Path == "/" ? "" : declaration.Path;
+                var document = declaration.OpenApi ? new EndpointOpenApi(index, mount, type.Name) : null;
+                registrations[index] = new EndpointRegistration(field, mount, type, arguments, declaration.Authorization, document);
             }
             return registrations;
         }
@@ -59,15 +62,21 @@ namespace DProjects.XShell.Endpoints {
         internal void Add(IServiceCollection services) {
             // Key the singleton by declaration and let the host dispose every activated endpoint.
             services.AddKeyedSingleton<IEndpoint>(this, (provider, _) => (IEndpoint)ActivatorUtilities.CreateInstance(provider, handler, arguments));
+            openApi?.Add(services);
         }
 
         internal void Map(WebApplication app) {
             // Give the handler a native group with its own mount and policy metadata.
             try {
                 var endpoint = app.Services.GetRequiredKeyedService<IEndpoint>(this);
-                var group = app.MapGroup(path == "/" ? "" : path);
+                var group = app.MapGroup(path);
                 if (authorization != null) group.RequireAuthorization(authorization).WithMetadata(new ProtectedEndpoint());
-                endpoint.Map(group);
+                if (openApi != null) {
+                    endpoint.Map(group.MapGroup("").WithMetadata(openApi));
+                    openApi.Map(group);
+                } else {
+                    endpoint.Map(group);
+                }
             } catch (Exception exception) when (exception is not OperationCanceledException) {
                 var failure = exception is TargetInvocationException { InnerException: { } inner } ? inner : exception;
                 if (failure is OperationCanceledException) ExceptionDispatchInfo.Throw(failure);

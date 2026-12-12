@@ -45,11 +45,68 @@ namespace DProjects.XShell.Test {
 
                 using var legacy = await client.GetAsync("/legacy", Cancellation);
                 Assert.Equal(HttpStatusCode.NoContent, legacy.StatusCode);
-                using var document = await client.GetAsync("/openapi/v1.json", Cancellation);
+                using var document = await client.GetAsync("/first/openapi.json", Cancellation);
                 Assert.Equal("text/html", document.Content.Headers.ContentType?.MediaType);
                 Assert.Empty(disposals);
             }
             Assert.Equal(["one", "two"], disposals.Order(StringComparer.Ordinal));
+        }
+
+        [Theory]
+        [InlineData("", "", "/")]
+        [InlineData("/", "/gateway", "/gateway")]
+        [InlineData("/api/outer", "/gateway", "/gateway/api/outer")]
+        public async Task DocumentsAreScopedToTheirDeclaration(string mount, string pathBase, string serverUrl) {
+            var builder = CreateBuilder();
+            builder.Services.AddSingleton(new List<string>());
+            var prefix = mount.TrimEnd('/');
+            builder.AddXShell(new ServerConfiguration {
+                Endpoints = [
+                    Endpoint<ProbeEndpoint>(mount, new { value = "outer", route = "/outer" }, openApi: true),
+                    Endpoint<ProbeEndpoint>(prefix + "/nested", new { value = "nested", route = "/inner" }, openApi: true),
+                    Endpoint<ProbeEndpoint>(mount, new { value = "disabled", route = "/disabled" })
+                ],
+                Middlewares = [new() { Path = prefix + "/openapi.json", Handler = typeof(PublishingMiddleware).AssemblyQualifiedName! }]
+            });
+            await using var app = builder.Build();
+            if (pathBase.Length != 0) app.UsePathBase(pathBase);
+            app.UseRouting();
+            app.MapGet(prefix + "/unrelated", () => "embedding host");
+            app.UseXShell();
+            await app.StartAsync(Cancellation);
+            using var client = app.GetTestClient();
+
+            var outer = pathBase + prefix;
+            using var document = JsonDocument.Parse(await client.GetStringAsync(outer + "/openapi.json", Cancellation));
+            Assert.Equal(serverUrl, document.RootElement.GetProperty("servers")[0].GetProperty("url").GetString());
+            Assert.Equal("/outer", Assert.Single(document.RootElement.GetProperty("paths").EnumerateObject()).Name);
+            using var nested = JsonDocument.Parse(await client.GetStringAsync(outer + "/nested/openapi.json", Cancellation));
+            Assert.Equal(outer + "/nested", nested.RootElement.GetProperty("servers")[0].GetProperty("url").GetString());
+            Assert.Equal("/inner", Assert.Single(nested.RootElement.GetProperty("paths").EnumerateObject()).Name);
+            using var oldGlobal = await client.GetAsync(pathBase + "/openapi/v1.json", Cancellation);
+            Assert.Equal(HttpStatusCode.NotFound, oldGlobal.StatusCode);
+        }
+
+        [Theory]
+        [InlineData("document")]
+        [InlineData("operation")]
+        [InlineData("host")]
+        public async Task ReservedDocumentRouteConflictsFailAtStartup(string conflict) {
+            var builder = CreateBuilder();
+            builder.Services.AddSingleton(new List<string>());
+            var first = Endpoint<ProbeEndpoint>("/probe", new { value = "first" }, openApi: true);
+            var declarations = conflict switch {
+                "document" => new[] { first, Endpoint<ProbeEndpoint>("/PROBE", new { value = "second", route = "/second" }, openApi: true) },
+                "operation" => new[] { Endpoint<ProbeEndpoint>("/probe", new { value = "first", route = "/openapi.json/" }, openApi: true) },
+                _ => new[] { first }
+            };
+            builder.AddXShell(new ServerConfiguration { Endpoints = declarations });
+            await using var app = builder.Build();
+            app.UseXShell();
+            if (conflict == "host") app.MapPost("/probe/openapi.json", () => "embedding host");
+
+            var error = await Assert.ThrowsAsync<ServerConfigurationException>(() => app.StartAsync(Cancellation));
+            Assert.Contains("endpoints[0].openApi: The reserved document route", error.Message);
         }
 
         [Fact]
@@ -88,13 +145,11 @@ namespace DProjects.XShell.Test {
             var directory = Directory.CreateTempSubdirectory("xshell-temp-openapi-");
             try {
                 var builder = CreateBuilder();
-                builder.Services.AddSingleton(new List<string>());
                 builder.AddXShell(new ServerConfiguration {
-                    Server = new() { OpenApi = true },
                     Auth = Auth(),
                     Endpoints = [
-                        Endpoint<TempEndpoint>("/demo/uploads", new { directory = directory.FullName }, "uploads"),
-                        Endpoint<ProbeEndpoint>("/unprotected", new { value = "public" })
+                        Endpoint<TempEndpoint>("/demo/uploads", new { directory = directory.FullName }, "uploads", openApi: true),
+                        Endpoint<PayloadEndpoint>("/unprotected", new { }, openApi: true)
                     ],
                     Middlewares = [Spa()]
                 });
@@ -126,18 +181,27 @@ namespace DProjects.XShell.Test {
                 using var deniedFallback = await Request(client, HttpMethod.Get, "/demo/uploads/missing");
                 Assert.Equal(HttpStatusCode.Unauthorized, deniedFallback.StatusCode);
 
-                // Inspect the native document for both mounted Temp operations and the public endpoint.
-                using var document = await client.GetAsync("/openapi/v1.json", Cancellation);
+                // Require the Temp policy for the document and ignore a caller-supplied document name.
+                const string documentPath = "/demo/uploads/openapi.json?documentName=xshell-service-1";
+                using var anonymousDocument = await Request(client, HttpMethod.Get, documentPath);
+                using var forbiddenDocument = await Request(client, HttpMethod.Get, documentPath, "reader-key");
+                Assert.Equal(HttpStatusCode.Unauthorized, anonymousDocument.StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, forbiddenDocument.StatusCode);
+                AssertPrivate(anonymousDocument);
+                using var document = await Request(client, HttpMethod.Get, documentPath, "writer-key");
                 Assert.Equal(HttpStatusCode.OK, document.StatusCode);
+                AssertPrivate(document);
                 var json = await document.Content.ReadAsStringAsync(Cancellation);
                 Assert.DoesNotContain("secretHash", json);
                 Assert.DoesNotContain("xshell-temp-openapi-", json);
                 using var parsed = JsonDocument.Parse(json);
                 var root = parsed.RootElement;
                 var paths = root.GetProperty("paths");
-                Assert.Equal(3, paths.EnumerateObject().Count());
-                var post = paths.GetProperty("/demo/uploads").GetProperty("post");
-                var get = paths.GetProperty("/demo/uploads/{id}/{filename}").GetProperty("get");
+                Assert.Equal("/demo/uploads", root.GetProperty("servers")[0].GetProperty("url").GetString());
+                Assert.Contains("TempEndpoint", root.GetProperty("info").GetProperty("title").GetString());
+                Assert.Equal(2, paths.EnumerateObject().Count());
+                var post = paths.GetProperty("/").GetProperty("post");
+                var get = paths.GetProperty("/{id}/{filename}").GetProperty("get");
                 var body = post.GetProperty("requestBody");
                 Assert.True(body.GetProperty("required").GetBoolean());
                 var file = body.GetProperty("content").GetProperty("multipart/form-data").GetProperty("schema").GetProperty("properties").GetProperty("file");
@@ -161,7 +225,15 @@ namespace DProjects.XShell.Test {
                 Assert.Equal("apiKey", scheme.GetProperty("type").GetString());
                 Assert.Equal("header", scheme.GetProperty("in").GetString());
                 Assert.Equal("X-Temp-Key", scheme.GetProperty("name").GetString());
-                Assert.False(paths.GetProperty("/unprotected/probe").GetProperty("get").TryGetProperty("security", out _));
+                using var publicDocument = JsonDocument.Parse(await client.GetStringAsync("/unprotected/openapi.json", Cancellation));
+                Assert.Equal("/probe", Assert.Single(publicDocument.RootElement.GetProperty("paths").EnumerateObject()).Name);
+                var publicComponents = publicDocument.RootElement.GetProperty("components");
+                Assert.False(publicComponents.TryGetProperty("securitySchemes", out _));
+                var reference = publicDocument.RootElement.GetProperty("paths").GetProperty("/probe").GetProperty("get")
+                    .GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json")
+                    .GetProperty("schema").GetProperty("$ref").GetString()!;
+                Assert.StartsWith("#/components/schemas/", reference);
+                Assert.True(publicComponents.GetProperty("schemas").TryGetProperty(reference.Split('/')[^1], out _));
             } finally {
                 directory.Delete(recursive: true);
             }
@@ -179,8 +251,8 @@ namespace DProjects.XShell.Test {
             return builder;
         }
 
-        private static ServerConfiguration.Endpoint Endpoint<T>(string path, object options, string? authorization = null) where T : IEndpoint => new() {
-            Path = path, Handler = typeof(T).AssemblyQualifiedName!, Options = JsonSerializer.SerializeToElement(options), Authorization = authorization
+        private static ServerConfiguration.Endpoint Endpoint<T>(string path, object options, string? authorization = null, bool openApi = false) where T : IEndpoint => new() {
+            Path = path, Handler = typeof(T).AssemblyQualifiedName!, Options = JsonSerializer.SerializeToElement(options), Authorization = authorization, OpenApi = openApi
         };
 
         private static ServerConfiguration.Middleware Spa() => new() {
@@ -223,6 +295,7 @@ namespace DProjects.XShell.Test {
         public sealed class ProbeEndpoint(ProbeEndpoint.Options options, List<string> disposals) : IEndpoint, IDisposable {
             public sealed class Options {
                 public required string Value { get; init; }
+                public string Route { get; init; } = "/probe";
                 internal bool Published { get; set; }
             }
 
@@ -231,7 +304,7 @@ namespace DProjects.XShell.Test {
                 return new() { [$"services.probe.options.{options.Value}"] = path };
             }
 
-            public void Map(IEndpointRouteBuilder endpoints) => endpoints.MapGet("/probe", () => $"{options.Value}:{options.Published}");
+            public void Map(IEndpointRouteBuilder endpoints) => endpoints.MapGet(options.Route, () => $"{options.Value}:{options.Published}");
             public void Dispose() => disposals.Add(options.Value);
         }
 
@@ -242,6 +315,11 @@ namespace DProjects.XShell.Test {
                 context.Response.StatusCode = StatusCodes.Status204NoContent;
                 return Task.CompletedTask;
             }
+        }
+
+        public sealed class PayloadEndpoint : IEndpoint {
+            public sealed record Payload(string Value);
+            public void Map(IEndpointRouteBuilder endpoints) => endpoints.MapGet("/probe", () => new Payload("public"));
         }
     }
 }

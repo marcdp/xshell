@@ -7,7 +7,7 @@ Vault unlock, local Identity IDs, and local Identity claims have no role in the 
 
 ## Run the localhost demo
 
-Run the following PowerShell commands from the repository root. `server.demo.secured.jsonc` contains the verifier for the fixed demo key.
+Run the following PowerShell commands from the repository root. `server.demo.jsonc` contains the verifier for the fixed demo key.
 Use this key only for the localhost demo. At the hidden prompts, choose a password just for this demo. `XSHELL_DEMO_ORIGIN` sets the
 demo issuer and HTTPS address.
 
@@ -29,18 +29,17 @@ try {
 }
 
 $demoServer = Start-Job -WorkingDirectory (Get-Location).Path -ScriptBlock {
-    dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- server --config config/server.demo.secured.jsonc
+    dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- server --config config/server.demo.jsonc
 }
 Receive-Job $demoServer -Keep
 ```
 
-Once the server is listening, request the caller’s Identity or the protected sample document. The Cookbook is publicly accessible at
+Once the server is listening, request the caller’s Identity. The Cookbook is publicly accessible at
 `https://localhost:7443/`.
 
 ```powershell
 $headers = @{ 'X-API-Key' = $demoApiKey }
 Invoke-RestMethod "$env:XSHELL_DEMO_ORIGIN/api/auth/me" -Headers $headers | ConvertTo-Json -Depth 4
-Invoke-RestMethod "$env:XSHELL_DEMO_ORIGIN/api/test/status.json" -Headers $headers
 curl.exe --user test-user "$env:XSHELL_DEMO_ORIGIN/api/auth/basic/me"
 ```
 

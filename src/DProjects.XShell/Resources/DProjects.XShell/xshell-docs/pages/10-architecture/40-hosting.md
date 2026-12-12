@@ -198,6 +198,8 @@ The CLI registers standalone filesystem providers. The `fs:` wrapper requires an
 
 ## Server command
 
+Set the demo's environment variables using the [localhost setup](../30-subsystems/65-server-authentication.md#run-the-localhost-demo).
+
 ```bash
 xshell server --config config/server.demo.jsonc
 ```
@@ -205,7 +207,7 @@ xshell server --config config/server.demo.jsonc
 The demo serves the application at `/`, the development repository at `/_resources/DProjects.XShell`, temporary files at `/api/temp`, and an in-memory
 filesystem at `/api/filesystems/documents`. The Temp endpoint publishes its configured URL to the browser.
 
-The `server` section can set the host `environment`, trusted proxy addresses, and OpenAPI exposure. `middlewares` lists handlers in declaration order.
+The `server` section can set the host `environment` and trusted proxy addresses. `middlewares` lists handlers in declaration order.
 `endpoints` lists native HTTP route groups. Both arrays default to empty. Include `XShellWebMiddleware` when the server hosts a browser application. The optional `auth` section groups
 `auth.identityStore`, `auth.authentication`, and `auth.authorization`. Configure CORS separately in the top-level `cors` section.
 See [server authentication and access policies](../30-subsystems/65-server-authentication.md).
@@ -320,7 +322,7 @@ the failing declaration by array index and report the property when available. B
 
 ## Declarative endpoints
 
-Each entry in `endpoints` has the same `path`, `handler`, `options`, and `authorization` fields as a middleware declaration.
+Each entry in `endpoints` has the same `path`, `handler`, `options`, and `authorization` fields as a middleware declaration, plus optional `openApi`.
 Use a literal mount such as `/api/files`. An empty path or `/` maps a group at the host root. Use the full type name for an XShell endpoint
 and an assembly-qualified name for endpoint types in the host's runtime dependencies.
 
@@ -335,10 +337,15 @@ If an embedding host rewrites the request path or sets a path base, place that m
 
 ### OpenAPI
 
-Set `"server": { "openApi": true }` to expose the native OpenAPI 3.0 JSON document at `/openapi/v1.json`. Exposure defaults to disabled in
-every environment. The document describes mapped ASP.NET Core operations and derives security requirements from their native authorization metadata.
-Additional access checks implemented in middleware do not appear in the document.
+Set `"openApi": true` on an endpoint declaration to expose its OpenAPI 3.0 JSON at its mount followed by `/openapi.json`. For example,
+a service at `/api/temp` serves its document at `/api/temp/openapi.json`, while an empty or root mount serves it at `/openapi.json`.
+Exposure defaults to disabled in every environment. XShell reserves this route for the document while exposure is enabled and rejects conflicting
+literal routes at startup. The declaration's authorization policy also applies to document requests.
+
+Each document describes the operations from its declaration. Operation paths are relative to the service mount, and the server URL includes the
+ASP.NET Core request path base. The document derives security requirements from the operations' native authorization metadata.
 For authentication handlers with no known OpenAPI representation, the operation description gives the registered scheme name.
+Additional middleware access checks are outside the document.
 
 ## Hosted filesystems
 

@@ -1,0 +1,72 @@
+using System.Globalization;
+using DProjects.XShell.Configuration;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.OpenApi;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.OpenApi;
+
+namespace DProjects.XShell.Endpoints {
+
+    internal sealed class EndpointOpenApi(int index, string mount, string title) {
+
+        private const OpenApiSpecVersion Version = OpenApiSpecVersion.OpenApi3_0;
+        private const string DocumentPath = "/openapi.json";
+        private readonly string mName = $"xshell-service-{index.ToString(CultureInfo.InvariantCulture)}";
+
+        // methods
+        internal void Add(IServiceCollection services) {
+            // Select operations by declaration identity before generating schemas or security definitions.
+            services.AddOpenApi(mName, options => {
+                options.OpenApiVersion = Version;
+                options.ShouldInclude = description => description.ActionDescriptor.EndpointMetadata.Contains(this);
+                options.AddOperationTransformer<OpenApiAuthorization>();
+                options.AddDocumentTransformer((document, _, _) => {
+                    document.Info.Title = mount.Length == 0 ? title : $"{title} ({mount})";
+                    var paths = new OpenApiPaths();
+                    foreach (var (path, operations) in document.Paths) {
+                        var relative = path[mount.Length..];
+                        paths.Add(relative.Length == 0 ? "/" : relative, operations);
+                    }
+                    document.Paths = paths;
+                    return Task.CompletedTask;
+                });
+            });
+        }
+
+        internal void Map(RouteGroupBuilder group) {
+            // Reserve the literal document route ahead of parameter routes and keep it out of API Explorer.
+            group.MapGet(DocumentPath, (Delegate)WriteAsync).WithOrder(int.MinValue).WithMetadata(new DocumentRoute(index)).ExcludeFromDescription();
+        }
+
+        internal static bool IsDocument(HttpContext context) => context.GetEndpoint()?.Metadata.GetMetadata<DocumentRoute>() != null;
+
+        internal static void ValidateRoutes(IEndpointRouteBuilder builder) {
+            // Check the completed route table, including routes mapped by the embedding host.
+            var routes = builder.DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()
+                .Where(route => route.RoutePattern.Parameters.Count == 0)
+                .ToLookup(route => route.RoutePattern.RawText?.Trim('/'), StringComparer.OrdinalIgnoreCase);
+            foreach (var matches in routes) {
+                if (matches.Count() < 2) continue;
+                var document = matches.Select(route => route.Metadata.GetMetadata<DocumentRoute>()).OfType<DocumentRoute>().FirstOrDefault();
+                if (document == null) continue;
+                throw new ServerConfigurationException($"endpoints[{document.Index}].openApi: The reserved document route '/{matches.Key}' conflicts with another route.");
+            }
+        }
+
+        // methods (private)
+        private sealed record DocumentRoute(int Index);
+
+        private async Task<IResult> WriteAsync(HttpContext context) {
+            // Resolve the fixed document for this route and publish an origin-relative URL with the current path base.
+            var provider = context.RequestServices.GetRequiredKeyedService<IOpenApiDocumentProvider>(mName);
+            var document = await provider.GetOpenApiDocumentAsync(context.RequestAborted);
+            var baseUrl = context.Request.PathBase.Add(new PathString(mount)).ToUriComponent();
+            document.Servers = [new OpenApiServer { Url = baseUrl.Length == 0 ? "/" : baseUrl }];
+            using var output = new StringWriter(CultureInfo.InvariantCulture);
+            await document.SerializeAsync(new OpenApiJsonWriter(output), Version, context.RequestAborted);
+            return TypedResults.Text(output.ToString(), "application/json");
+        }
+    }
+}

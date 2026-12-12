@@ -7,14 +7,13 @@ using DProjects.XShell.Services;
 using DProjects.XShell.Services.Auth;
 using DProjects.XShell.Services.Auth.Authorization;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.OpenApi;
 
 namespace DProjects.XShell {
 
     public static class XShellExtensions {
 
         private sealed record HostingSettings(MiddlewareRegistration[] Middlewares, EndpointRegistration[] Endpoints,
-            string[] SchemeNames, string[] PolicyNames, bool HasCors, bool OpenApi);
+            string[] SchemeNames, string[] PolicyNames, bool HasCors);
 
         // methods
         public static void AddXShell(this WebApplicationBuilder builder, ServerConfiguration config) {
@@ -27,15 +26,8 @@ namespace DProjects.XShell {
             var endpoints = EndpointRegistration.Prepare(config.Endpoints, contributions);
             AuthRegistration.Add(builder, config);
             foreach (var endpoint in endpoints) endpoint.Add(builder.Services);
-            if (config.Server.OpenApi) {
-                builder.Services.AddOpenApi(options => {
-                    // Describe binary bodies using the OpenAPI 3.0 binary schema convention.
-                    options.OpenApiVersion = OpenApiSpecVersion.OpenApi3_0;
-                    options.AddOperationTransformer<OpenApiAuthorization>();
-                });
-            }
             builder.Services.AddSingleton(new HostingSettings(middleware, endpoints, config.Auth.Authentication.Schemes.Keys.ToArray(),
-                config.Auth.Authorization.Policies.Keys.ToArray(), config.Cors != null, config.Server.OpenApi));
+                config.Auth.Authorization.Policies.Keys.ToArray(), config.Cors != null));
             builder.Services.AddKeyedSingleton(ClientConfiguration.Key, ClientConfiguration.Snapshot(contributions));
         }
         public static void UseXShell(this WebApplication app) {
@@ -50,11 +42,23 @@ namespace DProjects.XShell {
             if (app.Services.GetService<IAuthorizationPolicyProvider>() != null && !pipeline.Properties.ContainsKey("__AuthorizationMiddlewareSet")) {
                 app.UseAuthorization();
             }
-            for (var index = 0; index < settings.Middlewares.Length; index++) {
-                settings.Middlewares[index].Register(app, index, policies[index]);
-            }
             foreach (var endpoint in settings.Endpoints) endpoint.Map(app);
-            if (settings.OpenApi) app.MapOpenApi();
+            if (settings.Endpoints.Any(endpoint => endpoint.HasOpenApi)) {
+                // Validate at pipeline build and let selected documents skip functional middleware after authorization.
+                app.Use(next => {
+                    EndpointOpenApi.ValidateRoutes(app);
+                    return next;
+                });
+                app.UseWhen(context => !EndpointOpenApi.IsDocument(context), RegisterMiddlewares);
+            } else {
+                RegisterMiddlewares(app);
+            }
+
+            void RegisterMiddlewares(IApplicationBuilder branch) {
+                for (var index = 0; index < settings.Middlewares.Length; index++) {
+                    settings.Middlewares[index].Register(branch, index, policies[index]);
+                }
+            }
         }
     }
 }

@@ -62,6 +62,9 @@ Registrations with different endpoints conflict at startup. An explicit host ove
 
 ## HTTP contract
 
+Enable `openApi` on the Temp endpoint declaration to serve the [service document](../10-architecture/40-hosting.md#openapi)
+at the Temp mount followed by `/openapi.json`.
+
 POST is accepted at the configured mount, with or without a trailing slash, with form content and exactly one file.
 No particular field name is required by the server.
 Success creates a GUID directory and returns **201**, `text/plain`, without a JSON wrapper or Location header:

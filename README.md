@@ -47,7 +47,7 @@ No npm install is required for the current client test package; it uses Node's b
 
 ## Start the development server
 
-From the `xshell` repository root:
+Set the demo environment variables from the [localhost setup](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/30-subsystems/65-server-authentication.md#run-the-localhost-demo), then run from the `xshell` repository root:
 
 ```bash
 dotnet run --project src/DProjects.XShell --no-launch-profile -- server --config config/server.demo.jsonc
@@ -55,14 +55,15 @@ dotnet run --project src/DProjects.XShell --no-launch-profile -- server --config
 
 The [demo configuration](config/server.demo.jsonc) declares an `XShellWebMiddleware` application for `x-demo` and mounts its development repository.
 The application's `options.repositories` lists repository index URLs in precedence order.
-Use the URL reported by ASP.NET. From `src/DProjects.XShell`, you can also run `dotnet run --launch-profile "DProjects.XShell x-demo"`.
+Use the URL reported by ASP.NET. From `src/DProjects.XShell`, you can also run `dotnet run --launch-profile "DProjects.XShell server --config ../../config/server.demo.jsonc"`.
+The Temp service publishes its OpenAPI document at `/api/temp/openapi.json`.
 See [ASP.NET Hosting](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/40-hosting.md#server-command)
 for configuration fields, defaults, and migration from earlier server commands.
 
 ## Run the server security demo
 
-The [security demo configuration](config/server.demo.secured.jsonc) hosts the Cookbook over HTTPS and uses API key authentication to protect
-a sample document and `/api/auth/me`. Follow the [localhost setup](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/30-subsystems/65-server-authentication.md#run-the-localhost-demo).
+The [development demo configuration](config/server.demo.jsonc) supports the Cookbook over HTTPS and uses API key authentication to protect
+`/api/auth/me`. Follow the [localhost setup](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/30-subsystems/65-server-authentication.md#run-the-localhost-demo).
 
 ## Pack and run the production Cookbook
 
@@ -70,11 +71,10 @@ From the `xshell` repository root:
 
 ```bash
 dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- pack src/DProjects.XShell/Resources/DProjects.XShell dist --id xshell-demo
-dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- server --config config/server.demo-prod.json
 ```
 
-Open the URL reported by ASP.NET. The [production configuration](config/server.demo-prod.json) serves the packed repository at
-`/_resources/DProjects.XShell` and starts the Cookbook in Production. Pack writes directly to the Git-ignored `dist/` directory. After publishing,
+Follow the [production hosting instructions](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/40-hosting.md#static-production-hosting)
+to serve the packed repository and start the Cookbook. Pack writes directly to the Git-ignored `dist/` directory. After publishing,
 it removes superseded generations of each version packed in that run. Add `--keep-generations` if existing browser sessions or manual rollback
 need those files. Production names generations with the full 64-character lowercase hexadecimal SHA-256 digest of canonical content. Pack also
 publishes separate SHA-256 integrity values for the manifest and ZIP. Repositories using truncated generation hashes or missing integrity must be

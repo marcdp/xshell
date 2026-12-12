@@ -1,22 +1,133 @@
 {
     // server
     "server": {
-        "environment": "Development",
-        "openApi": true
+        "environment": "Development"
     },
 
     // auth
+    // auth
     "auth": {
+        // authentication schemas
         "authentication": {
-            "schemes": {}
+            "schemes": {
+                "api-key": {
+                    "handler": "DProjects.XShell.Services.Auth.Authentication.ApiKeyAuthentication",
+                    "options": {
+                        "headerName": "X-API-Key"
+                    }
+                },
+                "http-basic": {
+                    "handler": "DProjects.XShell.Services.Auth.Authentication.HttpBasicAuthentication",
+                    "options": {
+                        "realm": "xshell-dev-server"
+                    }
+                },
+                "http-signature": {
+                    "handler": "DProjects.XShell.Services.Auth.Authentication.HttpSignatureAuthentication",
+                    "options": {
+                        "origin": "https://localhost:5000"
+                    }
+                }
+            }
         },
+        // authorization policies
         "authorization": {
-            "policies": {}
+            "policies": {
+                "authenticated": {
+                    "schemes": ["api-key"],
+                    "requireAuthenticatedUser": true
+                },
+                "admin-only": {
+                    "schemes": ["api-key"],
+                    "requireAuthenticatedUser": true,
+                    "roles": ["admin"]
+                },
+                "basic-admin-only": {
+                    "schemes": ["http-basic"],
+                    "roles": ["admin"]
+                },
+                "signature-admin-only": {
+                    "schemes": ["http-signature"],
+                    "roles": ["admin"]
+                }
+            }
+        },
+        // identity store
+        "identityStore": {
+            "handler": "DProjects.XShell.Services.Auth.IdentityStore.JsonIdentityStoreRegistrar",
+            "options": {
+                "issuer": "xshell-dev-server",
+                "identities": {
+                    "test-user": {
+                        "enabled": true,
+                        "claims": [
+                            {"type": "name", "value": "Test User"},
+                            {"type": "role", "value": "admin"}
+                        ],
+                        "credentials": {
+                            "apiKeys": [
+                                {
+                                    "id": "test-key",
+                                    "scheme": "api-key",
+                                    "secretHash": "zJSii9o1mSb7+mB8Cuu+kWngTu/voFu5x5bsDqLGGlk=" // SHA-256 of the fixed localhost demo key
+                                }
+                            ],
+                            "password": {
+                                "hash": "AQAAAAIAAYagAAAAEMCW+438yvZdF8Op+qycugpRUpszVZV5IfoTxcckPtwVniUqd7Z4eWKGLwbwBS6ULA==" // 123456
+                            },
+                            "httpSignatures": [
+                                {
+                                    "keyId": "demo-p256",
+                                    "scheme": "http-signature",
+                                    "algorithm": "ecdsa-p256-sha256",
+                                    "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEg3CE73JviIr6tl+leaIpZPEis2kF3fiAzCRIaBmlUFtzCXgRnXtDGjJH5hbtBUukcIXUiNjc6g/g2n043VobVQ=="
+                                },
+                                {
+                                    "keyId": "demo-hmac",
+                                    "scheme": "http-signature",
+                                    "algorithm": "hmac-sha256",
+                                    "key": "7f2c8a91e4d65b03c9a748f21d6e5b80a3f9c247e8d10b65c4a782fe931d6b50"
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
         }
     },
 
+    // endpoints
+    "endpoints": [
+        {
+            "path": "/api/temp",
+            "handler": "DProjects.XShell.Endpoints.TempEndpoint",
+            "openApi": true,
+            "options": {
+                "directory": "../obj/demo-temp"
+            }
+        }
+    ],
+
     // middlewares
     "middlewares": [
+        {
+            "path": "/api/auth/signature/me",
+            "handler": "DProjects.XShell.Middlewares.MeMiddleware",
+            "authorization": "signature-admin-only",
+            "options": {"claims": ["name", "role"]}
+        },
+        {
+            "path": "/api/auth/basic/me",
+            "handler": "DProjects.XShell.Middlewares.MeMiddleware",
+            "authorization": "basic-admin-only",
+            "options": {"claims": ["name", "role"]}
+        },
+        {
+            "path": "/api/auth/me",
+            "handler": "DProjects.XShell.Middlewares.MeMiddleware",
+            "authorization": "admin-only",
+            "options": {"claims": ["name", "role"]}
+        },
         {
             "path": "/_resources/DProjects.XShell",
             "handler": "DProjects.XShell.Middlewares.DevelopmentMiddleware",
@@ -46,17 +157,6 @@
             "options": {
                 "module": "module:x-demo:0.9.0",
                 "repositories": ["/_resources/DProjects.XShell/index.json"]
-            }
-        }
-    ],
-
-    // endpoints
-    "endpoints": [
-        {
-            "path": "/api/temp",
-            "handler": "DProjects.XShell.Endpoints.TempEndpoint",
-            "options": {
-                "directory": "../obj/demo-temp"
             }
         }
     ]
