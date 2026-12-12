@@ -1575,7 +1575,7 @@ async function verifyConnectionPreferences(page) {
 }
 
 async function runDevelopment() {
-    // Serve live sources using the real Development middleware, bootstrap and mapping registry.
+    // Serve live sources using DevMiddleware, the real bootstrap and mapping registry.
     const configPath = join(workspace, "development.json"), prefix = "/apps/dev";
     const mixed = scenario === "manifest-integrity";
     const directory = mixed ? join(workspace, "development-resources") : resources;
@@ -1586,7 +1586,7 @@ async function runDevelopment() {
         await cp(resources, directory, {recursive: true, filter: path => path !== join(resources, "x-chart")});
         repositories.push(productionOrigin + "/repository/index.json");
     }
-    const chartApp = {handler:"DProjects.XShell.Middlewares.XShellWebMiddleware",
+    const chartApp = {handler:"DProjects.XShell.Middlewares.AppMiddleware",
         options:{module:`module:x-demo:${expected.get("x-demo").Version}`, repositories,
             contentSecurityPolicy:"default-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
                 "connect-src 'self' " + productionOrigin + "; object-src 'none'; base-uri 'self'; frame-src 'self' blob:"}};
@@ -1594,7 +1594,7 @@ async function runDevelopment() {
         server:{environment:"Development"},
         endpoints:[{path:"/temp", handler:"DProjects.XShell.Endpoints.TempEndpoint", options:{directory:"./temp"}}],
         middlewares:[
-            {path:"/repository", handler:"DProjects.XShell.Middlewares.DevelopmentMiddleware", options:{directory}},
+            {path:"/repository", handler:"DProjects.XShell.Middlewares.DevMiddleware", options:{directory}},
             ...(scenario === "charts" ? [{path:prefix, ...chartApp}] : []),
             {path:"/", ...chartApp}
         ]

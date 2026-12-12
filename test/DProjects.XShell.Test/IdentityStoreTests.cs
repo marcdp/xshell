@@ -48,9 +48,10 @@ namespace DProjects.XShell.Test {
                             ["other"] = new() { Schemes = ["other"] }, ["inline"] = new() { Schemes = ["inline"] }, ["jwt"] = new() { Schemes = ["jwt"] }
                         } }
                     },
-                    Middlewares = [
+                    Middlewares = [Mount("/other", "other"), Mount("/inline", "inline")],
+                    Endpoints = [
                         MeMount("/me", "admin", new { claims = new[] { "name", "role", "scope", "credentials", "secretHash" } }),
-                        Mount("/other", "other"), Mount("/inline", "inline"), MeMount("/jwt", "jwt")
+                        MeMount("/jwt", "jwt")
                     ]
                 });
             } finally {
@@ -126,7 +127,7 @@ namespace DProjects.XShell.Test {
                     Authentication = new() { Schemes = new() { ["local"] = StoredApiScheme() } },
                     Authorization = new() { Policies = new() { ["local"] = new() { Schemes = ["local"] } } }
                 },
-                Middlewares = [MeMount("/me", "local", new { claims = new[] { "name" } })]
+                Endpoints = [MeMount("/me", "local", new { claims = new[] { "name" } })]
             });
             await using var app = builder.Build();
             app.UseXShell();

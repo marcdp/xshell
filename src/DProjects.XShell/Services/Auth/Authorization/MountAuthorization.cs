@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using DProjects.XShell.Endpoints;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
@@ -35,13 +36,20 @@ namespace DProjects.XShell.Services.Auth.Authorization {
             }
         }
 
-        internal static void Use(IApplicationBuilder app, MiddlewareRegistration[] registrations, AuthorizationPolicy?[] policies) {
+        internal static void Use(IApplicationBuilder app, MiddlewareRegistration[] registrations, AuthorizationPolicy?[] policies,
+            EndpointRegistration[] endpoints, IReadOnlyDictionary<string, AuthorizationPolicy> namedPolicies) {
             // Guard protected URLs before any functional middleware, including earlier catch-alls or SPA fallback.
             var mounts = registrations.Select((registration, index) => (Registration: registration, Policy: policies[index]))
                 .Where(mount => mount.Policy != null).ToArray();
-            if (mounts.Length == 0) return;
+            var endpointMounts = endpoints.Where(endpoint => endpoint.PreservesMountAuthorization)
+                .Select(endpoint => (Endpoint: endpoint, Policy: namedPolicies[endpoint.Authorization!])).ToArray();
+            if (mounts.Length == 0 && endpointMounts.Length == 0) return;
             app.Use(next => async context => {
-                var matching = mounts.Where(mount => mount.Registration.Matches(context.Request.Path)).ToArray();
+                // Native authorization covers a selected service route. Retain the former Me prefix gate on other routes.
+                var matching = mounts.Where(mount => mount.Registration.Matches(context.Request.Path))
+                    .Select(mount => (Registration: (MiddlewareRegistration?)mount.Registration, Policy: mount.Policy!))
+                    .Concat(endpointMounts.Where(mount => mount.Endpoint.MatchesOutsideGroup(context))
+                        .Select(mount => (Registration: (MiddlewareRegistration?)null, mount.Policy))).ToArray();
                 if (matching.Length == 0) {
                     await next(context);
                     return;
@@ -60,20 +68,20 @@ namespace DProjects.XShell.Services.Auth.Authorization {
                 var evaluated = new Dictionary<AuthorizationPolicy, AuthenticationState>();
                 var principals = new Dictionary<MiddlewareRegistration, AuthenticationState>();
                 foreach (var (registration, policy) in matching) {
-                    if (evaluated.TryGetValue(policy!, out var principal)) {
-                        principals.Add(registration, principal);
+                    if (evaluated.TryGetValue(policy, out var principal)) {
+                        if (registration != null) principals.Add(registration, principal);
                         continue;
                     }
                     try {
-                        var authentication = await evaluator.AuthenticateAsync(policy!, context);
-                        var result = await evaluator.AuthorizeAsync(policy!, authentication, context, context);
+                        var authentication = await evaluator.AuthenticateAsync(policy, context);
+                        var result = await evaluator.AuthorizeAsync(policy, authentication, context, context);
                         if (!result.Succeeded) {
-                            await response.HandleAsync(_ => Task.CompletedTask, context, policy!, result);
+                            await response.HandleAsync(_ => Task.CompletedTask, context, policy, result);
                             return;
                         }
                         var authorized = new AuthenticationState(context.User, authentication.Succeeded ? authentication : null);
-                        evaluated.Add(policy!, authorized);
-                        principals.Add(registration, authorized);
+                        evaluated.Add(policy, authorized);
+                        if (registration != null) principals.Add(registration, authorized);
                     } finally {
                         original.Restore(context);
                     }

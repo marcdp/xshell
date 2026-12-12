@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DProjects.XShell.Endpoints;
 using DProjects.XShell.Middlewares;
 using DProjects.XShell.Services.Auth.Authentication;
 using DProjects.XShell.Configuration;
@@ -40,11 +41,15 @@ namespace DProjects.XShell.Test {
                         ["authenticated"] = new() { Schemes = ["api"] }, ["writer"] = new() { Schemes = ["api"], Roles = ["writer"] }
                     } }
                 },
-                Middlewares = [
-                    MeMount(path, "authenticated", new { claims = new[] { "role", "name" } }),
+                Endpoints = [
+                    MeMount(path, "authenticated", new { claims = new[] { "role", "name" } }, openApi: true),
                     MeMount("/api/default-claims", "authenticated"), MeMount("/api/empty-claims", "authenticated", new { claims = Array.Empty<string>() }),
                     MeMount("/api/writer", "writer"), MeMount("/api/no-policy", null)
-                ]
+                ],
+                Middlewares = [new() {
+                    Handler = typeof(AppMiddleware).FullName!,
+                    Options = JsonSerializer.SerializeToElement(new { module = "module:x-demo:0.9.0", repositories = new[] { "/repository/index.json" } })
+                }]
             });
             await using var app = builder.Build();
             app.UseXShell();
@@ -73,7 +78,7 @@ namespace DProjects.XShell.Test {
                 AssertIdentity(json.RootElement, Issuer, "writer-id", null);
             }
 
-            // The mount policy owns challenges and forbids, while the middleware still guards an unprotected mount.
+            // The mount policy owns challenges and forbids. Me also requires authentication without a policy.
             using var missing = await Send(client, path);
             using var invalid = await Send(client, path, "X-API-Key", "invalid-key");
             using var noPolicy = await Send(client, "/api/no-policy");
@@ -86,6 +91,9 @@ namespace DProjects.XShell.Test {
 
             // Unsupported methods stop at the mount, while child and sibling paths continue through the server unchanged.
             foreach (var method in new[] { HttpMethod.Post, HttpMethod.Head }) {
+                using var anonymousRequest = new HttpRequestMessage(method, path);
+                using var anonymousResponse = await client.SendAsync(anonymousRequest, cancellation);
+                await AssertRejected(anonymousResponse, HttpStatusCode.Unauthorized);
                 using var request = new HttpRequestMessage(method, path);
                 request.Headers.Add("X-API-Key", WriterKey);
                 using var response = await client.SendAsync(request, cancellation);
@@ -94,8 +102,38 @@ namespace DProjects.XShell.Test {
             }
             using var child = await Send(client, path + "/child", "X-API-Key", WriterKey);
             Assert.Equal("downstream", await child.Content.ReadAsStringAsync(cancellation));
+            using var anonymousChild = await Send(client, path + "/child");
+            await AssertRejected(anonymousChild, HttpStatusCode.Unauthorized);
             using var sibling = await Send(client, path + "-other", "X-API-Key", WriterKey);
             Assert.Equal(HttpStatusCode.NotFound, sibling.StatusCode);
+
+            // Both the document and SPA fallback remain reachable through their normal paths.
+            using var friendly = await Send(client, "/friendly");
+            Assert.Equal("text/html", friendly.Content.Headers.ContentType?.MediaType);
+            using var hiddenDocument = await Send(client, path + "/openapi.json");
+            await AssertRejected(hiddenDocument, HttpStatusCode.Unauthorized);
+            using var document = await Send(client, path + "/openapi.json", "X-API-Key", WriterKey);
+            using var specification = await ReadIdentity(document);
+            var root = specification.RootElement;
+            Assert.Equal("Identity API", root.GetProperty("info").GetProperty("title").GetString());
+            Assert.Equal(path, root.GetProperty("servers")[0].GetProperty("url").GetString());
+            var serviceRoot = Assert.Single(root.GetProperty("paths").EnumerateObject());
+            Assert.Equal("/", serviceRoot.Name);
+            var operation = Assert.Single(serviceRoot.Value.EnumerateObject());
+            Assert.Equal("get", operation.Name);
+            Assert.True(Assert.Single(operation.Value.GetProperty("security").EnumerateArray()).TryGetProperty("api", out _));
+            var responses = operation.Value.GetProperty("responses");
+            Assert.Equal(["200", "401", "403"], responses.EnumerateObject().Select(response => response.Name).Order());
+            var schema = responses.GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema");
+            var properties = ResolveSchema(root, schema).GetProperty("properties");
+            Assert.Equal(new[] { "claims", "expiresAt", "issuer", "subject" }, properties.EnumerateObject().Select(property => property.Name).Order());
+            foreach (var name in new[] { "issuer", "subject", "expiresAt" }) Assert.True(properties.GetProperty(name).GetProperty("nullable").GetBoolean());
+            Assert.Equal("date-time", properties.GetProperty("expiresAt").GetProperty("format").GetString());
+            var claims = properties.GetProperty("claims");
+            Assert.Equal("array", claims.GetProperty("type").GetString());
+            var claim = ResolveSchema(root, claims.GetProperty("items")).GetProperty("properties");
+            Assert.Equal("string", claim.GetProperty("type").GetProperty("type").GetString());
+            Assert.Equal("string", claim.GetProperty("value").GetProperty("type").GetString());
         }
 
         [Theory]
@@ -111,7 +149,7 @@ namespace DProjects.XShell.Test {
                 Auth = new() {
                     Authentication = new() { Schemes = new() { ["api"] = api } }
                 },
-                Middlewares = [MeMount("/me", null)]
+                Endpoints = [MeMount("/me", null)]
             });
             await using var app = builder.Build();
             app.UseXShell();
@@ -133,7 +171,7 @@ namespace DProjects.XShell.Test {
                         ["token"] = new() { Schemes = ["jwt"] }, ["multi"] = new() { Schemes = ["api", "jwt"] }
                     } }
                 },
-                Middlewares = [MeMount("/me", "token", new { claims = new[] { "name" } }), MeMount("/multi", "multi")]
+                Endpoints = [MeMount("/me", "token", new { claims = new[] { "name" } }), MeMount("/multi", "multi")]
             });
             UseIssuer(builder, rsa);
             await using var app = builder.Build();
@@ -176,7 +214,7 @@ namespace DProjects.XShell.Test {
                 options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseUpper;
                 options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
             });
-            builder.AddXShell(new ServerConfiguration { Middlewares = [MeMount("/me", null, new { claims = new[] { "role" } })] });
+            builder.AddXShell(new ServerConfiguration { Endpoints = [MeMount("/me", null, new { claims = new[] { "role" } })] });
             await using var app = builder.Build();
             app.UseXShell();
             await app.StartAsync(TestContext.Current.CancellationToken);
@@ -201,8 +239,8 @@ namespace DProjects.XShell.Test {
         public async Task Me_RejectsInvalidOptionsAtStartup(string json, string expected) {
             var error = await Assert.ThrowsAsync<ServerConfigurationException>(async () => {
                 var builder = CreateBuilder();
-                builder.AddXShell(new ServerConfiguration { Middlewares = [new() {
-                    Handler = typeof(MeMiddleware).FullName!, Path = "/me", Options = JsonSerializer.Deserialize<JsonElement>(json)
+                builder.AddXShell(new ServerConfiguration { Endpoints = [new() {
+                    Handler = typeof(MeEndpoint).FullName!, Path = "/me", Options = JsonSerializer.Deserialize<JsonElement>(json)
                 }] });
                 await using var app = builder.Build();
                 app.UseXShell();
@@ -212,8 +250,12 @@ namespace DProjects.XShell.Test {
         }
 
         // methods (private)
-        private static ServerConfiguration.Middleware MeMount(string path, string? policy, object? options = null) => new() {
-            Path = path, Handler = typeof(MeMiddleware).FullName!, Authorization = policy,
+        private static JsonElement ResolveSchema(JsonElement document, JsonElement schema) =>
+            schema.TryGetProperty("$ref", out var reference)
+                ? document.GetProperty("components").GetProperty("schemas").GetProperty(reference.GetString()!.Split('/')[^1]) : schema;
+
+        private static ServerConfiguration.Endpoint MeMount(string path, string? policy, object? options = null, bool openApi = false) => new() {
+            Path = path, Handler = typeof(MeEndpoint).FullName!, Authorization = policy, OpenApi = openApi,
             Options = JsonSerializer.SerializeToElement(options ?? new { })
         };
 

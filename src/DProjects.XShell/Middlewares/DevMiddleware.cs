@@ -7,7 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.AspNetCore.Http;
 
 namespace DProjects.XShell.Middlewares {
-    public sealed class DevelopmentMiddleware {
+    public sealed class DevMiddleware {
 
         // options
         public sealed class Options {
@@ -30,7 +30,7 @@ namespace DProjects.XShell.Middlewares {
 
 
         // ctor
-        public DevelopmentMiddleware(RequestDelegate next, IServiceProvider services, Options options, IHostEnvironment environment,
+        public DevMiddleware(RequestDelegate next, IServiceProvider services, Options options, IHostEnvironment environment,
             IHostApplicationLifetime lifetime, ServerConfigurationContext? configuration = null) {
             mOptions = options;
             mFiles = new PhysicalFilePipeline(options.Directory, environment, configuration);

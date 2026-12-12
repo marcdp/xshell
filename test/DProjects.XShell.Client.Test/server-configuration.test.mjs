@@ -15,8 +15,8 @@ const projectDirectory = dirname(fileURLToPath(new URL("../../src/DProjects.XShe
 const assemblyPath = join(projectDirectory, "bin", "Release", "net10.0", "DProjects.XShell.dll");
 const env = { ...process.env, ASPNETCORE_URLS: "http://127.0.0.1:0", DOTNET_ENVIRONMENT: "Production" };
 const filesystemHandler = "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http";
-const webHandler = "DProjects.XShell.Middlewares.XShellWebMiddleware";
-const dynamicResourcesHandler = "DProjects.XShell.Middlewares.DevelopmentMiddleware";
+const webHandler = "DProjects.XShell.Middlewares.AppMiddleware";
+const dynamicResourcesHandler = "DProjects.XShell.Middlewares.DevMiddleware";
 const staticFilesHandler = "DProjects.XShell.Middlewares.StaticFilesMiddleware";
 const identityStoreHandler = "DProjects.XShell.Services.Auth.IdentityStore.JsonIdentityStoreRegistrar";
 const apiKeyHandler = "DProjects.XShell.Services.Auth.Authentication.ApiKeyAuthentication";
@@ -96,6 +96,16 @@ test("the server schema places boolean OpenAPI exposure on endpoint declarations
     const rejected = command(["--config", writeConfig("legacy-openapi.jsonc", { server: { openApi: true } })]);
     assert.equal(rejected.status, 126, rejected.error ?? rejected.stderr);
     assert.match(rejected.stderr, /\$\.server\.openApi/);
+});
+
+test("the server schema validates the Me endpoint claim allowlist", () => {
+    const validator = new Validator(ServerSchema, "2020-12");
+    const endpoint = { handler: "DProjects.XShell.Endpoints.MeEndpoint", path: "/api/auth/me", openApi: true };
+    assert.equal(validator.validate({ endpoints: [endpoint] }).valid, true);
+    assert.equal(validator.validate({ endpoints: [{ ...endpoint, options: { claims: ["name", "role"] } }] }).valid, true);
+    for (const claims of [null, "name", ["name", "name"], [" "], [null]]) {
+        assert.equal(validator.validate({ endpoints: [{ ...endpoint, options: { claims } }] }).valid, false);
+    }
 });
 
 test("server requires one explicit configuration path and retains command help", () => {
@@ -201,6 +211,14 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         const document = await (await fetch(url + "/api/temp/openapi.json")).json();
         assert.deepEqual(document.servers, [{ url: "/api/temp" }]);
         assert.deepEqual(Object.keys(document.paths).sort(), ["/", "/{id}/{filename}"]);
+        for (const path of ["/api/auth/me", "/api/auth/basic/me", "/api/auth/signature/me"]) {
+            for (const suffix of ["", "/openapi.json"]) {
+                const denied = await fetch(url + path + suffix);
+                assert.equal(denied.status, 401);
+                assert.match(denied.headers.get("cache-control"), /private, no-store/);
+                assert.equal(await denied.text(), "");
+            }
+        }
         const filesystemUrl = url + "/api/filesystems/documents";
         const folderUrl = filesystemUrl + "/reports";
         const put = await fetch(folderUrl, { method: "PUT", headers: { "content-type": "application/vnd.dprojects.fs.entry.directory+json" } });

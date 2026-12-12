@@ -53,7 +53,7 @@ Set the demo environment variables from the [localhost setup](src/DProjects.XShe
 dotnet run --project src/DProjects.XShell --no-launch-profile -- server --config config/server.demo.jsonc
 ```
 
-The [demo configuration](config/server.demo.jsonc) declares an `XShellWebMiddleware` application for `x-demo` and mounts its development repository.
+The [demo configuration](config/server.demo.jsonc) declares an `AppMiddleware` application for `x-demo` and mounts its development repository.
 The application's `options.repositories` lists repository index URLs in precedence order.
 Use the URL reported by ASP.NET. From `src/DProjects.XShell`, you can also run `dotnet run --launch-profile "DProjects.XShell server --config ../../config/server.demo.jsonc"`.
 The Temp service publishes its OpenAPI document at `/api/temp/openapi.json`.

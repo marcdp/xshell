@@ -45,6 +45,8 @@ curl.exe --user test-user "$env:XSHELL_DEMO_ORIGIN/api/auth/basic/me"
 
 The API key and Basic requests to `/me` return the same `test-user` subject, issuer, `name` and `role` claims, and null expiration. Curl prompts for
 the demo password. For the signature variant, use a Vault `httpSignature` Connection scoped to `/api/auth/signature/me` on the same origin.
+The three demo policies also protect their own OpenAPI documents. Request `/api/auth/me/openapi.json`,
+`/api/auth/basic/me/openapi.json`, or `/api/auth/signature/me/openapi.json` with the corresponding credentials.
 Provision `demo-p256` with algorithm `ecdsa-p256-sha256` and `$demoSigningPrivateKey`, or `demo-hmac` with algorithm `hmac-sha256` and
 `XSHELL_DEMO_SIGNATURE_HMAC_KEY`. Authenticated Fetch returns the same identity with either signing key. Keep the signing material private.
 The protected URLs return `401` to anonymous requests. Use `Stop-Job $demoServer` when you finish.
@@ -340,9 +342,9 @@ outside public directory trees, public module packages, bootstrap metadata, clie
 
 ## Describe the authenticated Identity
 
-`MeMiddleware` serves the current authenticated Identity as JSON over HTTPS. API key, HTTP Basic, HTTP Message Signature, JWT Bearer, and authentication
-schemes registered by an embedding ASP.NET Core application can all establish the principal. The middleware reads the Identity from
-`HttpContext.User`. The mount authorization policy controls access and issues the configured challenges and forbids.
+`MeEndpoint` serves the current authenticated Identity as JSON over HTTPS. API key, HTTP Basic, HTTP Message Signature, JWT Bearer, and authentication
+schemes registered by an embedding ASP.NET Core application can all establish the principal. The endpoint reads the Identity from
+`HttpContext.User`. The declared policy controls access to the route group and issues the configured challenges and forbids.
 
 Set `authorization` to a named policy with `requireAuthenticatedUser: true`. Use a single authentication scheme in that policy so the endpoint
 receives one authenticated Identity. This example uses the `api` scheme from the [private configuration example](#private-configuration).
@@ -354,10 +356,11 @@ receives one authenticated Identity. This example uses the `api` scheme from the
             "policies": { "me": { "schemes": ["api"], "requireAuthenticatedUser": true } }
         }
     },
-    "middlewares": [
+    "endpoints": [
         {
             "path": "/api/auth/me",
-            "handler": "DProjects.XShell.Middlewares.MeMiddleware",
+            "handler": "DProjects.XShell.Endpoints.MeEndpoint",
+            "openApi": true,
             "authorization": "me",
             "options": { "claims": ["name", "role"] }
         }
@@ -365,8 +368,9 @@ receives one authenticated Identity. This example uses the `api` scheme from the
 }
 ```
 
-GET matches the configured mount and its trailing-slash form. After the mount policy succeeds, other methods at that URL return `405` with
-`Allow: GET`. Descendant paths continue through the server pipeline under the existing mount authorization rules. A GET without an authenticated
+GET matches the configured mount and its trailing-slash form through ASP.NET Core routing. Unmatched methods at that URL return `405` with
+`Allow: GET` after the mount policy succeeds. Other routes under the mount, including descendant paths, still pass through the declared
+prefix authorization policy. A GET without an authenticated
 Identity returns `401` even when the policy is omitted. More than one authenticated Identity or conflicting issuer or subject values returns
 `403` without Identity data. Unauthenticated identities contribute no claims.
 

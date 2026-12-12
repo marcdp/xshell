@@ -159,7 +159,7 @@ This means `configUrl`, `assets.url`, and `assets.path` describe different addre
 
 ## Inventories and conventional resources
 
-Development middleware generates package-relative `files` entries in the served descriptor; bootstrap converts their effective copies to virtual
+`DevMiddleware` generates package-relative `files` entries in the served descriptor; bootstrap converts their effective copies to virtual
 generation paths. Authors should not maintain `files` manually.
 
 Every file remains authoritative physical inventory data. Recognized resources additionally receive a small generated projection:

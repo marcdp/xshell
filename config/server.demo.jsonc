@@ -106,32 +106,35 @@
             "options": {
                 "directory": "../obj/demo-temp"
             }
+        },
+        {
+            "path": "/api/auth/signature/me",
+            "handler": "DProjects.XShell.Endpoints.MeEndpoint",
+            "openApi": true,
+            "authorization": "signature-admin-only",
+            "options": {"claims": ["name", "role"]}
+        },
+        {
+            "path": "/api/auth/basic/me",
+            "handler": "DProjects.XShell.Endpoints.MeEndpoint",
+            "openApi": true,
+            "authorization": "basic-admin-only",
+            "options": {"claims": ["name", "role"]}
+        },
+        {
+            "path": "/api/auth/me",
+            "handler": "DProjects.XShell.Endpoints.MeEndpoint",
+            "openApi": true,
+            "authorization": "admin-only",
+            "options": {"claims": ["name", "role"]}
         }
     ],
 
     // middlewares
     "middlewares": [
         {
-            "path": "/api/auth/signature/me",
-            "handler": "DProjects.XShell.Middlewares.MeMiddleware",
-            "authorization": "signature-admin-only",
-            "options": {"claims": ["name", "role"]}
-        },
-        {
-            "path": "/api/auth/basic/me",
-            "handler": "DProjects.XShell.Middlewares.MeMiddleware",
-            "authorization": "basic-admin-only",
-            "options": {"claims": ["name", "role"]}
-        },
-        {
-            "path": "/api/auth/me",
-            "handler": "DProjects.XShell.Middlewares.MeMiddleware",
-            "authorization": "admin-only",
-            "options": {"claims": ["name", "role"]}
-        },
-        {
             "path": "/_resources/DProjects.XShell",
-            "handler": "DProjects.XShell.Middlewares.DevelopmentMiddleware",
+            "handler": "DProjects.XShell.Middlewares.DevMiddleware",
             "options": {
                 "directory": "../src/DProjects.XShell/Resources/DProjects.XShell",
                 "id": "xshell-dev",
@@ -154,7 +157,7 @@
         },
         {
             "path": "/",
-            "handler": "DProjects.XShell.Middlewares.XShellWebMiddleware",
+            "handler": "DProjects.XShell.Middlewares.AppMiddleware",
             "options": {
                 "module": "module:x-demo:0.9.0",
                 "repositories": ["/_resources/DProjects.XShell/index.json"]

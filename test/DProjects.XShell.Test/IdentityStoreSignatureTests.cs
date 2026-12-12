@@ -25,12 +25,12 @@ namespace DProjects.XShell.Test {
                     Authentication = new() { Schemes = new() { ["signed"] = SignatureScheme() } },
                     Authorization = new() { Policies = new() { ["signed"] = new() { Schemes = ["signed"], Roles = ["admin"] } } }
                 },
-                Middlewares = [MeMount("/me", "signed", new { claims = new[] { "name", "role", "key" } })]
+                Endpoints = [MeMount("/me", "signed", new { claims = new[] { "name", "role", "key" } }, openApi: true)]
             });
             await using var app = builder.Build();
             // TestServer omits the raw target that Kestrel supplies for signature verification.
             app.Use(async (context, next) => {
-                context.Features.Get<IHttpRequestFeature>()!.RawTarget = "/me";
+                context.Features.Get<IHttpRequestFeature>()!.RawTarget = context.Request.Path + context.Request.QueryString;
                 await next(context);
             });
             app.UseXShell();
@@ -55,6 +55,19 @@ namespace DProjects.XShell.Test {
             using var identity = await ReadIdentity(enabled);
             AssertIdentity(identity.RootElement, LocalIssuer, "member", null, ("name", "Current name"), ("role", "admin"));
             Assert.DoesNotContain(Convert.ToBase64String(key), identity.RootElement.GetRawText());
+
+            using var unsignedDocument = await Send(client, "/me/openapi.json");
+            await AssertRejected(unsignedDocument, HttpStatusCode.Unauthorized);
+            using var signedDocument = await SendSignedAsync(client, key, path: "/me/openapi.json");
+            using var document = await ReadIdentity(signedDocument);
+            var security = document.RootElement.GetProperty("paths").GetProperty("/").GetProperty("get").GetProperty("security");
+            var requirement = Assert.Single(security.EnumerateArray());
+            Assert.Equal(["signed.Content-Digest", "signed.Signature", "signed.Signature-Input"],
+                requirement.EnumerateObject().Select(scheme => scheme.Name).Order());
+            var definitions = document.RootElement.GetProperty("components").GetProperty("securitySchemes");
+            foreach (var header in new[] { "Signature-Input", "Signature", "Content-Digest" }) {
+                Assert.Equal(header, definitions.GetProperty("signed." + header).GetProperty("name").GetString());
+            }
             state.Identity = null;
             using var missing = await SendSignedAsync(client, key);
             await AssertRejected(missing, HttpStatusCode.Unauthorized);
@@ -134,14 +147,14 @@ namespace DProjects.XShell.Test {
         private static ServerConfiguration.IdentityStoreOptions SignatureStore(params object[] httpSignatures) =>
             JsonStore(new { issuer = LocalIssuer, identities = new { member = new { enabled = true, credentials = new { httpSignatures } } } });
 
-        private static async Task<HttpResponseMessage> SendSignedAsync(HttpClient client, byte[] key, string? nonce = null) {
+        private static async Task<HttpResponseMessage> SendSignedAsync(HttpClient client, byte[] key, string? nonce = null, string path = "/me") {
             // Sign an empty GET using the existing canonical request representation to exercise the scoped store.
-            using var request = new HttpRequestMessage(HttpMethod.Get, "/me");
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
             nonce ??= Convert.ToHexString(RandomNumberGenerator.GetBytes(10)) + "AA";
             var digest = $"sha-256=:{Convert.ToBase64String(SHA256.HashData([]))}:";
             var created = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var parameters = $"(\"@method\" \"@target-uri\" \"content-digest\");created={created};expires={created + 60};nonce=\"{nonce}\";alg=\"hmac-sha256\";keyid=\"key\";tag=\"xshell-v1\"";
-            var payload = $"\"@method\": GET\n\"@target-uri\": https://localhost/me\n\"content-digest\": {digest}\n\"@signature-params\": {parameters}";
+            var payload = $"\"@method\": GET\n\"@target-uri\": https://localhost{path}\n\"content-digest\": {digest}\n\"@signature-params\": {parameters}";
             var signature = Convert.ToBase64String(HMACSHA256.HashData(key, Encoding.ASCII.GetBytes(payload)));
             request.Headers.Add("Content-Digest", digest);
             request.Headers.Add("Signature-Input", "xshell=" + parameters);

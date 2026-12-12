@@ -351,7 +351,7 @@ namespace DProjects.XShell.Test {
         };
 
         private static ServerConfiguration.Middleware Spa() => new() {
-            Handler = typeof(XShellWebMiddleware).FullName!,
+            Handler = typeof(AppMiddleware).FullName!,
             Options = JsonSerializer.SerializeToElement(new { module = "module:x-demo:0.9.0", repositories = new[] { "/repository/index.json" } })
         };
 

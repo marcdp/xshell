@@ -65,7 +65,7 @@ namespace DProjects.XShell.Test {
                     // JSONC allows comments and trailing commas.
                     "server": { "environment": "Custom" },
                     "middlewares": [{
-                        "handler": "DProjects.XShell.Middlewares.XShellWebMiddleware",
+                        "handler": "DProjects.XShell.Middlewares.AppMiddleware",
                         "path": "/demo",
                         "options": {
                             "module": "module:x-demo:^0.9.0", "description": "Demo",
@@ -87,7 +87,7 @@ namespace DProjects.XShell.Test {
 
             var config = await file.LoadAsync();
 
-            var app = (XShellWebMiddleware.Options)ServerConfigurationLoader.Deserialize(config.Middlewares[0].Options, typeof(XShellWebMiddleware.Options));
+            var app = (AppMiddleware.Options)ServerConfigurationLoader.Deserialize(config.Middlewares[0].Options, typeof(AppMiddleware.Options));
             Assert.Equal("module:x-demo:^0.9.0", app.Module);
             Assert.Equal("/demo", config.Middlewares[0].Path);
             Assert.Equal("Demo", app.Description);

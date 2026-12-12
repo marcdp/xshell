@@ -53,7 +53,7 @@ namespace DProjects.XShell.Test {
 
         [Theory]
         [InlineData(typeof(ExampleMiddleware), """{"message":"private-marker","message":"second"}""")]
-        [InlineData(typeof(DProjects.XShell.Middlewares.XShellWebMiddleware),
+        [InlineData(typeof(DProjects.XShell.Middlewares.AppMiddleware),
             """{"client":{"example.settings":{"name":"private-marker","name":"second"}}}""")]
         public void Prepare_RejectsDuplicatePropertiesInProgrammaticOptions(Type handler, string options) {
             var exception = Assert.Throws<ServerConfigurationException>(() =>
@@ -93,7 +93,7 @@ namespace DProjects.XShell.Test {
                     Declaration(typeof(ExampleMiddleware), $$"""{"message":"${env:{{variable}}}"}""", "/handled"),
                     Declaration(typeof(ExampleMiddleware)),
                     Declaration(typeof(ExampleMiddleware)),
-                    Declaration(typeof(DProjects.XShell.Middlewares.XShellWebMiddleware),
+                    Declaration(typeof(DProjects.XShell.Middlewares.AppMiddleware),
                         """{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"]}""")
                 ]);
                 var builder = CreateBuilder();

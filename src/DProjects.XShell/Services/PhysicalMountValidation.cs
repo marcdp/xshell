@@ -53,9 +53,9 @@ namespace DProjects.XShell.Services {
             // Match the directory sources used when activating the built-in handlers.
             return options switch {
                 StaticFilesMiddleware.Options storage => storage.Directory,
-                DevelopmentMiddleware.Options storage => storage.Directory,
+                DevMiddleware.Options storage => storage.Directory,
                 TempEndpoint.Options storage => storage.Directory,
-                XShellWebMiddleware.Options => Path.Combine(XShellWebMiddleware.GetResourcePath(development), "bootstrap"),
+                AppMiddleware.Options => Path.Combine(AppMiddleware.GetResourcePath(development), "bootstrap"),
                 FilesystemHttpMiddleware.Options filesystem when filesystem.FilesystemUrl?.StartsWith("file:", StringComparison.OrdinalIgnoreCase) == true &&
                     Uri.TryCreate(filesystem.FilesystemUrl, UriKind.Absolute, out var uri) && uri.IsFile =>
                     Path.Combine(uri.LocalPath, filesystem.FilesystemPath?.TrimStart('/', '\\') ?? ""),

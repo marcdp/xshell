@@ -57,7 +57,8 @@ namespace DProjects.XShell.Services.Auth {
             AddTrustedProxies(services, configuration.Server.TrustedProxies);
         }
 
-        internal static AuthorizationPolicy?[] Use(WebApplication app, MiddlewareRegistration[] registrations, EndpointRegistration[] endpoints,
+        internal static (AuthorizationPolicy?[] Middleware, IReadOnlyDictionary<string, AuthorizationPolicy> Named) Use(
+            WebApplication app, MiddlewareRegistration[] registrations, EndpointRegistration[] endpoints,
             string[] schemeNames, string[] policyNames, bool hasCors) {
             // Resolve names against the final ASP.NET Core DI registrations, including schemes supplied by the embedding host.
             var services = app.Services;
@@ -109,7 +110,7 @@ namespace DProjects.XShell.Services.Auth {
             if (services.GetService<TrustedProxySettings>() is { } forwarding) app.UseForwardedHeaders(forwarding.Options);
             if (hasCors) app.UseCors(CorsPolicy);
             if (schemes != null && !properties.ContainsKey("__AuthenticationMiddlewareSet")) app.UseAuthentication();
-            return result;
+            return (result, resolved);
         }
 
         internal static bool IsName(string? value) => value is { Length: > 0 and <= 128 } &&

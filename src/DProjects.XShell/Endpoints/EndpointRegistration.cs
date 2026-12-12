@@ -16,6 +16,11 @@ namespace DProjects.XShell.Endpoints {
         internal string? Authorization => authorization;
         internal object? Options => arguments.FirstOrDefault();
         internal bool HasOpenApi => openApi != null;
+        internal bool PreservesMountAuthorization => handler == typeof(MeEndpoint) && authorization != null;
+
+        internal bool MatchesOutsideGroup(HttpContext context) =>
+            !ReferenceEquals(context.GetEndpoint()?.Metadata.GetMetadata<EndpointRegistration>(), this) &&
+            (path.Length == 0 || context.Request.Path.StartsWithSegments(path));
 
         // methods
         internal static EndpointRegistration[] Prepare(ServerConfiguration.Endpoint[] declarations,
@@ -63,6 +68,7 @@ namespace DProjects.XShell.Endpoints {
                 var endpoint = app.Services.GetRequiredKeyedService<IEndpoint>(this);
                 var group = app.MapGroup(path);
                 if (authorization != null) group.RequireAuthorization(authorization).WithMetadata(new ProtectedEndpoint());
+                if (PreservesMountAuthorization) group.WithMetadata(this);
                 if (openApi != null) group.WithMetadata(openApi);
                 endpoint.Map(group);
                 openApi?.Map(group);

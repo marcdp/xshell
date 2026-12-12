@@ -154,7 +154,7 @@ namespace DProjects.XShell.Test {
             var contributions = MiddlewareRegistration.Prepare([]).ClientConfiguration;
             var exception = Assert.Throws<ServerConfigurationException>(() => ClientConfiguration.Merge(client, contributions));
 
-            Assert.StartsWith("XShellWebMiddleware options.client: Expected safe dotted paths and JSON values.", exception.Message);
+            Assert.StartsWith("AppMiddleware options.client: Expected safe dotted paths and JSON values.", exception.Message);
             Assert.DoesNotContain("private-marker", exception.Message);
         }
 
@@ -166,7 +166,7 @@ namespace DProjects.XShell.Test {
             var contributions = MiddlewareRegistration.Prepare([Value(contributionPath, "true")]).ClientConfiguration;
             var client = new Dictionary<string, JsonElement> { [appPath] = JsonSerializer.SerializeToElement(false) };
             var exception = Assert.Throws<ServerConfigurationException>(() => ClientConfiguration.Merge(client, contributions));
-            Assert.Equal("XShellWebMiddleware options.client: A client setting overlaps a parent or child path.", exception.Message);
+            Assert.Equal("AppMiddleware options.client: A client setting overlaps a parent or child path.", exception.Message);
         }
 
         [Theory]

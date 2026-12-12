@@ -365,18 +365,18 @@ namespace DProjects.XShell.Test {
                 var middleware = new List<ServerConfiguration.Middleware>();
                 if (appBasePath.Length == 0 || (appBasePath.StartsWith('/') && !appBasePath.EndsWith('/'))) {
                     middleware.Add(new ServerConfiguration.Middleware {
-                        Handler = typeof(DevelopmentMiddleware).FullName!,
+                        Handler = typeof(DevMiddleware).FullName!,
                         Path = appBasePath + "/_resources/DProjects.XShell",
-                        Options = JsonSerializer.SerializeToElement(new { directory = XShellWebMiddleware.GetResourcePath(true) })
+                        Options = JsonSerializer.SerializeToElement(new { directory = AppMiddleware.GetResourcePath(true) })
                     });
                 }
                 middleware.Add(new ServerConfiguration.Middleware {
-                    Handler = typeof(XShellWebMiddleware).FullName!,
+                    Handler = typeof(AppMiddleware).FullName!,
                     Path = appBasePath,
                     Options = JsonSerializer.SerializeToElement(new {
                         module = "module:x-demo:0.9.0",
                         repositories = repositories ?? [appBasePath + "/_resources/DProjects.XShell/index.json"],
-                        unhandledPrefixes = unhandledPrefixes ?? new XShellWebMiddleware.Options().UnhandledPrefixes
+                        unhandledPrefixes = unhandledPrefixes ?? new AppMiddleware.Options().UnhandledPrefixes
                     })
                 });
                 builder.AddXShell(new ServerConfiguration {

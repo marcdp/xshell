@@ -75,10 +75,10 @@ namespace DProjects.XShell.Services {
             var result = new Dictionary<string, JsonElement>(contributions, StringComparer.Ordinal);
             foreach (var (path, value) in client) {
                 if (!IsValidPath(path) || !IsValidValue(value)) {
-                    throw new ServerConfigurationException("XShellWebMiddleware options.client: Expected safe dotted paths and JSON values. Host app metadata is reserved.");
+                    throw new ServerConfigurationException("AppMiddleware options.client: Expected safe dotted paths and JSON values. Host app metadata is reserved.");
                 }
                 if (result.Keys.Any(other => PathsOverlap(path, other))) {
-                    throw new ServerConfigurationException("XShellWebMiddleware options.client: A client setting overlaps a parent or child path.");
+                    throw new ServerConfigurationException("AppMiddleware options.client: A client setting overlaps a parent or child path.");
                 }
                 result[path] = value.Clone();
             }

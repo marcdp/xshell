@@ -38,9 +38,10 @@ namespace DProjects.XShell.Test {
                         ["other"] = new() { Schemes = ["other"], Roles = ["missing-role"] }
                     } }
                 },
-                Middlewares = [
-                    MeMount("/basic", "basic", new { claims = new[] { "name", "role", "scope", "hash", "password" } }),
-                    MeMount("/api", "api", new { claims = new[] { "name", "role", "scope", "hash", "password" } }), Mount("/other", "other")
+                Middlewares = [Mount("/other", "other")],
+                Endpoints = [
+                    MeMount("/basic", "basic", new { claims = new[] { "name", "role", "scope", "hash", "password" } }, openApi: true),
+                    MeMount("/api", "api", new { claims = new[] { "name", "role", "scope", "hash", "password" } }, openApi: true)
                 ]
             });
             await using var app = builder.Build();
@@ -57,6 +58,20 @@ namespace DProjects.XShell.Test {
             Assert.Equal(apiIdentity.RootElement.GetRawText(), basicIdentity.RootElement.GetRawText());
             Assert.DoesNotContain(BasicPassword, basicIdentity.RootElement.GetRawText());
             Assert.DoesNotContain(BasicHash, basicIdentity.RootElement.GetRawText());
+
+            // Each document accepts only its own policy and describes only that policy's scheme.
+            using var wrongDocumentKey = await Send(client, "/basic/openapi.json", "X-API-Key", LocalKey);
+            await AssertRejected(wrongDocumentKey, HttpStatusCode.Unauthorized);
+            using var basicDocument = await Send(client, "/basic/openapi.json", "Authorization", authorization);
+            using var apiDocument = await Send(client, "/api/openapi.json", "X-API-Key", LocalKey);
+            using var basicSpec = await ReadIdentity(basicDocument);
+            using var apiSpec = await ReadIdentity(apiDocument);
+            var basicScheme = Assert.Single(basicSpec.RootElement.GetProperty("components").GetProperty("securitySchemes").EnumerateObject());
+            Assert.Equal("basic", basicScheme.Name);
+            Assert.Equal("basic", basicScheme.Value.GetProperty("scheme").GetString());
+            var apiScheme = Assert.Single(apiSpec.RootElement.GetProperty("components").GetProperty("securitySchemes").EnumerateObject());
+            Assert.Equal("api", apiScheme.Name);
+            Assert.Equal("X-API-Key", apiScheme.Value.GetProperty("name").GetString());
 
             // The same challenge covers absent and rejected credentials, while policy failure stays a forbid.
             foreach (var header in new[] { null, BasicHeader(BasicSubject, "wrong"), BasicHeader("Équipe", BasicPassword),
@@ -211,7 +226,7 @@ namespace DProjects.XShell.Test {
                     Authentication = new() { Schemes = new() { ["basic"] = BasicScheme() } },
                     Authorization = new() { Policies = new() { ["basic"] = new() { Schemes = ["basic"] } } }
                 },
-                Middlewares = [MeMount("/basic", "basic", new { claims = new[] { "name" } })]
+                Endpoints = [MeMount("/basic", "basic", new { claims = new[] { "name" } })]
             });
             var app = builder.Build();
             app.UseXShell();

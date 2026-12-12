@@ -62,7 +62,7 @@ available throughout the application. Declare routes under `xshell.services.area
 Page target values before merging contributions to the same Area. The literal route keys follow [generic precedence](#merge-and-precedence),
 so a later value replaces the same key in place. See [Areas and Menus](../30-subsystems/10-areas.md#menus-and-home).
 
-The selected module manifest is the `manifest.json` URL recorded by its chosen version entry in the repository index. Development middleware can generate that strict
+The selected module manifest is the `manifest.json` URL recorded by its chosen version entry in the repository index. `DevMiddleware` can generate that strict
 JSON response from either an authored `manifest.json` or `manifest.jsonc` file.
 
 ## Framework descriptor metadata
@@ -101,7 +101,7 @@ It retains entries for unavailable repositories. The current hosting environment
 interface is `xshell:app.environment` → `config.app.environment`; `xshell:xshell.environment` and `config.xshell.environment` are obsolete.
 
 Each ASP.NET application handler requires at least one repository index URL. List local or independently hosted repository indexes in
-`XShellWebMiddleware`’s `options.repositories` in the [server configuration](40-hosting.md#server-command). For local mounts, select `DevelopmentMiddleware` for dynamic repositories
+`AppMiddleware`’s `options.repositories` in the [server configuration](40-hosting.md#server-command). For local mounts, select `DevMiddleware` for dynamic repositories
 or `StaticFilesMiddleware` for prebuilt files. Both handlers take a physical `directory` resolved relative to the configuration file.
 
 The runtime always emits all fields shown above. The current schema defines them all, although `config.schema.json` does not yet list `id`,

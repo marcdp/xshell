@@ -37,7 +37,7 @@ namespace DProjects.XShell {
             var policies = AuthRegistration.Use(app, settings.Middlewares, settings.Endpoints, settings.SchemeNames, settings.PolicyNames, settings.HasCors);
             PhysicalMountValidation.Validate(app.Services, settings.Middlewares, settings.Endpoints);
             if (settings.Endpoints.Any(endpoint => endpoint.Authorization != null)) EndpointRegistration.PreventCaching(app);
-            MountAuthorization.Use(app, settings.Middlewares, policies);
+            MountAuthorization.Use(app, settings.Middlewares, policies.Middleware, settings.Endpoints, policies.Named);
             var pipeline = (IApplicationBuilder)app;
             if (app.Services.GetService<IAuthorizationPolicyProvider>() != null && !pipeline.Properties.ContainsKey("__AuthorizationMiddlewareSet")) {
                 app.UseAuthorization();
@@ -57,7 +57,7 @@ namespace DProjects.XShell {
 
             void RegisterMiddlewares(IApplicationBuilder branch) {
                 for (var index = 0; index < settings.Middlewares.Length; index++) {
-                    settings.Middlewares[index].Register(branch, index, policies[index]);
+                    settings.Middlewares[index].Register(branch, index, policies.Middleware[index]);
                 }
             }
         }

@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Test {
 
-    public sealed class XShellWebMiddlewareTests {
+    public sealed class AppMiddlewareTests {
 
         [Theory]
         [InlineData("basePath", "\"sensitive\"")]
@@ -17,7 +17,7 @@ namespace DProjects.XShell.Test {
         public void AddXShell_RejectsUnknownApplicationOptions(string property, string json) {
             var builder = WebApplication.CreateBuilder();
             var declaration = new ServerConfiguration.Middleware {
-                Handler = typeof(XShellWebMiddleware).FullName!,
+                Handler = typeof(AppMiddleware).FullName!,
                 Options = JsonSerializer.SerializeToElement(new Dictionary<string, JsonElement> { [property] = JsonSerializer.Deserialize<JsonElement>(json) })
             };
 
@@ -45,7 +45,7 @@ namespace DProjects.XShell.Test {
             builder.AddXShell(new ServerConfiguration {
                 Middlewares = [
                     Declaration("/valid", "module:x-demo:0.9.0", "/repository/index.json", []),
-                    new ServerConfiguration.Middleware { Handler = typeof(XShellWebMiddleware).FullName!, Options = JsonSerializer.Deserialize<JsonElement>(json) }
+                    new ServerConfiguration.Middleware { Handler = typeof(AppMiddleware).FullName!, Options = JsonSerializer.Deserialize<JsonElement>(json) }
                 ]
             });
             await using var app = builder.Build();
@@ -152,7 +152,7 @@ namespace DProjects.XShell.Test {
         public async Task UseXShell_RejectsConfigurationInTheBundledBootstrapTree() {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
-            var path = Path.Combine(XShellWebMiddleware.GetResourcePath(true), "bootstrap", "index.html");
+            var path = Path.Combine(AppMiddleware.GetResourcePath(true), "bootstrap", "index.html");
             builder.Services.AddSingleton(new ServerConfigurationContext(path, path));
             builder.AddXShell(new ServerConfiguration {
                 Middlewares = [Declaration("/", "module:x-demo:0.9.0", "/repository/index.json", [])]
@@ -167,7 +167,7 @@ namespace DProjects.XShell.Test {
         }
 
         private static ServerConfiguration.Middleware Declaration(string path, string module, string repositoryUrl, Dictionary<string, JsonElement> client) => new() {
-            Handler = typeof(XShellWebMiddleware).FullName!,
+            Handler = typeof(AppMiddleware).FullName!,
             Path = path,
             Options = JsonSerializer.SerializeToElement(new { module, repositories = new[] { repositoryUrl }, client })
         };

@@ -43,7 +43,7 @@ namespace DProjects.XShell.Services {
             Path.Combine(GetBootstrapFileRoot(bootstrapPath, path), path.StartsWith(SupportPrefix, StringComparison.Ordinal)
                 ? path[SupportPrefix.Length..] : path[1..]);
 
-        internal static string RenderIndex(string template, XShellWebMiddleware.Options options, string publicBasePath, string environment,
+        internal static string RenderIndex(string template, AppMiddleware.Options options, string publicBasePath, string environment,
             IReadOnlyDictionary<string, JsonElement> client) {
             // Substitute only tokens in the bundled template. Authored values are data even if they contain a token.
             return Placeholder().Replace(template, match => match.Value switch {

@@ -23,9 +23,7 @@
                     "handler": { "$ref": "#/$defs/nonempty" },
                     "options": { "type": "object", "default": {} },
                     "authorization": { "$ref": "#/$defs/optionalName" }
-                },
-                "if": { "properties": { "handler": { "pattern": "^DProjects\\.XShell\\.Middlewares\\.MeMiddleware(?:\\s*,|$)" } } },
-                "then": { "properties": { "options": { "$ref": "#/$defs/meMiddleware" } } }
+                }
             }
         },
         "endpoints": {
@@ -41,8 +39,16 @@
                     "authorization": { "$ref": "#/$defs/optionalName" },
                     "openApi": { "type": "boolean", "default": false, "description": "Expose this service's OpenAPI document at its mount followed by /openapi.json." }
                 },
-                "if": { "properties": { "handler": { "pattern": "^DProjects\\.XShell\\.Endpoints\\.TempEndpoint(?:\\s*,|$)" } } },
-                "then": { "required": ["options"], "properties": { "options": { "$ref": "#/$defs/tempEndpoint" } } }
+                "allOf": [
+                    {
+                        "if": { "properties": { "handler": { "pattern": "^DProjects\\.XShell\\.Endpoints\\.TempEndpoint(?:\\s*,|$)" } } },
+                        "then": { "required": ["options"], "properties": { "options": { "$ref": "#/$defs/tempEndpoint" } } }
+                    },
+                    {
+                        "if": { "properties": { "handler": { "pattern": "^DProjects\\.XShell\\.Endpoints\\.MeEndpoint(?:\\s*,|$)" } } },
+                        "then": { "properties": { "options": { "$ref": "#/$defs/meEndpoint" } } }
+                    }
+                ]
             }
         },
         "auth": {
@@ -104,7 +110,7 @@
                 "fileSizeLimit": { "type": "integer", "minimum": 1, "default": 104857600 }
             }
         },
-        "meMiddleware": {
+        "meEndpoint": {
             "type": "object",
             "additionalProperties": false,
             "properties": {

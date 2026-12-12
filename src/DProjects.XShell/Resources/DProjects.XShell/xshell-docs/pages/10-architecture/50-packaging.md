@@ -6,7 +6,7 @@ uploads the resulting repository. Host-owned application startup is a separate s
 
 ## Implemented development representation
 
-`DevelopmentMiddleware` [serves development repositories](40-hosting.md#development-repository-endpoints) in the format consumed by bootstrap:
+`DevMiddleware` [serves development repositories](40-hosting.md#development-repository-endpoints) in the format consumed by bootstrap:
 
 - one repository index at `index.json` relative to the configured mount, with versions and dependencies for each discoverable module;
 - generation URLs such as `/<module-id>/<version>.dev/manifest.json`; and
@@ -26,7 +26,7 @@ to resources. Markdown Pages may use their first ATX heading as a title; other M
 ## Implemented reusable package mechanisms
 
 Run Pack with a source directory and a destination local package repository. Serve the resulting files with
-`StaticFilesMiddleware` or another static host, and point `XShellWebMiddleware`’s `options.repositories` at the published index.
+`StaticFilesMiddleware` or another static host, and point `AppMiddleware`’s `options.repositories` at the published index.
 
 ```bash
 xshell pack ./resources/x-demo ./repository

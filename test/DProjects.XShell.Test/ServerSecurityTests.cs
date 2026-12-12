@@ -277,7 +277,7 @@ namespace DProjects.XShell.Test {
                 await File.WriteAllTextAsync(path, """
                     {
                         "auth": {"authentication": {"schemes":{"key":{"handler":"DProjects.XShell.Services.Auth.Authentication.ApiKeyAuthentication","options":{"credentials":{"writer":{"secretHash":"HASH"}}}}}}},
-                        "middlewares":[{"handler":"DProjects.XShell.Middlewares.XShellWebMiddleware","options":{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"]}}]
+                        "middlewares":[{"handler":"DProjects.XShell.Middlewares.AppMiddleware","options":{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"]}}]
                     }
                     """.Replace("HASH", hash, StringComparison.Ordinal), cancellation);
                 var (config, configuration) = await ServerConfigurationLoader.LoadAsync(path, cancellation);
@@ -366,11 +366,8 @@ namespace DProjects.XShell.Test {
                         ["isolated"] = new() { Schemes = ["isolated"] }
                     } }
                 },
-                Middlewares = [
-                    Mount("/api-key", "api"), Mount("/bearer", "jwt"),
-                    MeMount("/signed/hmac/me", "signature", new { claims = new[] { "name", "role" } }), Mount("/signed", "signature"),
-                    Mount("/isolated", "isolated")
-                ]
+                Middlewares = [Mount("/api-key", "api"), Mount("/bearer", "jwt"), Mount("/signed", "signature"), Mount("/isolated", "isolated")],
+                Endpoints = [MeMount("/signed/hmac/me", "signature", new { claims = new[] { "name", "role" } })]
             });
             UseIssuer(builder, rsa);
             await using var app = builder.Build();

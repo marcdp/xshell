@@ -1,7 +1,9 @@
 # ASP.NET Hosting
 
 An XShell server runs its middleware declarations in order and maps endpoint declarations through ASP.NET Core routing.
-Add `XShellWebMiddleware` to host a browser application. A server can also serve repositories, files, or uploads on their own.
+`AppMiddleware` hosts an XShell browser application and can use repositories hosted separately. `DevMiddleware` serves a dynamic development
+repository, while `StaticFilesMiddleware` serves static files and prebuilt repositories. Endpoint declarations expose independent HTTP APIs
+with optional per-service OpenAPI documents.
 
 ```csharp
 using DProjects.XShell;
@@ -11,12 +13,12 @@ var configuration = new ServerConfiguration {
     Server = new ServerConfiguration.ServerOptions { Environment = "Development" },
     Middlewares = [
         new ServerConfiguration.Middleware {
-            Handler = "DProjects.XShell.Middlewares.DevelopmentMiddleware",
+            Handler = "DProjects.XShell.Middlewares.DevMiddleware",
             Path = "/repository",
             Options = System.Text.Json.JsonSerializer.SerializeToElement(new { directory = "./resources" })
         },
         new ServerConfiguration.Middleware {
-            Handler = "DProjects.XShell.Middlewares.XShellWebMiddleware",
+            Handler = "DProjects.XShell.Middlewares.AppMiddleware",
             Path = "/prefix",
             Options = System.Text.Json.JsonSerializer.SerializeToElement(new {
                 module = "module:x-demo:latest", repositories = new[] { "/repository/index.json" }
@@ -117,11 +119,11 @@ separate endpoints for backend-dependent features such as Temp uploads and hoste
 
 ## Development repository endpoints
 
-Declare `DProjects.XShell.Middlewares.DevelopmentMiddleware` to expose a repository. Each registration has its own HTTP mount and physical directory.
+Declare `DProjects.XShell.Middlewares.DevMiddleware` to expose a repository. Each registration has its own HTTP mount and physical directory.
 
 ```jsonc
 {
-    "handler": "DProjects.XShell.Middlewares.DevelopmentMiddleware",
+    "handler": "DProjects.XShell.Middlewares.DevMiddleware",
     "path": "/_resources/DProjects.XShell",
     "options": {
         "directory": "../src/DProjects.XShell/Resources/DProjects.XShell",
@@ -155,7 +157,7 @@ The repository index lists each discoverable module's authored version and direc
 `dev` and the relative URL `<module-id>/<version>.dev/manifest.json`. Middleware can generate that strict JSON response from an authored JSONC file.
 
 Development requests reject traversal, ambiguous `manifest.json`/`manifest.jsonc` sources, version mismatches, and links that escape the configured
-resource root. `DevelopmentMiddleware` delegates ordinary files internally to the shared ASP.NET Core static file pipeline and applies no-cache
+resource root. `DevMiddleware` delegates ordinary files internally to the shared ASP.NET Core static file pipeline and applies no-cache
 headers to served and generated resources. One middleware declaration serves the entire development repository.
 
 Declare `DProjects.XShell.Middlewares.StaticFilesMiddleware` for prebuilt repositories, ordinary static websites, or assets:
@@ -172,7 +174,7 @@ The static handler serves files as authored and uses ASP.NET Core static file ca
 documents and share the same directory resolution and containment checks. For a prebuilt repository, include `/repository/index.json` in the
 application's `options.repositories` in this example. XShell continues to generate its application bootstrap from bundled files.
 
-Change the former `ResourcesMiddleware` handler to `DevelopmentMiddleware` for development repositories. Keep the existing mount and directory.
+Change the former `ResourcesMiddleware` handler to `DevMiddleware` for development repositories. Keep the existing mount and directory.
 Use `StaticFilesMiddleware` for prebuilt files. Both handlers reject the obsolete `options.development` flag.
 
 In Development, bootstrap scripts are read from disk on each request and served with `Cache-Control: no-store`. Reload the application to use edited
@@ -208,7 +210,7 @@ The demo serves the application at `/`, the development repository at `/_resourc
 filesystem at `/api/filesystems/documents`. The Temp endpoint publishes its configured URL to the browser.
 
 The `server` section can set the host `environment` and trusted proxy addresses. `middlewares` lists handlers in declaration order.
-`endpoints` lists native HTTP route groups. Both arrays default to empty. Include `XShellWebMiddleware` when the server hosts a browser application. The optional `auth` section groups
+`endpoints` lists native HTTP route groups. Both arrays default to empty. Include `AppMiddleware` when the server hosts a browser application. The optional `auth` section groups
 `auth.identityStore`, `auth.authentication`, and `auth.authorization`. Configure CORS separately in the top-level `cors` section.
 See [server authentication and access policies](../30-subsystems/65-server-authentication.md).
 
@@ -217,12 +219,12 @@ See [server authentication and access policies](../30-subsystems/65-server-authe
     "server": { "environment": "Development" },
     "middlewares": [
         {
-            "handler": "DProjects.XShell.Middlewares.DevelopmentMiddleware",
+            "handler": "DProjects.XShell.Middlewares.DevMiddleware",
             "path": "/repository",
             "options": { "directory": "./resources" }
         },
         {
-            "handler": "DProjects.XShell.Middlewares.XShellWebMiddleware",
+            "handler": "DProjects.XShell.Middlewares.AppMiddleware",
             "path": "/prefix",
             "options": {
                 "module": "module:x-demo:0.9.0",
@@ -249,7 +251,7 @@ See [server authentication and access policies](../30-subsystems/65-server-authe
 
 For multiple applications, declare a handler per mount with its own options. Put resource and API middleware before a root application
 whose fallback could otherwise handle their URLs. Registered ASP.NET Core routes bypass the SPA fallback. A standalone server can declare only `StaticFilesMiddleware` at `/` with a `directory` such as
-`./wwwroot`, or only `DevelopmentMiddleware` at `/repository` with its source directory. These servers start without bundled bootstrap resources.
+`./wwwroot`, or only `DevMiddleware` at `/repository` with its source directory. These servers start without bundled bootstrap resources.
 
 For existing middleware configurations, rename `options.sources` to `options.repositories`. Custom bootstrap HTML must use
 `xshell:app.repository` in place of `xshell:app.source`. Runtime consumers now read repository URLs and metadata from the same

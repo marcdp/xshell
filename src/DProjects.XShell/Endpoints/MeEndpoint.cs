@@ -2,11 +2,15 @@ using System.Security.Claims;
 using System.Text.Json.Serialization;
 using DProjects.XShell.Configuration;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Routing;
 
-namespace DProjects.XShell.Middlewares {
+namespace DProjects.XShell.Endpoints {
 
-    public sealed class MeMiddleware {
+    [OpenApiMetadata("Identity API", "1.0.0", Description = "Returns information about the currently authenticated identity.")]
+    public sealed class MeEndpoint : IEndpoint {
 
         // options
         public sealed class Options {
@@ -22,11 +26,10 @@ namespace DProjects.XShell.Middlewares {
         private sealed record IdentityClaim([property: JsonPropertyName("type")] string Type, [property: JsonPropertyName("value")] string Value);
 
         // vars
-        private readonly RequestDelegate mNext;
         private readonly HashSet<string> mClaimTypes;
 
         // ctor
-        public MeMiddleware(RequestDelegate next, Options options) {
+        public MeEndpoint(Options options) {
             // Validate and snapshot the claim types before handling requests.
             if (options.Claims == null || options.Claims.Any(string.IsNullOrWhiteSpace)) {
                 throw new ServerConfigurationException("options.claims: Expected an array of distinct nonblank claim types.");
@@ -35,33 +38,35 @@ namespace DProjects.XShell.Middlewares {
             if (mClaimTypes.Count != options.Claims.Length) {
                 throw new ServerConfigurationException("options.claims: Expected an array of distinct nonblank claim types.");
             }
-            mNext = next;
         }
 
         // methods
-        public Task InvokeAsync(HttpContext context) {
-            // Handle only the mount itself, including its trailing-slash form.
-            var path = context.Request.Path;
-            if (path.HasValue && path != "/") return mNext(context);
+        public void Map(IEndpointRouteBuilder endpoints) {
+            // Describe the Identity response and the handler's HTTPS and authentication requirements.
+            endpoints.MapGet("", GetIdentity)
+                .WithSummary("Get the current identity")
+                .WithDescription("Requires HTTPS and one authenticated identity.")
+                .Produces(StatusCodes.Status403Forbidden);
 
-            var response = context.Response;
-            response.Headers.CacheControl = "private, no-store";
-            if (!HttpMethods.IsGet(context.Request.Method)) {
+            // Preserve the mount's method response without matching descendant paths.
+            endpoints.MapFallback("", (HttpResponse response) => {
+                response.Headers.CacheControl = "private, no-store";
                 response.Headers.Allow = HttpMethods.Get;
-                response.StatusCode = StatusCodes.Status405MethodNotAllowed;
-                return Task.CompletedTask;
-            }
+                return TypedResults.StatusCode(StatusCodes.Status405MethodNotAllowed);
+            }).ExcludeFromDescription();
+        }
 
+        // methods (private)
+        private Results<Ok<IdentityResponse>, UnauthorizedHttpResult, StatusCodeHttpResult> GetIdentity(HttpContext context) {
             // Use one authenticated identity from the principal established by the host or mount policy.
+            context.Response.Headers.CacheControl = "private, no-store";
             var principal = context.User;
             var identities = principal.Identities.Where(identity => identity.IsAuthenticated).Take(2).ToArray();
             if (!context.Request.IsHttps || identities.Length == 0) {
-                response.StatusCode = StatusCodes.Status401Unauthorized;
-                return Task.CompletedTask;
+                return TypedResults.Unauthorized();
             }
             if (identities.Length != 1) {
-                response.StatusCode = StatusCodes.Status403Forbidden;
-                return Task.CompletedTask;
+                return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
             }
 
             // Resolve the stable subject and its issuer, rejecting conflicting authenticated values.
@@ -71,8 +76,7 @@ namespace DProjects.XShell.Middlewares {
             var issuers = claims.Where(claim => claim.Type == "iss").Select(claim => claim.Value)
                 .Concat(subjects.Select(claim => claim.Issuer)).Where(issuer => issuer != ClaimsIdentity.DefaultIssuer);
             if (!TryGetUniqueValue(issuers, out var issuer) || !TryGetUniqueValue(subjects.Select(claim => claim.Value), out var subject)) {
-                response.StatusCode = StatusCodes.Status403Forbidden;
-                return Task.CompletedTask;
+                return TypedResults.StatusCode(StatusCodes.Status403Forbidden);
             }
 
             // Accept expiration only from a successful ticket for this principal and project the allowlisted claims in their original order.
@@ -80,10 +84,9 @@ namespace DProjects.XShell.Middlewares {
             var expiresAt = authentication is { Succeeded: true } && ReferenceEquals(authentication.Principal, principal)
                 ? authentication.Properties?.ExpiresUtc?.UtcDateTime : null;
             var selected = claims.Where(claim => mClaimTypes.Contains(claim.Type)).Select(claim => new IdentityClaim(claim.Type, claim.Value)).ToArray();
-            return response.WriteAsJsonAsync(new IdentityResponse(issuer, subject, expiresAt, selected), context.RequestAborted);
+            return TypedResults.Ok(new IdentityResponse(issuer, subject, expiresAt, selected));
         }
 
-        // methods (private)
         private static bool TryGetUniqueValue(IEnumerable<string> candidates, out string? value) {
             // Treat blank values as missing and identical repetitions as one value.
             var values = candidates.Where(candidate => !string.IsNullOrWhiteSpace(candidate)).Distinct(StringComparer.Ordinal).Take(2).ToArray();

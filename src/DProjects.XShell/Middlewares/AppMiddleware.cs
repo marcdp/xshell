@@ -12,7 +12,7 @@ using Microsoft.Extensions.Hosting;
 
 namespace DProjects.XShell.Middlewares {
 
-    public sealed partial class XShellWebMiddleware {
+    public sealed partial class AppMiddleware {
 
         // options
         public sealed class Options {
@@ -35,7 +35,7 @@ namespace DProjects.XShell.Middlewares {
         private readonly IReadOnlyDictionary<string, JsonElement> mClient;
 
         // ctor
-        public XShellWebMiddleware(RequestDelegate next, Options options, IHostEnvironment environment,
+        public AppMiddleware(RequestDelegate next, Options options, IHostEnvironment environment,
             [FromKeyedServices(ClientConfiguration.Key)] IReadOnlyDictionary<string, JsonElement> contributions,
             ServerConfigurationContext? configuration = null) {
             // Validate application options and merge client settings before loading bundled resources.
@@ -49,7 +49,7 @@ namespace DProjects.XShell.Middlewares {
             mBootstrapPath = PhysicalPaths.ResolveLinks(new DirectoryInfo(bootstrap));
             if (configuration != null && (PhysicalPaths.IsInside(configuration.SelectedPath, bootstrap) ||
                 PhysicalPaths.IsInside(configuration.FilePath, mBootstrapPath))) {
-                throw new ServerConfigurationException("XShellWebMiddleware: Place the server configuration outside the bundled bootstrap directory.");
+                throw new ServerConfigurationException("AppMiddleware: Place the server configuration outside the bundled bootstrap directory.");
             }
 
             // Load the bundled files once. Render the HTML against the current request base.
@@ -105,7 +105,7 @@ namespace DProjects.XShell.Middlewares {
         // methods (internal)
         internal static string GetResourcePath(bool development) {
             // Development builds use the source tree. Deployed builds use files beside the assembly.
-            var assembly = typeof(XShellWebMiddleware).Assembly;
+            var assembly = typeof(AppMiddleware).Assembly;
             var directory = development
                 ? assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(attribute => attribute.Key == "ProjectDirectory")?.Value
                 : Path.GetDirectoryName(assembly.Location);
@@ -117,23 +117,23 @@ namespace DProjects.XShell.Middlewares {
         private static void Validate(Options options) {
             // Use fixed diagnostics that do not disclose configured values.
             if (!ModuleReference().IsMatch(options.Module ?? "")) {
-                throw new ServerConfigurationException("XShellWebMiddleware options.module is required and must be a module reference, for example module:x-demo:0.9.0.");
+                throw new ServerConfigurationException("AppMiddleware options.module is required and must be a module reference, for example module:x-demo:0.9.0.");
             }
             if (options.Repositories == null || options.Repositories.Length == 0 || options.Repositories.All(string.IsNullOrWhiteSpace)) {
-                throw new ServerConfigurationException("XShellWebMiddleware options.repositories must list at least one repository index URL, for example /repository/index.json.");
+                throw new ServerConfigurationException("AppMiddleware options.repositories must list at least one repository index URL, for example /repository/index.json.");
             }
             for (var index = 0; index < options.Repositories.Length; index++) {
                 var repositoryUrl = options.Repositories[index];
                 if (string.IsNullOrWhiteSpace(repositoryUrl) || !repositoryUrl.EndsWith("index.json", StringComparison.Ordinal) ||
                     !Uri.TryCreate(new Uri("http://localhost/"), repositoryUrl, out var url) || url.Scheme is not ("http" or "https") || url.UserInfo.Length > 0) {
-                    throw new ServerConfigurationException($"XShellWebMiddleware options.repositories[{index}] must be an HTTP repository index URL ending in index.json, without credentials.");
+                    throw new ServerConfigurationException($"AppMiddleware options.repositories[{index}] must be an HTTP repository index URL ending in index.json, without credentials.");
                 }
             }
             if (options.Params == null || options.Params.ContainsValue(null!)) {
-                throw new ServerConfigurationException("XShellWebMiddleware options.params must contain string values.");
+                throw new ServerConfigurationException("AppMiddleware options.params must contain string values.");
             }
             if (options.UnhandledPrefixes == null || options.UnhandledPrefixes.Any(prefix => !RequestPaths.IsRequestBasePath(prefix, false, true))) {
-                throw new ServerConfigurationException("XShellWebMiddleware options.unhandledPrefixes must contain nonempty rooted request paths.");
+                throw new ServerConfigurationException("AppMiddleware options.unhandledPrefixes must contain nonempty rooted request paths.");
             }
         }
 

@@ -14,7 +14,7 @@ namespace DProjects.XShell.Test {
         [Fact]
         public void Build_ReplacesTemplateTokensInOnePass() {
             // Authored markup and token-like text must survive as encoded data.
-            var index = BuildIndex(new XShellWebMiddleware.Options {
+            var index = BuildIndex(new AppMiddleware.Options {
                 Description = "{module} \"<demo>\" &", Module = "module:x-demo:0.9.0",
                 Repositories = ["/first/index.json", "/second/index.json"],
                 Client = new() { ["example.value"] = JsonSerializer.SerializeToElement("{environment}") }
@@ -62,8 +62,8 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Build_EmitsOnlyExplicitTempOverride() {
-            var generated = BuildIndex(new XShellWebMiddleware.Options());
-            var explicitValue = BuildIndex(new XShellWebMiddleware.Options {
+            var generated = BuildIndex(new AppMiddleware.Options());
+            var explicitValue = BuildIndex(new AppMiddleware.Options {
                 Client = new Dictionary<string, JsonElement> { ["services.temp.options.url"] = JsonSerializer.SerializeToElement("/explicit-temp") }
             });
 
@@ -75,7 +75,7 @@ namespace DProjects.XShell.Test {
             var label = JsonSerializer.SerializeToElement("España & <commands> \"quoted\"", new JsonSerializerOptions {
                 Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
             });
-            var index = BuildIndex(new XShellWebMiddleware.Options {
+            var index = BuildIndex(new AppMiddleware.Options {
                 Client = new Dictionary<string, JsonElement> {
                     ["services.navigation.options.mode"] = JsonSerializer.SerializeToElement("hash"),
                     ["services.commands.options.label\""] = label
@@ -91,7 +91,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Build_ContributedJsonRetainsItsTypesThroughTheBrowserParser() {
-            var config = new XShellWebMiddleware.Options {
+            var config = new AppMiddleware.Options {
                 Client = new() {
                     ["services.other.options.value"] = JsonSerializer.SerializeToElement("true"),
                     ["services.other.options.settings"] = JsonSerializer.SerializeToElement(new {
@@ -170,7 +170,7 @@ namespace DProjects.XShell.Test {
 
         [Fact]
         public void Build_PreservesReservedBootstrapMetadataAlongsideLegitimateOverrides() {
-            var index = BuildIndex(new XShellWebMiddleware.Options {
+            var index = BuildIndex(new AppMiddleware.Options {
                 Module = "module:app:1.0.0",
                 Client = new Dictionary<string, JsonElement> { ["services.navigation.options.mode"] = JsonSerializer.SerializeToElement("hash") }
             }, "/app");
@@ -346,11 +346,11 @@ namespace DProjects.XShell.Test {
 
         // methods (private)
         private static string BuildIndex(Dictionary<string, string> parameters) {
-            return BuildIndex(new XShellWebMiddleware.Options {
+            return BuildIndex(new AppMiddleware.Options {
                 Params = parameters
             });
         }
-        private static string BuildIndex(XShellWebMiddleware.Options options, string basePath = "") {
+        private static string BuildIndex(AppMiddleware.Options options, string basePath = "") {
             return BootstrapFilesBuilder.RenderIndex(BootstrapFilesBuilder.Load(GetBootstrapPath())["/index.html"], options, basePath, "Development", options.Client);
         }
         private static async Task<JsonDocument> RunGeneratedIndexAsync(string xshellReference, string firstVersions, string? secondVersions = null) {

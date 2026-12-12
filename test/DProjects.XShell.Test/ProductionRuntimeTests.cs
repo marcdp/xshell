@@ -75,9 +75,9 @@ namespace DProjects.XShell.Test {
                         ("prefix", "/apps/demo", "/repository/index.json"),
                         ("cross", "", origin + "/repository/index.json")
                     }) {
-                        var csp = new XShellWebMiddleware.Options().ContentSecurityPolicy;
+                        var csp = new AppMiddleware.Options().ContentSecurityPolicy;
                         if (name == "cross") csp = csp.Replace("connect-src 'self'", $"connect-src 'self' {origin}", StringComparison.Ordinal);
-                        var options = new XShellWebMiddleware.Options {
+                        var options = new AppMiddleware.Options {
                             Module = $"module:{app.Module}:{app.Version}", Repositories = [repositoryUrl], ContentSecurityPolicy = csp,
                             Params = new Dictionary<string, string> { ["integration"] = "packed + static" },
                             Client = new() { ["services.temp.options.url"] = JsonSerializer.SerializeToElement(basePath + "/temp") }
