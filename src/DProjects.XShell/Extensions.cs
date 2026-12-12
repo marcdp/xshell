@@ -1,7 +1,8 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using DProjects.XShell.Services;
-using DProjects.XShell.Services.Security;
+using DProjects.XShell.Services.Auth;
+using DProjects.XShell.Services.Auth.Authorization;
 using Microsoft.AspNetCore.Authorization;
 
 namespace DProjects.XShell {
@@ -17,7 +18,7 @@ namespace DProjects.XShell {
             ArgumentNullException.ThrowIfNull(config);
             ArgumentNullException.ThrowIfNull(config.Server);
             var prepared = MiddlewareRegistration.Prepare(config.Middlewares);
-            SecurityRegistration.Add(builder, config);
+            AuthRegistration.Add(builder, config);
             builder.Services.AddSingleton(prepared);
             builder.Services.AddSingleton(new SecuritySettings(config.Auth.Authorization.Policies.Keys.ToArray(), config.Cors != null));
             builder.Services.AddKeyedSingleton(MiddlewareRegistration.ClientConfigurationKey, prepared.ClientConfiguration);
@@ -27,7 +28,7 @@ namespace DProjects.XShell {
             ArgumentNullException.ThrowIfNull(app);
             var prepared = app.Services.GetRequiredService<MiddlewareRegistration.Prepared>();
             var settings = app.Services.GetRequiredService<SecuritySettings>();
-            var policies = SecurityRegistration.Use(app, prepared.Registrations, settings.PolicyNames, settings.HasCors);
+            var policies = AuthRegistration.Use(app, prepared.Registrations, settings.PolicyNames, settings.HasCors);
             MiddlewareRegistration.ValidatePhysicalMounts(app.Services, prepared.Registrations);
             MountAuthorization.Use(app, prepared.Registrations, policies);
             var pipeline = (IApplicationBuilder)app;

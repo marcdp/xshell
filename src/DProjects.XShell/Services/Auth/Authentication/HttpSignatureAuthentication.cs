@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace DProjects.XShell.Services.Security {
+namespace DProjects.XShell.Services.Auth.Authentication {
 
     internal sealed class HttpSignatureConfiguration {
         public required string Origin { get; init; }

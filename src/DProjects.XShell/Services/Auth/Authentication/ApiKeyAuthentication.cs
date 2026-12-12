@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace DProjects.XShell.Services.Security {
+namespace DProjects.XShell.Services.Auth.Authentication {
 
     internal sealed class ApiKeyConfiguration {
         public string HeaderName { get; init; } = "X-API-Key";

@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
-namespace DProjects.XShell.Services.Security {
+namespace DProjects.XShell.Services.Auth.Authorization {
 
     internal static class MountAuthorization {
 

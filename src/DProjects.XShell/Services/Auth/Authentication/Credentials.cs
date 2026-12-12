@@ -1,6 +1,6 @@
 using System.Security.Claims;
 
-namespace DProjects.XShell.Services.Security {
+namespace DProjects.XShell.Services.Auth.Authentication {
 
     internal sealed class CredentialClaim {
         public required string Type { get; init; }

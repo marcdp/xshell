@@ -3,7 +3,8 @@ using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using DProjects.Fs.Http;
 using DProjects.XShell.Middlewares;
-using DProjects.XShell.Services.Security;
+using DProjects.XShell.Services.Auth;
+using DProjects.XShell.Services.Auth.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -166,7 +167,7 @@ namespace DProjects.XShell.Services {
                 if (middleware.Options.ValueKind != JsonValueKind.Object) {
                     throw new ServerConfigurationException($"middlewares[{index}].options must be a JSON object.");
                 }
-                if (middleware.Authorization != null && !SecurityRegistration.IsName(middleware.Authorization)) {
+                if (middleware.Authorization != null && !AuthRegistration.IsName(middleware.Authorization)) {
                     throw new ServerConfigurationException($"middlewares[{index}].authorization: Expected a valid policy name.");
                 }
             }

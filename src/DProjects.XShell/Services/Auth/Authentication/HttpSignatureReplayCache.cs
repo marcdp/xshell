@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Http;
 
-namespace DProjects.XShell.Services.Security {
+namespace DProjects.XShell.Services.Auth.Authentication {
 
     internal sealed class HttpSignatureReplayCache {
 

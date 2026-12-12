@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
+using DProjects.XShell.Services.Auth.Authentication;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
@@ -12,9 +13,9 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
-namespace DProjects.XShell.Services.Security {
+namespace DProjects.XShell.Services.Auth {
 
-    internal static class SecurityRegistration {
+    internal static class AuthRegistration {
 
         private const string CorsPolicy = "DProjects.XShell.Cors";
 
