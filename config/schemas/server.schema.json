@@ -160,6 +160,20 @@
                                 }
                             }
                         },
+                        "httpSignatures": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": ["keyId", "scheme", "algorithm", "key"],
+                                "properties": {
+                                    "keyId": { "$ref": "#/$defs/httpSignatureKeyId" },
+                                    "scheme": { "$ref": "#/$defs/name" },
+                                    "algorithm": { "$ref": "#/$defs/httpSignatureAlgorithm" },
+                                    "key": { "$ref": "#/$defs/httpSignatureVerificationKey" }
+                                }
+                            }
+                        },
                         "apiKeys": {
                             "type": "array",
                             "items": {
@@ -247,31 +261,35 @@
         "httpSignature": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["origin", "credentials"],
+            "required": ["origin"],
             "properties": {
                 "origin": { "$ref": "#/$defs/nonempty", "description": "Canonical public HTTPS origin with no path or trailing slash." },
                 "maxBodyBytes": { "type": "integer", "minimum": 0, "maximum": 8388608, "default": 8388608 },
                 "requiredHeaders": { "$ref": "#/$defs/stringList", "description": "Lowercase coverable request header names." },
                 "credentials": {
                     "type": "object",
+                    "description": "Inline credentials for this scheme. Omit to use the server Identity Store.",
                     "minProperties": 1,
-                    "propertyNames": { "pattern": "^[ -~]{1,256}$" },
+                    "propertyNames": { "$ref": "#/$defs/httpSignatureKeyId" },
                     "additionalProperties": {
                         "type": "object",
                         "additionalProperties": false,
                         "required": ["algorithm", "key"],
                         "properties": {
-                            "algorithm": { "enum": ["ecdsa-p256-sha256", "hmac-sha256"] },
-                            "key": {
-                                "$ref": "#/$defs/nonempty",
-                                "description": "Canonical standard Base64 of the P-256 SPKI DER public key or HMAC shared secret.",
-                                "writeOnly": true
-                            },
+                            "algorithm": { "$ref": "#/$defs/httpSignatureAlgorithm" },
+                            "key": { "$ref": "#/$defs/httpSignatureVerificationKey" },
                             "claims": { "$ref": "#/$defs/claims" }
                         }
                     }
                 }
             }
+        },
+        "httpSignatureKeyId": { "type": "string", "pattern": "^[ -~]{1,256}$", "not": { "pattern": "[^ -~]" } },
+        "httpSignatureAlgorithm": { "enum": ["ecdsa-p256-sha256", "hmac-sha256"] },
+        "httpSignatureVerificationKey": {
+            "$ref": "#/$defs/nonempty",
+            "description": "Canonical standard Base64 of the P-256 SPKI DER public key or HMAC shared secret.",
+            "writeOnly": true
         },
         "jwtBearer": {
             "type": "object",

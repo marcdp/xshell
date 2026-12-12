@@ -320,8 +320,10 @@ namespace DProjects.XShell.Test {
             }
         }
 
-        [Fact]
-        public async Task VaultAuthenticatedFetch_InteroperatesOverHttps() {
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task VaultAuthenticatedFetch_InteroperatesOverHttps(bool useIdentityStore) {
             // Start the real XShell pipeline over loopback TLS and invoke the unchanged Vault providers in Node.
             var cancellation = TestContext.Current.CancellationToken;
             using var portProbe = new TcpListener(IPAddress.Loopback, 0);
@@ -333,28 +335,41 @@ namespace DProjects.XShell.Test {
             using var rsa = RSA.Create(2048);
             using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var hmac = RandomNumberGenerator.GetBytes(32);
+            var sharedKey = Convert.ToBase64String(hmac);
+            var publicKey = Convert.ToBase64String(ecdsa.ExportSubjectPublicKeyInfo());
+            const string ecdsaId = "ECDSA \"\\";
+            var signature = useIdentityStore
+                ? Scheme<HttpSignatureAuthentication>(new { origin, maxBodyBytes = 256, requiredHeaders = new[] { "x-test-content" } })
+                : Scheme<HttpSignatureAuthentication>(new {
+                    origin, maxBodyBytes = 256, requiredHeaders = new[] { "x-test-content" },
+                    credentials = new Dictionary<string, object> {
+                        ["hmac"] = new { algorithm = "hmac-sha256", key = sharedKey, claims = Claims("hmac", "writer", "write") },
+                        [ecdsaId] = new { algorithm = "ecdsa-p256-sha256", key = publicKey, claims = Claims("ecdsa", "writer", "write") }
+                    }
+                });
             var builder = WebApplication.CreateBuilder();
             builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, port, listener => listener.UseHttps(certificate)));
             builder.AddXShell(new ServerConfiguration {
                 Auth = new() {
+                    IdentityStore = useIdentityStore ? JsonStore(new { issuer = LocalIssuer, identities = new {
+                        operator1 = new { enabled = true, claims = Claims("operator", "writer", "write"), credentials = new { httpSignatures = new[] {
+                            new { keyId = "hmac", scheme = "signature", algorithm = "hmac-sha256", key = sharedKey },
+                            new { keyId = ecdsaId, scheme = "signature", algorithm = "ecdsa-p256-sha256", key = publicKey },
+                            new { keyId = "hmac", scheme = "isolated", algorithm = "hmac-sha256", key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)) }
+                        } } }
+                    } }) : null!,
                     Authentication = new() { Schemes = new() {
-                        ["api"] = ApiScheme(), ["jwt"] = JwtScheme(),
-                        ["signature"] = Scheme<HttpSignatureAuthentication>(new {
-                            origin, maxBodyBytes = 256, requiredHeaders = new[] { "x-test-content" },
-                            credentials = new Dictionary<string, object> {
-                                ["hmac"] = new { algorithm = "hmac-sha256", key = Convert.ToBase64String(hmac), claims = Claims("hmac", "writer", "write") },
-                                ["ECDSA \"\\"] = new { algorithm = "ecdsa-p256-sha256", key = Convert.ToBase64String(ecdsa.ExportSubjectPublicKeyInfo()),
-                                    claims = Claims("ecdsa", "writer", "write") }
-                            }
-                        })
+                        ["api"] = ApiScheme(), ["jwt"] = JwtScheme(), ["signature"] = signature, ["isolated"] = signature
                     } },
                     Authorization = new() { Policies = new() {
-                        ["api"] = new() { Schemes = ["api"] }, ["jwt"] = new() { Schemes = ["jwt"] }, ["signature"] = new() { Schemes = ["signature"] }
+                        ["api"] = new() { Schemes = ["api"] }, ["jwt"] = new() { Schemes = ["jwt"] }, ["signature"] = new() { Schemes = ["signature"] },
+                        ["isolated"] = new() { Schemes = ["isolated"] }
                     } }
                 },
                 Middlewares = [
                     Mount("/api-key", "api"), Mount("/bearer", "jwt"),
-                    MeMount("/signed/hmac/me", "signature", new { claims = new[] { "name", "role" } }), Mount("/signed", "signature")
+                    MeMount("/signed/hmac/me", "signature", new { claims = new[] { "name", "role" } }), Mount("/signed", "signature"),
+                    Mount("/isolated", "isolated")
                 ]
             });
             UseIssuer(builder, rsa);
@@ -373,7 +388,7 @@ namespace DProjects.XShell.Test {
                 var errors = process.StandardError.ReadToEndAsync(cancellation);
                 try {
                     await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new {
-                        apiKey = WriterKey, token = Token(rsa), hmac = Convert.ToBase64String(hmac),
+                        apiKey = WriterKey, token = Token(rsa), hmac = sharedKey, useIdentityStore, issuer = LocalIssuer,
                         ecdsa = Convert.ToBase64String(ecdsa.ExportPkcs8PrivateKey())
                     }));
                     process.StandardInput.Close();

@@ -1,10 +1,13 @@
 using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Encodings.Web;
 using DProjects.XShell.Configuration;
+using DProjects.XShell.Services.Auth.IdentityStore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -13,10 +16,14 @@ namespace DProjects.XShell.Services.Auth.Authentication {
 
     public sealed class HttpSignatureAuthentication : IAuthenticationRegistrar {
 
+        /// <summary>DI service key for the identity store signature credential source.</summary>
+        public const string IdentityStoreCredentialSource = "identityStore";
+
         // options
         private sealed class Options {
             public required string Origin { get; init; }
-            public required Dictionary<string, Definition> Credentials { get; init; }
+            [DisallowNull]
+            public Dictionary<string, Definition>? Credentials { get; init; }
             public int MaxBodyBytes { get; init; } = HttpSignatureProfile.MaximumBodyBytes;
             public string[] RequiredHeaders { get; init; } = [];
 
@@ -37,37 +44,99 @@ namespace DProjects.XShell.Services.Auth.Authentication {
                 !AuthRegistration.ValidList(signature.RequiredHeaders, false, HttpSignatureProfile.IsCoveredHeader)) {
                 throw new ServerConfigurationException($"{field}: Expected an HTTPS origin, valid body limit and coverable request headers.");
             }
-            ConfiguredCredentials<HttpSignatureCredential>.Add(builder.Services, scheme, BindSignatureKeys(signature, field));
+            if (signature.Credentials is { } inline) {
+                ConfiguredCredentials<HttpSignatureCredential>.Add(builder.Services, scheme, BindSignatureKeys(inline, field));
+            } else {
+                builder.Services.AddSingleton(new StartupValidation(services => {
+                    IdentityStoreRegistration.Validate(services, field);
+                    StartupValidation.RequireService<ICredentialSource<HttpSignatureCredential>>(services, field, IdentityStoreCredentialSource);
+                }));
+            }
             builder.Services.TryAddSingleton<HttpSignatureReplayCache>();
+            var (maxBodyBytes, requiredHeaders, useIdentityStore) = (signature.MaxBodyBytes, signature.RequiredHeaders, signature.Credentials == null);
             builder.AddScheme<HttpSignatureOptions, HttpSignatureHandler>(scheme, handler => {
                 handler.Origin = origin;
-                handler.MaxBodyBytes = signature.MaxBodyBytes;
-                handler.RequiredHeaders = signature.RequiredHeaders;
+                handler.MaxBodyBytes = maxBodyBytes;
+                handler.RequiredHeaders = requiredHeaders;
+                handler.UseIdentityStore = useIdentityStore;
             });
         }
 
         // methods (private)
-        private static IReadOnlyDictionary<string, HttpSignatureCredential> BindSignatureKeys(Options config, string field) {
+        private static IReadOnlyDictionary<string, HttpSignatureCredential> BindSignatureKeys(Dictionary<string, Options.Definition> definitions, string field) {
             // Enroll only validated public keys or sufficiently long shared secrets for the selected algorithm.
-            if (config.Credentials is not { Count: > 0 }) throw new ServerConfigurationException($"{field}.credentials: Enroll at least one signing key.");
+            if (definitions.Count == 0) throw new ServerConfigurationException($"{field}.credentials: Enroll at least one signing key.");
             var result = new Dictionary<string, HttpSignatureCredential>(StringComparer.Ordinal);
-            foreach (var (id, definition) in config.Credentials) {
+            foreach (var (id, definition) in definitions) {
                 if (!HttpSignatureProfile.IsKeyId(id) || definition == null) {
                     throw new ServerConfigurationException($"{field}.credentials: Invalid signing key identifier or definition.");
                 }
-                var bytes = Array.Empty<byte>();
-                var valid = definition.Algorithm switch {
-                    HttpSignatureProfile.Ecdsa => Credentials.TryDecode(definition.Key, 1, 256, out bytes) && IsP256(bytes),
-                    HttpSignatureProfile.Hmac => Credentials.TryDecode(definition.Key, 32, 3072, out bytes),
-                    _ => throw new ServerConfigurationException($"{field}.credentials: Unsupported HTTP Message Signature algorithm.")
-                };
-                if (!valid) throw new ServerConfigurationException($"{field}.credentials: Invalid verification key for the selected algorithm.");
-                // Normalize equivalent encodings of the public point and equivalent HMAC block keys for replay tracking.
-                var fingerprint = SignatureFingerprint(definition.Algorithm, bytes);
-                result.Add(id, new HttpSignatureCredential(definition.Algorithm, bytes, fingerprint,
+                result.Add(id, HttpSignatureCredential.Bind(definition.Algorithm, definition.Key, $"{field}.credentials", null,
                     Credentials.BindClaims(definition.Claims, $"{field}.credentials.claims")));
             }
             return result;
+        }
+    }
+
+    internal sealed class HttpSignatureOptions : AuthenticationSchemeOptions {
+        public Uri Origin { get; set; } = null!;
+        public int MaxBodyBytes { get; set; }
+        public string[] RequiredHeaders { get; set; } = [];
+        public bool UseIdentityStore { get; set; }
+    }
+
+    /// <summary>A validated signature verification key associated with an identity subject.</summary>
+    public sealed class HttpSignatureCredential {
+
+        private readonly byte[] mKey;
+        public string? Subject { get; }
+        public string Algorithm { get; }
+        internal string Fingerprint { get; }
+        internal Claim[]? InlineClaims { get; }
+
+        public HttpSignatureCredential(string subject, string algorithm, string key) : this(subject, algorithm, ReadKey(algorithm, key), null) {
+            if (!IdentityRecord.IsIdentifier(subject)) throw new ArgumentException("Expected a valid subject.", nameof(subject));
+        }
+
+        private HttpSignatureCredential(string? subject, string algorithm, byte[] key, Claim[]? inlineClaims) {
+            Subject = subject;
+            Algorithm = algorithm;
+            mKey = key;
+            Fingerprint = SignatureFingerprint(algorithm, key);
+            InlineClaims = inlineClaims;
+        }
+
+        private static byte[] ReadKey(string algorithm, string key, string? field = null) {
+            // Admit only the existing signature algorithms and their validated verification material.
+            var bytes = Array.Empty<byte>();
+            var error = algorithm switch {
+                HttpSignatureProfile.Ecdsa => Credentials.TryDecode(key, 1, 256, out bytes) && IsP256(bytes) ? null : "Invalid verification key for the selected algorithm.",
+                HttpSignatureProfile.Hmac => Credentials.TryDecode(key, 32, 3072, out bytes) ? null : "Invalid verification key for the selected algorithm.",
+                _ => "Unsupported HTTP Message Signature algorithm."
+            };
+            if (error == null) return bytes;
+            if (field == null) throw new ArgumentException(error);
+            throw new ServerConfigurationException($"{field}: {error}");
+        }
+
+        internal static HttpSignatureCredential Bind(string algorithm, string key, string field, string? subject, Claim[]? inlineClaims = null) {
+            try {
+                return new HttpSignatureCredential(subject, algorithm, ReadKey(algorithm, key, field), inlineClaims);
+            } catch (Exception exception) when (exception is CryptographicException or ArgumentException) {
+                throw new ServerConfigurationException($"{field}: Invalid verification key for the selected algorithm.");
+            }
+        }
+
+        internal bool Verify(HttpSignatureProfile.Input input) {
+            // Use the enrolled algorithm and the same binary representation as Web Crypto.
+            if (Algorithm == HttpSignatureProfile.Hmac) {
+                return input.Signature.Length == 32 &&
+                    CryptographicOperations.FixedTimeEquals(HMACSHA256.HashData(mKey, input.Payload), input.Signature);
+            }
+            if (input.Signature.Length != 64) return false;
+            using var ecdsa = ECDsa.Create();
+            ecdsa.ImportSubjectPublicKeyInfo(mKey, out _);
+            return ecdsa.VerifyData(input.Payload, input.Signature, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         }
 
         private static bool IsP256(byte[] bytes) {
@@ -81,6 +150,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         }
 
         private static string SignatureFingerprint(string algorithm, byte[] key) {
+            // Normalize equivalent encodings of the public point and equivalent HMAC block keys for replay tracking.
             if (algorithm == HttpSignatureProfile.Ecdsa) {
                 using var ecdsa = ECDsa.Create();
                 ecdsa.ImportSubjectPublicKeyInfo(key, out _);
@@ -95,28 +165,8 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         }
     }
 
-    internal sealed class HttpSignatureOptions : AuthenticationSchemeOptions {
-        public Uri Origin { get; set; } = null!;
-        public int MaxBodyBytes { get; set; }
-        public string[] RequiredHeaders { get; set; } = [];
-    }
-
-    internal sealed record HttpSignatureCredential(string Algorithm, byte[] Key, string Fingerprint, Claim[] Claims) {
-        internal bool Verify(HttpSignatureProfile.Input input) {
-            // Use the enrolled algorithm and the same binary representation as Web Crypto.
-            if (Algorithm == HttpSignatureProfile.Hmac) {
-                return input.Signature.Length == 32 &&
-                    CryptographicOperations.FixedTimeEquals(HMACSHA256.HashData(Key, input.Payload), input.Signature);
-            }
-            if (input.Signature.Length != 64) return false;
-            using var ecdsa = ECDsa.Create();
-            ecdsa.ImportSubjectPublicKeyInfo(Key, out _);
-            return ecdsa.VerifyData(input.Payload, input.Signature, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
-        }
-    }
-
     internal sealed class HttpSignatureHandler(IOptionsMonitor<HttpSignatureOptions> options, ILoggerFactory logger, UrlEncoder encoder,
-        ICredentialSource<HttpSignatureCredential> credentials, HttpSignatureReplayCache replay) :
+        HttpSignatureReplayCache replay) :
         AuthenticationHandler<HttpSignatureOptions>(options, logger, encoder) {
 
         protected override async Task<AuthenticateResult> HandleAuthenticateAsync() {
@@ -124,8 +174,8 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             if (!Request.Headers.ContainsKey("Signature-Input") && !Request.Headers.ContainsKey("Signature")) return AuthenticateResult.NoResult();
             var now = TimeProvider.GetUtcNow().ToUnixTimeSeconds();
             if (!HttpSignatureProfile.TryRead(Request, Options, now, out var input)) return InvalidSignature();
-            var registered = await credentials.GetAsync(Scheme.Name, Context.RequestAborted);
-            if (!registered.TryGetValue(input.KeyId, out var credential) || credential.Algorithm != input.Algorithm) return InvalidSignature();
+            var credential = await FindCredentialAsync(input.KeyId);
+            if (credential == null || credential.Algorithm != input.Algorithm) return InvalidSignature();
             try {
                 if (!credential.Verify(input) || !await VerifyBodyAsync(input.Digest)) return InvalidSignature();
             } catch (Exception exception) when (exception is CryptographicException or IOException) {
@@ -136,11 +186,47 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             if (!replay.TryAccept(Context, credential.Fingerprint, input.Nonce, input.Expires, TimeProvider.GetUtcNow().ToUnixTimeSeconds())) {
                 return InvalidSignature();
             }
-            return AuthenticateResult.Success(new AuthenticationTicket(Credentials.CreatePrincipal(Scheme.Name, credential.Claims), Scheme.Name));
+            var principal = Options.UseIdentityStore ? await ResolveIdentityAsync(credential, input.Expires) :
+                credential.InlineClaims is { } claims ? Credentials.CreatePrincipal(Scheme.Name, claims) : null;
+            return principal == null ? InvalidSignature() : AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name));
         }
 
         // methods (private)
         private static AuthenticateResult InvalidSignature() => AuthenticateResult.Fail("Invalid HTTP Message Signature.");
+
+        private async ValueTask<HttpSignatureCredential?> FindCredentialAsync(string keyId) {
+            // Resolve exactly one source in the request scope, keeping store failures generic.
+            var services = Context.RequestServices;
+            var cancellation = Context.RequestAborted;
+            try {
+                var source = Options.UseIdentityStore
+                    ? services.GetRequiredKeyedService<ICredentialSource<HttpSignatureCredential>>(HttpSignatureAuthentication.IdentityStoreCredentialSource)
+                    : services.GetRequiredService<ICredentialSource<HttpSignatureCredential>>();
+                var registered = await source.GetAsync(Scheme.Name, cancellation);
+                cancellation.ThrowIfCancellationRequested();
+                return registered.GetValueOrDefault(keyId);
+            } catch (Exception) when (Options.UseIdentityStore) {
+                cancellation.ThrowIfCancellationRequested();
+                return null;
+            }
+        }
+
+        private async ValueTask<ClaimsPrincipal?> ResolveIdentityAsync(HttpSignatureCredential credential, long expires) {
+            // The verification key only names a subject. Read current identity metadata after replay admission.
+            if (credential.Subject is not { } subject) return null;
+            var cancellation = Context.RequestAborted;
+            try {
+                var store = Context.RequestServices.GetRequiredService<IIdentityStore>();
+                var identity = await store.FindAsync(subject, cancellation);
+                cancellation.ThrowIfCancellationRequested();
+                if (identity is not { Enabled: true } || identity.Subject != subject) return null;
+                var principal = Credentials.CreateIdentityPrincipal(Scheme.Name, store.Issuer, identity);
+                return expires > TimeProvider.GetUtcNow().ToUnixTimeSeconds() ? principal : null;
+            } catch (Exception) {
+                cancellation.ThrowIfCancellationRequested();
+                return null;
+            }
+        }
 
         private async Task<bool> VerifyBodyAsync(byte[] expectedDigest) {
             // Bound what authentication reads, and leave the exact bytes available to downstream consumers.

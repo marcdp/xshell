@@ -19,6 +19,14 @@ $demoApiKey = 'xshell-security-demo-key'
 dotnet build src/DProjects.XShell -c Release
 $env:TEST_USER_PASSWORD_HASH = dotnet run --project src/DProjects.XShell -c Release --no-build --no-launch-profile -- hash-password
 if ($LASTEXITCODE -ne 0) { throw 'Password provisioning failed.' }
+$env:XSHELL_DEMO_SIGNATURE_HMAC_KEY = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$demoSigningKey = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+try {
+    $env:XSHELL_DEMO_SIGNATURE_P256_PUBLIC_KEY = [Convert]::ToBase64String($demoSigningKey.ExportSubjectPublicKeyInfo())
+    $demoSigningPrivateKey = [Convert]::ToBase64String($demoSigningKey.ExportPkcs8PrivateKey())
+} finally {
+    $demoSigningKey.Dispose()
+}
 
 $demoServer = Start-Job -WorkingDirectory (Get-Location).Path -ScriptBlock {
     dotnet run --project src/DProjects.XShell -c Release --no-launch-profile -- server --config config/server.demo.secured.jsonc
@@ -37,7 +45,10 @@ curl.exe --user test-user "$env:XSHELL_DEMO_ORIGIN/api/auth/basic/me"
 ```
 
 The API key and Basic requests to `/me` return the same `test-user` subject, issuer, `name` and `role` claims, and null expiration. Curl prompts for
-the demo password. The protected URLs require credentials and return `401` to anonymous requests. Use `Stop-Job $demoServer` when you finish.
+the demo password. For the signature variant, use a Vault `httpSignature` Connection scoped to `/api/auth/signature/me` on the same origin.
+Provision `demo-p256` with algorithm `ecdsa-p256-sha256` and `$demoSigningPrivateKey`, or `demo-hmac` with algorithm `hmac-sha256` and
+`XSHELL_DEMO_SIGNATURE_HMAC_KEY`. Authenticated Fetch returns the same identity with either signing key. Keep the signing material private.
+The protected URLs return `401` to anonymous requests. Use `Stop-Job $demoServer` when you finish.
 
 ## Private configuration
 
@@ -275,7 +286,9 @@ authorization evaluates it. Interactive login and token issuance remain [propose
 ## HTTP Message Signatures
 
 `HttpSignatureAuthentication` registers a handler that verifies the [Vault RFC 9421 profile](100-vault.md#http-message-signature) with the `xshell` label and
-`xshell-v1` tag. Enroll each key under its exact case-sensitive `keyId`. Each enrollment binds one algorithm and a set of server-controlled claims.
+`xshell-v1` tag. Each enrollment binds an exact case-sensitive `keyId` and one algorithm to its verification key. A scheme uses its inline
+`credentials` when provided and uses the Identity Store when omitted. Inline credentials can carry their own claims. Store enrollments take
+claims from the current identity and reject a missing, disabled, or unavailable identity.
 
 | Algorithm | Server `key` | Vault `key` |
 | --- | --- | --- |
@@ -286,6 +299,12 @@ Prefer ECDSA when the verifier only needs a public key. To rotate either type, e
 the retired key ID and restart. The server rejects the Vault client’s ML-DSA algorithms. Native .NET 10 ML-DSA support depends on the platform’s
 cryptographic library and is unavailable on some supported host platforms. [Platform support](https://learn.microsoft.com/dotnet/standard/security/cross-platform-cryptography)
 
+To enroll keys in the Identity Store, put `httpSignatures` under an identity’s `credentials`. Each key specifies the exact named signature
+scheme that uses the store. Key IDs are unique per scheme and equivalent verification keys are rejected across the JSON store. The
+secured demo enrolls both algorithms on `test-user` alongside its API key and password. Its signature scheme configures `origin` and omits
+inline `credentials`. Custom registrars can register a keyed `ICredentialSource<HttpSignatureCredential>` with
+`HttpSignatureAuthentication.IdentityStoreCredentialSource` and return subject-bound credentials for the requested scheme.
+
 Set `origin` to the canonical public HTTPS origin, including any nondefault port. The signature covers the method, full public target URI
 including the encoded path and query, and SHA-256 `Content-Digest` including for empty bodies. The verifier also requires coverage for
 `Content-Type`, `Content-Encoding`, and `Content-Range` when present. Put any additional operation-sensitive headers in `requiredHeaders` as
@@ -293,7 +312,8 @@ lowercase names and send them in the signed request. The host verifies the exact
 8 MiB and accepts values from zero to 8,388,608 bytes. Application and transport limits can be lower.
 
 The verifier permits a maximum signature lifetime of 60 seconds and a creation timestamp up to five seconds ahead of server time. Nonces are
-consumed after signature and content verification. Keep host clocks synchronized. The bounded replay cache is local to one process and expires
+consumed after signature and content verification, before any store identity lookup. A retry after a store failure needs a fresh signature.
+Keep host clocks synchronized. The bounded replay cache is local to one process and expires
 entries with their signatures. A full cache rejects new signatures. A restart loses active nonce history. Deploy this profile on a single
 verifier process when replay protection is required across all requests. A multi-instance deployment needs a shared atomic nonce store.
 

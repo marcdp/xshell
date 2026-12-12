@@ -19,6 +19,7 @@ const dynamicResourcesHandler = "DProjects.XShell.Middlewares.DevelopmentMiddlew
 const staticFilesHandler = "DProjects.XShell.Middlewares.StaticFilesMiddleware";
 const identityStoreHandler = "DProjects.XShell.Services.Auth.IdentityStore.JsonIdentityStoreRegistrar";
 const apiKeyHandler = "DProjects.XShell.Services.Auth.Authentication.ApiKeyAuthentication";
+const httpSignatureHandler = "DProjects.XShell.Services.Auth.Authentication.HttpSignatureAuthentication";
 const httpBasicHandler = "DProjects.XShell.Services.Auth.Authentication.HttpBasicAuthentication";
 let directory;
 
@@ -115,6 +116,8 @@ test("server rejects obsolete and invalid auth declarations before listening", (
         [{ auth: { loginProvider: {} } }, "$.auth.loginProvider"],
         [{ auth: { authentication: { defaultScheme: "missing" } } }, "auth.authentication.defaultScheme"],
         [{ auth: { authentication: { schemes: { demo: { handler: apiKeyHandler, options: {} } } } } }, "options: A required IIdentityStore service"],
+        [{ auth: { authentication: { schemes: { demo: { handler: httpSignatureHandler, options: { origin: "https://identity.test" } } } } } },
+            "options: A required IIdentityStore service"],
         [{ auth: { authentication: { schemes: { demo: { handler: httpBasicHandler, options: {} } } } } }, "options: A required IIdentityStore service"],
         [{ auth: { authentication: { schemes: { demo: { handler: apiKeyHandler, options: { credentialSource: "identityStore" } } } } } }, "options.credentialSource"],
         [{ auth: { authentication: { schemes: { demo: { implementation: "api-key", options: {} } } } } }, "$.auth.authentication.schemes.demo.implementation"],
@@ -206,6 +209,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
     mkdirSync(repositoryDirectory);
     writeFileSync(join(repositoryDirectory, "index.json"), '{"modules":{}}');
     const verifier = createHash("sha256").update("test-bootstrap-privacy").digest("base64");
+    const signatureVerifier = createHash("sha256").update("test-signature-bootstrap-privacy").digest("base64");
     const passwordVerifier = "AQAAAAIAAYagAAAAEJ/wbKCkjewyfU3SzVwsKPvD8Im44aMPU2OOwzRAqKOllsRKmpMSq0DYtIoMWIkglA==";
     const config = writeConfig("private-host.jsonc", {
         server: { environment: "Development" },
@@ -215,12 +219,17 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
                     "private-store-subject": { enabled: true, claims: [{ type: "name", value: "private-store-claim" }],
                         credentials: {
                             apiKeys: [{ id: "private-store-key-id", scheme: "local", secretHash: "${env:XSHELL_TEST_STORE_VERIFIER}" }],
+                            httpSignatures: [{ keyId: "private-store-signature-id", scheme: "signed", algorithm: "hmac-sha256",
+                                key: "${env:XSHELL_TEST_SIGNATURE_VERIFIER}" }],
                             password: { hash: "${env:XSHELL_TEST_PASSWORD_VERIFIER}" }
                         }
                     }
                 }
             } },
-            authentication: { schemes: { local: { handler: apiKeyHandler, options: {} } } }
+            authentication: { schemes: {
+                local: { handler: apiKeyHandler, options: {} },
+                signed: { handler: httpSignatureHandler, options: { origin: "https://private-store-issuer.test" } }
+            } }
         },
         middlewares: [{
             handler: dynamicResourcesHandler,
@@ -253,7 +262,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
     });
     const { child, url } = await startServer(config, {
         ...env, XSHELL_TEST_TEMP_DIR: "private-storage-location", XSHELL_TEST_FILESYSTEM_DIR: pathToFileURL(filesystemDirectory).href,
-        XSHELL_TEST_STORE_VERIFIER: verifier, XSHELL_TEST_PASSWORD_VERIFIER: passwordVerifier
+        XSHELL_TEST_STORE_VERIFIER: verifier, XSHELL_TEST_PASSWORD_VERIFIER: passwordVerifier, XSHELL_TEST_SIGNATURE_VERIFIER: signatureVerifier
     });
     try {
         const base = url + "/demo";
@@ -286,6 +295,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
             assert.doesNotMatch(body, /private-storage-location|private-filesystem-location|private-host\.jsonc|fileSizeLimit|private-store-|identityStore|secretHash/);
             assert.ok(!body.includes(verifier));
             assert.ok(!body.includes(passwordVerifier));
+            assert.ok(!body.includes(signatureVerifier));
         }
 
         const payload = new FormData();

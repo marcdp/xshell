@@ -1,0 +1,193 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using DProjects.XShell.Configuration;
+using DProjects.XShell.Services.Auth.Authentication;
+using DProjects.XShell.Services.Auth.IdentityStore;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace DProjects.XShell.Test {
+
+    public sealed partial class ServerSecurityTests {
+
+        [Fact]
+        public async Task StoreSignaturesReadCurrentIdentityFromScopedServices() {
+            // Register an asynchronous source and store from a custom registrar with request-scoped lifetimes.
+            var builder = CreateBuilder();
+            var key = RandomNumberGenerator.GetBytes(32);
+            builder.AddXShell(new ServerConfiguration {
+                Auth = new() {
+                    IdentityStore = new() { Handler = typeof(SignatureStoreRegistrar).AssemblyQualifiedName!,
+                        Options = JsonSerializer.SerializeToElement(new { key = Convert.ToBase64String(key) }) },
+                    Authentication = new() { Schemes = new() { ["signed"] = SignatureScheme() } },
+                    Authorization = new() { Policies = new() { ["signed"] = new() { Schemes = ["signed"], Roles = ["admin"] } } }
+                },
+                Middlewares = [MeMount("/me", "signed", new { claims = new[] { "name", "role", "key" } })]
+            });
+            await using var app = builder.Build();
+            // TestServer omits the raw target that Kestrel supplies for signature verification.
+            app.Use(async (context, next) => {
+                context.Features.Get<IHttpRequestFeature>()!.RawTarget = "/me";
+                await next(context);
+            });
+            app.UseXShell();
+            await app.StartAsync(TestContext.Current.CancellationToken);
+            using var client = Client(app);
+            var state = app.Services.GetRequiredService<SignatureStoreState>();
+
+            // Failed signatures must not trigger the identity lookup or consume the nonce of a valid request.
+            var nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(10)) + "AA";
+            using var badSignature = await SendSignedAsync(client, RandomNumberGenerator.GetBytes(32), nonce);
+            await AssertRejected(badSignature, HttpStatusCode.Unauthorized);
+            Assert.Equal(0, state.Lookups);
+            using var disabled = await SendSignedAsync(client, key, nonce);
+            await AssertRejected(disabled, HttpStatusCode.Unauthorized);
+            state.Identity = new("member", true, [new("name", "Current name"), new("role", "admin")]);
+            using var replayed = await SendSignedAsync(client, key, nonce);
+            await AssertRejected(replayed, HttpStatusCode.Unauthorized);
+            Assert.Equal(1, state.Lookups);
+
+            // The authorized response uses current claims and never serializes the fingerprint or verification key.
+            using var enabled = await SendSignedAsync(client, key);
+            using var identity = await ReadIdentity(enabled);
+            AssertIdentity(identity.RootElement, LocalIssuer, "member", null, ("name", "Current name"), ("role", "admin"));
+            Assert.DoesNotContain(Convert.ToBase64String(key), identity.RootElement.GetRawText());
+            state.Identity = null;
+            using var missing = await SendSignedAsync(client, key);
+            await AssertRejected(missing, HttpStatusCode.Unauthorized);
+            state.Unavailable = true;
+            using var unavailable = await SendSignedAsync(client, key);
+            await AssertRejected(unavailable, HttpStatusCode.Unauthorized);
+        }
+
+        [Theory]
+        [InlineData("null")]
+        [InlineData("{}")]
+        [InlineData("[]")]
+        public void StoreSignaturesRejectInvalidInlineOptions(string credentials) {
+            var scheme = SignatureScheme();
+            var config = new ServerConfiguration { Auth = new() {
+                IdentityStore = JsonStore(new { issuer = LocalIssuer, identities = new { } }),
+                Authentication = new() { Schemes = new() { ["signed"] = new() { Handler = scheme.Handler,
+                    Options = JsonSerializer.Deserialize<JsonElement>($$"""{"origin":"https://localhost","credentials":{{credentials}}}""") } } }
+            } };
+            Assert.Contains("options.credentials", Assert.Throws<ServerConfigurationException>(() => CreateBuilder().AddXShell(config)).Message);
+        }
+
+        [Theory]
+        [InlineData(null, "IIdentityStore")]
+        [InlineData(typeof(StoreOnlyRegistrar), "ICredentialSource")]
+        public async Task StoreSignaturesRequireDependenciesAtStartup(Type? registrarType, string dependency) {
+            var builder = CreateBuilder();
+            builder.AddXShell(new ServerConfiguration { Auth = new() {
+                IdentityStore = registrarType == null ? null! : new() { Handler = registrarType.AssemblyQualifiedName!, Options = JsonSerializer.SerializeToElement(new { }) },
+                Authentication = new() { Schemes = new() { ["signed"] = SignatureScheme() } }
+            } });
+            await using var app = builder.Build();
+            Assert.Contains(dependency, Assert.Throws<ServerConfigurationException>(app.UseXShell).Message);
+        }
+
+        [Theory]
+        [InlineData("ml-dsa-65", "Unsupported HTTP Message Signature algorithm")]
+        [InlineData("ecdsa-p256-sha256", "Invalid verification key")]
+        [InlineData("hmac-sha256", "Invalid verification key")]
+        public void StoreSignaturesRedactMalformedMaterial(string algorithm, string expected) {
+            var error = Assert.Throws<ServerConfigurationException>(() => CreateBuilder().AddXShell(new ServerConfiguration { Auth = new() {
+                IdentityStore = SignatureStore(new { keyId = "key", scheme = "signed", algorithm, key = "private-marker" })
+            } }));
+            Assert.Contains(expected, error.Message);
+            Assert.DoesNotContain("private-marker", error.Message);
+        }
+
+        [Fact]
+        public void StoreSignaturesRejectEquivalentVerificationKeysAcrossSchemes() {
+            // Short HMAC keys and their zero-padded equivalents have the same verification behavior.
+            var key = RandomNumberGenerator.GetBytes(32);
+            var padded = new byte[64];
+            key.CopyTo(padded, 0);
+            var error = Assert.Throws<ServerConfigurationException>(() => CreateBuilder().AddXShell(new ServerConfiguration { Auth = new() {
+                IdentityStore = SignatureStore(new { keyId = "first", scheme = "signed", algorithm = "hmac-sha256", key = Convert.ToBase64String(key) },
+                    new { keyId = "second", scheme = "other", algorithm = "hmac-sha256", key = Convert.ToBase64String(padded) })
+            } }));
+            Assert.Contains("distinct verification keys", error.Message);
+        }
+
+        [Fact]
+        public async Task StoreSignaturesRejectEnrollmentForAnInlineScheme() {
+            var builder = CreateBuilder();
+            var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+            builder.AddXShell(new ServerConfiguration { Auth = new() {
+                IdentityStore = SignatureStore(new { keyId = "key", scheme = "signed", algorithm = "hmac-sha256", key }),
+                Authentication = new() { Schemes = new() { ["signed"] = Scheme<HttpSignatureAuthentication>(new {
+                    origin = "https://localhost", credentials = new { key = new { algorithm = "hmac-sha256", key } }
+                }) } }
+            } });
+            await using var app = builder.Build();
+            Assert.Contains("credentials.httpSignatures.scheme", Assert.Throws<ServerConfigurationException>(app.UseXShell).Message);
+        }
+
+        private static ServerConfiguration.AuthenticationScheme SignatureScheme() => Scheme<HttpSignatureAuthentication>(new { origin = "https://localhost" });
+
+        private static ServerConfiguration.IdentityStoreOptions SignatureStore(params object[] httpSignatures) =>
+            JsonStore(new { issuer = LocalIssuer, identities = new { member = new { enabled = true, credentials = new { httpSignatures } } } });
+
+        private static async Task<HttpResponseMessage> SendSignedAsync(HttpClient client, byte[] key, string? nonce = null) {
+            // Sign an empty GET using the existing canonical request representation to exercise the scoped store.
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/me");
+            nonce ??= Convert.ToHexString(RandomNumberGenerator.GetBytes(10)) + "AA";
+            var digest = $"sha-256=:{Convert.ToBase64String(SHA256.HashData([]))}:";
+            var created = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var parameters = $"(\"@method\" \"@target-uri\" \"content-digest\");created={created};expires={created + 60};nonce=\"{nonce}\";alg=\"hmac-sha256\";keyid=\"key\";tag=\"xshell-v1\"";
+            var payload = $"\"@method\": GET\n\"@target-uri\": https://localhost/me\n\"content-digest\": {digest}\n\"@signature-params\": {parameters}";
+            var signature = Convert.ToBase64String(HMACSHA256.HashData(key, Encoding.ASCII.GetBytes(payload)));
+            request.Headers.Add("Content-Digest", digest);
+            request.Headers.Add("Signature-Input", "xshell=" + parameters);
+            request.Headers.Add("Signature", $"xshell=:{signature}:");
+            return await client.SendAsync(request, TestContext.Current.CancellationToken);
+        }
+
+        public sealed class SignatureStoreRegistrar : IIdentityStoreRegistrar {
+            private sealed class Options {
+                public required string Key { get; init; }
+            }
+
+            public void Register(IServiceCollection services, RegistrarOptions options) {
+                var credential = new HttpSignatureCredential("member", "hmac-sha256", options.Bind<Options>().Key);
+                services.AddSingleton<SignatureStoreState>();
+                services.AddScoped<IIdentityStore, SignatureStoreProvider>();
+                services.AddKeyedScoped<ICredentialSource<HttpSignatureCredential>>(HttpSignatureAuthentication.IdentityStoreCredentialSource,
+                    (_, _) => new SignatureSource(credential));
+            }
+        }
+
+        private sealed class SignatureStoreState {
+            internal volatile IdentityRecord? Identity = new("member", false, []);
+            internal int Lookups;
+            internal volatile bool Unavailable;
+        }
+
+        private sealed class SignatureStoreProvider(SignatureStoreState state) : IIdentityStore {
+            public string Issuer => LocalIssuer;
+
+            public async ValueTask<IdentityRecord?> FindAsync(string subject, CancellationToken cancellationToken) {
+                await Task.Yield();
+                cancellationToken.ThrowIfCancellationRequested();
+                Interlocked.Increment(ref state.Lookups);
+                if (state.Unavailable) throw new InvalidOperationException("private-provider-marker");
+                return state.Identity;
+            }
+        }
+
+        private sealed class SignatureSource(HttpSignatureCredential credential) : ICredentialSource<HttpSignatureCredential> {
+            public async ValueTask<IReadOnlyDictionary<string, HttpSignatureCredential>> GetAsync(string scheme, CancellationToken cancellationToken) {
+                await Task.Yield();
+                cancellationToken.ThrowIfCancellationRequested();
+                return scheme == "signed" ? new Dictionary<string, HttpSignatureCredential> { ["key"] = credential } :
+                    new Dictionary<string, HttpSignatureCredential>();
+            }
+        }
+    }
+}

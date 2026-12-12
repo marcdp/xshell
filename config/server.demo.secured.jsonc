@@ -20,6 +20,12 @@
                     "options": {
                         "realm": "XShell local demo"
                     }
+                },
+                "http-signature": {
+                    "handler": "DProjects.XShell.Services.Auth.Authentication.HttpSignatureAuthentication",
+                    "options": {
+                        "origin": "${env:XSHELL_DEMO_ORIGIN}"
+                    }
                 }
             }
         },
@@ -37,6 +43,10 @@
                 },
                 "basic-admin-only": {
                     "schemes": ["http-basic"],
+                    "roles": ["admin"]
+                },
+                "signature-admin-only": {
+                    "schemes": ["http-signature"],
                     "roles": ["admin"]
                 }
             }
@@ -61,7 +71,21 @@
                                     "secretHash": "zJSii9o1mSb7+mB8Cuu+kWngTu/voFu5x5bsDqLGGlk=" // SHA-256 of the fixed localhost demo key
                                 }
                             ],
-                            "password": {"hash": "${env:TEST_USER_PASSWORD_HASH}"}
+                            "password": {"hash": "${env:TEST_USER_PASSWORD_HASH}"},
+                            "httpSignatures": [
+                                {
+                                    "keyId": "demo-p256",
+                                    "scheme": "http-signature",
+                                    "algorithm": "ecdsa-p256-sha256",
+                                    "key": "${env:XSHELL_DEMO_SIGNATURE_P256_PUBLIC_KEY}"
+                                },
+                                {
+                                    "keyId": "demo-hmac",
+                                    "scheme": "http-signature",
+                                    "algorithm": "hmac-sha256",
+                                    "key": "${env:XSHELL_DEMO_SIGNATURE_HMAC_KEY}"
+                                }
+                            ]
                         }
                     }
                 }
@@ -71,6 +95,12 @@
 
     // middlewares
     "middlewares": [
+        {
+            "path": "/api/auth/signature/me",
+            "handler": "DProjects.XShell.Middlewares.MeMiddleware",
+            "authorization": "signature-admin-only",
+            "options": {"claims": ["name", "role"]}
+        },
         {
             "path": "/api/auth/basic/me",
             "handler": "DProjects.XShell.Middlewares.MeMiddleware",

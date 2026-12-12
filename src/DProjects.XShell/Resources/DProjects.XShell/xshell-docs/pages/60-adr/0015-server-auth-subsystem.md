@@ -2,7 +2,8 @@
 
 ## Status
 
-Configuration consolidation, class-based authentication registration, and the optional JSON Identity Store with API key and HTTP Basic integration are implemented.
+Configuration consolidation, class-based authentication registration, and the optional JSON Identity Store with API key, HTTP Basic, and
+HTTP Message Signature integration are implemented.
 The Login Provider, challenge protocol and token lifecycle remain proposed.
 
 ## Context
@@ -71,7 +72,17 @@ The host rejects invalid inline credentials and requires the Identity Store and 
 The obsolete `credentialSource` option is rejected. Each stored credential references a subject and an exact scheme name.
 After key verification, the handler reads the identity’s current status and claims from the store, derives the issuer and subject
 claims from authoritative metadata, and establishes the principal. Authorization and `MeMiddleware` consume that principal through the existing
-pipeline. External JWT Bearer and HTTP Message Signature schemes retain their existing trust and credential configuration.
+pipeline. External JWT Bearer schemes retain their own trust configuration.
+
+### HTTP Message Signatures
+
+The signature registrar uses inline `credentials` when provided and the Identity Store when omitted. A local identity can own multiple keys,
+each enrolled with a case-sensitive key ID, a named scheme, an algorithm, and verification material. The JSON registrar rejects equivalent
+key reuse across enrollments and validates scheme references before listening. The specialized credential source resolves keys per scheme.
+
+The handler uses the existing wire profile, cryptographic verification, and replay cache. It admits the nonce after signature and body
+verification, then reads the current identity and checks its status. API keys and HTTP Message Signatures use the same authoritative
+principal construction for store identities. Inline signature schemes retain their standalone configuration and claims.
 
 ### Local passwords and HTTP Basic
 
@@ -120,7 +131,8 @@ Client token handling belongs behind the Vault Connection and authenticated requ
 The `auth` nesting is a breaking configuration change. The schema and host reject the former top-level sections. Existing host integration and
 middleware policy references retain their semantics.
 
-The optional Identity Store gives standalone deployments a shared source of local identities for API key and HTTP Basic authentication. The JSON implementation
+The optional Identity Store gives standalone deployments a shared source of local identities for API key, HTTP Basic, and HTTP Message
+Signature authentication. The JSON implementation
 applies account and credential changes on restart. Future interactive mechanisms can share persistence and credential services while keeping the
 Login Provider independent of request authentication handlers.
 
