@@ -2,7 +2,8 @@
 
 ## Status
 
-Configuration consolidation and class-based authentication registration implemented. The Login Provider, challenge protocol and token lifecycle remain proposed.
+Configuration consolidation, class-based authentication registration, and the optional JSON Identity Store with API key integration are implemented.
+The Login Provider, challenge protocol and token lifecycle remain proposed.
 
 ## Context
 
@@ -21,6 +22,10 @@ Group private server security configuration under an optional `auth` section:
 ```jsonc
 {
     "auth": {
+        "identityStore": {
+            "handler": "DProjects.XShell.Services.Auth.IdentityStore.JsonIdentityStoreRegistrar",
+            "options": { "issuer": "https://identity.example", "identities": {} }
+        },
         "authentication": {
             "schemes": {
                 // Named HTTP request authentication schemes.
@@ -30,20 +35,15 @@ Group private server security configuration under an optional `auth` section:
             "policies": {
                 // Named authorization policies.
             }
-        },
-        "loginProvider": {
-            "implementation": "json",
-            "options": {
-                // Private local users and token settings.
-            }
         }
     }
 }
 ```
 
-The example includes the proposed `loginProvider` field. Phase one accepts `auth.authentication` and `auth.authorization` and preserves the
-existing authentication defaults and authorization policy semantics.
+All three sections are optional. Authentication defaults and authorization policy semantics follow native ASP.NET Core registration.
 
+- **Identity Store** persists and retrieves local identities, their status, ordered claims and associated credentials. An issuer and subject identify
+  a principal. `IIdentityStore` exposes read-only identity metadata, and specialized credential sources retrieve verifiers scoped to a scheme.
 - **Authentication** validates incoming HTTP credentials using native ASP.NET Core schemes where applicable and establishes a standard `ClaimsPrincipal`.
 - **Authorization** evaluates named access policies against authenticated claims, roles and other requirements.
 - **Login Provider** is an optional service, represented by the proposed `ILoginProvider`, that orchestrates interactive authentication and issues and refreshes tokens. HTTP middleware exposes the service without owning its workflows.
@@ -55,6 +55,18 @@ Functional middleware continues to consume `HttpContext.User` and existing autho
 Each declared authentication scheme names a `handler` class and its `options`. XShell resolves `IAuthenticationRegistrar` implementations at
 startup using the same class resolution as middleware. Each registrar binds and validates its options and registers a native ASP.NET Core
 handler under the configured scheme name. Authorization policies continue to refer to scheme names.
+
+### Local identities and API keys
+
+XShell resolves the optional `IIdentityStoreRegistrar` from trusted private configuration and installed assemblies at startup, before registering
+authentication schemes. The registrar owns its options and registers the store and supported credential sources through native DI. The built-in
+JSON registrar validates enrollments and holds an immutable snapshot. The final host validates the runtime registrations and named scheme references
+before listening.
+
+An API key scheme selects either its inline credentials or the Identity Store source. Each stored credential references a subject and an exact
+scheme name. After key verification, the handler reads the identity’s current status and claims from the store, derives the issuer and subject
+claims from authoritative metadata, and establishes the principal. Authorization and `MeMiddleware` consume that principal through the existing
+pipeline. External JWT Bearer and HTTP Message Signature schemes retain their existing trust and credential configuration.
 
 ### Interactive authentication
 
@@ -69,7 +81,9 @@ Start with dynamic form challenges containing field names, types, labels and req
 
 ### Initial implementation
 
-Provide a private JSON-configured Login Provider for small controlled deployments. Define local users, stable subjects, salted password hashes and server-assigned claims. Use established password hashing and cryptographic libraries, HTTPS, rate limiting, generic failures and protected signing keys. Do not log credentials or tokens.
+The proposed Login Provider can use the existing Identity Store to resolve local subjects, status and claims. A future password credential source
+can supply salted password hashes for eligible subjects. Use established password hashing and cryptographic libraries, HTTPS, rate limiting, generic
+failures and protected signing keys. Do not log credentials or tokens.
 
 Issue a short-lived signed JWT access token (for example, 15 minutes) and a separately scoped signed refresh token with fixed expiration (for example, seven days). Lifetimes are configurable. Enforce separate validation rules for token purpose, signature, trusted algorithm, issuer, audience and expiration. Explicit local JWT trust must not require an OIDC discovery server.
 
@@ -92,7 +106,9 @@ Client token handling belongs behind the Vault Connection and authenticated requ
 The `auth` nesting is a breaking configuration change. The schema and host reject the former top-level sections. Existing host integration and
 middleware policy references retain their semantics.
 
-The optional Login Provider permits standalone deployments and future authentication mechanisms without coupling functional middleware to credential issuance. Local password validation, token issuance and challenge integrity are security-sensitive responsibilities.
+The optional Identity Store gives standalone deployments a shared source of local identities for API key authentication. The JSON implementation
+applies account and credential changes on restart. Future interactive mechanisms can share persistence and credential services while keeping the
+Login Provider independent of request authentication handlers.
 
 Stateless refresh lacks individual session revocation and replay detection; issued access tokens normally remain valid until expiry. This is a scoped trade-off, not a security guarantee for public production deployments.
 
@@ -101,10 +117,11 @@ Membership administration, registration, account recovery, MFA, passkeys, federa
 ## Implementation and validation
 
 1. Implemented the server configuration consolidation while preserving existing behavior.
-2. Define the optional Login Provider and challenge protocol with HTTP exposure.
-3. Implement the local password provider and shared validation capabilities where needed.
-4. Implement token issuance, independent validation, bounded renewal and Vault integration.
-5. Extend existing security, configuration and middleware tests. Add tests for login failure, rate limiting, challenge integrity, token purpose and expiry, claim changes during refresh, optional-provider deployments and Vault locking.
+2. Implemented the optional Identity Store, JSON persistence, and scheme-scoped API key authentication. Added coverage for custom registration,
+   identity lookup, configuration validation, credential isolation, authorization and privacy.
+3. Proposed defining the optional Login Provider and challenge protocol with HTTP exposure.
+4. Proposed a local password provider and shared validation capabilities where needed.
+5. Proposed token issuance, independent validation, bounded renewal and Vault integration, with regression tests for the interactive flows.
 
 Review the remaining proposal as later phases are implemented and validated.
 

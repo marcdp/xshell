@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using DProjects.XShell.Configuration;
 using DProjects.XShell.Services.Auth.Authentication;
+using DProjects.XShell.Services.Auth.IdentityStore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -17,6 +18,7 @@ namespace DProjects.XShell.Services.Auth {
         private const string CorsPolicy = "DProjects.XShell.Cors";
 
         private sealed record TrustedProxySettings(ForwardedHeadersOptions Options);
+        internal sealed record StartupValidation(Action<IServiceProvider> Validate);
 
         internal static void Add(WebApplicationBuilder builder, ServerConfiguration configuration) {
             // Register native policies and schemes before the builder creates the host's service provider.
@@ -26,6 +28,7 @@ namespace DProjects.XShell.Services.Auth {
             if (settings?.Schemes == null) throw new ServerConfigurationException("auth.authentication: Expected an object with a schemes object.");
             if (authorization?.Policies == null) throw new ServerConfigurationException("auth.authorization: Expected an object with a policies object.");
             var services = builder.Services;
+            if (auth.IdentityStore is { } store) AddIdentityStore(services, store);
             var defaults = new[] { settings.DefaultScheme, settings.DefaultAuthenticateScheme, settings.DefaultChallengeScheme, settings.DefaultForbidScheme };
             if (defaults.Any(value => value != null && !IsName(value))) throw new ServerConfigurationException("auth.authentication: Invalid default scheme name.");
             if (settings.Schemes.Count != 0 || authorization.Policies.Count != 0 || defaults.Any(value => value != null) ||
@@ -56,6 +59,15 @@ namespace DProjects.XShell.Services.Auth {
         internal static AuthorizationPolicy?[] Use(WebApplication app, MiddlewareRegistration[] registrations, string[] schemeNames, string[] policyNames, bool hasCors) {
             // Resolve names against the final ASP.NET Core DI registrations, including schemes supplied by the embedding host.
             var services = app.Services;
+            var validations = services.GetServices<StartupValidation>();
+            if (validations.Any()) {
+                var scope = services.CreateAsyncScope();
+                try {
+                    foreach (var validation in validations) validation.Validate(scope.ServiceProvider);
+                } finally {
+                    scope.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                }
+            }
             var schemes = services.GetService<IAuthenticationSchemeProvider>();
             var provider = services.GetService<IAuthorizationPolicyProvider>();
             var result = new AuthorizationPolicy?[registrations.Length];
@@ -108,6 +120,15 @@ namespace DProjects.XShell.Services.Auth {
         internal static bool IsName(string? value) => value is { Length: > 0 and <= 128 } &&
             value.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.');
 
+        internal static T RequireService<T>(IServiceProvider services, string field, object? key = null) where T : class {
+            // Validate custom DI registrations without surfacing private details from service factories.
+            try {
+                return key == null ? services.GetRequiredService<T>() : services.GetRequiredKeyedService<T>(key);
+            } catch (Exception exception) when (exception is not OperationCanceledException) {
+                throw new ServerConfigurationException($"{field}: A required {typeof(T).Name.Split('`')[0]} service is missing or could not be initialized.");
+            }
+        }
+
         // methods (private)
         private static string? MergeDefault(string? existing, string? configured) {
             if (existing != null && configured != null && existing != configured) {
@@ -141,28 +162,55 @@ namespace DProjects.XShell.Services.Auth {
                 if (string.IsNullOrWhiteSpace(scheme.Handler)) throw new ServerConfigurationException($"{field}.handler: Expected a class reference.");
                 if (scheme.Options.ValueKind != JsonValueKind.Object) throw new ServerConfigurationException($"{field}.options: Expected an object.");
 
-                // Resolve and activate only the configured registrar using the same class resolution as middleware.
-                var type = ConfiguredType.Resolve(scheme.Handler);
-                if (type == null) {
-                    throw new ServerConfigurationException($"{field}.handler: Registrar type could not be resolved. Use a full type name for XShell types or an assembly-qualified name.");
-                }
-                if (!type.IsClass || !type.IsVisible || type.IsAbstract || type.ContainsGenericParameters ||
-                    !typeof(IAuthenticationRegistrar).IsAssignableFrom(type) || type.GetConstructor(Type.EmptyTypes) == null) {
-                    throw new ServerConfigurationException($"{field}.handler: Expected a public, concrete IAuthenticationRegistrar with a public parameterless constructor.");
-                }
-                IAuthenticationRegistrar registrar;
-                try {
-                    registrar = (IAuthenticationRegistrar)Activator.CreateInstance(type)!;
-                } catch (Exception exception) when (exception is not OperationCanceledException) {
-                    throw new ServerConfigurationException($"{field}.handler: Could not initialize the authentication registrar.");
-                }
-
                 // Preserve validated configuration diagnostics and redact other registrar errors.
+                var registrar = CreateRegistrar<IAuthenticationRegistrar>(scheme.Handler, field, "authentication");
                 try {
                     registrar.Register(builder, name, new AuthenticationRegistrarOptions(scheme.Options, $"{field}.options"));
                 } catch (Exception exception) when (exception is not (ServerConfigurationException or OperationCanceledException)) {
                     throw new ServerConfigurationException($"{field}.options: Could not register the authentication scheme. Check the handler and its options.");
                 }
+            }
+        }
+
+        private static void AddIdentityStore(IServiceCollection services, ServerConfiguration.IdentityStoreOptions store) {
+            // Activate the configured registrar before registering schemes that depend on the store.
+            const string field = "auth.identityStore";
+            if (string.IsNullOrWhiteSpace(store.Handler)) throw new ServerConfigurationException($"{field}.handler: Expected a class reference.");
+            if (store.Options.ValueKind != JsonValueKind.Object) throw new ServerConfigurationException($"{field}.options: Expected an object.");
+            var registrar = CreateRegistrar<IIdentityStoreRegistrar>(store.Handler, field, "identity store");
+            try {
+                registrar.Register(services, new IdentityStoreRegistrarOptions(store.Options));
+            } catch (Exception exception) when (exception is not (ServerConfigurationException or OperationCanceledException)) {
+                throw new ServerConfigurationException($"{field}.options: Could not register the identity store. Check the handler and its options.");
+            }
+            services.AddSingleton(new StartupValidation(provider => ValidateIdentityStore(provider, field)));
+        }
+
+        internal static void ValidateIdentityStore(IServiceProvider services, string field) {
+            // Check the issuer on the registered runtime service, including custom implementations.
+            var store = RequireService<IIdentityStore>(services, field);
+            try {
+                if (IdentityRecord.IsIssuer(store.Issuer)) return;
+            } catch (Exception exception) when (exception is not OperationCanceledException) {
+                throw new ServerConfigurationException($"{field}: Could not read the identity store issuer.");
+            }
+            throw new ServerConfigurationException($"{field}: Expected a valid identity store issuer.");
+        }
+
+        private static T CreateRegistrar<T>(string handler, string field, string kind) where T : class {
+            // Resolve and activate only a configured public registrar using the same class resolution as middleware.
+            var type = ConfiguredType.Resolve(handler);
+            if (type == null) {
+                throw new ServerConfigurationException($"{field}.handler: Registrar type could not be resolved. Use a full type name for XShell types or an assembly-qualified name.");
+            }
+            if (!type.IsClass || !type.IsVisible || type.IsAbstract || type.ContainsGenericParameters ||
+                !typeof(T).IsAssignableFrom(type) || type.GetConstructor(Type.EmptyTypes) == null) {
+                throw new ServerConfigurationException($"{field}.handler: Expected a public, concrete {typeof(T).Name} with a public parameterless constructor.");
+            }
+            try {
+                return (T)Activator.CreateInstance(type)!;
+            } catch (Exception exception) when (exception is not OperationCanceledException) {
+                throw new ServerConfigurationException($"{field}.handler: Could not initialize the {kind} registrar.");
             }
         }
 

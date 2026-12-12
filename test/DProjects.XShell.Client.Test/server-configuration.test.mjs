@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -16,6 +17,8 @@ const filesystemHandler = "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects
 const webHandler = "DProjects.XShell.Middlewares.XShellWebMiddleware";
 const dynamicResourcesHandler = "DProjects.XShell.Middlewares.DevelopmentMiddleware";
 const staticFilesHandler = "DProjects.XShell.Middlewares.StaticFilesMiddleware";
+const identityStoreHandler = "DProjects.XShell.Services.Auth.IdentityStore.JsonIdentityStoreRegistrar";
+const apiKeyHandler = "DProjects.XShell.Services.Auth.Authentication.ApiKeyAuthentication";
 let directory;
 
 before(() => {
@@ -190,8 +193,19 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
     const repositoryDirectory = join(directory, "published-repository");
     mkdirSync(repositoryDirectory);
     writeFileSync(join(repositoryDirectory, "index.json"), '{"modules":{}}');
+    const verifier = createHash("sha256").update("test-bootstrap-privacy").digest("base64");
     const config = writeConfig("private-host.jsonc", {
         server: { environment: "Development" },
+        auth: {
+            identityStore: { handler: identityStoreHandler, options: {
+                issuer: "https://private-store-issuer.test", identities: {
+                    "private-store-subject": { enabled: true, claims: [{ type: "name", value: "private-store-claim" }],
+                        credentials: { apiKeys: [{ id: "private-store-key-id", scheme: "local", secretHash: "${env:XSHELL_TEST_STORE_VERIFIER}" }] }
+                    }
+                }
+            } },
+            authentication: { schemes: { local: { handler: apiKeyHandler, options: { credentialSource: "identityStore" } } } }
+        },
         middlewares: [{
             handler: dynamicResourcesHandler,
             path: "/demo/_resources/DProjects.XShell",
@@ -222,7 +236,8 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         }]
     });
     const { child, url } = await startServer(config, {
-        ...env, XSHELL_TEST_TEMP_DIR: "private-storage-location", XSHELL_TEST_FILESYSTEM_DIR: pathToFileURL(filesystemDirectory).href
+        ...env, XSHELL_TEST_TEMP_DIR: "private-storage-location", XSHELL_TEST_FILESYSTEM_DIR: pathToFileURL(filesystemDirectory).href,
+        XSHELL_TEST_STORE_VERIFIER: verifier
     });
     try {
         const base = url + "/demo";
@@ -251,8 +266,9 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.equal(published.headers.get("cache-control"), null);
         assert.equal((await fetch(resources + "/x-demo/0.9.0.dev/manifest.json")).status, 200);
         assert.equal((await fetch(resources + "/private-host.jsonc")).status, 404);
-        for (const body of [html, await (await fetch(base + "/index.js")).text(), await (await fetch(base + "/sw.js")).text()]) {
-            assert.doesNotMatch(body, /private-storage-location|private-filesystem-location|private-host\.jsonc|fileSizeLimit/);
+        for (const body of [html, await (await fetch(base + "/index.js")).text(), await (await fetch(base + "/sw.js")).text(), JSON.stringify(catalog)]) {
+            assert.doesNotMatch(body, /private-storage-location|private-filesystem-location|private-host\.jsonc|fileSizeLimit|private-store-|identityStore|secretHash/);
+            assert.ok(!body.includes(verifier));
         }
 
         const payload = new FormData();

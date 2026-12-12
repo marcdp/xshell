@@ -61,7 +61,7 @@ namespace DProjects.XShell.Configuration {
             }
         }
 
-        internal static object Deserialize(JsonElement json, Type type, string? field = null) {
+        internal static object Deserialize(JsonElement json, Type type, string? field = null, bool includePropertyPath = true) {
             // Share binding rules and report property locations without including input values.
             try {
                 // Combined names can produce invalid values for single-choice enum options.
@@ -76,14 +76,16 @@ namespace DProjects.XShell.Configuration {
                 }
                 return json.Deserialize(type, SerializerOptions)!;
             } catch (EnvironmentReferenceException exception) {
-                throw new ServerConfigurationException($"{GetPropertyPath(exception, field)}: {exception.Detail}");
+                throw new ServerConfigurationException($"{GetPropertyPath(exception, field, includePropertyPath)}: {exception.Detail}");
             } catch (JsonException exception) {
-                throw new ServerConfigurationException($"Unknown property or invalid value at {GetPropertyPath(exception, field)}. Check the property name and value.");
+                throw new ServerConfigurationException($"Unknown property or invalid value at {GetPropertyPath(exception, field, includePropertyPath)}. Check the property name and value.");
             }
         }
 
         // methods (private)
-        private static string GetPropertyPath(JsonException exception, string? field) {
+        private static string GetPropertyPath(JsonException exception, string? field, bool includePropertyPath) {
+            // Some options use private data, such as identity subjects, as JSON property names.
+            if (!includePropertyPath) return field ?? "$";
             var path = exception.Path;
             return field == null ? path ?? "$" : path?.StartsWith('$') == true ? field + path[1..] : field;
         }

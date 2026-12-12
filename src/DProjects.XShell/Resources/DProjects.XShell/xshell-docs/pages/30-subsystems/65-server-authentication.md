@@ -36,9 +36,9 @@ either protected URL without credentials return `401`. Use `Stop-Job $demoServer
 
 ## Private configuration
 
-Declare `auth.authentication.schemes`, `auth.authorization.policies`, and optional top-level `cors` in the private
+Declare `auth.authentication.schemes`, `auth.authorization.policies`, optional `auth.identityStore`, and optional top-level `cors` in the private
 [server JSONC file](../10-architecture/40-hosting.md#server-command). The repository’s `config/schemas/server.schema.json` describes its shape.
-Omit `auth` when no XShell schemes or policies are needed. The host rejects top-level `authentication` and `authorization`
+Omit `auth` when no Identity Store, XShell schemes or policies are needed. The host rejects top-level `authentication` and `authorization`
 and validates resolved settings and security references before listening. The CLI expands `${env:NAME}` inside string values.
 When using `AddXShell` with C# objects, construct the values from the embedding host’s private configuration.
 
@@ -145,6 +145,67 @@ $env:BACKUP_API_KEY_HASH = [Convert]::ToBase64String(
 Transfer `$apiKey` to the client through your secret manager. For rotation, add a credential ID with a new verifier and the intended claims,
 restart the host, update the client credential, then remove the old verifier and restart again. Removal plus restart also revokes a credential.
 
+### Identity Store
+
+Use the optional `auth.identityStore` to keep local identities, account status and claims together when several API keys belong to the same
+account. An API key scheme selects this source with `credentialSource: "identityStore"`. For independently managed credentials, use inline
+`credentials` as in the [private configuration example](#private-configuration). Each API key scheme requires exactly one of these settings.
+
+```jsonc
+{
+    "auth": {
+        "identityStore": {
+            "handler": "DProjects.XShell.Services.Auth.IdentityStore.JsonIdentityStoreRegistrar",
+            "options": {
+                "issuer": "https://identity.example",
+                "identities": {
+                    "test-user": {
+                        "enabled": true,
+                        "claims": [{ "type": "name", "value": "Test User" }, { "type": "role", "value": "admin" }],
+                        "credentials": {
+                            "apiKeys": [{ "id": "test-key", "scheme": "api-key", "secretHash": "${env:TEST_API_KEY_HASH}" }]
+                        }
+                    }
+                }
+            }
+        },
+        "authentication": {
+            "schemes": {
+                "api-key": {
+                    "handler": "DProjects.XShell.Services.Auth.Authentication.ApiKeyAuthentication",
+                    "options": { "credentialSource": "identityStore" }
+                }
+            }
+        },
+        "authorization": {
+            "policies": { "admin-only": { "schemes": ["api-key"], "roles": ["admin"] } }
+        }
+    }
+}
+```
+
+The store’s configured issuer and each `identities` key form the stable principal identifier. Each identity requires an explicit `enabled` value.
+Claims are optional and preserve order and repeated types. The handler supplies `iss` and `sub` from the issuer and identity key. Claim types
+`iss`, `sub`, and ASP.NET Core `NameIdentifier` are reserved, including case variants. Identity records contain subject, status and claims.
+
+Each API key enrollment names the exact case-sensitive API key scheme that uses the store. A scheme can have up to 1,024 enrollments. Credential IDs
+are unique within each scheme and verifier values are unique across the JSON store. The handler verifies the key over HTTPS, then resolves the
+current identity and rejects the request if the identity is missing, disabled, or unavailable. Roles and claims go through native authorization.
+To rotate a key in the JSON store, add a new enrollment to the same identity, restart, switch the client, remove the old enrollment, and restart again.
+Changes to JSON-backed accounts also take effect on restart. The server keeps store configuration and verifiers private.
+
+### Custom Identity Store registration
+
+An Identity Store `handler` identifies a public concrete `DProjects.XShell.Services.Auth.IdentityStore.IIdentityStoreRegistrar` with a public
+parameterless constructor. Use an assembly-qualified name for a registrar outside XShell. The registrar runs before scheme registration and can
+bind its typed options with `options.Bind<T>()`. Register `IIdentityStore` with the native `IServiceCollection`. To support API keys, register a
+keyed `ICredentialSource<ApiKeyCredential>` with `ApiKeyAuthentication.IdentityStoreCredentialSource` as the key. Sources return only credentials
+for the requested scheme, and each `ApiKeyCredential` associates its verifier with an identity subject. The store and source can be scoped to the
+request and perform asynchronous lookups. XShell validates the required registrations and issuer before listening.
+
+This phase provides a read-only Identity Store and API key integration. External JWT Bearer and HTTP Message Signature schemes continue to use their
+own configuration. Interactive login and token issuance remain [proposed](../60-adr/0015-server-auth-subsystem.md#interactive-authentication).
+
 ## HTTP Message Signatures
 
 `HttpSignatureAuthentication` registers a handler that verifies the [Vault RFC 9421 profile](100-vault.md#http-message-signature) with the `xshell` label and
@@ -242,8 +303,9 @@ Identity returns `401` even when the policy is omitted. More than one authentica
 | `expiresAt` | The authentication ticket’s `ExpiresUtc` for the current principal, as a UTC timestamp. JWT Bearer supplies the validated token expiration. Permanent API keys and HTTP Message Signature credentials return `null`. The signature request’s validity window and arbitrary `exp` claims have no effect on this field. |
 | `claims` | Only types listed in `options.claims`, compared case-sensitively. The array preserves the Identity’s claim order and repeated types. Omit `claims` or set `[]` for an empty array. |
 
-Static credential definitions can supply explicit `iss` and `sub` claims in the existing private configuration. Identical metadata values may
-repeat. Claim selection applies only to the `claims` array. Use the allowlist for claims you intend to disclose to the caller and keep
+Inline credential definitions can supply explicit `iss` and `sub` claims in private configuration. Identical metadata values may repeat. The
+Identity Store API key source derives these values from the store issuer and identity key. Claim selection applies only to the `claims` array.
+Use the allowlist for claims you intend to disclose to the caller and keep
 credentials, tokens and verifiers out of claim values. The response exposes only the documented fields and carries `Cache-Control: private, no-store`.
 
 ## HTTPS, reverse proxies, and CORS

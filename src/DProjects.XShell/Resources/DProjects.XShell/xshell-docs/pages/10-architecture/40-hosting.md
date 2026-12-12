@@ -207,7 +207,7 @@ filesystem at `/api/filesystems/documents`. Temp middleware publishes its config
 
 The `server` section can set the host `environment` and trusted proxy addresses. `middlewares` lists handlers in declaration order
 and defaults to empty. Include `XShellWebMiddleware` when the server hosts a browser application. The optional `auth` section groups
-`auth.authentication` and `auth.authorization`. Configure CORS separately in the top-level `cors` section.
+`auth.identityStore`, `auth.authentication`, and `auth.authorization`. Configure CORS separately in the top-level `cors` section.
 See [server authentication and access policies](../30-subsystems/65-server-authentication.md).
 
 ```jsonc

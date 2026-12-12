@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 
 namespace DProjects.XShell.Configuration {
@@ -20,8 +21,15 @@ namespace DProjects.XShell.Configuration {
         }
 
         public sealed class AuthOptions {
+            [DisallowNull]
+            public IdentityStoreOptions? IdentityStore { get; init; }
             public AuthenticationOptions Authentication { get; init; } = new();
             public AuthorizationOptions Authorization { get; init; } = new();
+        }
+
+        public sealed class IdentityStoreOptions {
+            public required string Handler { get; init; }
+            public required JsonElement Options { get; init; }
         }
 
         public sealed class AuthenticationOptions {

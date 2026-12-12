@@ -32,6 +32,7 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
+                "identityStore": { "$ref": "#/$defs/identityStore" },
                 "authentication": {
                     "type": "object",
                     "additionalProperties": false,
@@ -97,6 +98,73 @@
                 "properties": { "type": { "$ref": "#/$defs/nonempty" }, "value": { "type": "string" } }
             }
         },
+        "identityIdentifier": {
+            "type": "string",
+            "pattern": "^\\S(?:.*\\S)?$",
+            "not": { "pattern": "[\\x00-\\x1f\\x7f-\\x9f]" }
+        },
+        "identityStore": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["handler", "options"],
+            "properties": {
+                "handler": { "$ref": "#/$defs/nonempty", "pattern": "\\S" },
+                "options": { "type": "object" }
+            },
+            "if": { "properties": { "handler": { "pattern": "^DProjects\\.XShell\\.Services\\.Auth\\.IdentityStore\\.JsonIdentityStoreRegistrar(?:\\s*,\\s*DProjects\\.XShell(?:\\s*,.+)?)?$" } } },
+            "then": { "properties": { "options": { "$ref": "#/$defs/jsonIdentityStore" } } }
+        },
+        "jsonIdentityStore": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["issuer", "identities"],
+            "properties": {
+                "issuer": { "$ref": "#/$defs/identityIdentifier", "not": { "const": "LOCAL AUTHORITY" } },
+                "identities": {
+                    "type": "object",
+                    "propertyNames": { "$ref": "#/$defs/identityIdentifier" },
+                    "additionalProperties": { "$ref": "#/$defs/identity" }
+                }
+            }
+        },
+        "identity": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["enabled"],
+            "properties": {
+                "enabled": { "type": "boolean" },
+                "claims": {
+                    "$ref": "#/$defs/claims",
+                    "items": {
+                        "properties": {
+                            "type": {
+                                "pattern": "\\S",
+                                "not": { "enum": ["iss", "sub", "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier"] }
+                            }
+                        }
+                    }
+                },
+                "credentials": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "apiKeys": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": ["id", "scheme", "secretHash"],
+                                "properties": {
+                                    "id": { "$ref": "#/$defs/name" },
+                                    "scheme": { "$ref": "#/$defs/name" },
+                                    "secretHash": { "$ref": "#/$defs/apiKeyVerifier" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "scheme": {
             "type": "object",
             "additionalProperties": false,
@@ -122,10 +190,11 @@
         },
         "apiKey": {
             "type": "object",
-            "required": ["credentials"],
             "additionalProperties": false,
+            "oneOf": [{ "required": ["credentials"] }, { "required": ["credentialSource"] }],
             "properties": {
                 "headerName": { "$ref": "#/$defs/nonempty", "default": "X-API-Key" },
+                "credentialSource": { "const": "identityStore" },
                 "credentials": {
                     "type": "object",
                     "minProperties": 1,
@@ -136,16 +205,17 @@
                         "additionalProperties": false,
                         "required": ["secretHash"],
                         "properties": {
-                            "secretHash": {
-                                "$ref": "#/$defs/nonempty",
-                                "description": "Canonical standard Base64 of the SHA-256 digest of the API key.",
-                                "writeOnly": true
-                            },
+                            "secretHash": { "$ref": "#/$defs/apiKeyVerifier" },
                             "claims": { "$ref": "#/$defs/claims" }
                         }
                     }
                 }
             }
+        },
+        "apiKeyVerifier": {
+            "$ref": "#/$defs/nonempty",
+            "description": "Canonical standard Base64 of the SHA-256 digest of the API key.",
+            "writeOnly": true
         },
         "httpSignature": {
             "type": "object",
