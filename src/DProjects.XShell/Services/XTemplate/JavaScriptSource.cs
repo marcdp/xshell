@@ -3,42 +3,41 @@ using System.Text;
 
 namespace DProjects.XShell.Services.XTemplate {
 
+    // Inspects static JavaScript definitions while preserving source locations for targeted edits.
     internal sealed class JavaScriptSource {
 
         // inner classes
         internal sealed class JavaScriptObject {
-
-            // fields
             private readonly JavaScriptSource _document;
             private IReadOnlyList<JavaScriptProperty>? _properties;
 
-            // ctor
             public JavaScriptObject(JavaScriptSource document, int openBraceTokenIndex, int closeBraceTokenIndex) {
                 _document = document;
                 OpenBraceTokenIndex = openBraceTokenIndex;
                 CloseBraceTokenIndex = closeBraceTokenIndex;
             }
 
-            // props
             public int Start => _document._tokens[OpenBraceTokenIndex].Start;
             public int ContentStart => _document._tokens[OpenBraceTokenIndex].End;
             private int OpenBraceTokenIndex { get; }
             private int CloseBraceTokenIndex { get; }
             private IReadOnlyList<JavaScriptProperty> Properties => _properties ??= _document.ReadProperties(OpenBraceTokenIndex, CloseBraceTokenIndex);
 
-            // methods
-            public JavaScriptProperty? FindProperty(string name) => Properties.FirstOrDefault(property => property.Name == name);
-            public bool HasExplicitProperty(string name) => _document.HasExplicitProperty(OpenBraceTokenIndex, CloseBraceTokenIndex, name);
+            public JavaScriptProperty? FindProperty(string name) {
+                // Find the property by name while retaining its location in the original JavaScript.
+                return Properties.FirstOrDefault(property => property.Name == name);
+            }
+            public bool HasExplicitProperty(string name) {
+                // Distinguish a directly declared property from a value supplied by a spread.
+                return _document.HasExplicitProperty(OpenBraceTokenIndex, CloseBraceTokenIndex, name);
+            }
         }
 
         internal sealed class JavaScriptProperty {
-
-            // fields
             private readonly JavaScriptSource _document;
             private readonly int _keyTokenIndex;
             private readonly int _separatorTokenIndex;
 
-            // ctor
             public JavaScriptProperty(JavaScriptSource document, string name, int keyTokenIndex, int valueStartTokenIndex, int valueEndTokenIndex, int separatorTokenIndex) {
                 _document = document;
                 _keyTokenIndex = keyTokenIndex;
@@ -47,7 +46,6 @@ namespace DProjects.XShell.Services.XTemplate {
                 Value = new JavaScriptValue(document, valueStartTokenIndex, valueEndTokenIndex);
             }
 
-            // props
             public string Name { get; }
             public int KeyStart => _document._tokens[_keyTokenIndex].Start;
             public int? SeparatorEnd => _separatorTokenIndex >= 0 ? _document._tokens[_separatorTokenIndex].End : null;
@@ -55,15 +53,15 @@ namespace DProjects.XShell.Services.XTemplate {
         }
 
         private sealed record Token(TokenKind Kind, string Text, int Start, int End) {
-
-            // methods
-            public bool Is(string value) => Text == value;
+            public bool Is(string value) {
+                // Compare the token text with the syntax expected at the current position.
+                return Text == value;
+            }
         }
 
         private static class JavaScriptLexer {
-
-            // methods
             public static List<Token> Tokenize(string source) {
+                // Split JavaScript source into tokens without interpreting quoted content as syntax.
                 var result = new List<Token>();
                 var position = 0;
                 while (position < source.Length) {
@@ -96,15 +94,19 @@ namespace DProjects.XShell.Services.XTemplate {
                 return result;
             }
 
-            // methods private
-            private static void SkipLineComment(string source, ref int position) { position += 2; while (position < source.Length && source[position] is not '\r' and not '\n') position++; }
+            private static void SkipLineComment(string source, ref int position) {
+                // Advance past the comment without consuming the next line's source.
+                position += 2; while (position < source.Length && source[position] is not '\r' and not '\n') position++;
+            }
             private static void SkipBlockComment(string source, ref int position) {
+                // Advance past the closing comment delimiter and check for unterminated input.
                 var start = position;
                 var end = source.IndexOf("*/", position + 2, StringComparison.Ordinal);
                 if (end < 0) throw new InvalidOperationException($"Malformed JavaScript: block comment at offset {start} is not closed.");
                 position = end + 2;
             }
             private static void ScanQuotedString(string source, ref int position) {
+                // Find the end of the literal while honoring escape sequences.
                 var start = position;
                 var quote = source[position++];
                 while (position < source.Length) {
@@ -114,6 +116,7 @@ namespace DProjects.XShell.Services.XTemplate {
                 throw new InvalidOperationException($"Malformed JavaScript: string at offset {start} is not closed.");
             }
             private static void ScanTemplate(string source, ref int position) {
+                // Find the end of the template literal while accounting for substitutions.
                 var start = position++;
                 while (position < source.Length) {
                     if (source[position] == '\\') { position += Math.Min(2, source.Length - position); continue; }
@@ -127,6 +130,7 @@ namespace DProjects.XShell.Services.XTemplate {
                 throw new InvalidOperationException($"Malformed JavaScript: template literal at offset {start} is not closed.");
             }
             private static void ScanTemplateExpression(string source, ref int position, int templateStart) {
+                // Skip the embedded expression before continuing the template literal.
                 var depth = 1;
                 var canStartRegex = true;
                 while (position < source.Length) {
@@ -162,6 +166,7 @@ namespace DProjects.XShell.Services.XTemplate {
                 throw new InvalidOperationException($"Malformed JavaScript: template substitution in literal at offset {templateStart} is not closed.");
             }
             private static void ScanRegex(string source, ref int position) {
+                // Find the regex terminator without treating escaped or bracketed delimiters as the end.
                 var start = position++;
                 var characterClass = false;
                 while (position < source.Length) {
@@ -175,6 +180,7 @@ namespace DProjects.XShell.Services.XTemplate {
                 throw new InvalidOperationException($"Malformed JavaScript: regular expression at offset {start} is not closed.");
             }
             private static bool CanStartRegex(IReadOnlyList<Token> tokens) {
+                // Decide whether a slash can begin a regular expression in the current token context.
                 if (tokens.Count == 0) return true;
                 var previous = tokens[^1].Text;
                 if (previous is "+" or "-" && tokens.Count > 1 && tokens[^2].Text == previous && tokens[^2].End == tokens[^1].Start) return false;
@@ -182,8 +188,14 @@ namespace DProjects.XShell.Services.XTemplate {
                     "+" or "-" or "*" or "%" or "&" or "|" or "^" or "~" or "<" or ">" ||
                     previous is "return" or "case" or "throw" or "typeof" or "void" or "delete" or "new" or "in" or "of";
             }
-            private static bool IsIdentifierStart(char character) => char.IsLetter(character) || character is '_' or '$';
-            private static bool IsIdentifierPart(char character) => char.IsLetterOrDigit(character) || character is '_' or '$';
+            private static bool IsIdentifierStart(char character) {
+                // Check whether this character may start an identifier.
+                return char.IsLetter(character) || character is '_' or '$';
+            }
+            private static bool IsIdentifierPart(char character) {
+                // Check whether this character may continue an identifier.
+                return char.IsLetterOrDigit(character) || character is '_' or '$';
+            }
         }
 
         // fields
@@ -200,10 +212,12 @@ namespace DProjects.XShell.Services.XTemplate {
 
         // methods
         public static JavaScriptSource Parse(string source) {
+            // Tokenize the source so later lookups can distinguish syntax from literal text.
             ArgumentNullException.ThrowIfNull(source);
             return new JavaScriptSource(source, JavaScriptLexer.Tokenize(source));
         }
         public static string EncodeStaticTemplateLiteral(string value) {
+            // Escape source text so it remains literal inside a JavaScript template string.
             ArgumentNullException.ThrowIfNull(value);
             var result = new StringBuilder(value.Length + 2).Append('`');
             for (var index = 0; index < value.Length; index++) {
@@ -217,17 +231,20 @@ namespace DProjects.XShell.Services.XTemplate {
             return result.Append('`').ToString();
         }
         public JavaScriptObject? FindDefaultExportObject() {
+            // Find the default export only when its value is an object literal.
             var exportIndex = FindDefaultExportIndex();
             if (exportIndex < 0 || exportIndex + 2 >= _tokens.Count || !_tokens[exportIndex + 2].Is("{")) return null;
             return ReadObject(exportIndex + 2, "exported component object");
         }
         public JavaScriptObject RequireDefaultExportObject(string missingMessage, string nonObjectMessage) {
+            // Require an object literal as the module's default export.
             var exportIndex = FindDefaultExportIndex();
             if (exportIndex < 0) throw new InvalidOperationException(missingMessage);
             if (exportIndex + 2 >= _tokens.Count || !_tokens[exportIndex + 2].Is("{")) throw new InvalidOperationException(nonObjectMessage);
             return ReadObject(exportIndex + 2, "exported component object");
         }
         public string GetLineIndentation(int offset) {
+            // Reuse the indentation at the source offset when inserting generated text.
             var lineStart = Source.LastIndexOf('\n', Math.Max(0, offset - 1));
             lineStart = lineStart < 0 ? 0 : lineStart + 1;
             var position = lineStart;
@@ -237,17 +254,20 @@ namespace DProjects.XShell.Services.XTemplate {
 
         // methods private
         private int FindDefaultExportIndex() {
+            // Locate the default export using tokens so comments and strings are ignored.
             for (var index = 0; index + 1 < _tokens.Count; index++) {
                 if (_tokens[index].Is("export") && _tokens[index + 1].Is("default")) return index;
             }
             return -1;
         }
         private JavaScriptObject ReadObject(int openBraceIndex, string description) {
+            // Track the token range of the object literal.
             var closeBraceIndex = FindMatchingToken(openBraceIndex, "{", "}");
             if (closeBraceIndex < 0) throw new InvalidOperationException($"Malformed JavaScript: {description} at offset {_tokens[openBraceIndex].Start} is not closed.");
             return new JavaScriptObject(this, openBraceIndex, closeBraceIndex);
         }
         private int FindMatchingToken(int openIndex, string open, string close) {
+            // Match the closing token while accounting for nested delimiters.
             var depth = 0;
             for (var index = openIndex; index < _tokens.Count; index++) {
                 if (_tokens[index].Is(open)) depth++;
@@ -256,6 +276,7 @@ namespace DProjects.XShell.Services.XTemplate {
             return -1;
         }
         private IReadOnlyList<JavaScriptProperty> ReadProperties(int openBraceIndex, int closeBraceIndex) {
+            // Index the properties with their source spans for later reads and edits.
             var result = new List<JavaScriptProperty>();
             var index = openBraceIndex + 1;
             while (index < closeBraceIndex) {
@@ -277,6 +298,7 @@ namespace DProjects.XShell.Services.XTemplate {
             return result;
         }
         private bool HasExplicitProperty(int openBraceIndex, int closeBraceIndex, string propertyName) {
+            // Distinguish a directly declared property from a value supplied by a spread.
             var index = openBraceIndex + 1;
             while (index < closeBraceIndex) {
                 if (_tokens[index].Is(",")) { index++; continue; }
@@ -288,6 +310,7 @@ namespace DProjects.XShell.Services.XTemplate {
             return false;
         }
         private string? GetExplicitPropertyName(int start, int end) {
+            // Read names that are known from the declaration itself.
             if (start >= end) return null;
             if (_tokens[start].Is("get") || _tokens[start].Is("set") || _tokens[start].Is("async")) start++;
             if (start < end && _tokens[start].Is("*")) start++;
@@ -298,10 +321,12 @@ namespace DProjects.XShell.Services.XTemplate {
             return GetPropertyName(_tokens[start]);
         }
         private int SkipProperty(int start, int closeBraceIndex) {
+            // Advance over the complete property value without stopping inside nested syntax.
             var separator = FindPropertySeparator(start, closeBraceIndex);
             return separator >= 0 ? separator : closeBraceIndex - 1;
         }
         private int FindPropertySeparator(int start, int closeBraceIndex) {
+            // Locate the separator at the current object nesting level.
             var braces = 0;
             var brackets = 0;
             var parentheses = 0;
@@ -319,16 +344,19 @@ namespace DProjects.XShell.Services.XTemplate {
             return -1;
         }
         private string? GetPropertyName(Token token) {
+            // Decode the property key from its token.
             if (token.Kind == TokenKind.Identifier) return token.Text;
             if (token.Kind == TokenKind.String) return DecodeQuotedString(token.Text, token.Start);
             return null;
         }
         private JavaScriptObject? AsObject(int valueStartTokenIndex, int valueEndTokenIndex) {
+            // Read the value as an object when its token range is an object literal.
             if (!_tokens[valueStartTokenIndex].Is("{")) return null;
             var closeBraceIndex = FindMatchingToken(valueStartTokenIndex, "{", "}");
             return closeBraceIndex == valueEndTokenIndex ? new JavaScriptObject(this, valueStartTokenIndex, closeBraceIndex) : null;
         }
         private string? GetStaticString(int valueStartTokenIndex, int valueEndTokenIndex) {
+            // Decode a string only when it can be read without evaluating JavaScript.
             if (valueStartTokenIndex != valueEndTokenIndex) return null;
             var token = _tokens[valueStartTokenIndex];
             if (token.Kind == TokenKind.Template && HasTemplateSubstitution(token.Text)) return null;
@@ -355,6 +383,7 @@ namespace DProjects.XShell.Services.XTemplate {
             return result;
         }
         private static bool HasTemplateSubstitution(string literal) {
+            // Check whether reading the template literal would require evaluating JavaScript.
             for (var index = 1; index < literal.Length - 1; index++) {
                 if (literal[index] == '\\') {
                     index++;
@@ -365,6 +394,7 @@ namespace DProjects.XShell.Services.XTemplate {
             return false;
         }
         private static string DecodeQuotedString(string literal, int sourceOffset) {
+            // Decode supported JavaScript escapes while retaining the source offset on errors.
             var result = new StringBuilder(literal.Length - 2);
             for (var index = 1; index < literal.Length - 1; index++) {
                 var character = literal[index];
@@ -395,6 +425,7 @@ namespace DProjects.XShell.Services.XTemplate {
             return result.ToString();
         }
         private static int DecodeHexEscape(string literal, ref int index, int digits, int sourceOffset) {
+            // Read the required hex digits and reject malformed escapes.
             if (index + digits >= literal.Length - 1) throw new InvalidOperationException($"Incomplete escape sequence in JavaScript string at offset {sourceOffset + index}.");
             var hex = literal.Substring(index + 1, digits);
             if (!int.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var value)) {
@@ -425,9 +456,18 @@ namespace DProjects.XShell.Services.XTemplate {
             public bool IsTemplateLiteral => _startTokenIndex == _endTokenIndex && _document._tokens[_startTokenIndex].Kind == TokenKind.Template;
 
             // methods
-            public JavaScriptObject? AsObject() => _document.AsObject(_startTokenIndex, _endTokenIndex);
-            public string? GetStaticString() => _document.GetStaticString(_startTokenIndex, _endTokenIndex);
-            public IReadOnlyList<string>? GetStaticStringArray() => _document.GetStaticStringArray(_startTokenIndex, _endTokenIndex);
+            public JavaScriptObject? AsObject() {
+                // Read the value as an object when its token range is an object literal.
+                return _document.AsObject(_startTokenIndex, _endTokenIndex);
+            }
+            public string? GetStaticString() {
+                // Decode a string only when it can be read without evaluating JavaScript.
+                return _document.GetStaticString(_startTokenIndex, _endTokenIndex);
+            }
+            public IReadOnlyList<string>? GetStaticStringArray() {
+                // Read an array only when all entries are static strings.
+                return _document.GetStaticStringArray(_startTokenIndex, _endTokenIndex);
+            }
         }
         private enum TokenKind { Identifier, String, Template, Punctuation, Number, Regex }
     }

@@ -4,6 +4,7 @@ using DProjects.XShell.Services.Auth.Passwords;
 
 namespace DProjects.XShell.Commands {
 
+    // Implements the provisioning command that emits a password verifier for the local identity store.
     [Description("Generate a salted Identity Store password hash from a hidden terminal prompt")]
     [Synopsis("xshell hash-password", "Enter and confirm the password at an interactive terminal")]
     public sealed class HashPassword(IEnvironment environment) : ICommand {

@@ -15,6 +15,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Test {
 
+    // Verifies filesystem mount option binding and preservation of host path and authorization settings.
     public sealed class FilesystemHttpMiddlewareTests {
 
         // fields
@@ -46,6 +47,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"other":"private-marker"}""", "other")]
         [InlineData("""{"urlPath":""}""", "urlPath")]
         public void Prepare_RejectsInvalidFilesystemOptions(string options, string property) {
+            // Verify that the filesystem HTTP middleware code rejects invalid filesystem options.
             var exception = Assert.Throws<ServerConfigurationException>(() => MiddlewareRegistration.Prepare([
                 new ServerConfiguration.Middleware {
                     Handler = Handler,

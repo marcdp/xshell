@@ -2,6 +2,7 @@ using DProjects.Factories;
 
 namespace DProjects.XShell {
 
+    // Exposes the XShell assembly for command and factory discovery.
     public class Assembly : IAssembly {
 
         // fields

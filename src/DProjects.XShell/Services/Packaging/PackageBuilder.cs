@@ -21,6 +21,7 @@ namespace DProjects.XShell.Services.Packaging {
         public DescriptorKind Kind => Id == "xshell" ? DescriptorKind.XShell : DescriptorKind.Module;
     }
 
+    // Builds immutable module generations and verifies their manifests and archives.
     internal sealed class PackageBuilder {
 
         // fields
@@ -201,6 +202,7 @@ namespace DProjects.XShell.Services.Packaging {
                     JsonNode.DeepEquals(pair.First.Value, (JsonNode?)pair.Second.Value));
         }
         private static JsonObject? GetOwner(JsonObject root, DescriptorKind kind, string id) {
+            // Identify the descriptor that owns the input package files.
             return kind == DescriptorKind.XShell ? root["xshell"] as JsonObject : (root["modules"] as JsonObject)?[id] as JsonObject;
         }
         private static void ValidateModuleDescriptor(JsonObject root, string id, string descriptorPath) {
@@ -266,12 +268,17 @@ namespace DProjects.XShell.Services.Packaging {
             }
         }
         private static async Task<string> ReadArchiveTextAsync(ZipArchiveEntry entry, CancellationToken cancellationToken) {
+            // Read the named package entry as text.
             using var stream = entry.Open();
             using var reader = new StreamReader(stream, Encoding.UTF8);
             return await reader.ReadToEndAsync(cancellationToken);
         }
-        private static string UtcTimestamp() => DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+        private static string UtcTimestamp() {
+            // Format the current UTC time for publication metadata.
+            return DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+        }
         private static async Task<string> ComputeZipHashAsync(string archivePath, CancellationToken cancellationToken) {
+            // Compute the generation identity from archive paths and contents.
             using var archive = ZipFile.OpenRead(archivePath);
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             // Hash file contents in path order so ZIP metadata does not affect the generation identity.
@@ -362,6 +369,7 @@ namespace DProjects.XShell.Services.Packaging {
             }
         }
         private static async Task<JsonObject> ReadJsonObjectAsync(string path, CancellationToken cancellationToken) {
+            // Load the descriptor and require an object at its root.
             return ParseJsonObject(await File.ReadAllTextAsync(path, cancellationToken), path);
         }
         private static JsonObject ParseJsonObject(string json, string path) {

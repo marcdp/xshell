@@ -5,6 +5,7 @@ using DProjects.XShell.Services.Auth;
 
 namespace DProjects.XShell.Configuration {
 
+    // Resolves configured handler types and binds their options for startup activation.
     internal static class ConfiguredType {
 
         // methods

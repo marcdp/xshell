@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace DProjects.XShell.Services.Modules {
 
+    // Validates authored resource and repository tag lists.
     internal static class MetadataTags {
 
         // fields

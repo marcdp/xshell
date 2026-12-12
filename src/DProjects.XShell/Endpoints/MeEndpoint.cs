@@ -9,13 +9,12 @@ using Microsoft.AspNetCore.Routing;
 
 namespace DProjects.XShell.Endpoints {
 
+    // Returns the current authenticated identity with the claims allowed by the endpoint configuration.
     [OpenApiMetadata("Identity API", "1.0.0", Description = "Returns information about the currently authenticated identity.")]
     public sealed class MeEndpoint : IEndpoint {
 
         // inner classes
         public sealed class Options {
-
-            // props
             public string[] Claims { get; init; } = [];
         }
 
@@ -32,7 +31,6 @@ namespace DProjects.XShell.Endpoints {
 
         // ctor
         public MeEndpoint(Options options) {
-            // Validate and snapshot the claim types before handling requests.
             if (options.Claims == null || options.Claims.Any(string.IsNullOrWhiteSpace)) {
                 throw new ServerConfigurationException("options.claims: Expected an array of distinct nonblank claim types.");
             }

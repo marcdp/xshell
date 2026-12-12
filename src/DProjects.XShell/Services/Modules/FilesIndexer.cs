@@ -4,18 +4,21 @@ namespace DProjects.XShell.Services.Modules {
 
     internal sealed record FileIndexItem(string Path, long Size, string Hash);
 
+    // Builds the file inventory used by module descriptors and packages.
     internal sealed class FilesIndexer {
 
         // methods
         public Task<IReadOnlyList<FileIndexItem>> CreateAsync(string path) {
+            // Build the file inventory from logical paths and content hashes.
             return CreateAsync(path, CancellationToken.None);
         }
         public Task<IReadOnlyList<FileIndexItem>> CreateAsync(string path, CancellationToken cancellationToken) {
+            // Build the file inventory from logical paths and content hashes.
             return CreateAsync(path, cancellationToken, null);
         }
         public async Task<IReadOnlyList<FileIndexItem>> CreateAsync(string path, CancellationToken cancellationToken,
             IReadOnlySet<string>? excludedPaths, bool skipLinks = false) {
-            // scan
+            // Index eligible files by logical path, byte length, and content hash.
             var files = new List<FileIndexItem>();
             var entries = skipLinks
                 ? Directory.EnumerateFiles(path, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint })
@@ -34,14 +37,14 @@ namespace DProjects.XShell.Services.Modules {
                     Convert.ToHexString(hash).ToLowerInvariant()
                 ));
             }
-            // sort
+            // Use ordinal path order so identical trees produce identical inventories.
             files.Sort((a, b) => StringComparer.Ordinal.Compare(a.Path, b.Path));
-            // return
             return files;
         }
 
         // methods private
         private static bool IsDescriptor(string path) {
+            // Identify descriptors that belong to the owning directory's metadata.
             return path.Equals("/" + ManifestFileNames.Json, StringComparison.OrdinalIgnoreCase) ||
                 path.Equals("/" + ManifestFileNames.Jsonc, StringComparison.OrdinalIgnoreCase);
         }

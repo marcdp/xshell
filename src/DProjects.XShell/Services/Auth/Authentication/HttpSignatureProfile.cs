@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http.Features;
 
 namespace DProjects.XShell.Services.Auth.Authentication {
 
+    // Parses and validates the XShell HTTP message-signature profile for the authentication handler.
     internal static partial class HttpSignatureProfile {
 
         // inner classes
@@ -23,13 +24,18 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         };
 
         // methods
-        internal static bool IsCoveredHeader(string? name) =>
-            name is { Length: > 0 and <= 128 } && HeaderName().IsMatch(name) && !UnstableHeaders.Contains(name) &&
+        internal static bool IsCoveredHeader(string? name) {
+            // Check whether a header can participate in the signature input.
+            return name is { Length: > 0 and <= 128 } && HeaderName().IsMatch(name) && !UnstableHeaders.Contains(name) &&
             !name.StartsWith("sec-", StringComparison.Ordinal) && !name.StartsWith("proxy-", StringComparison.Ordinal) &&
             !name.StartsWith("access-control-request-", StringComparison.Ordinal);
-        internal static bool IsKeyId(string? keyId) =>
-            keyId is { Length: > 0 and <= 256 } && keyId.All(character => character is >= ' ' and <= '~');
+        }
+        internal static bool IsKeyId(string? keyId) {
+            // Accept a key identifier only within the supported size and character range.
+            return keyId is { Length: > 0 and <= 256 } && keyId.All(character => character is >= ' ' and <= '~');
+        }
         internal static bool TryRead(HttpRequest request, HttpSignatureOptions options, long now, out Input input) {
+            // Parse the signature metadata into a profile for verification.
             input = null!;
             // Use the original encoded target, including the query. A trusted proxy must preserve it byte for byte.
             if (!request.IsHttps || !string.Equals(request.Host.ToUriComponent(), options.Origin.Authority, StringComparison.OrdinalIgnoreCase) ||
@@ -82,9 +88,12 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         }
 
         // methods private
-        private static string? SingleHeader(HttpRequest request, string name, int maximum) =>
-            request.Headers.TryGetValue(name, out var values) && values.Count == 1 && values[0] is { } value && value.Length <= maximum ? value : null;
+        private static string? SingleHeader(HttpRequest request, string name, int maximum) {
+            // Require an unambiguous single header value for signature processing.
+            return request.Headers.TryGetValue(name, out var values) && values.Count == 1 && values[0] is { } value && value.Length <= maximum ? value : null;
+        }
         private static bool TryBytes(string value, string prefix, int minimum, int maximum, out byte[] bytes) {
+            // Decode signature material into bytes without accepting malformed input.
             bytes = [];
             return value.Length > prefix.Length + 1 && value.StartsWith(prefix, StringComparison.Ordinal) && value.EndsWith(':') &&
                 Credentials.TryDecode(value[prefix.Length..^1], minimum, maximum, out bytes);

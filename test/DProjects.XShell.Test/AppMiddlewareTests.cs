@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Test {
 
+    // Verifies application options, bootstrap settings, and isolation between applications sharing a host.
     public sealed class AppMiddlewareTests {
 
         // methods
@@ -16,6 +17,7 @@ namespace DProjects.XShell.Test {
         [InlineData("sources", """["/sensitive/index.json"]""")]
         [InlineData("unknown", "\"sensitive\"")]
         public void AddXShell_RejectsUnknownApplicationOptions(string property, string json) {
+            // Verify that AddXShell rejects unknown application options.
             var builder = WebApplication.CreateBuilder();
             var declaration = new ServerConfiguration.Middleware {
                 Handler = typeof(AppMiddleware).FullName!,
@@ -40,6 +42,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"client":{"services.temp.options.url":{"constructor":"sensitive"}}}""", "options.client")]
         [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"client":{"services.temp.options":{},"services.temp.options.url":"/other"}}""", "overlaps")]
         public async Task UseXShell_RejectsInvalidApplicationOptionsWithoutEchoingValues(string json, string error) {
+            // Verify that UseXShell rejects invalid application options without echoing values.
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
             builder.AddXShell(new ServerConfiguration {
@@ -61,6 +64,7 @@ namespace DProjects.XShell.Test {
         [InlineData("services.navigation.options.mode", "\"hash\"")]
         [InlineData("services.menus.options.definitions.global.label", "\"Application menu\"")]
         public async Task UseXShell_PublishesOrdinaryClientOptions(string path, string value) {
+            // Verify that UseXShell publishes ordinary client options.
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
             builder.AddXShell(new ServerConfiguration {
@@ -80,6 +84,7 @@ namespace DProjects.XShell.Test {
         [InlineData(true)]
         [InlineData(false)]
         public async Task UseXShell_SharesAMountAndUsesItsOwnContributionSnapshot(bool registerUnrelatedFirst) {
+            // Verify that UseXShell shares amount and uses its own contribution snapshot.
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
             IReadOnlyDictionary<string, JsonElement> unrelated = new Dictionary<string, JsonElement> {
@@ -111,6 +116,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task UseXShell_UsesPublicPathBaseAndKeepsApplicationsIndependent() {
+            // Verify that UseXShell uses public path base and keeps applications independent.
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
             builder.AddXShell(new ServerConfiguration {
@@ -146,6 +152,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task UseXShell_RejectsConfigurationInTheBundledBootstrapTree() {
+            // Verify that UseXShell rejects configuration in the bundled bootstrap tree.
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
             var path = Path.Combine(AppMiddleware.GetResourcePath(true), "bootstrap", "index.html");
@@ -163,10 +170,13 @@ namespace DProjects.XShell.Test {
         }
 
         // methods private
-        private static ServerConfiguration.Middleware Declaration(string path, string module, string repositoryUrl, Dictionary<string, JsonElement> client) => new() {
-            Handler = typeof(AppMiddleware).FullName!,
-            Path = path,
-            Options = JsonSerializer.SerializeToElement(new { module, repositories = new[] { repositoryUrl }, client })
-        };
+        private static ServerConfiguration.Middleware Declaration(string path, string module, string repositoryUrl, Dictionary<string, JsonElement> client) {
+            // Build the middleware declaration passed to the test host.
+            return new() {
+                Handler = typeof(AppMiddleware).FullName!,
+                Path = path,
+                Options = JsonSerializer.SerializeToElement(new { module, repositories = new[] { repositoryUrl }, client })
+            };
+        }
     }
 }

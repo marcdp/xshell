@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 
 namespace DProjects.XShell.Services {
 
+    // Checks that physical mounts protect private configuration and enforce consistent authorization for shared files.
     internal static class PhysicalMountValidation {
 
         // methods

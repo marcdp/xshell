@@ -4,11 +4,13 @@ using DProjects.XShell.Services.XTemplate;
 
 namespace DProjects.XShell.Test {
 
+    // Compares collection normalization in the compiled JavaScript renderer and server renderer.
     public sealed class XTemplateCollectionConformanceTests {
 
         // methods
         [Fact]
         public void CompiledJavaScriptAndServerRendererMatchCollectionNormalization() {
+            // Compare collection iteration results between compiled JavaScript and the server renderer.
             var values = new object?[] {
                 null, Array.Empty<object>(), new object?[] { 1, 2 }, 0, 1, 3, string.Empty, "A😀",
                 new Dictionary<string, object?>(), new Dictionary<string, object?> { ["a"] = 1, ["b"] = 2 }, true, false, -1, 1.5
@@ -24,6 +26,7 @@ namespace DProjects.XShell.Test {
 
         // methods private
         private static string[] ExecuteCollectionDirectiveConformance(IReadOnlyList<object?> values) {
+            // Render the loop with each supplied collection value and collect the JavaScript output for comparison.
             var runtimePath = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell", "xshell", "render-engines", "x.js");
             var modulePath = Path.Combine(Path.GetTempPath(), $"xtemplate-collection-directives-{Guid.NewGuid():N}.mjs");
             try {

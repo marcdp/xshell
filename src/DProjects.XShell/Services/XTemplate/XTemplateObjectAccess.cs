@@ -15,8 +15,12 @@ namespace DProjects.XShell.Services.XTemplate {
     public sealed class XTemplateReflectionObjectAdapter : IXTemplateObjectAdapter {
 
         // methods
-        public bool CanAdapt(object value) => value != null && value is not IEnumerable;
+        public bool CanAdapt(object value) {
+            // Check whether this adapter can expose the value to template expressions.
+            return value != null && value is not IEnumerable;
+        }
         public bool TryGetMember(object value, string name, out object? member) {
+            // Resolve a named member through the supported object access contract.
             var property = value.GetType().GetProperty(name, BindingFlags.Instance | BindingFlags.Public);
             if (property?.CanRead == true && property.GetIndexParameters().Length == 0 && property.GetMethod?.IsPublic == true) {
                 member = property.GetValue(value);
@@ -31,6 +35,7 @@ namespace DProjects.XShell.Services.XTemplate {
             return false;
         }
         public IEnumerable<KeyValuePair<string, object?>> GetMembers(object value) {
+            // Enumerate the members exposed to template expressions.
             foreach (var property in value.GetType().GetProperties(BindingFlags.Instance | BindingFlags.Public)
                          .Where(property => property.CanRead && property.GetIndexParameters().Length == 0 && property.GetMethod?.IsPublic == true)
                          .OrderBy(property => property.Name, StringComparer.Ordinal)) yield return new(property.Name, property.GetValue(value));
@@ -38,14 +43,17 @@ namespace DProjects.XShell.Services.XTemplate {
         }
     }
 
+    // Exposes object members to X Templates through dictionaries and explicitly registered adapters.
     internal sealed class XTemplateObjectAccess {
 
         // inner classes
         private sealed class DictionaryAdapter : IXTemplateObjectAdapter {
-
-            // methods
-            public bool CanAdapt(object value) => value is IDictionary or IReadOnlyDictionary<string, object?>;
+            public bool CanAdapt(object value) {
+                // Check whether this adapter can expose the value to template expressions.
+                return value is IDictionary or IReadOnlyDictionary<string, object?>;
+            }
             public bool TryGetMember(object value, string name, out object? member) {
+                // Resolve a named member through the supported object access contract.
                 if (value is IDictionary dictionary) {
                     if (dictionary.Contains(name)) {
                         member = dictionary[name];
@@ -57,6 +65,7 @@ namespace DProjects.XShell.Services.XTemplate {
                 return ((IReadOnlyDictionary<string, object?>)value).TryGetValue(name, out member);
             }
             public IEnumerable<KeyValuePair<string, object?>> GetMembers(object value) {
+                // Enumerate the members exposed to template expressions.
                 if (value is IDictionary dictionary) {
                     foreach (DictionaryEntry entry in dictionary) {
                         if (entry.Key is not string key) throw new XTemplateObjectAccessException("XTemplate object dictionaries must use string keys.");
@@ -80,8 +89,12 @@ namespace DProjects.XShell.Services.XTemplate {
         public IEnumerable<IXTemplateObjectAdapter> Adapters => _adapters.Skip(1);
 
         // methods
-        public bool CanAdapt(object value) => _adapters.Any(adapter => adapter.CanAdapt(value));
+        public bool CanAdapt(object value) {
+            // Check whether this adapter can expose the value to template expressions.
+            return _adapters.Any(adapter => adapter.CanAdapt(value));
+        }
         public bool TryGetMember(object value, string name, out object? member) {
+            // Resolve a named member through the supported object access contract.
             var adapter = _adapters.FirstOrDefault(adapter => adapter.CanAdapt(value));
             if (adapter == null) {
                 member = null;
@@ -90,12 +103,14 @@ namespace DProjects.XShell.Services.XTemplate {
             return adapter.TryGetMember(value, name, out member);
         }
         public IEnumerable<KeyValuePair<string, object?>> GetMembers(object value) {
+            // Enumerate the members exposed to template expressions.
             var adapter = _adapters.FirstOrDefault(adapter => adapter.CanAdapt(value));
             if (adapter == null) throw new XTemplateObjectAccessException($"Type '{value.GetType().FullName}' is not exposed to XTemplate. Register an IXTemplateObjectAdapter to expose its members.");
             return adapter.GetMembers(value);
         }
     }
 
+    // Reports failures while reading members through an X Template object adapter.
     internal sealed class XTemplateObjectAccessException : Exception {
 
         // ctor

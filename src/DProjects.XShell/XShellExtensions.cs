@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Authorization;
 
 namespace DProjects.XShell {
 
+    // Provides host setup entry points for registering XShell services and installing its request pipeline.
     public static class XShellExtensions {
 
         // inner classes
@@ -57,6 +58,7 @@ namespace DProjects.XShell {
             }
 
             void RegisterMiddlewares(IApplicationBuilder branch) {
+                // Install the configured middleware and map its request pipeline.
                 for (var index = 0; index < settings.Middlewares.Length; index++) {
                     settings.Middlewares[index].Register(branch, index, policies.Middleware[index]);
                 }

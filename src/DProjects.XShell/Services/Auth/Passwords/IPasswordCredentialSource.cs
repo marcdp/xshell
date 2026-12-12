@@ -9,6 +9,7 @@ namespace DProjects.XShell.Services.Auth.Passwords {
         ValueTask<PasswordCredential?> FindAsync(string subject, CancellationToken cancellationToken = default);
     }
 
+    // Validates and stores a supported password verifier for a local identity.
     public sealed class PasswordCredential {
 
         // fields
@@ -16,8 +17,8 @@ namespace DProjects.XShell.Services.Auth.Passwords {
 
         // ctor
         public PasswordCredential(string hash) {
-            // Admit only the fixed-cost Identity V3 format emitted by the provisioning command.
             Span<byte> bytes = stackalloc byte[61];
+            // Admit only the fixed-cost Identity V3 format emitted by the provisioning command.
             try {
                 if (hash is not { Length: 84 } || !Convert.TryFromBase64String(hash, bytes, out var length) || length != bytes.Length ||
                     hash != Convert.ToBase64String(bytes) || bytes[0] != 1 ||

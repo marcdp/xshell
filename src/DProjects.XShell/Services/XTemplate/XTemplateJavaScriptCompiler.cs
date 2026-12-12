@@ -3,6 +3,7 @@ using System.Text.Json;
 
 namespace DProjects.XShell.Services.XTemplate {
 
+    // Updates exported JavaScript definitions with compiled templates and generated properties.
     internal sealed class XTemplateJavaScriptCompiler {
 
         // fields
@@ -15,6 +16,7 @@ namespace DProjects.XShell.Services.XTemplate {
 
         // methods
         public string Transform(string source, string? currentComponentName) {
+            // Compile an exported definition's static template and write the renderer into the original source.
             if (source == null) throw new ArgumentNullException(nameof(source));
 
             // locate the exported definition without interpreting strings or comments as source structure
@@ -39,6 +41,7 @@ namespace DProjects.XShell.Services.XTemplate {
             return source[..insertionOffset] + prefix + newline + indentation + "templateRenderer: " + renderer + "," + source[insertionOffset..];
         }
         public static string InsertDefaultExportProperties(string source, IReadOnlyList<KeyValuePair<string, string>> properties, IReadOnlyList<string> reservedPropertyNames) {
+            // Insert generated definition properties without rebuilding the surrounding module.
             ArgumentNullException.ThrowIfNull(source);
             ArgumentNullException.ThrowIfNull(properties);
             ArgumentNullException.ThrowIfNull(reservedPropertyNames);
@@ -64,6 +67,7 @@ namespace DProjects.XShell.Services.XTemplate {
 
         // methods private
         private static string SerializeArtifact(XTemplateCompileResult artifact) {
+            // Emit the renderer and metadata in the format consumed by the JavaScript loader.
             var dependencies = artifact.Dependencies.Select(dependency =>
                 "{resource:" + JsonSerializer.Serialize(dependency.Resource) + ",ancestorPaths:[" +
                 string.Join(',', dependency.AncestorPaths.Select(path => "[" + string.Join(',', path.Select(value => JsonSerializer.Serialize(value))) + "]")) + "]}");

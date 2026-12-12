@@ -9,112 +9,114 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Test {
 
+    // Checks collection, validation, and composition of client settings contributed by middleware.
     public sealed class MiddlewareClientConfigurationTests {
 
         // inner classes
         // Minimal middleware fixtures exercise discovery without starting a server.
         public abstract class ForwardingMiddleware(RequestDelegate next) {
-
-            // methods
-            public Task InvokeAsync(HttpContext context) => next(context);
+            public Task InvokeAsync(HttpContext context) {
+                // Forward the request unchanged to the next middleware.
+                return next(context);
+            }
         }
         public sealed class NoContribution(RequestDelegate next) : ForwardingMiddleware(next);
         public sealed class LifecyclePublisher(RequestDelegate next, LifecyclePublisher.Options options) {
-
-            // inner classes
             public sealed class Options {
-
-                // props
                 public string Key { get; init; } = "";
                 internal int Calls { get; set; }
             }
 
-            // methods
             public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) {
+                // Record contribution collection on the options instance shared with request handling.
                 options.Calls++;
                 return new() { [options.Key] = path };
             }
             public Task InvokeAsync(HttpContext context) {
+                // Pass the request to the next handler so middleware order can be observed.
                 context.Response.Headers["X-Contribution-Calls"] = options.Calls.ToString();
                 return next(context);
             }
         }
         public sealed class ValuePublisher : ForwardingMiddleware {
-
-            // inner classes
             public sealed class Options {
-
-                // props
                 public string Key { get; init; } = "";
                 public JsonElement Value { get; init; }
             }
 
-            // ctor
             public ValuePublisher(RequestDelegate next, Options options) : base(next) { }
 
-            // methods
-            public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) => new() { [options.Key] = options.Value };
+            public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) {
+                // Publish the fixture's client options so the test can inspect the resulting snapshot.
+                return new() { [options.Key] = options.Value };
+            }
         }
         public sealed class RichPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
-
-            // inner classes
             public sealed record Example(string PublicName);
 
-            // props
             internal static List<int> Source { get; set; } = [];
             internal static JsonElement Element { get; set; }
 
-            // methods
-            public static Dictionary<string, object?> GetClientConfiguration(string path) => new() {
-                ["example.path"] = path,
-                ["example.string"] = "true",
-                ["example.number"] = 100,
-                ["example.boolean"] = true,
-                ["example.null"] = null,
-                ["example.array"] = Source,
-                ["example.object"] = new { Features = Source },
-                ["example.dictionary"] = new Dictionary<string, string> { ["MixedCase"] = "mixed" },
-                ["example.record"] = new Example("example"),
-                ["example.element"] = Element
-            };
+            public static Dictionary<string, object?> GetClientConfiguration(string path) {
+                // Supply several JSON value kinds for the contribution snapshot assertions.
+                return new() {
+                    ["example.path"] = path,
+                    ["example.string"] = "true",
+                    ["example.number"] = 100,
+                    ["example.boolean"] = true,
+                    ["example.null"] = null,
+                    ["example.array"] = Source,
+                    ["example.object"] = new { Features = Source },
+                    ["example.dictionary"] = new Dictionary<string, string> { ["MixedCase"] = "mixed" },
+                    ["example.record"] = new Example("example"),
+                    ["example.element"] = Element
+                };
+            }
         }
         public sealed class InvalidSignature(RequestDelegate next) : ForwardingMiddleware(next) {
-
-            // methods
-            public object GetClientConfiguration(string path) => new();
+            public object GetClientConfiguration(string path) {
+                // Supply an unsupported contribution signature for the registration test.
+                return new();
+            }
         }
         public sealed class AmbiguousPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
+            public static Dictionary<string, object?> GetClientConfiguration(string path) {
+                // Contribute an overload so the collector must reject an ambiguous method.
+                return new();
+            }
 
-            // methods
-            public static Dictionary<string, object?> GetClientConfiguration(string path) => new();
-
-            // methods private
-            private static Dictionary<string, object?> GetClientConfiguration() => new();
+            private static Dictionary<string, object?> GetClientConfiguration() {
+                // Contribute an overload so the collector must reject an ambiguous method.
+                return new();
+            }
         }
         public sealed class NullPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
-
-            // methods
-            public static Dictionary<string, object?> GetClientConfiguration(string path) => null!;
+            public static Dictionary<string, object?> GetClientConfiguration(string path) {
+                // Return a null contribution to exercise the collector's validation.
+                return null!;
+            }
         }
         public sealed class FaultingPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
-
-            // methods
-            public static Dictionary<string, object?> GetClientConfiguration(string path) => throw new InvalidOperationException("private-marker");
+            public static Dictionary<string, object?> GetClientConfiguration(string path) {
+                // Make contribution collection fail without returning any options.
+                throw new InvalidOperationException("private-marker");
+            }
         }
         public sealed class CanceledPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
-
-            // methods
-            public static Dictionary<string, object?> GetClientConfiguration(string path) => throw new OperationCanceledException();
+            public static Dictionary<string, object?> GetClientConfiguration(string path) {
+                // Simulate cancellation while collecting client configuration.
+                throw new OperationCanceledException();
+            }
         }
         public sealed class UnsupportedPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
-
-            // methods
-            public static Dictionary<string, object?> GetClientConfiguration(string path) => new() { ["example.value"] = (Action)(() => { }) };
+            public static Dictionary<string, object?> GetClientConfiguration(string path) {
+                // Supply a delegate as a contribution value to exercise JSON validation.
+                return new() { ["example.value"] = (Action)(() => { }) };
+            }
         }
         public sealed class CyclicPublisher(RequestDelegate next) : ForwardingMiddleware(next) {
-
-            // methods
             public static Dictionary<string, object?> GetClientConfiguration(string path) {
+                // Supply a self-referencing value to exercise JSON cycle handling.
                 var cyclic = new List<object>();
                 cyclic.Add(cyclic);
                 return new() { ["example.value"] = cyclic };
@@ -175,6 +177,7 @@ namespace DProjects.XShell.Test {
         [InlineData(typeof(UnsupportedPublisher), "could not be serialized as JSON")]
         [InlineData(typeof(CyclicPublisher), "could not be serialized as JSON")]
         public void Prepare_RejectsInvalidConventionsAndValuesWithoutExposingExceptionDetails(Type type, string error) {
+            // Verify that the middleware client configuration code rejects invalid conventions and values without exposing exception details.
             var exception = Assert.Throws<ServerConfigurationException>(() => MiddlewareRegistration.Prepare([
                 new ServerConfiguration.Middleware { Handler = type.AssemblyQualifiedName! }
             ]));
@@ -185,10 +188,12 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Prepare_PreservesCancellationFromTheContributionMethod() {
+            // Verify that the middleware client configuration code preserves cancellation from the contribution method.
             Assert.Throws<OperationCanceledException>(() => MiddlewareRegistration.Prepare([Declaration<CanceledPublisher>()]));
         }
         [Fact]
         public void Prepare_ChecksAllDeclarationsBeforeCollectingContributions() {
+            // Verify that the middleware client configuration code checks all declarations before collecting contributions.
             var exception = Assert.Throws<ServerConfigurationException>(() =>
                 MiddlewareRegistration.Prepare([Declaration<CanceledPublisher>(), Declaration<NoContribution>("/invalid/")]));
 
@@ -196,6 +201,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Prepare_AcceptsEqualValuesRegardlessOfObjectPropertyOrder() {
+            // Verify that the middleware client configuration code accepts equal values regardless of object property order.
             var values = MiddlewareRegistration.Prepare([
                 Value("example.config", """{"one":1,"two":[2,3]}"""),
                 Value("example.config", """{"two":[2,3],"one":1}"""),
@@ -209,6 +215,7 @@ namespace DProjects.XShell.Test {
         [InlineData("example.options", "example.options.url", "overlaps")]
         [InlineData("example.options.url", "example.options", "overlaps")]
         public void Prepare_RejectsConflictingContributionsWithBothDeclarationIndexes(string first, string second, string message) {
+            // Verify that the middleware client configuration code rejects conflicting contributions with both declaration indexes.
             var exception = Assert.Throws<ServerConfigurationException>(() => MiddlewareRegistration.Prepare([
                 Value(first, """{"url":"private-marker"}"""), Value(second, "true")
             ]));
@@ -230,6 +237,7 @@ namespace DProjects.XShell.Test {
         [InlineData("example.__proto__")]
         [InlineData("constructor.prototype")]
         public void Prepare_RejectsUnsafeContributionPaths(string path) {
+            // Verify that the middleware client configuration code rejects unsafe contribution paths.
             var exception = Assert.Throws<ServerConfigurationException>(() => MiddlewareRegistration.Prepare([Value(path, "true")]));
 
             Assert.Contains("middlewares[0].GetClientConfiguration: Expected a safe dotted path", exception.Message);
@@ -239,6 +247,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"nested":[{"constructor":{"unsafe":true}}]}""")]
         [InlineData("""[{"nested":{"prototype":{"unsafe":true}}}]""")]
         public void Prepare_RejectsUnsafeNestedKeys(string value) {
+            // Verify that the middleware client configuration code rejects unsafe nested keys.
             var exception = Assert.Throws<ServerConfigurationException>(() => MiddlewareRegistration.Prepare([Value("example.options", value)]));
 
             Assert.Contains("contains a forbidden object property", exception.Message);
@@ -275,6 +284,7 @@ namespace DProjects.XShell.Test {
         [InlineData("/uploads", "/uploads")]
         [InlineData("/demo/documents/temp", "/demo/documents/temp")]
         public void Prepare_TempPublishesOnlyItsHttpMount(string mountPath, string expected) {
+            // Verify that prepare temp publishes only its HTTP mount.
             var contributions = new Dictionary<string, (JsonElement Value, string Source)>(StringComparer.Ordinal);
             var registrations = EndpointRegistration.Prepare([
                 new ServerConfiguration.Endpoint {
@@ -291,12 +301,17 @@ namespace DProjects.XShell.Test {
         }
 
         // methods private
-        private static ServerConfiguration.Middleware Declaration<T>(string path = "", string options = "{}") => new() {
-            Handler = typeof(T).AssemblyQualifiedName!,
-            Path = path,
-            Options = JsonSerializer.Deserialize<JsonElement>(options)
-        };
-        private static ServerConfiguration.Middleware Value(string key, string json) =>
-            Declaration<ValuePublisher>(options: JsonSerializer.Serialize(new { key, value = JsonSerializer.Deserialize<JsonElement>(json) }));
+        private static ServerConfiguration.Middleware Declaration<T>(string path = "", string options = "{}") {
+            // Build the middleware declaration passed to the test host.
+            return new() {
+                Handler = typeof(T).AssemblyQualifiedName!,
+                Path = path,
+                Options = JsonSerializer.Deserialize<JsonElement>(options)
+            };
+        }
+        private static ServerConfiguration.Middleware Value(string key, string json) {
+            // Build a middleware declaration that contributes the supplied JSON value at the chosen path.
+            return Declaration<ValuePublisher>(options: JsonSerializer.Serialize(new { key, value = JsonSerializer.Deserialize<JsonElement>(json) }));
+        }
     }
 }

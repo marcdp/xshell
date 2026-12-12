@@ -2,22 +2,29 @@ namespace DProjects.XShell.Services.XTemplate {
 
     internal sealed record XTemplateStyleDeclaration(string Name, string Value, string Priority);
 
+    // Validates and normalizes CSS property names used in template style bindings.
     internal static class XTemplateStyleNames {
 
         // methods
         public static bool IsValid(string name) {
+            // Check whether the property name is valid for a CSS declaration.
             if (name.Length == 0 || name.Any(character => char.IsWhiteSpace(character) || char.IsControl(character) || character is ':' or ';')) return false;
             if (name.StartsWith("--", StringComparison.Ordinal)) return name.Length > 2;
             if (!char.IsLetter(name[0]) && name[0] != '-' && name[0] != '_') return false;
             return name.Skip(1).All(character => char.IsLetterOrDigit(character) || character is '-' or '_');
         }
-        public static string Normalize(string name) => name.StartsWith("--", StringComparison.Ordinal) ? name : name.ToLowerInvariant();
+        public static string Normalize(string name) {
+            // Normalize ordinary CSS property names while preserving custom-property spelling.
+            return name.StartsWith("--", StringComparison.Ordinal) ? name : name.ToLowerInvariant();
+        }
     }
 
+    // Parses and serializes the ordered CSS declarations produced by templates.
     internal static class XTemplateStyleDeclarations {
 
         // methods
         public static IReadOnlyList<XTemplateStyleDeclaration> Parse(string source, int offset) {
+            // Split CSS declarations while respecting quoted strings and nested values.
             var declarations = new Dictionary<string, XTemplateStyleDeclaration>(StringComparer.Ordinal);
             var position = 0;
             while (position < source.Length) {
@@ -67,11 +74,13 @@ namespace DProjects.XShell.Services.XTemplate {
             return declarations.Values.ToArray();
         }
         public static string Serialize(IEnumerable<XTemplateStyleDeclaration> declarations) {
+            // Write style declarations in output order with their priority markers.
             return string.Join(';', declarations.Select(declaration => declaration.Name + ":" + declaration.Value + (declaration.Priority.Length == 0 ? string.Empty : " !" + declaration.Priority)));
         }
 
         // methods private
         private static (string Value, string Priority) ExtractPriority(string value, int offset) {
+            // Separate the CSS priority suffix from the declaration value.
             var quote = '\0';
             var parentheses = 0;
             var brackets = 0;

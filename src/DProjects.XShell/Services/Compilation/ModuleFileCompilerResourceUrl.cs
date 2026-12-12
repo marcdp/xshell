@@ -1,5 +1,6 @@
 namespace DProjects.XShell.Services.Compilation {
 
+    // Resolves CSS and HTML resource URLs within the owning module's logical namespace.
     internal static class ModuleFileCompilerResourceUrl {
 
         // methods
@@ -53,6 +54,7 @@ namespace DProjects.XShell.Services.Compilation {
             return false;
         }
         private static bool IsAsciiLetter(char character) {
+            // Restrict this portion of the grammar to ASCII letters.
             return character is >= 'A' and <= 'Z' or >= 'a' and <= 'z';
         }
     }

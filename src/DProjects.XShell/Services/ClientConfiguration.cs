@@ -7,6 +7,7 @@ namespace DProjects.XShell.Services {
 
     using Contributions = Dictionary<string, (JsonElement Value, string Source)>;
 
+    // Collects client settings from configured handlers and composes their contributions with application overrides.
     internal static class ClientConfiguration {
 
         // fields
@@ -14,8 +15,10 @@ namespace DProjects.XShell.Services {
         private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
         // methods
-        internal static IReadOnlyDictionary<string, JsonElement> Snapshot(Contributions contributions) =>
-            contributions.ToDictionary(item => item.Key, item => item.Value.Value, StringComparer.Ordinal).AsReadOnly();
+        internal static IReadOnlyDictionary<string, JsonElement> Snapshot(Contributions contributions) {
+            // Publish the contributed values as a read-only configuration snapshot.
+            return contributions.ToDictionary(item => item.Key, item => item.Value.Value, StringComparer.Ordinal).AsReadOnly();
+        }
         internal static void Collect(Type type, Type? optionsType, string mountPath, object[] arguments, string source, Contributions contributions) {
             // Invoke the public convention once with the same options instance used for activation.
             var field = $"{source}.GetClientConfiguration";
@@ -82,19 +85,29 @@ namespace DProjects.XShell.Services {
         }
 
         // methods private
-        private static bool IsValidPath(string path) =>
-            path is not ("app" or "xshell") &&
+        private static bool IsValidPath(string path) {
+            // Protect reserved metadata and reject unsafe segments in a contributed path.
+            return path is not ("app" or "xshell") &&
             !path.StartsWith("app.", StringComparison.Ordinal) && !path.StartsWith("xshell.", StringComparison.Ordinal) &&
             !path.Split('.').Any(part => part.Length == 0 || IsUnsafeKey(part));
-        private static bool PathsOverlap(string first, string second) =>
-            first.StartsWith(second + ".", StringComparison.Ordinal) || second.StartsWith(first + ".", StringComparison.Ordinal);
-        private static bool IsValidValue(JsonElement value) => value.ValueKind switch {
-            JsonValueKind.Object => value.EnumerateObject().All(property =>
-                !IsUnsafeKey(property.Name) && IsValidValue(property.Value)),
-            JsonValueKind.Array => value.EnumerateArray().All(IsValidValue),
-            JsonValueKind.Undefined => false,
-            _ => true
-        };
-        private static bool IsUnsafeKey(string key) => key is "__proto__" or "prototype" or "constructor";
+        }
+        private static bool PathsOverlap(string first, string second) {
+            // Detect when one path addresses the same location as another or one of its descendants.
+            return first.StartsWith(second + ".", StringComparison.Ordinal) || second.StartsWith(first + ".", StringComparison.Ordinal);
+        }
+        private static bool IsValidValue(JsonElement value) {
+            // Check nested values for keys that cannot safely enter client configuration.
+            return value.ValueKind switch {
+                JsonValueKind.Object => value.EnumerateObject().All(property =>
+                    !IsUnsafeKey(property.Name) && IsValidValue(property.Value)),
+                JsonValueKind.Array => value.EnumerateArray().All(IsValidValue),
+                JsonValueKind.Undefined => false,
+                _ => true
+            };
+        }
+        private static bool IsUnsafeKey(string key) {
+            // Reject property names that are unsafe to merge into client configuration.
+            return key is "__proto__" or "prototype" or "constructor";
+        }
     }
 }

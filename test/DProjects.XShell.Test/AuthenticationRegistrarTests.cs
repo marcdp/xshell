@@ -9,19 +9,15 @@ using Microsoft.Extensions.Options;
 
 namespace DProjects.XShell.Test {
 
+    // Exercises configured authentication registrars, their startup diagnostics, and signature replay handling across schemes.
     public sealed partial class ServerSecurityTests {
 
         // inner classes
         public sealed class TestRegistrar : IAuthenticationRegistrar {
-
-            // inner classes
             private sealed class Options {
-
-                // props
                 public required string Issuer { get; init; }
             }
 
-            // methods
             public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) {
                 // Configure a native test handler and simulate a failure containing an option value.
                 var config = options.Bind<Options>();
@@ -31,33 +27,31 @@ namespace DProjects.XShell.Test {
         }
 
         public abstract class AbstractRegistrar : IAuthenticationRegistrar {
-
-            // methods
             public abstract void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options);
         }
 
         public sealed class NoPublicConstructorRegistrar : IAuthenticationRegistrar {
-
-            // ctor
             private NoPublicConstructorRegistrar() { }
 
-            // methods
-            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) { }
+            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) {
+                // Leave the registrar inactive so configuration validation can detect the missing scheme.
+            }
         }
 
         public sealed class FailingConstructorRegistrar : IAuthenticationRegistrar {
+            public FailingConstructorRegistrar() {
+                throw new InvalidOperationException("private-marker");
+            }
 
-            // ctor
-            public FailingConstructorRegistrar() => throw new InvalidOperationException("private-marker");
-
-            // methods
-            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) { }
+            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) {
+                // Leave the registrar inactive so configuration validation can detect the missing scheme.
+            }
         }
 
         public sealed class EmptyRegistrar : IAuthenticationRegistrar {
-
-            // methods
-            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) { }
+            public void Register(AuthenticationBuilder builder, string scheme, RegistrarOptions options) {
+                // Leave the registrar inactive so configuration validation can detect the missing scheme.
+            }
         }
 
         // methods
@@ -130,6 +124,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task RegistrarMustRegisterTheConfiguredSchemeName() {
+            // Verify that a registrar must publish the scheme name selected in the configuration.
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
                 Auth = new() { Authentication = new() { Schemes = new() {

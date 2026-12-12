@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace DProjects.XShell.Services.Auth.Authentication {
 
+    // Stores one claim declaration from configured credentials before it is bound to an identity.
     internal sealed class CredentialClaim {
 
         // props
@@ -18,6 +19,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         ValueTask<IReadOnlyDictionary<string, T>> GetAsync(string scheme, CancellationToken cancellationToken);
     }
 
+    // Serves credentials declared in private configuration by authentication scheme.
     internal sealed class ConfiguredCredentials<T>(IEnumerable<ConfiguredCredentials<T>.SchemeCredentials> schemes) : ICredentialSource<T> {
 
         // inner classes
@@ -33,10 +35,13 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             services.AddSingleton(new SchemeCredentials(scheme, credentials));
             services.TryAddSingleton<ICredentialSource<T>, ConfiguredCredentials<T>>();
         }
-        public ValueTask<IReadOnlyDictionary<string, T>> GetAsync(string scheme, CancellationToken cancellationToken) =>
-            ValueTask.FromResult(mSchemes[scheme]);
+        public ValueTask<IReadOnlyDictionary<string, T>> GetAsync(string scheme, CancellationToken cancellationToken) {
+            // Provide the credentials available for the requested authentication scheme.
+            return ValueTask.FromResult(mSchemes[scheme]);
+        }
     }
 
+    // Binds configured claims and creates principals for configured credentials and stored identities.
     internal static class Credentials {
 
         // fields
@@ -44,8 +49,10 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         internal const string RoleClaim = "role";
 
         // methods
-        internal static ClaimsPrincipal CreatePrincipal(string scheme, Claim[] claims) =>
-            new(new ClaimsIdentity(claims, scheme, NameClaim, RoleClaim));
+        internal static ClaimsPrincipal CreatePrincipal(string scheme, Claim[] claims) {
+            // Attach the credential's claims to an authenticated identity for the active scheme.
+            return new(new ClaimsIdentity(claims, scheme, NameClaim, RoleClaim));
+        }
         internal static ClaimsPrincipal? CreateIdentityPrincipal(string scheme, string issuer, IdentityRecord identity) {
             // Both store-backed handlers issue the same authoritative metadata and ordered claims.
             if (!IdentityRecord.IsIssuer(issuer)) return null;

@@ -8,21 +8,18 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Test {
 
+    // Exercises local identity lookup, credential enrollment, and optional identity-store configuration.
     public sealed partial class ServerSecurityTests {
 
         // inner classes
         public sealed class MutableIdentityStoreRegistrar : IIdentityStoreRegistrar {
-
-            // inner classes
             private sealed class Options {
-
-                // props
                 public required string Issuer { get; init; }
                 public required string SecretHash { get; init; }
             }
 
-            // methods
             public void Register(IServiceCollection services, RegistrarOptions options) {
+                // Install the fixture service using the same registration surface as a configured application.
                 var config = options.Bind<Options>();
                 var credentials = new Dictionary<string, ApiKeyCredential> { ["key"] = new("member", config.SecretHash) };
                 services.AddSingleton<MutableIdentityState>();
@@ -32,44 +29,42 @@ namespace DProjects.XShell.Test {
         }
 
         public sealed class StoreOnlyRegistrar : IIdentityStoreRegistrar {
-
-            // methods
-            public void Register(IServiceCollection services, RegistrarOptions options) =>
+            public void Register(IServiceCollection services, RegistrarOptions options) {
+                // Install the fixture service using the same registration surface as a configured application.
                 services.AddSingleton<IIdentityStore>(new MutableIdentityStore(LocalIssuer, new()));
+            }
         }
 
         public sealed class EmptyStoreRegistrar : IIdentityStoreRegistrar {
-
-            // methods
-            public void Register(IServiceCollection services, RegistrarOptions options) { }
+            public void Register(IServiceCollection services, RegistrarOptions options) {
+                // Leave the registrar inactive so configuration validation can detect the missing scheme.
+            }
         }
 
         private sealed class MutableIdentityState {
-
-            // fields
             internal volatile IdentityRecord? Identity;
             internal volatile bool Unavailable;
         }
 
         private sealed class MutableIdentityStore(string issuer, MutableIdentityState state) : IIdentityStore, IAsyncDisposable {
-
-            // props
             public string Issuer { get; } = issuer;
 
-            // methods
             public async ValueTask<IdentityRecord?> FindAsync(string subject, CancellationToken cancellationToken) {
+                // Resolve the subject from the store while honoring request cancellation.
                 await Task.Yield();
                 cancellationToken.ThrowIfCancellationRequested();
                 if (state.Unavailable) throw new InvalidOperationException("private-store-error-marker");
                 return state.Identity;
             }
-            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+            public ValueTask DisposeAsync() {
+                // Complete asynchronous cleanup after the fixture's work has finished.
+                return ValueTask.CompletedTask;
+            }
         }
 
         private sealed class LocalSource(IReadOnlyDictionary<string, ApiKeyCredential> credentials) : ICredentialSource<ApiKeyCredential> {
-
-            // methods
             public ValueTask<IReadOnlyDictionary<string, ApiKeyCredential>> GetAsync(string scheme, CancellationToken cancellationToken) {
+                // Provide the credentials available for the requested authentication scheme.
                 cancellationToken.ThrowIfCancellationRequested();
                 return ValueTask.FromResult(scheme == "local" ? credentials : new Dictionary<string, ApiKeyCredential>());
             }
@@ -231,6 +226,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"credentials":{"key":{"secretHash":"private-marker"}}}""", ".credentials")]
         [InlineData("""{"credentialSource":"identityStore"}""", ".credentialSource")]
         public void IdentityStore_RejectsInvalidApiKeyOptionsEvenWhenTheStoreIsRegistered(string options, string field) {
+            // Verify that identity store rejects invalid API key options even when the store is registered.
             var builder = CreateBuilder();
             var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration {
                 Auth = new() {
@@ -248,6 +244,7 @@ namespace DProjects.XShell.Test {
         [InlineData(typeof(StoreOnlyRegistrar), "ICredentialSource")]
         [InlineData(typeof(EmptyStoreRegistrar), "IIdentityStore")]
         public async Task IdentityStore_RejectsMissingRuntimeDependencies(Type? registrar, string dependency) {
+            // Verify that identity store rejects missing runtime dependencies.
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration { Auth = new() {
                 IdentityStore = registrar == null ? null! : new() { Handler = registrar.AssemblyQualifiedName!, Options = JsonSerializer.SerializeToElement(new { }) },
@@ -269,6 +266,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"issuer":"issuer","identities":{"member":{"enabled":true,"credentials":{"apiKeys":[{"id":"key","scheme":"local","secretHash":"private-marker"}]}}}}""", ".apiKeys")]
         [InlineData("""{"issuer":"issuer","identities":{"member":{"enabled":true,"credentials":{"apiKeys":[null]}}}}""", ".apiKeys")]
         public void IdentityStore_RejectsMalformedConfiguration(string options, string field) {
+            // Verify that identity store rejects malformed configuration.
             var builder = CreateBuilder();
             var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration {
                 Auth = new() { IdentityStore = new() { Handler = typeof(JsonIdentityStoreRegistrar).FullName!, Options = JsonSerializer.Deserialize<JsonElement>(options) } }
@@ -295,6 +293,7 @@ namespace DProjects.XShell.Test {
         [InlineData("rotated", "local", LocalKey, "distinct Base64 SHA-256 verifiers")]
         [InlineData("rotated", "other", LocalKey, "distinct Base64 SHA-256 verifiers")]
         public void IdentityStore_RejectsDuplicateEnrollments(string id, string scheme, string key, string expected) {
+            // Verify that identity store rejects duplicate enrollments.
             var builder = CreateBuilder();
             var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration { Auth = new() {
                 IdentityStore = JsonStore(new { issuer = LocalIssuer, identities = new {
@@ -310,6 +309,7 @@ namespace DProjects.XShell.Test {
         [InlineData("inline")]
         [InlineData("jwt")]
         public async Task IdentityStore_RejectsReferencesToSchemesWithoutAStoreSource(string reference) {
+            // Verify that identity store rejects references to schemes without astore source.
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration { Auth = new() {
                 IdentityStore = JsonStore(new { issuer = LocalIssuer, identities = new {
@@ -322,6 +322,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task IdentityStore_IsOptionalForAnonymousDeployments() {
+            // Verify that identity store is optional for anonymous deployments.
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration { Middlewares = [Mount("/public", null)] });
             await using var app = builder.Build();
@@ -334,9 +335,15 @@ namespace DProjects.XShell.Test {
         }
 
         // methods private
-        private static ServerConfiguration.AuthenticationScheme StoredApiScheme() => Scheme<ApiKeyAuthentication>(new { });
-        private static ServerConfiguration.IdentityStoreOptions JsonStore(object options) => new() {
-            Handler = typeof(JsonIdentityStoreRegistrar).FullName!, Options = JsonSerializer.SerializeToElement(options)
-        };
+        private static ServerConfiguration.AuthenticationScheme StoredApiScheme() {
+            // Configure an API key scheme backed by stored credentials.
+            return Scheme<ApiKeyAuthentication>(new { });
+        }
+        private static ServerConfiguration.IdentityStoreOptions JsonStore(object options) {
+            // Create the JSON identity store declaration using the test's serialized options.
+            return new() {
+                Handler = typeof(JsonIdentityStoreRegistrar).FullName!, Options = JsonSerializer.SerializeToElement(options)
+            };
+        }
     }
 }

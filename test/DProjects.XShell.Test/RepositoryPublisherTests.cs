@@ -5,24 +5,25 @@ using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
 
+    // Exercises publication locking, atomic catalog updates, staging recovery, and generation retention.
     public sealed class RepositoryPublisherTests {
 
         // inner classes
         private sealed class PackTestDirectory : IDisposable {
-
-            // fields
             private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("xshell-publication-");
 
-            // props
             public string Path => _directory.FullName;
 
-            // methods
-            public void Dispose() => _directory.Delete(recursive: true);
+            public void Dispose() {
+                // Delete the fixture's temporary files when it leaves scope.
+                _directory.Delete(recursive: true);
+            }
         }
 
         // methods
         [Fact]
         public async Task PrivateWorkspacesAreIsolatedAndAbandonedPublicationStagingIsRecovered() {
+            // Verify that private workspaces are isolated and abandoned publication staging is recovered.
             using var output = new PackTestDirectory();
             var repository = Path.Combine(output.Path, "repository");
             var staging = Path.Combine(output.Path, ".repository.pack.tmp");
@@ -68,6 +69,7 @@ namespace DProjects.XShell.Test {
         [InlineData(false)]
         [InlineData(true)]
         public async Task CatalogChangesArePublishedWithoutNewGenerationCopies(bool reuseGeneration) {
+            // Verify that catalog changes are published without new generation copies.
             using var output = new PackTestDirectory();
             var repository = Path.Combine(output.Path, "repository");
             var staging = Path.Combine(output.Path, ".repository.pack.tmp");
@@ -101,6 +103,7 @@ namespace DProjects.XShell.Test {
         [InlineData(true)]
         [InlineData(false)]
         public async Task RecoveryPreservesUnexpectedStagingEntries(bool atRoot) {
+            // Verify that recovery preserves unexpected staging entries.
             using var output = new PackTestDirectory();
             var staging = Path.Combine(output.Path, ".repository.pack.tmp");
             var conflict = staging;
@@ -118,6 +121,7 @@ namespace DProjects.XShell.Test {
         [InlineData(true)]
         [InlineData(false)]
         public async Task RecoveryRejectsRedirectedStaging(bool atRoot) {
+            // Verify that recovery rejects redirected staging.
             using var output = new PackTestDirectory();
             var staging = Path.Combine(output.Path, ".repository.pack.tmp");
             var protectedDirectory = Directory.CreateDirectory(Path.Combine(output.Path, "protected")).FullName;
@@ -140,6 +144,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task RecoveryRejectsStagingThatContainsTheSourceEvenWithAnOrdinaryStagingLayout() {
+            // Verify that recovery rejects staging that contains the source even with an ordinary staging layout.
             using var output = new PackTestDirectory();
             var staging = Path.Combine(output.Path, ".repository.pack.tmp");
             var source = Directory.CreateDirectory(Path.Combine(staging, "demo")).FullName;
@@ -152,6 +157,7 @@ namespace DProjects.XShell.Test {
         [InlineData(true)]
         [InlineData(false)]
         public async Task WorkspaceCleanupErrorsWarnWithoutChangingPublicationResult(bool failBuild) {
+            // Verify that workspace cleanup errors warn without changing publication result.
             Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows file sharing can block deletion of an open file.");
             using var output = new PackTestDirectory();
             var repository = Path.Combine(output.Path, "repository");
@@ -192,6 +198,7 @@ namespace DProjects.XShell.Test {
         [InlineData("[\"UI\"]", "invalid tag")]
         [InlineData("[\"ui\", \"ui\"]", "duplicate tag")]
         public async Task InvalidCatalogTags_CanBeReplacedExplicitly(string tags, string error) {
+            // Verify that invalid catalog tags can be replaced explicitly.
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
             try {
                 // Preserve the catalog when omitted tags would retain invalid metadata.
@@ -220,6 +227,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task CancellationBeforeAndDuringPreflightReleasesTheStableLock() {
+            // Verify that cancellation before and during preflight releases the stable lock.
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
             try {
                 var repository = Path.Combine(workspace.FullName, "repository");
@@ -238,6 +246,7 @@ namespace DProjects.XShell.Test {
                 using var interrupted = new CancellationTokenSource();
                 string? interruptedWorkspace = null;
                 Task<IReadOnlyList<BuiltPackage>> Interrupt(string buildWorkspace, CancellationToken _) {
+                    // Leave a partial build in the workspace while checking that publication still holds the lock.
                     interruptedWorkspace = buildWorkspace;
                     File.WriteAllText(Path.Combine(buildWorkspace, "partial"), "build");
                     Assert.Throws<IOException>(() => {
@@ -263,6 +272,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task CompetingLockHandleRejectsPublicationUntilReleased() {
+            // Verify that competing lock handle rejects publication until released.
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
             try {
                 var repository = Path.Combine(workspace.FullName, "repository");
@@ -289,6 +299,7 @@ namespace DProjects.XShell.Test {
         [InlineData(false)]
         [InlineData(true)]
         public async Task TemporarilyLockedStagedArchiveDelaysPublication(bool cancel) {
+            // Verify how publication handles a staged archive that remains temporarily locked on Windows.
             Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows file sharing can block renaming a directory with an open archive.");
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
             try {
@@ -321,6 +332,7 @@ namespace DProjects.XShell.Test {
         [InlineData("xshell", "1.0.0-rc.1", "1.0.0")]
         [InlineData("demo", "1.0.0+build.1", "1.0.0+build.2")]
         public async Task DefaultRetentionRemovesOnlySupersededGenerationsOfThePublishedVersion(string id, string version, string otherVersion) {
+            // Verify that default retention removes only superseded generations of the published version.
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
             try {
                 var repository = Path.Combine(workspace.FullName, "repository");
@@ -371,6 +383,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task FailedBuildValidationAndCorruptedCopyPreservePreviouslyPublishedGenerations() {
+            // Verify that failed build validation and corrupted copy preserve previously published generations.
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
             try {
                 var repository = Path.Combine(workspace.FullName, "repository");
@@ -427,6 +440,7 @@ namespace DProjects.XShell.Test {
         [InlineData("module")]
         [InlineData("repository")]
         public async Task CleanupLeavesFilesystemRedirectionsAndTheirTargetsAlone(string redirect) {
+            // Verify that cleanup leaves filesystem redirections and their targets alone.
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
             try {
                 var repository = Path.Combine(workspace.FullName, "repository");
@@ -480,6 +494,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task BlockedCatalogReplacementPreservesOldSelectionsAndCanBeRetried() {
+            // Verify that blocked catalog replacement preserves old selections and can be retried.
             Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows file sharing can block replacing an index while allowing it to be read.");
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
             try {
@@ -522,6 +537,7 @@ namespace DProjects.XShell.Test {
         [InlineData(false)]
         [InlineData(true)]
         public async Task CleanupFailureWarnsUnderTheLockAndCanBeRetried(bool cancelAfterCommit) {
+            // Verify that cleanup failure warns under the lock and can be retried.
             Assert.SkipUnless(OperatingSystem.IsWindows(), "Windows file sharing can block deletion of an open archive.");
             var workspace = Directory.CreateTempSubdirectory("xshell-publication-");
             try {

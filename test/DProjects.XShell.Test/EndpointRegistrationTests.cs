@@ -14,51 +14,55 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Test {
 
+    // Exercises endpoint activation, mount authorization, and the OpenAPI documents scoped to endpoint declarations.
     public sealed class EndpointRegistrationTests {
 
         // inner classes
         // External endpoint and middleware fixtures exercise configured type resolution and the contribution convention.
         [OpenApiMetadata("Probe API", "2.4.0", Description = "Read a probe value.")]
         public sealed class ProbeEndpoint(ProbeEndpoint.Options options, List<string> disposals) : IEndpoint, IDisposable {
-
-            // inner classes
             public sealed class Options {
-
-                // props
                 public required string Value { get; init; }
                 public string Route { get; init; } = "/probe";
                 internal bool Published { get; set; }
             }
 
-            // methods
             public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) {
+                // Publish the fixture's client options so the test can inspect the resulting snapshot.
                 options.Published = true;
                 return new() { [$"services.probe.options.{options.Value}"] = path };
             }
-            public void Map(IEndpointRouteBuilder endpoints) => endpoints.MapGet(options.Route, () => $"{options.Value}:{options.Published}");
-            public void Dispose() => disposals.Add(options.Value);
+            public void Map(IEndpointRouteBuilder endpoints) {
+                // Map the fixture route and expose the options used for activation.
+                endpoints.MapGet(options.Route, () => $"{options.Value}:{options.Published}");
+            }
+            public void Dispose() {
+                // Record fixture disposal so the test can check the host's ownership.
+                disposals.Add(options.Value);
+            }
         }
 
         public sealed class PublishingMiddleware {
-
-            // ctor
             public PublishingMiddleware(RequestDelegate _) { }
 
-            // methods
-            public static Dictionary<string, object?> GetClientConfiguration(string path) => new() { ["services.temp.options.url"] = path };
+            public static Dictionary<string, object?> GetClientConfiguration(string path) {
+                // Publish the fixture's client options so the test can inspect the resulting snapshot.
+                return new() { ["services.temp.options.url"] = path };
+            }
             public Task InvokeAsync(HttpContext context) {
+                // Return an empty fixture response after middleware activation.
                 context.Response.StatusCode = StatusCodes.Status204NoContent;
                 return Task.CompletedTask;
             }
         }
 
         public sealed class PayloadEndpoint : IEndpoint {
-
-            // inner classes
             public sealed record Payload(string Value);
 
-            // methods
-            public void Map(IEndpointRouteBuilder endpoints) => endpoints.MapGet("/probe", () => new Payload("public"));
+            public void Map(IEndpointRouteBuilder endpoints) {
+                // Expose the fixture payload for inspection by the OpenAPI tests.
+                endpoints.MapGet("/probe", () => new Payload("public"));
+            }
         }
 
         // props
@@ -67,6 +71,7 @@ namespace DProjects.XShell.Test {
         // methods
         [Fact]
         public async Task ExternalDeclarationsHaveIndependentOptionsAndAreDisposedByTheHost() {
+            // Verify that external declarations have independent options and are disposed by the host.
             var builder = CreateBuilder();
             var disposals = new List<string>();
             builder.Services.AddSingleton(disposals);
@@ -102,6 +107,7 @@ namespace DProjects.XShell.Test {
         [InlineData("/", "/gateway", "/gateway")]
         [InlineData("/api/outer", "/gateway", "/gateway/api/outer")]
         public async Task DocumentsAreScopedToTheirDeclaration(string mount, string pathBase, string serverUrl) {
+            // Verify that documents are scoped to their declaration.
             var builder = CreateBuilder();
             builder.Services.AddSingleton(new List<string>());
             var prefix = mount.TrimEnd('/');
@@ -140,6 +146,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task SelectedDocumentSkipsConfiguredHandlersAndRetainsSecurityAndHostMiddleware() {
+            // Verify that selected document skips configured handlers and retains security and host middleware.
             const string path = "/docs/openapi.json";
             const string origin = "https://client.example";
             var directory = Directory.CreateTempSubdirectory("xshell-openapi-routing-");
@@ -206,6 +213,7 @@ namespace DProjects.XShell.Test {
                 Assert.Equal("static file", await asset.Content.ReadAsStringAsync(Cancellation));
 
                 async Task<HttpResponseMessage> ForwardedRequest(string peer) {
+                    // Send the request through the test host with the headers and body needed by the endpoint fixture.
                     using var request = new HttpRequestMessage(HttpMethod.Get, "http://localhost" + path);
                     request.Headers.Add("Origin", origin);
                     request.Headers.Add("X-Test-Peer", peer);
@@ -223,6 +231,7 @@ namespace DProjects.XShell.Test {
         [InlineData("operation")]
         [InlineData("host")]
         public async Task ReservedDocumentRouteConflictsFailAtStartup(string conflict) {
+            // Verify that reserved document route conflicts fail at startup.
             var builder = CreateBuilder();
             builder.Services.AddSingleton(new List<string>());
             var first = Endpoint<ProbeEndpoint>("/probe", new { value = "first" }, openApi: true);
@@ -241,6 +250,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void MiddlewareAndEndpointPublicationsShareConflictDetection() {
+            // Verify that middleware and endpoint publications share conflict detection.
             var builder = CreateBuilder();
             var exception = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration {
                 Endpoints = [Endpoint<TempEndpoint>("/temp", new { directory = "private-directory" })],
@@ -251,6 +261,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task ProtectedTempRejectsPublicAliasesOfItsStorage() {
+            // Verify that protected temp rejects public aliases of its storage.
             var builder = CreateBuilder();
             var directory = Directory.CreateTempSubdirectory("xshell-temp-alias-");
             try {
@@ -270,6 +281,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task ConfiguredTempUsesNativeAuthorizationAndDocumentsTheHttpContract() {
+            // Verify that configured temp uses native authorization and documents the HTTP contract.
             var directory = Directory.CreateTempSubdirectory("xshell-temp-openapi-");
             try {
                 var builder = CreateBuilder();
@@ -376,43 +388,58 @@ namespace DProjects.XShell.Test {
 
         // methods private
         private static void AssertPrivate(HttpResponseMessage response) {
+            // Verify that the protected response is marked private.
             Assert.True(response.Headers.CacheControl?.Private);
             Assert.True(response.Headers.CacheControl?.NoStore);
         }
         private static WebApplicationBuilder CreateBuilder() {
+            // Prepare a host builder with the options used by the test.
             var builder = WebApplication.CreateBuilder();
             builder.WebHost.UseTestServer();
             return builder;
         }
-        private static ServerConfiguration.Endpoint Endpoint<T>(string path, object options, string? authorization = null, bool openApi = false) where T : IEndpoint => new() {
-            Path = path, Handler = typeof(T).AssemblyQualifiedName!, Options = JsonSerializer.SerializeToElement(options), Authorization = authorization, OpenApi = openApi
-        };
-        private static ServerConfiguration.Middleware Spa() => new() {
-            Handler = typeof(AppMiddleware).FullName!,
-            Options = JsonSerializer.SerializeToElement(new { module = "module:x-demo:0.9.0", repositories = new[] { "/repository/index.json" } })
-        };
-        private static ServerConfiguration.AuthOptions Auth() => new() {
-            Authentication = new() {
-                Schemes = new() {
-                    ["key"] = new() {
-                        Handler = typeof(ApiKeyAuthentication).FullName!,
-                        Options = JsonSerializer.SerializeToElement(new {
-                            headerName = "X-Temp-Key",
-                            credentials = new {
-                                writer = new { secretHash = Hash("writer-key"), claims = new[] { new { type = "role", value = "writer" } } },
-                                reader = new { secretHash = Hash("reader-key") }
-                            }
-                        })
+        private static ServerConfiguration.Endpoint Endpoint<T>(string path, object options, string? authorization = null, bool openApi = false) where T : IEndpoint {
+            // Build an endpoint declaration with the fixture's handler, mount, and metadata options.
+            return new() {
+                Path = path, Handler = typeof(T).AssemblyQualifiedName!, Options = JsonSerializer.SerializeToElement(options), Authorization = authorization, OpenApi = openApi
+            };
+        }
+        private static ServerConfiguration.Middleware Spa() {
+            // Configure the application fallback used by the endpoint precedence cases.
+            return new() {
+                Handler = typeof(AppMiddleware).FullName!,
+                Options = JsonSerializer.SerializeToElement(new { module = "module:x-demo:0.9.0", repositories = new[] { "/repository/index.json" } })
+            };
+        }
+        private static ServerConfiguration.AuthOptions Auth() {
+            // Set up the authenticated scheme and policy required by the endpoint tests.
+            return new() {
+                Authentication = new() {
+                    Schemes = new() {
+                        ["key"] = new() {
+                            Handler = typeof(ApiKeyAuthentication).FullName!,
+                            Options = JsonSerializer.SerializeToElement(new {
+                                headerName = "X-Temp-Key",
+                                credentials = new {
+                                    writer = new { secretHash = Hash("writer-key"), claims = new[] { new { type = "role", value = "writer" } } },
+                                    reader = new { secretHash = Hash("reader-key") }
+                                }
+                            })
+                        }
                     }
-                }
-            },
-            Authorization = new() { Policies = new() {
-                ["uploads"] = new() { Schemes = ["key"], Roles = ["writer"] },
-                ["signed-in"] = new() { Schemes = ["key"] }
-            } }
-        };
-        private static string Hash(string key) => Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+                },
+                Authorization = new() { Policies = new() {
+                    ["uploads"] = new() { Schemes = ["key"], Roles = ["writer"] },
+                    ["signed-in"] = new() { Schemes = ["key"] }
+                } }
+            };
+        }
+        private static string Hash(string key) {
+            // Compute the fixture key verifier in the format expected by authentication registration.
+            return Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+        }
         private static async Task<HttpResponseMessage> Request(HttpClient client, HttpMethod method, string path, string? key = null) {
+            // Send the request through the test host with the headers and body needed by the endpoint fixture.
             using var request = new HttpRequestMessage(method, path);
             if (key != null) request.Headers.Add("X-Temp-Key", key);
             if (method == HttpMethod.Post) {

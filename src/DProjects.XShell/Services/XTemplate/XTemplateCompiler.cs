@@ -4,6 +4,7 @@ using System.Text.Json;
 
 namespace DProjects.XShell.Services.XTemplate {
 
+    // Compiles X Templates to JavaScript renderers and gathers component dependencies and slot metadata.
     public sealed class XTemplateCompiler {
 
         // inner classes
@@ -15,19 +16,21 @@ namespace DProjects.XShell.Services.XTemplate {
         private sealed record StructuralDirectiveInfo(StructuralDirectiveKind Kind, TemplateAttribute? Attribute);
         private sealed record LoopDefinition(string Item, string Index, string AbsoluteIndex, string Indent, string Collection);
         private sealed record ElementNode(string Name, List<TemplateAttribute> Attributes, List<TemplateNode> Children, int SourceOffset) : TemplateNode(SourceOffset) {
-
-            // methods
-            public bool HasAttribute(string name) => Attributes.Any(attribute => attribute.Name == name);
-            public string? GetAttribute(string name) => Attributes.FirstOrDefault(attribute => attribute.Name == name)?.Value;
+            public bool HasAttribute(string name) {
+                // Check whether the template node declares the named attribute.
+                return Attributes.Any(attribute => attribute.Name == name);
+            }
+            public string? GetAttribute(string name) {
+                // Read the authored attribute value without evaluating any binding.
+                return Attributes.FirstOrDefault(attribute => attribute.Name == name)?.Value;
+            }
         }
 
         private sealed class HtmlParser(string source) {
-
-            // fields
             private int mPosition;
 
-            // methods
             public ElementNode Parse() {
+                // Read the template into nodes while retaining offsets for diagnostics.
                 var root = new ElementNode("#root", new(), new(), 0);
                 var stack = new Stack<ElementNode>();
                 stack.Push(root);
@@ -41,8 +44,8 @@ namespace DProjects.XShell.Services.XTemplate {
                 return root;
             }
 
-            // methods private
             private void ParseComment(ElementNode parent) {
+                // Consume the HTML comment as its own template node.
                 var offset = mPosition;
                 var end = source.IndexOf("-->", mPosition + 4, StringComparison.Ordinal);
                 if (end < 0) throw new InvalidOperationException($"Malformed X template: comment at offset {offset} is not closed.");
@@ -50,6 +53,7 @@ namespace DProjects.XShell.Services.XTemplate {
                 mPosition = end + 3;
             }
             private void ParseClosingTag(Stack<ElementNode> stack) {
+                // Match the closing tag with the currently open element.
                 var offset = mPosition;
                 mPosition += 2;
                 SkipWhitespace();
@@ -61,6 +65,7 @@ namespace DProjects.XShell.Services.XTemplate {
                 stack.Pop();
             }
             private void ParseElement(Stack<ElementNode> stack) {
+                // Read an opening tag and attach the element at the current position in the tree.
                 var offset = mPosition++;
                 var name = ReadName().ToLowerInvariant();
                 if (name is "script" or "style") throw new XTemplateException($"Element <{name}> is not allowed in an XTemplate", offset);
@@ -88,6 +93,7 @@ namespace DProjects.XShell.Services.XTemplate {
                 stack.Push(element);
             }
             private void ParseText(ElementNode parent) {
+                // Decode the markup text and split it into literal and expression nodes.
                 var offset = mPosition;
                 var end = FindNextMarkupStart();
                 var value = WebUtility.HtmlDecode(source[mPosition..end]);
@@ -95,6 +101,7 @@ namespace DProjects.XShell.Services.XTemplate {
                 AddInterpolatedText(parent, value, offset);
             }
             private int FindNextMarkupStart() {
+                // Scan text until the next point that starts recognized markup.
                 var position = mPosition;
                 while (position < source.Length) {
                     position = source.IndexOf('<', position);
@@ -106,6 +113,7 @@ namespace DProjects.XShell.Services.XTemplate {
                 return source.Length;
             }
             private static void AddInterpolatedText(ElementNode parent, string value, int offset) {
+                // Split text into literal spans and expression nodes without losing source offsets.
                 var position = 0;
                 while (position < value.Length) {
                     var start = value.IndexOf("{{", position, StringComparison.Ordinal);
@@ -120,17 +128,20 @@ namespace DProjects.XShell.Services.XTemplate {
                 }
             }
             private string ReadName() {
+                // Consume the tag name at the current parser position.
                 var start = mPosition;
                 while (mPosition < source.Length && (char.IsLetterOrDigit(source[mPosition]) || source[mPosition] is '-' or ':' or '_')) mPosition++;
                 if (start == mPosition) throw new InvalidOperationException($"Malformed X template name at offset {start}.");
                 return source[start..mPosition];
             }
             private string ReadAttributeName() {
+                // Consume an attribute name without reading its value.
                 var start = mPosition;
                 while (mPosition < source.Length && !char.IsWhiteSpace(source[mPosition]) && source[mPosition] is not '=' and not '>' && !(source[mPosition] == '/' && mPosition + 1 < source.Length && source[mPosition + 1] == '>')) mPosition++;
                 return source[start..mPosition];
             }
             private static string NormalizeAttributeName(string rawName) {
+                // Normalize ordinary HTML attribute names while preserving directive syntax.
                 var bracket = rawName.IndexOf('[', StringComparison.Ordinal);
                 if (bracket > 0 && (rawName[..bracket].Equals("x-attr:", StringComparison.OrdinalIgnoreCase) || rawName[..bracket].Equals("x-prop:", StringComparison.OrdinalIgnoreCase))) {
                     return rawName[..bracket].ToLowerInvariant() + rawName[bracket..];
@@ -138,6 +149,7 @@ namespace DProjects.XShell.Services.XTemplate {
                 return rawName.ToLowerInvariant();
             }
             private string ReadAttributeValue() {
+                // Read quoted or unquoted markup values according to their delimiters.
                 if (mPosition >= source.Length) throw new InvalidOperationException("Malformed X template: attribute value is missing.");
                 if (source[mPosition] is '\'' or '"') {
                     var quote = source[mPosition++];
@@ -152,8 +164,14 @@ namespace DProjects.XShell.Services.XTemplate {
                 while (mPosition < source.Length && !char.IsWhiteSpace(source[mPosition]) && source[mPosition] != '>') mPosition++;
                 return source[startUnquoted..mPosition];
             }
-            private void SkipWhitespace() { while (mPosition < source.Length && char.IsWhiteSpace(source[mPosition])) mPosition++; }
-            private static bool IsTagNameStart(char character) => char.IsLetter(character) || character is '_' or ':';
+            private void SkipWhitespace() {
+                // Advance to the next significant token in the markup.
+                while (mPosition < source.Length && char.IsWhiteSpace(source[mPosition])) mPosition++;
+            }
+            private static bool IsTagNameStart(char character) {
+                // Recognize characters that may begin a tag name.
+                return char.IsLetter(character) || character is '_' or ':';
+            }
         }
 
         // fields
@@ -180,12 +198,15 @@ namespace DProjects.XShell.Services.XTemplate {
 
         // methods
         public string Compile(string template) {
+            // Return the renderer source without requiring callers to unpack the compilation metadata.
             return CompileArtifact(template).RenderJavaScript;
         }
         public XTemplateCompileResult CompileArtifact(string template) {
+            // Produce the renderer and metadata from a shared template parse.
             return CompileArtifact(template, null);
         }
         public XTemplateCompileResult CompileArtifact(string template, string? currentComponentName) {
+            // Produce the renderer and metadata from a shared template parse.
             if (template == null) throw new ArgumentNullException(nameof(template));
             var root = new HtmlParser(NormalizeLineEndings(template).Trim()).Parse();
             var indent = "    ";
@@ -214,6 +235,7 @@ namespace DProjects.XShell.Services.XTemplate {
 
         // methods private
         private static void CollectMetadata(ElementNode element, string? currentComponentName, IReadOnlyList<string> ancestors, Dictionary<string, List<IReadOnlyList<string>>> dependencies, List<string> slots, HashSet<string> slotNames) {
+            // Gather component references and static slot names through the element tree.
             foreach (var child in element.Children.OfType<ElementNode>()) {
                 if (child.Name.Contains('-', StringComparison.Ordinal) && !string.Equals(child.Name, currentComponentName, StringComparison.OrdinalIgnoreCase)) {
                     var resource = "component:" + child.Name;
@@ -235,9 +257,13 @@ namespace DProjects.XShell.Services.XTemplate {
                 CollectMetadata(child, currentComponentName, childAncestors, dependencies, slots, slotNames);
             }
         }
-        private static bool ContainsDirective(ElementNode element, string directive) => element.Children.OfType<ElementNode>().Any(child =>
-            child.HasAttribute(directive) || !child.HasAttribute("x-pre") && ContainsDirective(child, directive));
+        private static bool ContainsDirective(ElementNode element, string directive) {
+            // Search the renderable descendants while respecting literal content.
+            return element.Children.OfType<ElementNode>().Any(child =>
+                child.HasAttribute(directive) || !child.HasAttribute("x-pre") && ContainsDirective(child, directive));
+        }
         private static void ValidateStaticSlotName(ElementNode element) {
+            // Require a slot name that can be resolved during compilation.
             foreach (var attribute in element.Attributes) {
                 if (attribute.Name == "x-attr" || attribute.Name.StartsWith("x-attr:[", StringComparison.Ordinal) || attribute.Name == "x-attr:name") {
                     throw TemplateError("Slot names must be declared statically with the 'name' attribute.", element);
@@ -245,6 +271,7 @@ namespace DProjects.XShell.Services.XTemplate {
             }
         }
         private int CompileNode(TemplateNode node, int index, List<string> javascript, int level, XTemplateExpressionJavaScriptScope scope) {
+            // Emit renderer instructions for the node in its current expression scope.
             var indent = new string(' ', (level + 2) * 4);
             if (node is TextNode textNode) {
                 javascript.Add($"{indent}utils.createVDOM(\"#text\", null, null, null, null, {{index: {index}}}, {ToJavaScriptString(textNode.Text)}),");
@@ -482,6 +509,7 @@ namespace DProjects.XShell.Services.XTemplate {
             return 1;
         }
         private void CompileModel(ElementNode element, string expression, string updateEvent, List<string> properties, List<string> events, XTemplateExpressionJavaScriptScope scope) {
+            // Generate the model binding and the write-back handler for the input.
             var model = ParseExpression(expression, "x-model", element.SourceOffset);
             if (!XTemplateExpressions.IsAssignable(model)) throw TemplateError("Directive 'x-model' requires an assignable XTemplate expression.", element);
             var value = _expressionCompiler.Compile(model, scope);
@@ -503,6 +531,7 @@ namespace DProjects.XShell.Services.XTemplate {
             events.Add($"'{updateEvent}.stop': (event) => {{ let value = utils.getInputValue(event.target); {assignment}; invalidate(); }}");
         }
         private static LoopDefinition ParseLoop(string value, string directive, bool recursive, ElementNode element) {
+            // Split a loop declaration into its collection expression and scoped variables.
             var separator = value.IndexOf(" in ", StringComparison.Ordinal);
             if (separator <= 0 || value.IndexOf(" in ", separator + 4, StringComparison.Ordinal) >= 0) {
                 throw TemplateError($"Invalid {directive} expression '{value}'. Expected 'item in collection' or '(item,index) in collection'.", element);
@@ -521,6 +550,7 @@ namespace DProjects.XShell.Services.XTemplate {
             return new LoopDefinition(variables[0], variables.Length > 1 ? variables[1] : "index", variables.Length > 2 ? variables[2] : "indexAbsolute", variables.Length > 3 ? variables[3] : "indent", collection);
         }
         private static void ValidateStructuralDirectives(ElementNode parent) {
+            // Reject incompatible structural directives before code generation.
             foreach (var child in parent.Children) {
                 if (child is ElementNode element) {
                     var primaryDirectives = PrimaryStructuralDirectiveNames.Where(element.HasAttribute).ToArray();
@@ -535,6 +565,7 @@ namespace DProjects.XShell.Services.XTemplate {
             }
         }
         private static void ValidateConditionalChains(ElementNode parent) {
+            // Check that conditional branches are linked to a valid preceding chain.
             var chainState = ConditionalChainState.None;
             foreach (var child in parent.Children) {
                 if (child is ElementNode element) {
@@ -564,23 +595,32 @@ namespace DProjects.XShell.Services.XTemplate {
             }
         }
         private static StructuralDirectiveInfo GetStructuralDirective(ElementNode element) {
+            // Select the structural directive that controls rendering of the element.
             var attribute = element.Attributes.FirstOrDefault(attribute => IsPrimaryStructuralDirective(attribute.Name));
             return attribute == null ? new(StructuralDirectiveKind.None, null) : new(GetStructuralDirectiveKind(attribute.Name), attribute);
         }
-        private static bool IsPrimaryStructuralDirective(string name) => GetStructuralDirectiveKind(name) != StructuralDirectiveKind.None;
-        private static StructuralDirectiveKind GetStructuralDirectiveKind(string name) => name switch {
-            "x-if" => StructuralDirectiveKind.If,
-            "x-elseif" => StructuralDirectiveKind.ElseIf,
-            "x-else" => StructuralDirectiveKind.Else,
-            "x-for" => StructuralDirectiveKind.For,
-            "x-recursive" => StructuralDirectiveKind.Recursive,
-            "x-once" => StructuralDirectiveKind.Once,
-            _ => StructuralDirectiveKind.None
-        };
+        private static bool IsPrimaryStructuralDirective(string name) {
+            // Distinguish directives that can control the root of a render operation.
+            return GetStructuralDirectiveKind(name) != StructuralDirectiveKind.None;
+        }
+        private static StructuralDirectiveKind GetStructuralDirectiveKind(string name) {
+            // Map the authored directive to its compiler representation.
+            return name switch {
+                "x-if" => StructuralDirectiveKind.If,
+                "x-elseif" => StructuralDirectiveKind.ElseIf,
+                "x-else" => StructuralDirectiveKind.Else,
+                "x-for" => StructuralDirectiveKind.For,
+                "x-recursive" => StructuralDirectiveKind.Recursive,
+                "x-once" => StructuralDirectiveKind.Once,
+                _ => StructuralDirectiveKind.None
+            };
+        }
         private static void EnsureEmptyElement(ElementNode element, string directive) {
+            // Reject child content on elements reserved for a value binding.
             if (element.Children.Count > 0) throw TemplateError($"Directive '{directive}' requires an empty element.", element);
         }
         private static void EnsureRawContentHasNoInlineStyles(ElementNode element) {
+            // Prevent raw markup from bypassing the inline style restrictions.
             foreach (var child in element.Children.OfType<ElementNode>()) {
                 var styleAttribute = child.Attributes.FirstOrDefault(attribute => attribute.Name == "style");
                 if (styleAttribute != null) throw new XTemplateException("Inline style attributes are not supported inside x-pre raw content", styleAttribute.Offset);
@@ -588,11 +628,16 @@ namespace DProjects.XShell.Services.XTemplate {
             }
         }
         private static string CompileStyles(TemplateAttribute attribute) {
+            // Emit the structured style bindings in declaration order.
             var declarations = XTemplateStyleDeclarations.Parse(attribute.Value, attribute.Offset);
             return "{" + string.Join(',', declarations.Select(declaration => $"[{ToJavaScriptString(declaration.Name)}]:{{value:utils.rewriteStyleValue({ToJavaScriptString(declaration.Value)}),priority:{ToJavaScriptString(declaration.Priority)}}}")) + "}";
         }
-        private string CompileExpression(string source, string directive, int offset, XTemplateExpressionJavaScriptScope scope) => _expressionCompiler.Compile(ParseExpression(source, directive, offset), scope);
+        private string CompileExpression(string source, string directive, int offset, XTemplateExpressionJavaScriptScope scope) {
+            // Lower the parsed expression through the X Template JavaScript helpers.
+            return _expressionCompiler.Compile(ParseExpression(source, directive, offset), scope);
+        }
         private static XTemplateExpression ParseExpression(string source, string directive, int offset) {
+            // Parse a template expression with diagnostics tied to its source location.
             if (string.IsNullOrWhiteSpace(source)) throw new InvalidOperationException($"Directive '{directive}' requires an XTemplate expression at template offset {offset}.");
             try { return XTemplateExpressions.Parse(source); }
             catch (XTemplateExpressionException exception) { throw new InvalidOperationException($"Invalid XTemplate expression '{source}' for directive '{directive}' at template offset {offset}: {exception.Message}", exception); }
@@ -604,13 +649,32 @@ namespace DProjects.XShell.Services.XTemplate {
             var lookups = fields.Select(field => $"$key = utils.expr.member({item}, {ToJavaScriptString(field)}); if ($key !== void 0 && $key !== null && $key !== \"\") return $key;");
             return $"(() => {{ let $key; {string.Join(' ', lookups)} return void 0; }})()";
         }
-        private static InvalidOperationException TemplateError(string message, ElementNode element) => new($"{message} Near <{element.Name}> at template offset {element.Offset}.");
-        private static bool IsStaticAttribute(string name) => !name.StartsWith("x-", StringComparison.Ordinal);
-        private static bool IsJavaScriptIdentifier(string value) => IsXTemplateIdentifier(value);
-        private static bool IsXTemplateIdentifier(string? value) => !string.IsNullOrEmpty(value) && (char.IsAsciiLetter(value[0]) || value[0] == '_') && value.Skip(1).All(character => char.IsAsciiLetterOrDigit(character) || character == '_');
-        private static string NormalizeLineEndings(string value) => value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
-        private static string ToJavaScriptString(string value) => JsonSerializer.Serialize(value);
+        private static InvalidOperationException TemplateError(string message, ElementNode element) {
+            // Report a compiler error at the affected element's source offset.
+            return new($"{message} Near <{element.Name}> at template offset {element.Offset}.");
+        }
+        private static bool IsStaticAttribute(string name) {
+            // Distinguish literal attributes from directive-driven values.
+            return !name.StartsWith("x-", StringComparison.Ordinal);
+        }
+        private static bool IsJavaScriptIdentifier(string value) {
+            // Check whether the generated JavaScript can refer to this name directly.
+            return IsXTemplateIdentifier(value);
+        }
+        private static bool IsXTemplateIdentifier(string? value) {
+            // Require the identifier grammar accepted in an X Template scope.
+            return !string.IsNullOrEmpty(value) && (char.IsAsciiLetter(value[0]) || value[0] == '_') && value.Skip(1).All(character => char.IsAsciiLetterOrDigit(character) || character == '_');
+        }
+        private static string NormalizeLineEndings(string value) {
+            // Use consistent newline characters before computing template offsets.
+            return value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        }
+        private static string ToJavaScriptString(string value) {
+            // Escape text for safe inclusion as a JavaScript string literal.
+            return JsonSerializer.Serialize(value);
+        }
         private static string KebabToCamel(string value) {
+            // Translate the authored attribute spelling to its component property name.
             var result = new StringBuilder(value.Length);
             var upper = false;
             foreach (var character in value) {
@@ -623,11 +687,13 @@ namespace DProjects.XShell.Services.XTemplate {
             return result.ToString();
         }
         private static string SerializeChildren(ElementNode element) {
+            // Rebuild the element's child markup for a literal-content directive.
             var result = new StringBuilder();
             foreach (var child in element.Children) SerializeNode(child, result);
             return result.ToString();
         }
         private static void SerializeNode(TemplateNode node, StringBuilder result) {
+            // Serialize one node using the escaping appropriate to its node type.
             if (node is TextNode text) result.Append(WebUtility.HtmlEncode(text.Text));
             else if (node is ExpressionNode expression) result.Append("{{").Append(expression.Expression).Append("}}");
             else if (node is CommentNode comment) result.Append("<!--").Append(comment.Text).Append("-->");

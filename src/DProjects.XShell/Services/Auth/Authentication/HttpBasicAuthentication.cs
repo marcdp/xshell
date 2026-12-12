@@ -12,12 +12,11 @@ using Microsoft.Extensions.Options;
 
 namespace DProjects.XShell.Services.Auth.Authentication {
 
+    // Registers Basic authentication and validates the services required for password verification.
     public sealed class HttpBasicAuthentication : IAuthenticationRegistrar {
 
         // inner classes
         private sealed class Options {
-
-            // props
             public string Realm { get; init; } = "XShell";
         }
 
@@ -43,12 +42,14 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         }
     }
 
+    // Carries the authentication challenge configured for the Basic handler.
     internal sealed class HttpBasicOptions : AuthenticationSchemeOptions {
 
         // props
         public string Challenge { get; set; } = "Basic realm=\"XShell\", charset=\"UTF-8\"";
     }
 
+    // Checks Basic credentials through the password validator and returns the scheme's challenge when required.
     internal sealed class HttpBasicHandler(IOptionsMonitor<HttpBasicOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<HttpBasicOptions>(options, logger, encoder) {
 
@@ -91,9 +92,12 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         }
 
         // methods private
-        private static bool IsBasic(string? header) => header is { Length: >= 5 } &&
-            header.AsSpan(0, 5).Equals("Basic", StringComparison.OrdinalIgnoreCase) &&
-            (header.Length == 5 || header[5] is ' ' or '\t' or ',');
+        private static bool IsBasic(string? header) {
+            // Recognize the Basic authentication scheme on the request.
+            return header is { Length: >= 5 } &&
+                header.AsSpan(0, 5).Equals("Basic", StringComparison.OrdinalIgnoreCase) &&
+                (header.Length == 5 || header[5] is ' ' or '\t' or ',');
+        }
         private static bool TryReadCredentials(string header, out string subject, out string password) {
             // Bound the credential token and allow spaces only between the scheme and token.
             subject = password = "";

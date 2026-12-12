@@ -7,11 +7,13 @@ using DProjects.XShell.Services.XTemplate;
 
 namespace DProjects.XShell.Test {
 
+    // Compiles templates from shipped modules and verifies that selected resources are exposed in their inventories.
     public sealed class XTemplateRepositoryTests {
 
         // methods
         [Fact]
         public async Task StaticResourceTemplatesCompile() {
+            // Compile authored static resource templates to catch definition or render errors.
             var resourceDirectory = GetResourceDirectory();
             var errors = new List<string>();
 
@@ -32,6 +34,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void XObjectTemplateCompiles() {
+            // Verify that x object template compiles.
             var source = File.ReadAllText(Path.Combine(GetResourceDirectory(), "x", "components", "x-object.js"));
             var compilerType = typeof(XTemplateCompiler).Assembly.GetType("DProjects.XShell.Services.XTemplate.XTemplateJavaScriptCompiler", throwOnError: true)!;
             var compiler = Activator.CreateInstance(compilerType, new XTemplateCompiler())!;
@@ -48,6 +51,7 @@ namespace DProjects.XShell.Test {
         [InlineData("x", "layouts/x-layout-embed.js")]
         [InlineData("x-filesystem", "pages/global/filesystems.js")]
         public Task WorkspaceTemplatesCompile(string module, string relativePath) {
+            // Compile the workspace templates to catch unsupported markup or expressions.
             return RequireCompiledTemplate(module, relativePath);
         }
         [Fact]
@@ -101,6 +105,7 @@ namespace DProjects.XShell.Test {
         [InlineData("xshell-diagnostics", "pages/index.js")]
         [InlineData("x", "components/x-tabs.js")]
         public Task DiagnosticsNavigationTemplatesCompile(string module, string relativePath) {
+            // Compile the diagnostics navigation templates with the browser compiler.
             return RequireCompiledTemplate(module, relativePath);
         }
         [Theory]
@@ -127,10 +132,12 @@ namespace DProjects.XShell.Test {
         [InlineData("x-logs", "pages/log-record.js")]
         [InlineData("x", "components/x-pager.js")]
         public Task LogsTemplatesCompile(string module, string relativePath) {
+            // Compile the log-view templates to catch invalid rendering directives.
             return RequireCompiledTemplate(module, relativePath);
         }
         [Fact]
         public void StaticModuleTemplatesCompileWhenTemplatePropertyUsesWhitespaceBeforeTheColon() {
+            // Verify that static module templates compile when template property uses whitespace before the colon.
             var compilerType = typeof(XTemplateCompiler).Assembly.GetType("DProjects.XShell.Services.XTemplate.XTemplateJavaScriptCompiler", throwOnError: true)!;
             var compiler = Activator.CreateInstance(compilerType, new XTemplateCompiler())!;
             var transform = compilerType.GetMethod("Transform", BindingFlags.Instance | BindingFlags.Public)!;
@@ -145,6 +152,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void ClientRuntimeUsesOnlyPrecompiledRenderers() {
+            // Verify that client runtime uses only precompiled renderers.
             var runtime = File.ReadAllText(Path.Combine(GetResourceDirectory(), "xshell", "render-engines", "x.js"));
 
             Assert.Contains("server-precompiled templateRenderer", runtime, StringComparison.Ordinal);
@@ -157,6 +165,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void ComponentAndPageSlotValidationDoNotParseRawTemplateSource() {
+            // Verify that component and page slot validation do not parse raw template source.
             var loaderDirectory = Path.Combine(GetResourceDirectory(), "xshell", "loaders");
             var component = File.ReadAllText(Path.Combine(loaderDirectory, "component-js.js"));
             var page = File.ReadAllText(Path.Combine(loaderDirectory, "page-js.js"));
@@ -171,6 +180,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void TransformerPredicatesAreAcceptedWithoutAllowingHostMethods() {
+            // Verify that transformer predicates are accepted without allowing host methods.
             var javascript = new XTemplateCompiler().Compile("<span x-if=\"state.type | endsWith('_i18n')\"></span>");
 
             Assert.Contains("utils.expr.transform(utils.expr.member(state, \"type\"), \"endsWith\", () => [\"_i18n\"], i18n)", javascript, StringComparison.Ordinal);
@@ -187,9 +197,13 @@ namespace DProjects.XShell.Test {
             Assert.Contains("templateRenderer:", result.Content, StringComparison.Ordinal);
         }
         private static string GetResourceDirectory() {
+            // Locate bundled XShell resources from the project directory recorded in assembly metadata.
             var projectDirectory = typeof(XShellExtensions).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(attribute => attribute.Key == "ProjectDirectory").Value;
             return Path.Combine(projectDirectory!, "Resources", "DProjects.XShell");
         }
-        private static bool IsVendorPath(string path) => path.Contains("\\vendor\\", StringComparison.OrdinalIgnoreCase) || path.Contains("/vendor/", StringComparison.OrdinalIgnoreCase);
+        private static bool IsVendorPath(string path) {
+            // Check whether the value satisfies the vendor path rules.
+            return path.Contains("\\vendor\\", StringComparison.OrdinalIgnoreCase) || path.Contains("/vendor/", StringComparison.OrdinalIgnoreCase);
+        }
     }
 }

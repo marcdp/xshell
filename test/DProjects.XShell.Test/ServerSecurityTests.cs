@@ -23,13 +23,13 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace DProjects.XShell.Test {
 
+    // Exercises host security policies across authentication, CORS, trusted proxies, and protected XShell mounts.
     public sealed partial class ServerSecurityTests {
 
         // inner classes
         public sealed class EchoMiddleware(RequestDelegate next) {
-
-            // methods
             public async Task InvokeAsync(HttpContext context) {
+                // Make the fixture middleware's handling visible to the request assertions.
                 if (context.GetEndpoint() != null) {
                     await next(context);
                     return;
@@ -44,9 +44,8 @@ namespace DProjects.XShell.Test {
         public sealed class HostHandler(Microsoft.Extensions.Options.IOptionsMonitor<AuthenticationSchemeOptions> options,
             Microsoft.Extensions.Logging.ILoggerFactory logger, System.Text.Encodings.Web.UrlEncoder encoder) :
             AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder) {
-
-            // methods
             protected override Task<AuthenticateResult> HandleAuthenticateAsync() {
+                // Return the fixture's authentication result only for requests marked for the host handler.
                 var result = !Request.Headers.ContainsKey("X-Test-Host") ? AuthenticateResult.NoResult() :
                     AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([], Scheme.Name)), Scheme.Name));
                 return Task.FromResult(result);
@@ -63,6 +62,7 @@ namespace DProjects.XShell.Test {
         // methods
         [Fact]
         public async Task NamedSchemes_EnforceRolesClaimsAndNativeDefaultsBeforeMiddleware() {
+            // Verify that named schemes enforce roles claims and native defaults before middleware.
             const string backupWriter = "backup-writer-credential";
             const string backupReader = "backup-reader-credential";
             using var rsa = RSA.Create(2048);
@@ -135,6 +135,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Jwt_UsesNativeSignatureIssuerAudienceAndLifetimeValidation() {
+            // Verify that JWT uses native signature issuer audience and lifetime validation.
             using var rsa = RSA.Create(2048);
             using var other = RSA.Create(2048);
             var builder = CreateBuilder();
@@ -167,6 +168,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Cors_PreflightBypassesTheGateAndActualRequestsStillRequireAuthentication() {
+            // Verify that CORS preflight bypasses the gate and actual requests still require authentication.
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
                 Auth = new() {
@@ -201,6 +203,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task OnlyAnExplicitlyTrustedProxyCanForwardHttps() {
+            // Verify that only an explicitly trusted proxy can forward HTTPS.
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
                 Server = new() { TrustedProxies = ["192.0.2.10"] },
@@ -239,6 +242,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"handler":"DProjects.XShell.Services.Auth.Authentication.JwtBearerAuthentication","options":{"authority":"http://issuer.example","audience":"xshell"}}}}}}""", "HTTPS authority")]
         [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"handler":"DProjects.XShell.Services.Auth.Authentication.HttpSignatureAuthentication","options":{"origin":"https://service.example","credentials":{"key":{"algorithm":"ml-dsa-65","key":"private-marker"}}}}}}}}""", "Unsupported HTTP Message Signature algorithm")]
         public void InvalidConfigurationFailsBeforeListening(string json, string expected) {
+            // Verify that invalid configuration fails before listening.
             var error = Assert.Throws<ServerConfigurationException>(() => {
                 var configuration = (ServerConfiguration)ServerConfigurationLoader.Deserialize(JsonSerializer.Deserialize<JsonElement>(json), typeof(ServerConfiguration));
                 var builder = CreateBuilder();
@@ -251,6 +255,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task MultipleSchemesRequireExplicitPolicySchemesOrNativeDefaults() {
+            // Verify that multiple schemes require explicit policy schemes or native defaults.
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
                 Auth = new() {
@@ -263,6 +268,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task ExistingNativePolicyAndSchemeCanProtectAnXShellMount() {
+            // Verify that existing native policy and scheme can protect an XShell mount.
             var builder = CreateBuilder();
             builder.Services.AddAuthentication("host").AddScheme<AuthenticationSchemeOptions, HostHandler>("host", _ => { });
             builder.Services.AddAuthorization(options => {
@@ -292,6 +298,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task PrivateConfigurationAndProtectedFileAliasesAreNotServed() {
+            // Verify that private configuration and protected file aliases are not served.
             var workspace = Directory.CreateTempSubdirectory("xshell-server-security-");
             try {
                 var cancellation = TestContext.Current.CancellationToken;
@@ -426,42 +433,65 @@ namespace DProjects.XShell.Test {
 
         // methods private
         private static WebApplicationBuilder CreateBuilder() {
+            // Prepare a host builder with the options used by the test.
             var builder = WebApplication.CreateBuilder();
             builder.WebHost.UseTestServer();
             return builder;
         }
         private static HttpClient Client(WebApplication app) {
+            // Set the test client's base address to HTTPS for policy and transport checks.
             var client = app.GetTestClient();
             client.BaseAddress = new Uri("https://localhost");
             return client;
         }
         private static async Task<HttpResponseMessage> Send(HttpClient client, string path, string? header = null, string? value = null) {
+            // Send the send and return the result to the test.
             using var request = new HttpRequestMessage(HttpMethod.Get, path);
             if (header != null) request.Headers.TryAddWithoutValidation(header, value);
             return await client.SendAsync(request, TestContext.Current.CancellationToken);
         }
-        private static ServerConfiguration.Middleware Mount(string path, string? policy) => new() {
-            Path = path, Handler = typeof(EchoMiddleware).AssemblyQualifiedName!, Authorization = policy
-        };
-        private static ServerConfiguration.Middleware Files(string path, string? policy, string directory) => new() {
-            Path = path, Handler = typeof(StaticFilesMiddleware).FullName!, Authorization = policy,
-            Options = JsonSerializer.SerializeToElement(new { directory })
-        };
-        private static object[] Claims(string name, string role, params string[] scopes) =>
-            [new { type = "name", value = name }, new { type = "role", value = role },
+        private static ServerConfiguration.Middleware Mount(string path, string? policy) {
+            // Build the middleware mount declaration with the policy that the test exercises.
+            return new() {
+                Path = path, Handler = typeof(EchoMiddleware).AssemblyQualifiedName!, Authorization = policy
+            };
+        }
+        private static ServerConfiguration.Middleware Files(string path, string? policy, string directory) {
+            // Configure a static-file mount protected by the requested policy.
+            return new() {
+                Path = path, Handler = typeof(StaticFilesMiddleware).FullName!, Authorization = policy,
+                Options = JsonSerializer.SerializeToElement(new { directory })
+            };
+        }
+        private static object[] Claims(string name, string role, params string[] scopes) {
+            // Build the identity claim set expected by the policy tests.
+            return [new { type = "name", value = name }, new { type = "role", value = role },
                 .. scopes.Select(scope => new { type = "scope", value = scope })];
-        private static string Hash(string key) => Convert.ToBase64String(SHA256.HashData(Encoding.ASCII.GetBytes(key)));
-        private static ServerConfiguration.AuthenticationScheme Scheme<T>(object options) where T : IAuthenticationRegistrar => new() {
-            Handler = typeof(T).FullName!, Options = JsonSerializer.SerializeToElement(options)
-        };
+        }
+        private static string Hash(string key) {
+            // Compute the fixture key verifier in the format expected by authentication registration.
+            return Convert.ToBase64String(SHA256.HashData(Encoding.ASCII.GetBytes(key)));
+        }
+        private static ServerConfiguration.AuthenticationScheme Scheme<T>(object options) where T : IAuthenticationRegistrar {
+            // Construct the named authentication scheme from a handler and its fixture options.
+            return new() {
+                Handler = typeof(T).FullName!, Options = JsonSerializer.SerializeToElement(options)
+            };
+        }
         private static ServerConfiguration.AuthenticationScheme ApiScheme(string headerName = "X-API-Key", string writerKey = WriterKey,
-            string readerKey = ReaderKey) => Scheme<ApiKeyAuthentication>(new {
-            headerName, credentials = new {
-                writer = new { secretHash = Hash(writerKey), claims = Claims("writer", "writer", "other", "write") },
-                reader = new { secretHash = Hash(readerKey), claims = Claims("reader", "reader") }
-            }
-        });
-        private static ServerConfiguration.AuthenticationScheme JwtScheme() => Scheme<JwtBearerAuthentication>(new { authority = Issuer, audience = Audience });
+            string readerKey = ReaderKey) {
+            // Create a named authentication scheme using the fixture's handler settings.
+            return Scheme<ApiKeyAuthentication>(new {
+                headerName, credentials = new {
+                    writer = new { secretHash = Hash(writerKey), claims = Claims("writer", "writer", "other", "write") },
+                    reader = new { secretHash = Hash(readerKey), claims = Claims("reader", "reader") }
+                }
+            });
+        }
+        private static ServerConfiguration.AuthenticationScheme JwtScheme() {
+            // Create a named authentication scheme using the fixture's handler settings.
+            return Scheme<JwtBearerAuthentication>(new { authority = Issuer, audience = Audience });
+        }
         private static void UseIssuer(WebApplicationBuilder builder, RSA rsa) {
             // Supply a local discovery document while leaving native token validation enabled.
             var metadata = new OpenIdConnectConfiguration { Issuer = Issuer };
@@ -469,6 +499,7 @@ namespace DProjects.XShell.Test {
             builder.Services.Configure<JwtBearerOptions>("jwt", options => options.Configuration = metadata);
         }
         private static string Token(RSA? rsa, string issuer = Issuer, string audience = Audience, DateTime? expires = null, string role = "writer") {
+            // Create the JWT fixture with the claims and validation parameters selected by the test.
             var token = new JwtSecurityToken(issuer, audience,
                 [new Claim("sub", "token-subject"), new Claim("name", "token-user"), new Claim("role", role), new Claim("scope", "write")],
                 DateTime.UtcNow.AddMinutes(-5), expires ?? DateTime.UtcNow.AddMinutes(5),
@@ -476,6 +507,7 @@ namespace DProjects.XShell.Test {
             return new JwtSecurityTokenHandler().WriteToken(token);
         }
         private static X509Certificate2 CreateCertificate() {
+            // Construct the certificate for use by the fixture.
             using var key = RSA.Create(2048);
             var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             var names = new SubjectAlternativeNameBuilder();

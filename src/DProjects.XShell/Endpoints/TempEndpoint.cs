@@ -15,13 +15,12 @@ using Microsoft.OpenApi;
 namespace DProjects.XShell.Endpoints {
 
 
+    // Serves temporary file uploads and downloads and expires stored files.
     [OpenApiMetadata("Temporary Files API", "1.0.0", Description = "Upload temporary files and download them using the identifiers returned by the upload operation.")]
     public sealed class TempEndpoint : IEndpoint, IDisposable {
 
         // inner classes
         public sealed class Options {
-
-            // props
             public string Directory { get; init; } = "";
             public TimeSpan ExpirationTime { get; init; } = TimeSpan.FromHours(1);
             public long FileSizeLimit { get; init; } = 100 * 1024 * 1024;
@@ -38,10 +37,10 @@ namespace DProjects.XShell.Endpoints {
         // ctor
         public TempEndpoint(Options options, IHostEnvironment environment, ServerConfigurationContext? configuration = null,
             IHostApplicationLifetime? lifetime = null) {
-            // Validate and resolve storage settings independently of the selected application.
             mOptions = options;
             if (options.ExpirationTime <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(options.ExpirationTime));
             if (options.FileSizeLimit <= 0) throw new ArgumentOutOfRangeException(nameof(options.FileSizeLimit));
+            // Resolve storage relative to the server configuration when one is available.
             mStorageDirectory = PhysicalPaths.ResolvePhysicalDirectory(options.Directory, configuration?.DirectoryPath ?? environment.ContentRootPath);
 
             // Keep the private configuration outside the storage tree and check directory writability.
@@ -192,7 +191,10 @@ namespace DProjects.XShell.Endpoints {
             }
             return Task.CompletedTask;
         }
-        private static OpenApiSchema BinarySchema() => new() { Type = JsonSchemaType.String, Format = "binary" };
+        private static OpenApiSchema BinarySchema() {
+            // Describe uploaded bytes as a binary payload in API Explorer.
+            return new() { Type = JsonSchemaType.String, Format = "binary" };
+        }
         private static string? GetFilename(string filename) {
             // sanitize the filename to prevent directory traversal and invalid characters
             if (String.IsNullOrWhiteSpace(filename)) return null;

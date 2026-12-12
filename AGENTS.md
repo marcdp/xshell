@@ -197,18 +197,46 @@ When generating, modifying, or refactoring code for XShell, follow these convent
    - `// methods` (just before the public methods definition)
    - `// methods private` (just before the private methods definition)
 
-  Place nested classes and records at the top of their containing class, before fields and other members. Apply the same section conventions recursively to nested classes.
+  Place nested classes and records at the top of their containing class, before fields and other members.
 
-  Section comments are mandatory for all applicable non-empty sections in existing, newly created, and modified classes. Omit empty sections and avoid duplicate section comments. Place each section comment immediately before the first member of the section, including any associated XML documentation or attributes.
+  Nested classes and records must not contain structural section comments such as // fields, // ctor, // props, // methods, or // methods private. Preserve the same logical member ordering without introducing section comments inside nested types.
+
+  Section comments are mandatory for all applicable non-empty sections in existing, newly created, and modified non-nested classes. Omit empty sections and avoid duplicate section comments. Place each section comment immediately before the first member of the section, including any associated XML documentation or attributes.
 
   Do not leave blank lines between consecutive methods or properties within the same section. Use a single blank line to separate sections, immediately before the corresponding section comment. Preserve meaningful blank lines inside method bodies.
 
-  Keep meaningful single-line comments inside methods to explain functional blocks. Structural section comments are mandatory regardless of whether the corresponding members are self-explanatory.
+  Keep meaningful single-line comments inside methods to explain functional blocks. Structural section comments are required regardless of whether the corresponding members are self-explanatory, except inside nested classes and records.
 
   Apply these conventions consistently to all authored C# implementation and test code. Exclude generated and third-party code.
 
   Preserve member initialization order, functionality, accessibility, public APIs, attributes, XML documentation, and preprocessor directives when reorganizing members. When strict section ordering would change behavior, prioritize correctness and preserve the original ordering.
 
+   Do not leave a blank line immediately after the opening brace or immediately before the closing brace of nested classes and records. Place the first member directly after the opening brace. Keep nested type declarations compact and preserve meaningful blank lines inside method bodies.
+
+9. **C# method implementation style:** Always use block-bodied methods with opening and closing braces. Do not use expression-bodied methods (`=>`), even for trivial implementations or single-expression methods.
+
+   Place the opening brace on the same line as the method declaration, following the existing XShell brace convention.
+
+   The first line inside every method body must be a short, meaningful single-line `//` comment explaining the purpose of the method. Place this comment immediately after the opening brace, without an intervening blank line. The constructors must not have that one line comment.
+
+   Add additional single-line comments before meaningful functional blocks when necessary. Avoid redundant comments that merely describe individual statements or repeat the method name.
+
+   Apply these rules to all implemented methods, constructors, operators, and local functions, regardless of their accessibility, complexity, or containing class. This includes methods declared inside nested classes and records.
+
+   Do not introduce method bodies for abstract, extern, or interface method declarations that do not provide an implementation.
+
+   Preserve functionality, signatures, accessibility, and public APIs when converting expression-bodied methods to block-bodied methods.
+
+10. **C# class documentation:** Place a short, meaningful single-line `//` comment before each top-level class declaration, describing its purpose and primary responsibility.
+
+    Do not prefix the comment with `class:` or repeat the class name unnecessarily. Focus on what the class does and why it exists rather than how it implements its functionality.
+
+    When a class has attributes, place the comment immediately before the first attribute. Otherwise, place it immediately before the class declaration. Do not leave blank lines between the comment, attributes, and class declaration.
+
+    Preserve existing XML documentation. When an existing XML documentation summary adequately describes the class's purpose, do not introduce a redundant single-line comment.
+
+    Nested classes and records do not require a descriptive class comment unless their purpose is not immediately apparent.
+    
 ### UI Composition and CSS
 When generating or modifying XShell Pages, prioritize reusing existing XShell UI Components instead of implementing custom HTML/CSS presentation structures.
 

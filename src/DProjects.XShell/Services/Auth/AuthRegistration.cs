@@ -14,6 +14,7 @@ using Microsoft.Extensions.Options;
 
 namespace DProjects.XShell.Services.Auth {
 
+    // Registers configured authentication, authorization, proxy, and CORS services and wires them into the host pipeline.
     internal static class AuthRegistration {
 
         // inner classes
@@ -114,23 +115,32 @@ namespace DProjects.XShell.Services.Auth {
             if (schemes != null && !properties.ContainsKey("__AuthenticationMiddlewareSet")) app.UseAuthentication();
             return (result, resolved);
         }
-        internal static bool IsName(string? value) => value is { Length: > 0 and <= 128 } &&
-            value.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.');
-        internal static bool ValidList(string[]? values, bool nonempty, Func<string, bool> predicate) =>
-            values != null && (!nonempty || values.Length != 0) && values.All(predicate) && values.Distinct(StringComparer.Ordinal).Count() == values.Length;
-        internal static Uri? ParseOrigin(string? value, bool httpsOnly) =>
-            Uri.TryCreate(value, UriKind.Absolute, out var origin) && origin.Host.Length != 0 && !origin.Host.Contains('*') &&
+        internal static bool IsName(string? value) {
+            // Limit configured names to the supported ASCII characters and length.
+            return value is { Length: > 0 and <= 128 } &&
+                value.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.');
+        }
+        internal static bool ValidList(string[]? values, bool nonempty, Func<string, bool> predicate) {
+            // Require unique entries that pass the caller's validation and enforce nonempty lists when requested.
+            return values != null && (!nonempty || values.Length != 0) && values.All(predicate) && values.Distinct(StringComparer.Ordinal).Count() == values.Length;
+        }
+        internal static Uri? ParseOrigin(string? value, bool httpsOnly) {
+            // Validate and normalize an origin before using it in a policy.
+            return Uri.TryCreate(value, UriKind.Absolute, out var origin) && origin.Host.Length != 0 && !origin.Host.Contains('*') &&
             origin.UserInfo.Length == 0 && (origin.Scheme == "https" || (!httpsOnly && origin.Scheme == "http")) &&
             value == origin.GetLeftPart(UriPartial.Authority) ? origin : null;
+        }
 
         // methods private
         private static string? MergeDefault(string? existing, string? configured) {
+            // Combine configured policy defaults with the existing defaults.
             if (existing != null && configured != null && existing != configured) {
                 throw new ServerConfigurationException("auth.authentication: A default conflicts with the embedding application's configuration.");
             }
             return configured ?? existing;
         }
         private static void ValidateScheme(IAuthenticationSchemeProvider provider, string name, string field) {
+            // Check that a referenced authentication scheme is declared.
             if (provider.GetSchemeAsync(name).GetAwaiter().GetResult() == null) {
                 throw new ServerConfigurationException($"{field}: References an unregistered scheme.");
             }
@@ -146,6 +156,7 @@ namespace DProjects.XShell.Services.Auth {
             }
         }
         private static void AddSchemes(AuthenticationBuilder builder, Dictionary<string, ServerConfiguration.AuthenticationScheme> schemes) {
+            // Register the authentication handlers selected by the server configuration.
             foreach (var (name, scheme) in schemes) {
                 if (!IsName(name)) throw new ServerConfigurationException("auth.authentication.schemes: Expected a valid scheme name.");
                 var field = $"auth.authentication.schemes.{name}";
@@ -180,6 +191,7 @@ namespace DProjects.XShell.Services.Auth {
             services.AddSingleton(new TrustedProxySettings(options));
         }
         private static Dictionary<string, AuthorizationPolicy> BindPolicies(Dictionary<string, ServerConfiguration.AuthorizationPolicy> declarations) {
+            // Turn configured access requirements into authorization policies.
             var policies = new Dictionary<string, AuthorizationPolicy>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, declaration) in declarations) {
                 if (!IsName(name) || declaration == null || policies.ContainsKey(name) ||
@@ -213,7 +225,10 @@ namespace DProjects.XShell.Services.Auth {
             services.AddCors(options => options.AddPolicy(CorsPolicy, policy =>
                 policy.WithOrigins(origins).WithMethods(methods).WithHeaders(headers)));
         }
-        private static bool IsHttpToken(string? value) => value is { Length: > 0 and <= 128 } && value != "*" &&
-            value.All(character => char.IsAsciiLetterOrDigit(character) || "!#$%&'*+-.^_`|~".Contains(character));
+        private static bool IsHttpToken(string? value) {
+            // Restrict scheme tokens to the HTTP token character set.
+            return value is { Length: > 0 and <= 128 } && value != "*" &&
+                value.All(character => char.IsAsciiLetterOrDigit(character) || "!#$%&'*+-.^_`|~".Contains(character));
+        }
     }
 }

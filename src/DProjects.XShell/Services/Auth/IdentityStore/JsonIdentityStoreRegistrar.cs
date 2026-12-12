@@ -9,27 +9,22 @@ using Microsoft.Extensions.Options;
 
 namespace DProjects.XShell.Services.Auth.IdentityStore {
 
+    // Binds configured identities and exposes their supported credential sources to the host.
     public sealed class JsonIdentityStoreRegistrar : IIdentityStoreRegistrar {
 
         // inner classes
         private sealed class Options {
-
-            // props
             public required string Issuer { get; init; }
             public required Dictionary<string, IdentityDefinition> Identities { get; init; }
         }
 
         private sealed class IdentityDefinition {
-
-            // props
             public required bool Enabled { get; init; }
             public CredentialClaim[] Claims { get; init; } = [];
             public CredentialDefinitions Credentials { get; init; } = new();
         }
 
         private sealed class CredentialDefinitions {
-
-            // props
             public ApiKeyDefinition[] ApiKeys { get; init; } = [];
             public HttpSignatureDefinition[] HttpSignatures { get; init; } = [];
             [DisallowNull]
@@ -37,22 +32,16 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
         }
 
         private sealed class PasswordDefinition {
-
-            // props
             public required string Hash { get; init; }
         }
 
         private sealed class ApiKeyDefinition {
-
-            // props
             public required string Id { get; init; }
             public required string Scheme { get; init; }
             public required string SecretHash { get; init; }
         }
 
         private sealed class HttpSignatureDefinition {
-
-            // props
             public required string KeyId { get; init; }
             public required string Scheme { get; init; }
             public required string Algorithm { get; init; }

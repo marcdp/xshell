@@ -9,6 +9,7 @@ using Microsoft.Extensions.Hosting;
 
 namespace DProjects.XShell.Commands {
 
+    // Starts the XShell web host using the selected private server configuration.
     [Description("Launch a web server from a JSONC configuration file")]
     [Synopsis("xshell server --config <file>", "A single JSONC configuration file is required")]
     [Example("xshell server --config config/server.demo.jsonc", "Launch the configured application")]
@@ -20,6 +21,7 @@ namespace DProjects.XShell.Commands {
 
         // methods
         public async Task<int> ExecuteAsync(CancellationToken cancellationToken) {
+            // Run the command with the selected configuration and cancellation token.
             try {
                 // validate the private configuration before creating the web host
                 var (config, configurationContext) = await ServerConfigurationLoader.LoadAsync(Config, cancellationToken);
@@ -43,13 +45,9 @@ namespace DProjects.XShell.Commands {
                 await using var app = builder.Build();
                 app.UseXShell();
                 await app.RunAsync(cancellationToken);
-
-                // return
                 return 0;
             } catch (ServerConfigurationException exception) {
-                // error
                 await environment.Err.WriteLineAsync(exception.Message);
-                // return
                 return Errors.ERROR_INVALID_ARGUMENTS;
             }
         }

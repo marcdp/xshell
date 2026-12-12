@@ -13,20 +13,19 @@ namespace DProjects.XShell.Services.Auth.Passwords {
         ValueTask<IdentityRecord?> ValidateAsync(string subject, string password, CancellationToken cancellationToken = default);
     }
 
+    // Verifies passwords for local identities and bounds the cost of verification attempts.
     internal sealed class PasswordValidator(IIdentityStore store, IPasswordCredentialSource credentials, PasswordValidator.Budget budget) : IPasswordValidator {
 
         // inner classes
         internal sealed class Budget : IDisposable {
-
-            // props
             internal string DummyHash { get; } = HashPassword(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
             internal ConcurrencyLimiter Concurrency { get; } = new(new ConcurrencyLimiterOptions { PermitLimit = 4, QueueLimit = 0 });
             internal TokenBucketRateLimiter Attempts { get; } = new(new TokenBucketRateLimiterOptions {
                 TokenLimit = 16, TokensPerPeriod = 8, ReplenishmentPeriod = TimeSpan.FromSeconds(1), AutoReplenishment = true, QueueLimit = 0
             });
 
-            // methods
             public void Dispose() {
+                // Release the resources held for the lifetime of this instance.
                 Attempts.Dispose();
                 Concurrency.Dispose();
             }
@@ -47,10 +46,19 @@ namespace DProjects.XShell.Services.Auth.Passwords {
             services.TryAddScoped<IPasswordValidator>(provider => new PasswordValidator(provider.GetRequiredService<IIdentityStore>(),
                 provider.GetRequiredService<IPasswordCredentialSource>(), provider.GetRequiredService<Budget>()));
         }
-        internal static string HashPassword(string password) => Hasher.HashPassword(HashUser, password);
-        internal static bool IsValidSubject(string? subject) => subject is { Length: <= MaxSubjectLength } &&
-            IdentityRecord.IsIdentifier(subject) && !subject.Contains(':');
-        internal static bool IsValidPassword(string? password) => password is { Length: > 0 and <= MaxPasswordLength } && !password.Any(char.IsControl);
+        internal static string HashPassword(string password) {
+            // Produce a password verifier for the configured hashing scheme.
+            return Hasher.HashPassword(HashUser, password);
+        }
+        internal static bool IsValidSubject(string? subject) {
+            // Reject subjects outside the credential validator's input limits.
+            return subject is { Length: <= MaxSubjectLength } &&
+                IdentityRecord.IsIdentifier(subject) && !subject.Contains(':');
+        }
+        internal static bool IsValidPassword(string? password) {
+            // Bound password input before performing credential verification.
+            return password is { Length: > 0 and <= MaxPasswordLength } && !password.Any(char.IsControl);
+        }
         public async ValueTask<IdentityRecord?> ValidateAsync(string subject, string password, CancellationToken cancellationToken = default) {
             // Reject excess work without a queue or any buckets keyed by user-supplied values.
             cancellationToken.ThrowIfCancellationRequested();

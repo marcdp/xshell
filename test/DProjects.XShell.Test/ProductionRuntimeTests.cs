@@ -8,28 +8,55 @@ using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
 
+    // Runs packed applications through the real browser bootstrap and Service Worker.
     public sealed class ProductionRuntimeTests {
 
         // methods
         [Fact]
-        public Task PackedCookbookRunsWithTheRealBootstrapAndServiceWorker() => RunProductionRuntimeAsync("cookbook");
+        public Task PackedCookbookRunsWithTheRealBootstrapAndServiceWorker() {
+            // Launch the packed Cookbook through the real bootstrap and Service Worker.
+            return RunProductionRuntimeAsync("cookbook");
+        }
         [Fact]
-        public Task PackedManifestsUseNativeFetchIntegrity() => RunProductionRuntimeAsync("manifest-integrity");
+        public Task PackedManifestsUseNativeFetchIntegrity() {
+            // Exercise native Fetch integrity when loading production manifests.
+            return RunProductionRuntimeAsync("manifest-integrity");
+        }
         [Fact]
-        public Task PackedZipsVerifyNetworkAndCachedBytes() => RunProductionRuntimeAsync("zip-integrity");
+        public Task PackedZipsVerifyNetworkAndCachedBytes() {
+            // Exercise ZIP integrity verification for both network and cached bytes.
+            return RunProductionRuntimeAsync("zip-integrity");
+        }
         [Fact]
-        public Task PackedChartsRenderInTheCookbook() => RunProductionRuntimeAsync("charts");
+        public Task PackedChartsRenderInTheCookbook() {
+            // Check that the packaged Cookbook renders its charts in the browser.
+            return RunProductionRuntimeAsync("charts");
+        }
         [Fact]
-        public Task PackedProfilesUseIndependentCompositionsWithOneServiceWorker() => RunProductionRuntimeAsync("profiles");
+        public Task PackedProfilesUseIndependentCompositionsWithOneServiceWorker() {
+            // Verify that two profile compositions can share a Service Worker without sharing state.
+            return RunProductionRuntimeAsync("profiles");
+        }
         [Fact]
-        public Task PackedIdentityAndVaultPreferencesUseTheRealRuntime() => RunProductionRuntimeAsync("identity-preferences");
+        public Task PackedIdentityAndVaultPreferencesUseTheRealRuntime() {
+            // Exercise identity and vault preferences through the production browser runtime.
+            return RunProductionRuntimeAsync("identity-preferences");
+        }
         [Fact]
-        public Task PackedIdentityAndVaultPreferencesRenderInFirefox() => RunProductionRuntimeAsync("identity-preferences-firefox");
+        public Task PackedIdentityAndVaultPreferencesRenderInFirefox() {
+            // Exercise the packaged identity and vault preference pages in Firefox.
+            return RunProductionRuntimeAsync("identity-preferences-firefox");
+        }
         [Fact]
-        public Task PackedFilesystemsUseVaultConnectionReferences() => RunProductionRuntimeAsync("filesystem-authentication");
+        public Task PackedFilesystemsUseVaultConnectionReferences() {
+            // Verify that packed filesystem configuration resolves credentials through vault references.
+            return RunProductionRuntimeAsync("filesystem-authentication");
+        }
 
         // methods private
         private static async Task RunProductionRuntimeAsync(string scenario) {
+            // Run a packed repository scenario through the production bootstrap in its native browser.
+
             // Select the native browser required by the scenario.
             var browser = scenario == "identity-preferences-firefox" ? "XSHELL_TEST_FIREFOX" : "XSHELL_TEST_BROWSER";
             Assert.SkipWhen(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(browser)), $"Set {browser} to a browser executable.");

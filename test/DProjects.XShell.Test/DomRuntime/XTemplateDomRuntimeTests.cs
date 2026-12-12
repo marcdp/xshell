@@ -4,6 +4,7 @@ using DProjects.XShell.Services.XTemplate;
 
 namespace DProjects.XShell.Test {
 
+    // Checks how compiled templates update the JavaScript DOM across events, style changes, and render transitions.
     public sealed class XTemplateDomRuntimeTests {
 
         // inner classes
@@ -12,6 +13,7 @@ namespace DProjects.XShell.Test {
         // methods
         [Fact]
         public void DomRuntimeAppliesEventModifierFilters() {
+            // Verify that DOM runtime applies event modifier filters.
             var cases = new[] {
                 new EventModifierCase("<button x-on:click.alt=\"command\"></button>", new { altKey = true }, true),
                 new EventModifierCase("<button x-on:click.alt=\"command\"></button>", new { altKey = false, altlKey = true }, false),
@@ -35,6 +37,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void DomRuntimeNamedStylesUseStructuredBindingsAndRemoveNullValues() {
+            // Verify that DOM runtime named styles use structured bindings and remove null values.
             using var result = JsonDocument.Parse(ExecuteNamedStyleRuntime());
             var root = result.RootElement;
 
@@ -51,6 +54,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void DomRuntimeWholeObjectStylesUseStructuredBindingsAndRemoveNullValues() {
+            // Verify that DOM runtime whole object styles use structured bindings and remove null values.
             using var result = JsonDocument.Parse(ExecuteWholeObjectStyleRuntime());
             var root = result.RootElement;
 
@@ -63,6 +67,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void DomRuntimeReconcilesNullCollectionTransitions() {
+            // Verify that DOM runtime reconciles null collection transitions.
             using var result = JsonDocument.Parse(ExecuteNullCollectionTransitions());
             var root = result.RootElement;
 
@@ -72,6 +77,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void CompiledLoopsResolveKeyFieldsInOrderAndKeepUndefinedKeys() {
+            // Verify that compiled loops resolve key fields in order and keep undefined keys.
             var compiler = new XTemplateCompiler();
             var flat = compiler.Compile("<li x-for=\"(item,index) in state.items\" x-key=\" id , href , path , command \">{{ item.label }}</li>");
             var recursive = compiler.Compile("<li x-recursive=\"(item,index,indexAbsolute,depth) in state.items\" x-key=\"id,href,path,command\" x-recursive-wrapper=\"ul\">{{ depth }}:{{ index }}:{{ indexAbsolute }}:{{ item.label }}</li>");
@@ -143,6 +149,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void DomRuntimePreservesConditionalVNodePositionsAcrossTransitions() {
+            // Verify that DOM runtime preserves conditional VNode positions across transitions.
             using var result = JsonDocument.Parse(ExecuteConditionalRuntime());
             var root = result.RootElement;
             var expected = new[] {
@@ -169,6 +176,7 @@ namespace DProjects.XShell.Test {
 
         // methods private
         private static bool[] ExecuteEventModifierFilters(IReadOnlyList<EventModifierCase> cases) {
+            // Run each event fixture through the render engine and record whether the handler fires.
             var runtimePath = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell", "xshell", "render-engines", "x.js");
             var modulePath = Path.Combine(Path.GetTempPath(), $"xtemplate-event-modifiers-{Guid.NewGuid():N}.mjs");
             try {
@@ -252,6 +260,7 @@ namespace DProjects.XShell.Test {
             }
         }
         private static string ExecuteNamedStyleRuntime() {
+            // Observe how named style bindings update and remove DOM style declarations.
             var runtimePath = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell", "xshell", "render-engines", "x.js");
             var modulePath = Path.Combine(Path.GetTempPath(), $"xtemplate-named-styles-{Guid.NewGuid():N}.mjs");
             var renderer = new XTemplateCompiler().Compile("<div x-style:border=\"state.border\" x-style:margin-top=\"state.margin\" x-style:--accent-color=\"state.accent\"></div>");
@@ -320,6 +329,7 @@ namespace DProjects.XShell.Test {
             }
         }
         private static string ExecuteWholeObjectStyleRuntime() {
+            // Observe how a map of styles updates the DOM across successive renderer calls.
             var runtimePath = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell", "xshell", "render-engines", "x.js");
             var modulePath = Path.Combine(Path.GetTempPath(), $"xtemplate-whole-object-style-runtime-{Guid.NewGuid():N}.mjs");
             var renderer = new XTemplateCompiler().Compile("<div x-style=\"state.styles\"></div>");
@@ -385,6 +395,7 @@ namespace DProjects.XShell.Test {
             }
         }
         private static string ExecuteNullCollectionTransitions() {
+            // Compare keyed and positional rendering as the collection changes between null and populated values.
             var runtimePath = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell", "xshell", "render-engines", "x.js");
             var modulePath = Path.Combine(Path.GetTempPath(), $"xtemplate-null-transitions-{Guid.NewGuid():N}.mjs");
             try {
@@ -462,6 +473,7 @@ namespace DProjects.XShell.Test {
             }
         }
         private static string ExecuteConditionalRuntime() {
+            // Run the compiled conditional branches through state changes and capture their DOM output.
             var runtimePath = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell", "xshell", "render-engines", "x.js");
             var modulePath = Path.Combine(Path.GetTempPath(), $"xtemplate-conditional-runtime-{Guid.NewGuid():N}.mjs");
             var renderer = new XTemplateCompiler().Compile("<div x-if=\"state.status == 'ready'\">Ready</div><div x-elseif=\"state.status == 'working'\">Working</div><div x-else>Other</div>");

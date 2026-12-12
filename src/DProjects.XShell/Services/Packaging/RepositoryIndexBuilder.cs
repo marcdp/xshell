@@ -11,6 +11,7 @@ namespace DProjects.XShell.Services.Packaging {
     internal sealed record RepositoryVersionEntry(string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies, string? Integrity = null);
     internal sealed record RepositoryIndex(RepositoryMetadata Metadata, Dictionary<string, Dictionary<string, RepositoryVersionEntry>> Modules);
 
+    // Builds development catalogs and composes and validates production package selections.
     internal sealed class RepositoryIndexBuilder {
 
         // fields
@@ -22,6 +23,7 @@ namespace DProjects.XShell.Services.Packaging {
         // methods
         public async Task<string> BuildAsync(string repositoryPath, CancellationToken cancellationToken = default, Func<string, bool>? isContained = null,
             RepositoryMetadata metadata = default) {
+            // Build the repository catalog from the currently available module descriptors.
             ArgumentException.ThrowIfNullOrWhiteSpace(repositoryPath);
 
             // Discover the authored generation of every module in the Development repository.
@@ -152,7 +154,10 @@ namespace DProjects.XShell.Services.Packaging {
                 ["modules"] = modules
             }.ToJsonString(JsonOptions);
         }
-        internal static bool IsValidGenerationHash(string? hash) => hash is { Length: 64 } && hash.All(char.IsAsciiHexDigitLower);
+        internal static bool IsValidGenerationHash(string? hash) {
+            // Require the full lowercase SHA-256 digest used for generation directories.
+            return hash is { Length: 64 } && hash.All(char.IsAsciiHexDigitLower);
+        }
         internal static void ValidatePackageIdentity(BuiltPackage package) {
             // Validate path components before the publisher uses them to inspect an immutable generation.
             ValidateModuleId(package.Id);
@@ -160,11 +165,16 @@ namespace DProjects.XShell.Services.Packaging {
         }
 
         // methods private
-        private static string GetManifestUrl(string id, string version, string hash) => $"{id}/{version}.{hash}/{ManifestFileNames.Json}";
+        private static string GetManifestUrl(string id, string version, string hash) {
+            // Resolve the selected version's manifest URL from its catalog entry.
+            return $"{id}/{version}.{hash}/{ManifestFileNames.Json}";
+        }
         private static void ValidateModuleId(string id) {
+            // Reject invalid catalog keys before identifying module paths.
             if (!ModuleIds.IsValid(id)) throw new InvalidOperationException($"Invalid production module id '{id}'.");
         }
         private static void ValidateVersionIdentity(string version, string hash, string context) {
+            // Check that the chosen generation belongs to the advertised version.
             if (!ModuleManifest.IsValidVersion(version)) throw new InvalidOperationException($"{context} must use a valid semantic version.");
             if (!IsValidGenerationHash(hash)) {
                 if (hash is { Length: 16 } && hash.All(char.IsAsciiHexDigitLower)) {
@@ -174,6 +184,7 @@ namespace DProjects.XShell.Services.Packaging {
             }
         }
         private static JsonElement RequireProperty(JsonElement element, string name, JsonValueKind kind, string context) {
+            // Require catalog metadata before using its value.
             if (!element.TryGetProperty(name, out var property) || property.ValueKind != kind) {
                 throw new InvalidOperationException($"{context} must contain a '{name}' property of type {kind}.");
             }
@@ -181,8 +192,10 @@ namespace DProjects.XShell.Services.Packaging {
         }
         private static RepositoryMetadata ReadMetadata(JsonElement root, bool readTags) {
             // Treat non-string descriptive values like omitted fields and validate only the tags being retained.
-            string? ReadString(string name) =>
-                root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            string? ReadString(string name) {
+                // Consume the quoted literal and decode its escape sequences.
+                return root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            }
             string[]? tags = null;
             if (readTags && root.TryGetProperty("tags", out var declared)) {
                 if (declared.ValueKind != JsonValueKind.Array || declared.EnumerateArray().Any(tag => tag.ValueKind != JsonValueKind.String)) {

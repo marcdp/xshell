@@ -14,6 +14,7 @@ namespace DProjects.XShell.Services.XTemplate {
     public sealed record TransformerStage(string Name, IReadOnlyList<XTemplateExpression> Arguments, int Offset);
     public sealed record TransformExpression(XTemplateExpression Source, IReadOnlyList<TransformerStage> Transformers, int Offset) : XTemplateExpression(Offset);
 
+    // Reports an expression failure with its offset in the source.
     public abstract class XTemplateExpressionException : Exception {
 
         // ctor
@@ -25,18 +26,21 @@ namespace DProjects.XShell.Services.XTemplate {
         public int Offset { get; }
     }
 
+    // Identifies invalid syntax while parsing an X Template expression.
     public sealed class XTemplateExpressionSyntaxException : XTemplateExpressionException {
 
         // ctor
         public XTemplateExpressionSyntaxException(string message, int offset) : base(message, offset) { }
     }
 
+    // Identifies a failure while evaluating a parsed X Template expression.
     public sealed class XTemplateExpressionEvaluationException : XTemplateExpressionException {
 
         // ctor
         public XTemplateExpressionEvaluationException(string message, int offset) : base(message, offset) { }
     }
 
+    // Holds the identifiers, object adapters, and formatting locale used during expression evaluation.
     public sealed class XTemplateExpressionContext {
 
         // fields
@@ -56,8 +60,12 @@ namespace DProjects.XShell.Services.XTemplate {
         internal XTemplateObjectAccess ObjectAccess => _objectAccess;
 
         // methods
-        public bool TryGetValue(string name, out object? value) => _identifiers.TryGetValue(name, out value);
+        public bool TryGetValue(string name, out object? value) {
+            // Resolve an identifier from the values exposed to the current scope.
+            return _identifiers.TryGetValue(name, out value);
+        }
         public XTemplateExpressionContext With(IReadOnlyDictionary<string, object?> identifiers) {
+            // Create the child expression scope with the caller's additional bindings.
             if (identifiers == null) throw new ArgumentNullException(nameof(identifiers));
             var values = new Dictionary<string, object?>(_identifiers, StringComparer.Ordinal);
             foreach (var identifier in identifiers) values[identifier.Key] = identifier.Value;
@@ -65,17 +73,26 @@ namespace DProjects.XShell.Services.XTemplate {
         }
     }
 
+    // Provides shared entry points for parsing, evaluating, and validating assignment targets in X Template expressions.
     public static class XTemplateExpressions {
 
         // methods
-        public static XTemplateExpression Parse(string source) => new ExpressionParser(source).Parse();
-        public static object? Evaluate(string source, XTemplateExpressionContext context) => Evaluate(Parse(source), context);
+        public static XTemplateExpression Parse(string source) {
+            // Parse the complete input and reject tokens left after the expression.
+            return new ExpressionParser(source).Parse();
+        }
+        public static object? Evaluate(string source, XTemplateExpressionContext context) {
+            // Evaluate the parsed expression against the supplied template scope.
+            return Evaluate(Parse(source), context);
+        }
         public static object? Evaluate(XTemplateExpression expression, XTemplateExpressionContext context) {
+            // Evaluate the parsed expression against the supplied template scope.
             if (expression == null) throw new ArgumentNullException(nameof(expression));
             if (context == null) throw new ArgumentNullException(nameof(context));
             return new ExpressionEvaluator(context).Evaluate(expression);
         }
         public static bool IsAssignable(XTemplateExpression expression) {
+            // Restrict assignment targets to paths supported by the template runtime.
             if (expression is not MemberAccessExpression and not IndexAccessExpression) return false;
             while (expression is MemberAccessExpression or IndexAccessExpression) {
                 expression = expression switch { MemberAccessExpression member => member.Target, IndexAccessExpression index => index.Target, _ => expression };
@@ -87,6 +104,7 @@ namespace DProjects.XShell.Services.XTemplate {
     internal enum ExpressionTokenKind { End, Identifier, Number, String, Null, True, False, Dot, OpenBracket, CloseBracket, OpenParenthesis, CloseParenthesis, Question, Colon, Comma, Pipe, Plus, Minus, Star, Slash, Percent, Bang, Less, LessOrEqual, Greater, GreaterOrEqual, EqualEqual, BangEqual, AndAnd, OrOr, QuestionQuestion }
     internal readonly record struct ExpressionToken(ExpressionTokenKind Kind, string Text, object? Value, int Offset);
 
+    // Reads X Template expression tokens while tracking source offsets for diagnostics.
     internal sealed class ExpressionTokenizer {
 
         // fields
@@ -100,6 +118,7 @@ namespace DProjects.XShell.Services.XTemplate {
 
         // methods
         public ExpressionToken Next() {
+            // Consume the next expression token, preferring multi-character operators.
             while (_position < _source.Length && _source[_position] is ' ' or '\t' or '\r' or '\n') _position++;
             if (_position == _source.Length) return new(ExpressionTokenKind.End, string.Empty, null, _position);
             var offset = _position;
@@ -122,11 +141,13 @@ namespace DProjects.XShell.Services.XTemplate {
 
         // methods private
         private ExpressionToken ReadIdentifier(int offset) {
+            // Consume an identifier and distinguish reserved literals from names.
             while (_position < _source.Length && IsIdentifierPart(_source[_position])) _position++;
             var text = _source[offset.._position];
             return text switch { "null" => new(ExpressionTokenKind.Null, text, null, offset), "true" => new(ExpressionTokenKind.True, text, true, offset), "false" => new(ExpressionTokenKind.False, text, false, offset), _ => new(ExpressionTokenKind.Identifier, text, null, offset) };
         }
         private ExpressionToken ReadNumber(int offset) {
+            // Scan a numeric literal and retain its starting offset for diagnostics.
             while (_position < _source.Length && char.IsAsciiDigit(_source[_position])) _position++;
             if (_position < _source.Length && _source[_position] == '.') {
                 var decimalOffset = _position++;
@@ -139,6 +160,7 @@ namespace DProjects.XShell.Services.XTemplate {
             return new(ExpressionTokenKind.Number, text, value, offset);
         }
         private ExpressionToken ReadString(char quote, int offset) {
+            // Consume the quoted literal and decode its escape sequences.
             var result = new System.Text.StringBuilder();
             while (_position < _source.Length) {
                 var character = _source[_position++];
@@ -163,6 +185,7 @@ namespace DProjects.XShell.Services.XTemplate {
             throw new XTemplateExpressionSyntaxException("Unterminated string", offset);
         }
         private string ReadUnicodeEscape() {
+            // Decode the Unicode escape and report malformed input at its source offset.
             var offset = _position - 2;
             if (_position + 4 > _source.Length || !ushort.TryParse(_source.AsSpan(_position, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var code)) throw new XTemplateExpressionSyntaxException("Malformed Unicode escape", offset);
             _position += 4;
@@ -175,12 +198,25 @@ namespace DProjects.XShell.Services.XTemplate {
             _position += 6;
             return new string(new[] { character, (char)lowCode });
         }
-        private bool Match(char character) { if (_position < _source.Length && _source[_position] == character) { _position++; return true; } return false; }
-        private static bool IsIdentifierStart(char character) => character is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or '_';
-        private static bool IsIdentifierPart(char character) => IsIdentifierStart(character) || character is >= '0' and <= '9';
-        private static ExpressionToken Error(string message, int offset) => throw new XTemplateExpressionSyntaxException(message, offset);
+        private bool Match(char character) {
+            // Advance only when the next character matches the expected delimiter.
+            if (_position < _source.Length && _source[_position] == character) { _position++; return true; } return false;
+        }
+        private static bool IsIdentifierStart(char character) {
+            // Check whether this character may start an identifier.
+            return character is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or '_';
+        }
+        private static bool IsIdentifierPart(char character) {
+            // Check whether this character may continue an identifier.
+            return IsIdentifierStart(character) || character is >= '0' and <= '9';
+        }
+        private static ExpressionToken Error(string message, int offset) {
+            // Report the failure with the source offset that identifies the offending input.
+            throw new XTemplateExpressionSyntaxException(message, offset);
+        }
     }
 
+    // Builds the X Template expression tree using the language's operator precedence.
     internal sealed class ExpressionParser {
 
         // fields
@@ -195,6 +231,7 @@ namespace DProjects.XShell.Services.XTemplate {
 
         // methods
         public XTemplateExpression Parse() {
+            // Parse the complete input and reject tokens left after the expression.
             if (_current.Kind == ExpressionTokenKind.End) throw Error("Expected an expression");
             var expression = ParsePipeline();
             if (_current.Kind != ExpressionTokenKind.End) throw Error($"Unexpected token '{_current.Text}'");
@@ -203,6 +240,7 @@ namespace DProjects.XShell.Services.XTemplate {
 
         // methods private
         private XTemplateExpression ParseConditional() {
+            // Parse a conditional expression with its true and false branches.
             var condition = ParseCoalesce();
             if (!Take(ExpressionTokenKind.Question)) return condition;
             var offset = _current.Offset - 1;
@@ -211,6 +249,7 @@ namespace DProjects.XShell.Services.XTemplate {
             return new ConditionalExpression(condition, whenTrue, ParseConditional(), offset);
         }
         private XTemplateExpression ParsePipeline() {
+            // Attach transformer calls in pipeline order.
             var expression = ParseConditional();
             if (!Take(ExpressionTokenKind.Pipe)) return expression;
             var transformers = new List<TransformerStage>();
@@ -226,23 +265,47 @@ namespace DProjects.XShell.Services.XTemplate {
             } while (Take(ExpressionTokenKind.Pipe));
             return new TransformExpression(expression, transformers, transformers[0].Offset);
         }
-        private XTemplateExpression ParseCoalesce() => ParseBinary(ParseLogicalOr, ExpressionTokenKind.QuestionQuestion);
-        private XTemplateExpression ParseLogicalOr() => ParseBinary(ParseLogicalAnd, ExpressionTokenKind.OrOr);
-        private XTemplateExpression ParseLogicalAnd() => ParseBinary(ParseEquality, ExpressionTokenKind.AndAnd);
-        private XTemplateExpression ParseEquality() => ParseBinary(ParseComparison, ExpressionTokenKind.EqualEqual, ExpressionTokenKind.BangEqual);
-        private XTemplateExpression ParseComparison() => ParseBinary(ParseAdditive, ExpressionTokenKind.Less, ExpressionTokenKind.LessOrEqual, ExpressionTokenKind.Greater, ExpressionTokenKind.GreaterOrEqual);
-        private XTemplateExpression ParseAdditive() => ParseBinary(ParseMultiplicative, ExpressionTokenKind.Plus, ExpressionTokenKind.Minus);
-        private XTemplateExpression ParseMultiplicative() => ParseBinary(ParseUnary, ExpressionTokenKind.Star, ExpressionTokenKind.Slash, ExpressionTokenKind.Percent);
+        private XTemplateExpression ParseCoalesce() {
+            // Parse null coalescing at its precedence level.
+            return ParseBinary(ParseLogicalOr, ExpressionTokenKind.QuestionQuestion);
+        }
+        private XTemplateExpression ParseLogicalOr() {
+            // Parse logical disjunction at its precedence level.
+            return ParseBinary(ParseLogicalAnd, ExpressionTokenKind.OrOr);
+        }
+        private XTemplateExpression ParseLogicalAnd() {
+            // Parse logical conjunction at its precedence level.
+            return ParseBinary(ParseEquality, ExpressionTokenKind.AndAnd);
+        }
+        private XTemplateExpression ParseEquality() {
+            // Parse equality operators at their precedence level.
+            return ParseBinary(ParseComparison, ExpressionTokenKind.EqualEqual, ExpressionTokenKind.BangEqual);
+        }
+        private XTemplateExpression ParseComparison() {
+            // Parse relational operators at their precedence level.
+            return ParseBinary(ParseAdditive, ExpressionTokenKind.Less, ExpressionTokenKind.LessOrEqual, ExpressionTokenKind.Greater, ExpressionTokenKind.GreaterOrEqual);
+        }
+        private XTemplateExpression ParseAdditive() {
+            // Parse addition and subtraction before lower-precedence operators.
+            return ParseBinary(ParseMultiplicative, ExpressionTokenKind.Plus, ExpressionTokenKind.Minus);
+        }
+        private XTemplateExpression ParseMultiplicative() {
+            // Parse multiplication, division, and remainder before addition.
+            return ParseBinary(ParseUnary, ExpressionTokenKind.Star, ExpressionTokenKind.Slash, ExpressionTokenKind.Percent);
+        }
         private XTemplateExpression ParseBinary(Func<XTemplateExpression> parseOperand, params ExpressionTokenKind[] kinds) {
+            // Build left-associated binary expressions for this precedence level.
             var expression = parseOperand();
             while (kinds.Contains(_current.Kind)) { var token = _current; Next(); expression = new BinaryExpression(token.Text, expression, parseOperand(), token.Offset); }
             return expression;
         }
         private XTemplateExpression ParseUnary() {
+            // Consume prefix operators before parsing the operand.
             if (_current.Kind is ExpressionTokenKind.Bang or ExpressionTokenKind.Plus or ExpressionTokenKind.Minus) { var token = _current; Next(); return new UnaryExpression(token.Text, ParseUnary(), token.Offset); }
             return ParseMember();
         }
         private XTemplateExpression ParseMember() {
+            // Extend the primary expression with member and index access.
             var expression = ParsePrimary();
             while (true) {
                 if (Take(ExpressionTokenKind.Dot)) { var token = _current; Require(ExpressionTokenKind.Identifier, "Expected a member identifier after '.'"); expression = new MemberAccessExpression(expression, token.Text, token.Offset); }
@@ -251,6 +314,7 @@ namespace DProjects.XShell.Services.XTemplate {
             }
         }
         private XTemplateExpression ParsePrimary() {
+            // Read a literal, identifier, or grouped expression.
             var token = _current; Next();
             return token.Kind switch {
                 ExpressionTokenKind.Null or ExpressionTokenKind.True or ExpressionTokenKind.False or ExpressionTokenKind.Number or ExpressionTokenKind.String => new LiteralExpression(token.Value, token.Offset),
@@ -259,10 +323,25 @@ namespace DProjects.XShell.Services.XTemplate {
                 _ => throw new XTemplateExpressionSyntaxException($"Expected an expression, found '{token.Text}'", token.Offset)
             };
         }
-        private XTemplateExpression ParseParenthesized(int offset) { var expression = ParsePipeline(); Require(ExpressionTokenKind.CloseParenthesis, "Missing closing ')'"); return expression; }
-        private bool Take(ExpressionTokenKind kind) { if (_current.Kind != kind) return false; Next(); return true; }
-        private void Require(ExpressionTokenKind kind, string message) { if (_current.Kind != kind) throw Error(message); Next(); }
-        private void Next() => _current = _tokenizer.Next();
-        private XTemplateExpressionSyntaxException Error(string message) => new(message, _current.Offset);
+        private XTemplateExpression ParseParenthesized(int offset) {
+            // Require a closing delimiter for the grouped expression.
+            var expression = ParsePipeline(); Require(ExpressionTokenKind.CloseParenthesis, "Missing closing ')'"); return expression;
+        }
+        private bool Take(ExpressionTokenKind kind) {
+            // Consume the requested token when it is present.
+            if (_current.Kind != kind) return false; Next(); return true;
+        }
+        private void Require(ExpressionTokenKind kind, string message) {
+            // Demand a specific token and report the current source offset on failure.
+            if (_current.Kind != kind) throw Error(message); Next();
+        }
+        private void Next() {
+            // Advance the parser to the next token.
+            _current = _tokenizer.Next();
+        }
+        private XTemplateExpressionSyntaxException Error(string message) {
+            // Report the failure with the source offset that identifies the offending input.
+            return new(message, _current.Offset);
+        }
     }
 }

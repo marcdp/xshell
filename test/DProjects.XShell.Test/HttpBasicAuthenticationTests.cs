@@ -11,13 +11,13 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Test {
 
+    // Checks Basic authentication transport validation, password verification, and integration with the identity store.
     public sealed partial class ServerSecurityTests {
 
         // inner classes
         public sealed class BasicStoreRegistrar : IIdentityStoreRegistrar {
-
-            // methods
             public void Register(IServiceCollection services, RegistrarOptions options) {
+                // Install the fixture service using the same registration surface as a configured application.
                 services.AddSingleton<BasicStoreState>();
                 services.AddScoped<IIdentityStore, BasicStore>();
                 services.AddScoped<IPasswordCredentialSource, BasicStore>();
@@ -25,8 +25,6 @@ namespace DProjects.XShell.Test {
         }
 
         private sealed class BasicStoreState {
-
-            // fields
             internal volatile IdentityRecord Identity = new(BasicSubject, true, [new("name", "Original")]);
             internal volatile TaskCompletionSource? Hold;
             internal readonly TaskCompletionSource Saturated = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -35,17 +33,16 @@ namespace DProjects.XShell.Test {
         }
 
         private sealed class BasicStore(BasicStoreState state) : IIdentityStore, IPasswordCredentialSource {
-
-            // props
             public string Issuer => LocalIssuer;
 
-            // methods
             async ValueTask<IdentityRecord?> IIdentityStore.FindAsync(string subject, CancellationToken cancellationToken) {
+                // Resolve the subject from the store while honoring request cancellation.
                 await Task.Yield();
                 cancellationToken.ThrowIfCancellationRequested();
                 return subject == state.Identity.Subject ? state.Identity : null;
             }
             async ValueTask<PasswordCredential?> IPasswordCredentialSource.FindAsync(string subject, CancellationToken cancellationToken) {
+                // Resolve the subject from the store while honoring request cancellation.
                 if (Interlocked.Increment(ref state.Lookups) == 4) state.Saturated.TrySetResult();
                 if (state.Hold is { } hold) await hold.Task.WaitAsync(cancellationToken);
                 await Task.Yield();
@@ -136,6 +133,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task BasicRejectsMalformedTransportBeforeCallingThePasswordSource() {
+            // Verify that basic rejects malformed transport before calling the password source.
             await using var app = CreateBasicApp();
             await app.StartAsync(TestContext.Current.CancellationToken);
             using var client = Client(app);
@@ -158,6 +156,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task BasicReadsCurrentIdentityAndBoundsConcurrentPasswordAttempts() {
+            // Verify that basic reads current identity and bounds concurrent password attempts.
             await using var app = CreateBasicApp();
             var cancellation = TestContext.Current.CancellationToken;
             await app.StartAsync(cancellation);
@@ -199,6 +198,7 @@ namespace DProjects.XShell.Test {
         [InlineData("bad\r\nheader")]
         [InlineData("é")]
         public void BasicRejectsInvalidRealms(string realm) {
+            // Verify that basic rejects invalid realms.
             var error = Assert.Throws<ServerConfigurationException>(() => CreateBuilder().AddXShell(new ServerConfiguration {
                 Auth = new() { Authentication = new() { Schemes = new() { ["basic"] = BasicScheme(new { realm }) } } }
             }));
@@ -208,6 +208,7 @@ namespace DProjects.XShell.Test {
         [InlineData(null, "IIdentityStore")]
         [InlineData(typeof(StoreOnlyRegistrar), "IPasswordCredentialSource")]
         public async Task BasicRequiresPasswordServicesBeforeListening(Type? registrarType, string dependency) {
+            // Verify that basic requires password services before listening.
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration { Auth = new() {
                 IdentityStore = registrarType == null ? null! : new() { Handler = registrarType.AssemblyQualifiedName!, Options = JsonSerializer.SerializeToElement(new { }) },
@@ -236,6 +237,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void JsonPasswordsRejectPlaintextAndUnsupportedHashParametersAtStartup() {
+            // Verify that JSON passwords reject plaintext and unsupported hash parameters at startup.
             var costly = Convert.FromBase64String(BasicHash);
             BinaryPrimitives.WriteUInt32BigEndian(costly.AsSpan(5), int.MaxValue);
             foreach (var invalid in new object?[] { null, new { }, new { plaintext = BasicPassword }, new { hash = BasicPassword },
@@ -252,9 +254,16 @@ namespace DProjects.XShell.Test {
         }
 
         // methods private
-        private static string BasicHeader(string subject, string password) => "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes($"{subject}:{password}"));
-        private static ServerConfiguration.AuthenticationScheme BasicScheme(object? options = null) => Scheme<HttpBasicAuthentication>(options ?? new { });
+        private static string BasicHeader(string subject, string password) {
+            // Encode the fixture credentials in the HTTP Basic header format.
+            return "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes($"{subject}:{password}"));
+        }
+        private static ServerConfiguration.AuthenticationScheme BasicScheme(object? options = null) {
+            // Create a Basic authentication scheme for the test host.
+            return Scheme<HttpBasicAuthentication>(options ?? new { });
+        }
         private static WebApplication CreateBasicApp() {
+            // Construct the basic app for use by the fixture.
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
                 Auth = new() {

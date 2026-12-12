@@ -13,20 +13,16 @@ using Microsoft.Extensions.Options;
 
 namespace DProjects.XShell.Services.Auth.Authentication {
 
+    // Registers an API-key scheme with configured verifiers or credentials from the identity store.
     public sealed class ApiKeyAuthentication : IAuthenticationRegistrar {
 
         // inner classes
         private sealed class Options {
-
-            // inner classes
             internal sealed class Definition {
-
-                // props
                 public required string SecretHash { get; init; }
                 public CredentialClaim[] Claims { get; init; } = [];
             }
 
-            // props
             public string HeaderName { get; init; } = "X-API-Key";
             [DisallowNull]
             public Dictionary<string, Definition>? Credentials { get; init; }
@@ -79,6 +75,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         }
     }
 
+    // Specifies the credential header and source used by the API-key handler.
     internal sealed class ApiKeyOptions : AuthenticationSchemeOptions {
 
         // props
@@ -94,7 +91,6 @@ namespace DProjects.XShell.Services.Auth.Authentication {
 
         // ctor
         public ApiKeyCredential(string subject, string secretHash) {
-            // Validate and take ownership of the decoded verifier for trusted credential sources.
             if (!IdentityRecord.IsIdentifier(subject)) throw new ArgumentException("Expected a valid subject.", nameof(subject));
             if (!TryDecodeVerifier(secretHash, out mSecretHash)) {
                 throw new ArgumentException("Expected a canonical Base64 SHA-256 verifier.", nameof(secretHash));
@@ -112,16 +108,26 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         internal Claim[]? InlineClaims { get; }
 
         // methods
-        internal bool Matches(ReadOnlySpan<byte> hash) => CryptographicOperations.FixedTimeEquals(hash, mSecretHash);
-        internal static bool TryDecodeVerifier(string? value, out byte[] hash) => Credentials.TryDecode(value, 32, 32, out hash);
+        internal bool Matches(ReadOnlySpan<byte> hash) {
+            // Compare the candidate key with the stored verifier.
+            return CryptographicOperations.FixedTimeEquals(hash, mSecretHash);
+        }
+        internal static bool TryDecodeVerifier(string? value, out byte[] hash) {
+            // Accept only a verifier in the expected encoding and byte length.
+            return Credentials.TryDecode(value, 32, 32, out hash);
+        }
     }
 
+    // Authenticates API keys for one scheme and creates the corresponding identity principal.
     internal sealed partial class ApiKeyHandler(IOptionsMonitor<ApiKeyOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<ApiKeyOptions>(options, logger, encoder) {
 
         // methods
-        internal static bool IsHeaderName(string? name) => name is { Length: <= 128 } && ApiKeyHeaderName().IsMatch(name) &&
-            !ReservedHeaderName().IsMatch(name);
+        internal static bool IsHeaderName(string? name) {
+            // Check that a configured header can be used as an HTTP field name.
+            return name is { Length: <= 128 } && ApiKeyHeaderName().IsMatch(name) &&
+                !ReservedHeaderName().IsMatch(name);
+        }
         protected override async Task<AuthenticateResult> HandleAuthenticateAsync() {
             // Use the Vault wire format, with one unambiguous opaque value.
             if (!Request.Headers.TryGetValue(Options.HeaderName, out var values)) return AuthenticateResult.NoResult();

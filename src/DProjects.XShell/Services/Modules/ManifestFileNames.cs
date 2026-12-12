@@ -1,5 +1,6 @@
 namespace DProjects.XShell.Services.Modules {
 
+    // Defines the descriptor filenames recognized by repository discovery.
     internal static class ManifestFileNames {
 
         // fields

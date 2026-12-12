@@ -2,6 +2,7 @@ using System.Text;
 
 namespace DProjects.XShell.Services.Compilation {
 
+    // Rewrites recognized HTML resource attributes using the owning module's logical paths.
     internal class ModuleFileCompilerHtml {
 
         // fields
@@ -16,6 +17,7 @@ namespace DProjects.XShell.Services.Compilation {
 
         // methods
         public ModuleFileCompiler.FileContent Compile(ModuleFileCompilerContext context, string html) {
+            // Compile the HTML resource using the selected module and render configuration.
             ArgumentNullException.ThrowIfNull(context);
             ArgumentNullException.ThrowIfNull(html);
 
@@ -200,9 +202,11 @@ namespace DProjects.XShell.Services.Compilation {
             return false;
         }
         private static bool IsTagNameCharacter(char character) {
+            // Recognize the characters accepted in a markup tag name.
             return char.IsLetterOrDigit(character) || character is '-' or ':';
         }
         private static bool IsAttributeNameCharacter(char character) {
+            // Recognize characters that can continue an attribute name.
             return !char.IsWhiteSpace(character) && character is not '=' and not '>' and not '/';
         }
     }

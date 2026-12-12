@@ -2,6 +2,7 @@ using System.Text.Json;
 using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
+    // Verifies parsing, validation, and merging of production catalogs and immutable generation selections.
     public sealed class ProductionRepositoryIndexTests {
 
         // fields
@@ -32,6 +33,7 @@ namespace DProjects.XShell.Test {
         [InlineData("2.0.0-beta.1")]
         [InlineData("2.0.0+build.1")]
         public void Production_RetainsValidPrereleaseAndBuildMetadataVersions(string version) {
+            // Verify that the production catalog retains valid prerelease and build metadata in version strings.
             var index = RepositoryIndexBuilder.MergeProduction(null, [CreatePackage("demo", version, FirstHash)]);
             var parsed = RepositoryIndexBuilder.ParseProduction(RepositoryIndexBuilder.CreateJson(index));
             Assert.Equal(version, Assert.Single(parsed.Modules["demo"]).Key);
@@ -40,6 +42,7 @@ namespace DProjects.XShell.Test {
         [InlineData("demo")]
         [InlineData("xshell")]
         public void Production_UsesTheSameRelativeEntryFormatForModulesAndFramework(string module) {
+            // Verify that production uses the same relative entry format for modules and framework.
             var package = CreatePackage(module, "0.9.0", FirstHash);
             var index = RepositoryIndexBuilder.MergeProduction(null, [package]);
             var json = RepositoryIndexBuilder.CreateJson(index);
@@ -56,6 +59,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Production_MergesSelectionsAndPreservesOrderedDependencies() {
+            // Verify that production merges selections and preserves ordered dependencies.
             var original = CreatePackage("demo", "1.0.0", FirstHash, Dependencies);
             var newest = CreatePackage("demo", "2.0.0", FirstHash);
             var framework = CreatePackage("xshell", "1.0.0", SecondHash);
@@ -88,6 +92,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Production_RejectsAmbiguousSelectionsAndConflictingMetadata() {
+            // Verify that production rejects ambiguous selections and conflicting metadata.
             var original = CreatePackage("demo", "1.0.0", FirstHash, Dependencies);
             var other = CreatePackage("demo", "1.0.0", SecondHash);
 
@@ -114,6 +119,7 @@ namespace DProjects.XShell.Test {
         [InlineData("demo", "1.0.0", "AAAAAAAAAAAAAAAA", "lowercase hexadecimal hash")]
         [InlineData("demo", "1.0.0", "abc", "lowercase hexadecimal hash")]
         public void Production_RejectsInvalidPackageIdentity(string module, string version, string hash, string message) {
+            // Verify that production rejects invalid package identity.
             var exception = Assert.Throws<InvalidOperationException>(() =>
                 RepositoryIndexBuilder.MergeProduction(null, [CreatePackage(module, version, hash)]));
 
@@ -121,6 +127,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Production_RejectsInconsistentPackageMetadata() {
+            // Verify that production rejects inconsistent package metadata.
             var package = CreatePackage("demo", "1.0.0", FirstHash);
             var invalid = new[] {
                 (package with { Dependencies = [Dependencies[0], Dependencies[0]] }, "repeats dependency"),
@@ -155,6 +162,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"modules":{},}""", "invalid JSON")]
         [InlineData("""{/* comment */"modules":{}}""", "invalid JSON")]
         public void Production_RejectsMalformedIndexes(string json, string message) {
+            // Verify that production rejects malformed indexes.
             var exception = Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json));
 
             Assert.Contains(message, exception.Message);
@@ -167,6 +175,7 @@ namespace DProjects.XShell.Test {
         [InlineData(64, 'A', "64-character lowercase hexadecimal hash")]
         [InlineData(64, 'g', "64-character lowercase hexadecimal hash")]
         public void Production_RejectsInvalidGenerationHashes(int length, char digit, string message) {
+            // Verify that production rejects invalid generation hashes.
             var hash = new string(digit, length);
             var json = $$"""
                 { "modules": { "demo": { "versions": {
@@ -186,6 +195,7 @@ namespace DProjects.XShell.Test {
         [InlineData("sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA_=")]
         [InlineData("sha256-AA==")]
         public void Production_RejectsNonCanonicalManifestIntegrity(string integrity) {
+            // Verify that production rejects non canonical manifest integrity.
             var json = $$"""
                 { "modules": { "demo": { "versions": {
                     "1.0.0": { "url": "demo/1.0.0.{{FirstHash}}/manifest.json", "hash": "{{FirstHash}}", "integrity": "{{integrity}}", "dependencies": {} }
@@ -202,6 +212,7 @@ namespace DProjects.XShell.Test {
         [InlineData("demo/1.0.0.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/manifest.json")]
         [InlineData("1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\manifest.json")]
         public void Production_RejectsManifestUrlsOutsideTheExactLocalLayout(string url) {
+            // Verify that production rejects manifest URLs outside the exact local layout.
             var json = $$"""
                 { "modules": { "demo": { "versions": {
                     "1.0.0": { "url": {{JsonSerializer.Serialize(url)}}, "hash": "{{FirstHash}}", "dependencies": {} }
@@ -213,6 +224,7 @@ namespace DProjects.XShell.Test {
 
         // methods private
         private static BuiltPackage CreatePackage(string module, string version, string hash, IReadOnlyList<KeyValuePair<string, string>>? dependencies = null) {
+            // Construct the package for use by the fixture.
             return new BuiltPackage(module, version, hash, dependencies ?? [], "private-staging", ManifestIntegrity);
         }
     }

@@ -8,11 +8,13 @@ namespace DProjects.XShell.Services.Modules {
 
     internal sealed record EnrichedFileIndexItem(FileIndexItem File, JsonObject? Resource);
 
+    // Adds statically extractable metadata for recognized resources to a file inventory.
     internal sealed partial class ResourceMetadataBuilder {
 
         // methods
         public async Task<IReadOnlyList<EnrichedFileIndexItem>> EnrichAsync(string moduleRoot, IEnumerable<FileIndexItem> files,
             CancellationToken cancellationToken) {
+            // Add static resource metadata to the owning descriptor's indexed files.
             ArgumentException.ThrowIfNullOrWhiteSpace(moduleRoot);
             ArgumentNullException.ThrowIfNull(files);
 
@@ -25,6 +27,7 @@ namespace DProjects.XShell.Services.Modules {
             return result;
         }
         public async Task<JsonObject?> BuildAsync(string moduleRoot, string packageRelativePath, CancellationToken cancellationToken) {
+            // Read recognized resources and extract metadata without executing their source.
             ArgumentException.ThrowIfNullOrWhiteSpace(moduleRoot);
             ArgumentException.ThrowIfNullOrWhiteSpace(packageRelativePath);
 
@@ -56,6 +59,7 @@ namespace DProjects.XShell.Services.Modules {
 
         // methods private
         private static string? Classify(string path, string extension) {
+            // Identify resources eligible for metadata extraction from their logical paths.
             if (path.StartsWith("/pages/", StringComparison.Ordinal) && (extension.Equals(".js", StringComparison.OrdinalIgnoreCase) ||
                 extension.Equals(".html", StringComparison.OrdinalIgnoreCase) || extension.Equals(".md", StringComparison.OrdinalIgnoreCase))) return "page";
             if (path.StartsWith("/components/", StringComparison.Ordinal) &&
@@ -108,6 +112,7 @@ namespace DProjects.XShell.Services.Modules {
         }
         private static JavaScriptSource.JavaScriptObject? ReadStaticObject(JavaScriptSource.JavaScriptObject definition, string propertyName,
             string displayPath) {
+            // Read metadata only when the source provides a static object.
             var property = definition.FindProperty(propertyName);
             if (property == null) return null;
             return property.Value.AsObject() ?? throw new InvalidOperationException(
@@ -133,6 +138,7 @@ namespace DProjects.XShell.Services.Modules {
         }
         private static void AddStaticString(JsonObject resource, string targetName, JavaScriptSource.JavaScriptObject? source, string sourceName,
             string displayPath, string propertyPath) {
+            // Include a metadata field when its value is statically available.
             var property = source?.FindProperty(sourceName);
             if (property == null) return;
             var value = property.Value.GetStaticString() ?? throw new InvalidOperationException(
@@ -201,6 +207,7 @@ namespace DProjects.XShell.Services.Modules {
             return resource;
         }
         private static bool IsSameOrInside(string path, string root) {
+            // Accept the root itself and descendants with a complete directory boundary.
             var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             return path.Equals(root, comparison) || path.StartsWith(root + Path.DirectorySeparatorChar, comparison);
         }

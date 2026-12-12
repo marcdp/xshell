@@ -9,11 +9,13 @@ using DProjects.XShell.Services.XTemplate;
 
 namespace DProjects.XShell.Test {
 
+    // Checks that the assembly exports the intended host and template API surface.
     public sealed class PublicApiTests {
 
         // methods
         [Fact]
         public void ExportedTypes_PreserveHostAndXTemplateApisWithoutImplementationTypes() {
+            // Verify that exported types preserve host and X Template apis without implementation types.
             var exportedTypes = typeof(XShellExtensions).Assembly.GetExportedTypes();
 
             // keep host and documented renderer extension points available to applications

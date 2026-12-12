@@ -10,32 +10,40 @@ using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
 
+    // Exercises the Pack command's package layout, metadata, source validation, and generation identity.
     public sealed class PackTests {
 
         // inner classes
         private sealed record FileEntry(string Path, long Size, string Hash);
         private sealed class TemporaryDirectory : IDisposable {
-
-            // props
             public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
 
-            // methods
-            public string PathFor(string name) => Path.Combine(Root, name);
+            public string PathFor(string name) {
+                // Resolve a fixture path within the temporary workspace.
+                return Path.Combine(Root, name);
+            }
             public void Dispose() {
+                // Delete the fixture's temporary files when it leaves scope.
                 if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
             }
         }
         private sealed class TestEnvironment : IEnvironment {
-
-            // props
             public IInput In => throw new NotSupportedException();
             public IOutput Out { get; } = new DProjects.Commands.Environment.Output(DProjects.Commands.Environment.Output.Mode.Output);
             public IOutput Err => throw new NotSupportedException();
 
-            // methods
-            public void GetVariable(string name) => throw new NotSupportedException();
-            public void SetVariable(string name, string value) => throw new NotSupportedException();
-            public Task<int> ExecuteAsync(string[] args, CancellationToken cancellationToken) => throw new NotSupportedException();
+            public void GetVariable(string name) {
+                // Reject environment operations that the package fixture does not support.
+                throw new NotSupportedException();
+            }
+            public void SetVariable(string name, string value) {
+                // Reject environment operations that the package fixture does not support.
+                throw new NotSupportedException();
+            }
+            public Task<int> ExecuteAsync(string[] args, CancellationToken cancellationToken) {
+                // Reject environment operations that the package fixture does not support.
+                throw new NotSupportedException();
+            }
         }
 
         // fields
@@ -46,6 +54,7 @@ namespace DProjects.XShell.Test {
         // methods
         [Fact]
         public async Task PackRejectsResourceLargerThanTheServiceWorkerZipEntryLimit() {
+            // Verify that pack rejects resource larger than the service worker ZIP entry limit.
             using var workspace = new TemporaryDirectory();
             var source = CreateModuleSource(workspace.PathFor("source"));
             var output = workspace.PathFor("repository");
@@ -60,6 +69,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Module_PublishesImmutableZipAndInventory() {
+            // Verify that module publishes immutable ZIP and inventory.
             using var workspace = new TemporaryDirectory();
             var source = CreateModuleSource(workspace.PathFor("source"));
             var output = workspace.PathFor("dist");
@@ -96,6 +106,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Repository_PacksImmediateModulesAndIgnoresDirectoriesWithoutManifests() {
+            // Verify that repository packs immediate modules and ignores directories without manifests.
             using var workspace = new TemporaryDirectory();
             var source = workspace.PathFor("sources");
             CreateModuleSource(Path.Combine(source, "z-sample"));
@@ -112,6 +123,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task RepositoryMetadata_CliPreservesMetadataAcrossPublicationAndGenerationReplacement() {
+            // Verify that repository metadata cli preserves metadata across publication and generation replacement.
             using var workspace = new TemporaryDirectory();
             var source = CreateModuleSource(workspace.PathFor("source"));
             var extra = CreateModuleSource(workspace.PathFor("extra"), moduleId: "extra");
@@ -161,14 +173,17 @@ namespace DProjects.XShell.Test {
             Assert.False(File.Exists(Path.Combine(output, ModuleId, "index.json")));
 
             async Task RunPackAsync(string input, params string[] flags) {
+                // Execute Pack against the fixture source and require a successful exit.
                 Assert.Equal(0, await Program.Main(["pack", input, output, .. flags]));
             }
             JsonElement AssertOfficialMetadata() {
+                // Check that the official catalog's published identity and presentation metadata match the fixture.
                 var catalog = AssertMetadata("xshell-official", "Official", "Production modules.", "XShell Team", "https://example.test", "x-module");
                 AssertTags(catalog, "ui", "framework");
                 return catalog;
             }
             JsonElement AssertMetadata(string id, string label, string description, string author = "", string website = "", string icon = "") {
+                // Compare the resource metadata and its properties with the expected descriptor.
                 using var document = JsonDocument.Parse(File.ReadAllText(catalogPath));
                 var root = document.RootElement;
                 Assert.Equal(id, root.GetProperty("id").GetString());
@@ -179,14 +194,17 @@ namespace DProjects.XShell.Test {
                 Assert.Equal(icon, root.GetProperty("icon").GetString());
                 return root.Clone();
             }
-            static void AssertTags(JsonElement catalog, params string[] tags) =>
+            static void AssertTags(JsonElement catalog, params string[] tags) {
+                // Compare the catalog's tag sequence with the fixture's expected order.
                 Assert.Equal(tags, catalog.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()));
+            }
         }
         [Theory]
         [InlineData("--tags=UI", "invalid")]
         [InlineData("--tags=framework", "duplicate")]
         [InlineData("--tags=", "invalid")]
         public async Task RepositoryTags_CliRejectsInvalidValuesWithoutPublishing(string flag, string error) {
+            // Verify that repository tags cli rejects invalid values without publishing.
             using var workspace = new TemporaryDirectory();
             var source = CreateModuleSource(workspace.PathFor("source"));
             var output = workspace.PathFor("repository");
@@ -198,6 +216,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Repository_RejectsDuplicateAuthoredIdentitiesBeforePublishing() {
+            // Verify that repository rejects duplicate authored identities before publishing.
             using var workspace = new TemporaryDirectory();
             var source = workspace.PathFor("sources");
             CreateModuleSource(Path.Combine(source, "alpha"), moduleId: "alpha");
@@ -214,6 +233,7 @@ namespace DProjects.XShell.Test {
         [InlineData(false)]
         [InlineData(true)]
         public async Task XShell_PublishesFrameworkDescriptorWithoutStartupFiles(bool withMetadata) {
+            // Verify that XShell publishes framework descriptor without startup files.
             using var workspace = new TemporaryDirectory();
             var source = CreateXShellSource(workspace.PathFor("source/xshell"));
             var output = workspace.PathFor("dist");
@@ -253,6 +273,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task XShell_PublishesQueryJavaScriptAndInventoryMetadata() {
+            // Verify that XShell publishes query JavaScript and inventory metadata.
             using var workspace = new TemporaryDirectory();
             var source = CreateXShellSource(workspace.PathFor("source/xshell"));
             var output = workspace.PathFor("dist");
@@ -277,6 +298,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Module_LoadsManifestJson() {
+            // Verify that module loads manifest JSON.
             using var workspace = new TemporaryDirectory();
             var source = workspace.PathFor("source");
             Directory.CreateDirectory(source);
@@ -290,6 +312,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task XShell_LoadsManifestJson() {
+            // Verify that XShell loads manifest JSON.
             using var workspace = new TemporaryDirectory();
             var source = CreateXShellSource(workspace.PathFor("source/xshell"));
             File.Move(Path.Combine(source, "manifest.jsonc"), Path.Combine(source, "manifest.json"));
@@ -305,10 +328,12 @@ namespace DProjects.XShell.Test {
         [InlineData("app/manifest.jsonc", "Module")]
         [InlineData("XShElL/manifest.jsonc", "XShell")]
         public void DescriptorClassifier_UsesImmediateParentDirectory(string path, string expected) {
+            // Verify that descriptor classifier uses immediate parent directory.
             Assert.Equal(expected, DescriptorClassifier.GetKind(path).ToString());
         }
         [Fact]
         public async Task FrameworkShapedManifestOutsideXShell_IsRejectedAsModule() {
+            // Verify that framework shaped manifest outside XShell is rejected as module.
             using var workspace = new TemporaryDirectory();
             var source = CreateXShellSource(workspace.PathFor("source/framework"));
 
@@ -318,6 +343,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task ModuleShapedManifestInsideXShell_IsRejectedAsFramework() {
+            // Verify that module shaped manifest inside XShell is rejected as framework.
             using var workspace = new TemporaryDirectory();
             var source = CreateModuleSource(workspace.PathFor("source/xshell"));
 
@@ -331,6 +357,7 @@ namespace DProjects.XShell.Test {
         [InlineData("xshell.json")]
         [InlineData("xshell.jsonc")]
         public async Task Pack_RejectsLegacyManifestFilenames(string fileName) {
+            // Verify that the pack code rejects legacy manifest filenames.
             using var workspace = new TemporaryDirectory();
             var source = workspace.PathFor("source");
             Directory.CreateDirectory(source);
@@ -344,6 +371,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Pack_RejectsBothCanonicalManifestFormats() {
+            // Verify that the pack code rejects both canonical manifest formats.
             using var workspace = new TemporaryDirectory();
             var source = CreateModuleSource(workspace.PathFor("source"));
             File.WriteAllText(Path.Combine(source, "manifest.json"), "{}");
@@ -356,6 +384,7 @@ namespace DProjects.XShell.Test {
         [InlineData(false)]
         [InlineData(true)]
         public async Task PackageBuilder_PreservesOrderedDependencyMetadata(bool framework) {
+            // Verify that package builder preserves ordered dependency metadata.
             using var workspace = new TemporaryDirectory();
             var kind = framework ? DescriptorKind.XShell : DescriptorKind.Module;
             var id = kind == DescriptorKind.XShell ? "xshell" : ModuleId;
@@ -423,6 +452,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task RepeatedPack_ReusesImmutableIdentityAndKeepsSiblingLockFile() {
+            // Verify that repeated pack reuses immutable identity and keeps sibling lock file.
             using var workspace = new TemporaryDirectory();
             var source = CreateModuleSource(workspace.PathFor("source"));
             var output = workspace.PathFor("dist");
@@ -441,6 +471,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Identity_IsStableAcrossFileCreationOrderAndOutputDirectories() {
+            // Verify that identity is stable across file creation order and output directories.
             using var workspace = new TemporaryDirectory();
             var firstSource = CreateModuleSource(workspace.PathFor("source-a"));
             var secondSource = CreateModuleSource(workspace.PathFor("source-b"), reverseCreationOrder: true);
@@ -453,6 +484,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task ResourceMetadataChange_ChangesPackageIdentity() {
+            // Verify that changing resource metadata creates a different package generation.
             using var workspace = new TemporaryDirectory();
             var source = CreateModuleSource(workspace.PathFor("source"));
             var output = workspace.PathFor("dist");
@@ -485,6 +517,7 @@ namespace DProjects.XShell.Test {
         [InlineData("café")]
         [InlineData("foo%20bar")]
         public async Task Module_PackRejectsMalformedModuleId(string moduleId) {
+            // Verify that module pack rejects malformed module ID.
             using var workspace = new TemporaryDirectory();
             var source = CreateModuleSource(workspace.PathFor("source"), moduleId: moduleId);
 
@@ -495,6 +528,7 @@ namespace DProjects.XShell.Test {
 
         // methods private
         private static string CreateModuleSource(string path, bool reverseCreationOrder = false, string moduleId = ModuleId) {
+            // Construct the module source for use by the fixture.
             Directory.CreateDirectory(path);
             var files = new (string Name, string Content)[] {
                 ("manifest.jsonc", $$"""
@@ -520,6 +554,7 @@ namespace DProjects.XShell.Test {
             return path;
         }
         private static string CreateXShellSource(string path) {
+            // Construct the XShell source for use by the fixture.
             Directory.CreateDirectory(Path.Combine(path, "assets"));
             File.WriteAllText(Path.Combine(path, "manifest.jsonc"), $$"""
                 { "xshell": { "version": "{{XShellVersion}}" } }
@@ -528,23 +563,28 @@ namespace DProjects.XShell.Test {
             return path;
         }
         private static async Task ExecutePackAsync(string source, string output) {
+            // Run Pack for the default fixture module and return its published generation directory.
             var command = new Pack(new TestEnvironment()) { Source = source, Output = output };
             Assert.Equal(0, await command.ExecuteAsync(TestContext.Current.CancellationToken));
         }
         private static async Task<string> PackAsync(string source, string output) {
+            // Run Pack with optional flags and return the single published generation for inspection.
             await ExecutePackAsync(source, output);
             var id = DescriptorClassifier.GetKind(File.Exists(Path.Combine(source, "manifest.json")) ?
                 Path.Combine(source, "manifest.json") : Path.Combine(source, "manifest.jsonc")) == DescriptorKind.XShell ? "xshell" : ModuleId;
             return Assert.Single(Directory.GetDirectories(Path.Combine(output, id)));
         }
         private static JsonElement ReadModuleDescriptor(string package) {
+            // Load the published module manifest for the package assertions.
             using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(package, "manifest.json")));
             return document.RootElement.Clone();
         }
         private static void AssertPackageFiles(string package) {
+            // Require the published package to contain the expected manifest and archive.
             Assert.Equal(["manifest.json", "module.zip"], Directory.GetFileSystemEntries(package).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray());
         }
         private static void AssertPackagePath(string package, string output, string id, string version) {
+            // Verify the package was installed under the expected module and version path.
             Assert.Equal(Path.Combine(output, id), Path.GetDirectoryName(package));
             var identity = Path.GetFileName(package);
             Assert.StartsWith(version + ".", identity);
@@ -552,6 +592,7 @@ namespace DProjects.XShell.Test {
             Assert.Matches("^[0-9a-f]{64}$", hash);
         }
         private static Dictionary<string, byte[]> ReadZipFiles(string archivePath) {
+            // Read the archive entries for comparisons with the authored files.
             using var archive = ZipFile.OpenRead(archivePath);
             var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
             foreach (var entry in archive.Entries.Where(entry => entry.Name.Length > 0)) {
@@ -563,9 +604,11 @@ namespace DProjects.XShell.Test {
             return files;
         }
         private static KeyValuePair<string, string>[] ReadDependencies(JsonElement dependencies) {
+            // Collect dependency identifiers and references from the built descriptor.
             return dependencies.EnumerateObject().Select(entry => new KeyValuePair<string, string>(entry.Name, entry.Value.GetString()!)).ToArray();
         }
         private static FileEntry[] ReadInventory(JsonElement json) {
+            // Read generated inventory entries into values that the test can compare.
             return json.EnumerateArray().Select(item => new FileEntry(
                 item.GetProperty("path").GetString()!,
                 item.GetProperty("size").GetInt64(),
@@ -573,6 +616,7 @@ namespace DProjects.XShell.Test {
             )).ToArray();
         }
         private static void AssertInventoryMatchesFiles(FileEntry[] inventory, Dictionary<string, byte[]> files) {
+            // Compare the generated inventory with the actual archive entries.
             var expectedPaths = files.Keys.Where(path => path != "manifest.json")
                 .Order(StringComparer.Ordinal).Select(path => "/" + path).ToArray();
             Assert.Equal(expectedPaths, inventory.Select(item => item.Path));

@@ -4,6 +4,7 @@ using DProjects.XShell.Services.XTemplate;
 
 namespace DProjects.XShell.Test {
 
+    // Checks compiled model bindings for scalar comparison, assignment evaluation order, and input events.
     public sealed class XTemplateBindingConformanceTests {
 
         // inner classes
@@ -13,6 +14,7 @@ namespace DProjects.XShell.Test {
         // methods
         [Fact]
         public void JavaScriptRuntimeRadioModelUsesScalarComparisonResolvedValuesAndRejectsNonScalars() {
+            // Verify that JavaScript runtime radio model uses scalar comparison resolved values and rejects non scalars.
             var cases = new[] {
                 new RadioCase("a", "a"),
                 new RadioCase("b", "a"),
@@ -31,6 +33,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void GeneratedJavaScriptUsesStrictSingleEvaluationAssignmentPaths() {
+            // Verify that generated JavaScript uses strict single evaluation assignment paths.
             var cases = new[] {
                 new AssignmentCase("<input x-model=\"state.name\">", new Dictionary<string, object?> { ["name"] = "old" }, "updated", false),
                 new AssignmentCase("<input x-model=\"state.user.name\">", new Dictionary<string, object?> { ["user"] = new Dictionary<string, object?> { ["name"] = "old" } }, "updated", false),
@@ -59,15 +62,18 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void GeneratedJavaScriptEvaluatesNestedAssignmentIndexesOnceFromLeftToRight() {
+            // Verify that generated JavaScript evaluates nested assignment indexes once from left to right.
             Assert.Equal("{\"order\":[\"group\",\"item\"],\"name\":\"updated\"}", ExecuteInstrumentedNestedAssignment());
         }
         [Fact]
         public void GeneratedInputModelHandlerUpdatesStateAndInvalidatesWithoutChangeHandler() {
+            // Verify that generated input model handler updates state and invalidates without change handler.
             Assert.Equal("{\"events\":[\"input.stop\"],\"value\":\"updated\",\"invalidations\":1}", ExecuteInputModelModifier());
         }
 
         // methods private
         private static string[] ExecuteRadioChecked(IReadOnlyList<RadioCase> cases) {
+            // Render each radio input case and collect the computed checked value.
             var runtimePath = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell", "xshell", "render-engines", "x.js");
             var modulePath = Path.Combine(Path.GetTempPath(), $"xtemplate-radio-{Guid.NewGuid():N}.mjs");
             try {
@@ -109,6 +115,7 @@ namespace DProjects.XShell.Test {
             }
         }
         private static string[] ExecuteAssignments(IReadOnlyList<AssignmentCase> cases) {
+            // Run the model assignments in JavaScript and collect the resulting state for comparison.
             var runtimePath = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell", "xshell", "render-engines", "x.js");
             var modulePath = Path.Combine(Path.GetTempPath(), $"xtemplate-assignments-{Guid.NewGuid():N}.mjs");
             try {
@@ -152,6 +159,7 @@ namespace DProjects.XShell.Test {
             }
         }
         private static string ExecuteInstrumentedNestedAssignment() {
+            // Record member and index accesses during a nested model write to check their order and number.
             var runtimePath = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell", "xshell", "render-engines", "x.js");
             var modulePath = Path.Combine(Path.GetTempPath(), $"xtemplate-assignment-order-{Guid.NewGuid():N}.mjs");
             try {
@@ -185,6 +193,7 @@ namespace DProjects.XShell.Test {
             }
         }
         private static string ExecuteInputModelModifier() {
+            // Send an input event through the compiled model binding and observe its state update.
             var runtimePath = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell", "xshell", "render-engines", "x.js");
             var modulePath = Path.Combine(Path.GetTempPath(), $"xtemplate-model-input-{Guid.NewGuid():N}.mjs");
             try {

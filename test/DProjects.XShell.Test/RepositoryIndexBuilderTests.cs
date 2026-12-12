@@ -3,27 +3,33 @@ using System.Text.Json;
 using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
+    // Checks development catalog construction, including version discovery, manifest validation, and repository tags.
     public sealed class RepositoryIndexBuilderTests {
 
         // inner classes
         private sealed class Files : IDisposable {
-
-            // props
             public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
 
-            // methods
-            public string PathFor(string name) => Path.Combine(Root, name.Replace('/', Path.DirectorySeparatorChar));
+            public string PathFor(string name) {
+                // Resolve a fixture path within the temporary workspace.
+                return Path.Combine(Root, name.Replace('/', Path.DirectorySeparatorChar));
+            }
             public void Write(string name, string content) {
+                // Write the write to the temporary fixture workspace.
                 var path = PathFor(name);
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 File.WriteAllText(path, content);
             }
-            public void Dispose() { if (Directory.Exists(Root)) Directory.Delete(Root, true); }
+            public void Dispose() {
+                // Delete the fixture's temporary files when it leaves scope.
+                if (Directory.Exists(Root)) Directory.Delete(Root, true);
+            }
         }
 
         // methods
         [Fact]
         public async Task EmptyRepository_ProducesEmptyModules() {
+            // Verify that empty repository produces empty modules.
             using var files = new Files();
             Directory.CreateDirectory(files.Root);
 
@@ -34,6 +40,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Catalog_PreservesTagOrder() {
+            // Verify that catalog preserves tag order.
             var metadata = default(RepositoryMetadata) with { Tags = ["ui", "framework", "utility-2"] };
             using var index = JsonDocument.Parse(RepositoryIndexBuilder.CreateJson(new(metadata, [])));
 
@@ -52,6 +59,7 @@ namespace DProjects.XShell.Test {
         [InlineData(null, "invalid")]
         [InlineData("framework", "duplicate")]
         public void Catalog_RejectsInvalidOrDuplicateTags(string? tag, string error) {
+            // Verify that catalog rejects invalid or duplicate tags.
             var metadata = default(RepositoryMetadata) with { Tags = ["framework", tag!] };
 
             var exception = Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.CreateJson(new(metadata, [])));
@@ -60,6 +68,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Builder_IncludesSortedModulesAndFramework() {
+            // Verify that builder includes sorted modules and framework.
             using var files = new Files();
             files.Write("x-demo/manifest.jsonc", "{ \"modules\": { \"x-demo\": { \"version\": \"1.2.3\" } } }");
             files.Write("x-filesystem/manifest.json", "{ \"modules\": { \"x-filesystem\": { \"version\": \"2.1.0\" } } }");
@@ -79,6 +88,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Builder_AdvertisesModuleWithPrereleaseVersion() {
+            // Verify that builder advertises module with prerelease version.
             using var files = new Files();
             files.Write("demo/manifest.jsonc", "{ \"modules\": { \"demo\": { \"version\": \"1.0.0-rc.1\" } } }");
 
@@ -91,6 +101,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Builder_IgnoresDirectoriesWithoutManifestOrValidId() {
+            // Verify that builder ignores directories without manifest or valid ID.
             using var files = new Files();
             Directory.CreateDirectory(files.PathFor("empty"));
             files.Write("Invalid_Demo/manifest.jsonc", "{ \"modules\": { \"Invalid_Demo\": { \"version\": \"1.0.0\" } } }");
@@ -106,6 +117,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{ "modules": { "demo": { "version": "bad" } } }""", "semantic version")]
         [InlineData("""{ "modules": { "demo": { "version": "1.0.0", "dependencies": [] } } }""", "dependencies")]
         public async Task Builder_RejectsMalformedManifest(string manifest, string message) {
+            // Verify that builder rejects malformed manifest.
             using var files = new Files();
             files.Write("demo/manifest.jsonc", manifest);
 
@@ -116,6 +128,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Builder_RejectsAmbiguousManifestFormats() {
+            // Verify that builder rejects ambiguous manifest formats.
             using var files = new Files();
             const string manifest = "{ \"modules\": { \"demo\": { \"version\": \"1.0.0\" } } }";
             files.Write("demo/manifest.json", manifest);

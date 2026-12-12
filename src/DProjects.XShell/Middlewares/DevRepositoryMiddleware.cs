@@ -7,12 +7,11 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.AspNetCore.Http;
 
 namespace DProjects.XShell.Middlewares {
+    // Serves live module resources and generates repository and descriptor inventories from the development tree.
     public sealed class DevRepositoryMiddleware {
 
         // inner classes
         public sealed class Options {
-
-            // props
             public string Directory { get; init; } = "";
             public string? Id { get; init; }
             public string? Label { get; init; }
@@ -104,6 +103,8 @@ namespace DProjects.XShell.Middlewares {
             return true;
         }
         private async Task<bool> TryServeCompiledResourceAsync(HttpContext context, string relativePath) {
+            // Serve eligible resources through the module compiler with development cache headers.
+
             // Restrict compilation to supported extensions.
             if (!relativePath.EndsWith(".js", StringComparison.OrdinalIgnoreCase) &&
                 !relativePath.EndsWith(".html", StringComparison.OrdinalIgnoreCase) &&
@@ -161,6 +162,7 @@ namespace DProjects.XShell.Middlewares {
             return true;
         }
         private async Task<bool> TryServeRepositoryIndexAsync(HttpContext context, string relativePath) {
+            // Generate the repository catalog from the current descriptors on disk.
             if (relativePath != "/index.json") return false;
             try {
                 // generate the repository catalog on demand
@@ -174,6 +176,7 @@ namespace DProjects.XShell.Middlewares {
             return true;
         }
         private bool TryGetModuleDirectory(string moduleId, out string moduleDirectory) {
+            // Resolve the requested module directory within the development repository.
             moduleDirectory = "";
             if (!Services.Modules.ModuleIds.IsValid(moduleId)) return false;
             var candidate = Path.GetFullPath(Path.Combine(mFiles.DirectoryPath, moduleId));
@@ -182,6 +185,7 @@ namespace DProjects.XShell.Middlewares {
             return true;
         }
         private string? FindDescriptor(string directory) {
+            // Locate the authored module descriptor used for this request.
             var descriptor = Services.Modules.ModuleManifest.FindManifest(directory);
             return descriptor != null && mFiles.Contains(descriptor) ? descriptor : null;
         }
@@ -194,6 +198,7 @@ namespace DProjects.XShell.Middlewares {
             if (!HttpMethods.IsHead(context.Request.Method)) await context.Response.Body.WriteAsync(bytes, context.RequestAborted);
         }
         private static void SetNoCacheHeaders(HttpResponse response) {
+            // Keep development responses from hiding changes to source files.
             response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
             response.Headers.Pragma = "no-cache";
             response.Headers.Expires = "0";

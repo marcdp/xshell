@@ -11,20 +11,17 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Test {
 
+    // Verifies that store-backed message signatures use current enrolled identities and validate their startup dependencies.
     public sealed partial class ServerSecurityTests {
 
         // inner classes
         public sealed class SignatureStoreRegistrar : IIdentityStoreRegistrar {
-
-            // inner classes
             private sealed class Options {
-
-                // props
                 public required string Key { get; init; }
             }
 
-            // methods
             public void Register(IServiceCollection services, RegistrarOptions options) {
+                // Install the fixture service using the same registration surface as a configured application.
                 var credential = new HttpSignatureCredential("member", "hmac-sha256", options.Bind<Options>().Key);
                 services.AddSingleton<SignatureStoreState>();
                 services.AddScoped<IIdentityStore, SignatureStoreProvider>();
@@ -34,20 +31,16 @@ namespace DProjects.XShell.Test {
         }
 
         private sealed class SignatureStoreState {
-
-            // fields
             internal volatile IdentityRecord? Identity = new("member", false, []);
             internal int Lookups;
             internal volatile bool Unavailable;
         }
 
         private sealed class SignatureStoreProvider(SignatureStoreState state) : IIdentityStore {
-
-            // props
             public string Issuer => LocalIssuer;
 
-            // methods
             public async ValueTask<IdentityRecord?> FindAsync(string subject, CancellationToken cancellationToken) {
+                // Resolve the subject from the store while honoring request cancellation.
                 await Task.Yield();
                 cancellationToken.ThrowIfCancellationRequested();
                 Interlocked.Increment(ref state.Lookups);
@@ -57,9 +50,8 @@ namespace DProjects.XShell.Test {
         }
 
         private sealed class SignatureSource(HttpSignatureCredential credential) : ICredentialSource<HttpSignatureCredential> {
-
-            // methods
             public async ValueTask<IReadOnlyDictionary<string, HttpSignatureCredential>> GetAsync(string scheme, CancellationToken cancellationToken) {
+                // Provide the credentials available for the requested authentication scheme.
                 await Task.Yield();
                 cancellationToken.ThrowIfCancellationRequested();
                 return scheme == "signed" ? new Dictionary<string, HttpSignatureCredential> { ["key"] = credential } :
@@ -135,6 +127,7 @@ namespace DProjects.XShell.Test {
         [InlineData("{}")]
         [InlineData("[]")]
         public void StoreSignaturesRejectInvalidInlineOptions(string credentials) {
+            // Verify that store signatures reject invalid inline options.
             var scheme = SignatureScheme();
             var config = new ServerConfiguration { Auth = new() {
                 IdentityStore = JsonStore(new { issuer = LocalIssuer, identities = new { } }),
@@ -147,6 +140,7 @@ namespace DProjects.XShell.Test {
         [InlineData(null, "IIdentityStore")]
         [InlineData(typeof(StoreOnlyRegistrar), "ICredentialSource")]
         public async Task StoreSignaturesRequireDependenciesAtStartup(Type? registrarType, string dependency) {
+            // Verify that store signatures require dependencies at startup.
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration { Auth = new() {
                 IdentityStore = registrarType == null ? null! : new() { Handler = registrarType.AssemblyQualifiedName!, Options = JsonSerializer.SerializeToElement(new { }) },
@@ -160,6 +154,7 @@ namespace DProjects.XShell.Test {
         [InlineData("ecdsa-p256-sha256", "Invalid verification key")]
         [InlineData("hmac-sha256", "Invalid verification key")]
         public void StoreSignaturesRedactMalformedMaterial(string algorithm, string expected) {
+            // Verify that store signatures redact malformed material.
             var error = Assert.Throws<ServerConfigurationException>(() => CreateBuilder().AddXShell(new ServerConfiguration { Auth = new() {
                 IdentityStore = SignatureStore(new { keyId = "key", scheme = "signed", algorithm, key = "private-marker" })
             } }));
@@ -180,6 +175,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task StoreSignaturesRejectEnrollmentForAnInlineScheme() {
+            // Verify that store signatures reject enrollment for an inline scheme.
             var builder = CreateBuilder();
             var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
             builder.AddXShell(new ServerConfiguration { Auth = new() {
@@ -193,9 +189,14 @@ namespace DProjects.XShell.Test {
         }
 
         // methods private
-        private static ServerConfiguration.AuthenticationScheme SignatureScheme() => Scheme<HttpSignatureAuthentication>(new { origin = "https://localhost" });
-        private static ServerConfiguration.IdentityStoreOptions SignatureStore(params object[] httpSignatures) =>
-            JsonStore(new { issuer = LocalIssuer, identities = new { member = new { enabled = true, credentials = new { httpSignatures } } } });
+        private static ServerConfiguration.AuthenticationScheme SignatureScheme() {
+            // Configure message signatures for the test host's origin.
+            return Scheme<HttpSignatureAuthentication>(new { origin = "https://localhost" });
+        }
+        private static ServerConfiguration.IdentityStoreOptions SignatureStore(params object[] httpSignatures) {
+            // Store the signature credentials under the fixture identity.
+            return JsonStore(new { issuer = LocalIssuer, identities = new { member = new { enabled = true, credentials = new { httpSignatures } } } });
+        }
         private static async Task<HttpResponseMessage> SendSignedAsync(HttpClient client, byte[] key, string? nonce = null, string path = "/me") {
             // Sign an empty GET using the existing canonical request representation to exercise the scoped store.
             using var request = new HttpRequestMessage(HttpMethod.Get, path);

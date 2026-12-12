@@ -10,6 +10,7 @@ using Microsoft.OpenApi;
 
 namespace DProjects.XShell.Endpoints {
 
+    // Registers and serves an OpenAPI document scoped to one configured endpoint declaration.
     internal sealed class EndpointOpenApi(int index, string mount, Type handler) {
 
         // inner classes
@@ -47,7 +48,10 @@ namespace DProjects.XShell.Endpoints {
             // Reserve the literal document route ahead of parameter routes and keep it out of API Explorer.
             group.MapGet(DocumentPath, (Delegate)WriteAsync).WithOrder(int.MinValue).WithMetadata(new DocumentRoute(index)).ExcludeFromDescription();
         }
-        internal static bool IsDocument(HttpContext context) => context.GetEndpoint()?.Metadata.GetMetadata<DocumentRoute>() != null;
+        internal static bool IsDocument(HttpContext context) {
+            // Recognize requests routed to this service's OpenAPI document.
+            return context.GetEndpoint()?.Metadata.GetMetadata<DocumentRoute>() != null;
+        }
         internal static void ValidateRoutes(IEndpointRouteBuilder builder) {
             // Check the completed route table, including routes mapped by the embedding host.
             var routes = builder.DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()

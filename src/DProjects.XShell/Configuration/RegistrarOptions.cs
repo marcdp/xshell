@@ -21,7 +21,9 @@ namespace DProjects.XShell.Configuration {
 
         // methods
         /// <summary>Binds private options using the server configuration's validation and environment reference rules.</summary>
-        public T Bind<T>() where T : class =>
-            (T)ServerConfigurationLoader.Deserialize(mOptions, typeof(T), Path, includePropertyPath: mIncludePropertyPath);
+        public T Bind<T>() where T : class {
+            // Bind the registrar's options using the server configuration rules.
+            return (T)ServerConfigurationLoader.Deserialize(mOptions, typeof(T), Path, includePropertyPath: mIncludePropertyPath);
+        }
     }
 }

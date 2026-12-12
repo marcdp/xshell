@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using DProjects.XShell.Services.XTemplate;
 
 namespace DProjects.XShell.Test {
+    // Compiles the shipped keyboard shortcuts preferences template to catch regressions in its bindings.
     public sealed class KeyboardShortcutsPreferencesTests {
 
         // methods

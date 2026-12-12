@@ -3,51 +3,41 @@ using System.Text.Json;
 using DProjects.Utils;
 
 namespace DProjects.XShell.Services.Compilation {
+    // Selects the compiler for a module resource using the descriptor that owns it.
     internal sealed class ModuleFileCompiler {
 
         // inner classes
         public sealed class Config {
-
-            // props
             public Dictionary<string, ModuleConfig> Modules { get; init; } = new();
         }
         public sealed class ModuleConfig {
-
-            // props
             public JsonElement ConfigUrl { get; init; }
             public string Version { get; init; } = "";
             public Defaults Defaults { get; init; } = new();
         }
         // Match the bootstrap render convention when compiling an authored descriptor.
         public sealed class PageDefaults {
-
-            // props
             public string RenderEngine { get; init; } = "x";
         }
         public sealed class ComponentDefaults {
-
-            // props
             public string RenderEngine { get; init; } = "x";
         }
         public sealed class Defaults {
-
-            // props
             public PageDefaults Page { get; init; } = new();
             public ComponentDefaults Component { get; init; } = new();
         }
         public sealed class FileContent {
-
-            // props
             public string Content { get; init; } = "";
             public string ContentType { get; init; } = "";
         }
 
         // methods
         public Task<FileContent> CompileAsync(string modulePath, string filePath) {
+            // Compile the resource using the descriptor selected by the caller.
             return CompileAsync(modulePath, filePath, CancellationToken.None);
         }
         public async Task<FileContent> CompileAsync(string modulePath, string filePath, CancellationToken cancellationToken) {
-            // read module config
+            // Compile the resource using the configuration owned by the selected module descriptor.
             var moduleDescriptorPath = Path.GetFullPath(modulePath);
             var config = await ReadConfigAsync(moduleDescriptorPath, cancellationToken);
             var mimeType = MimeTypeUtils.GetMimeType(Path.GetExtension(filePath));

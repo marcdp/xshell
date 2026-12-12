@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Services {
 
+    // Validates configured middleware and installs each handler in its declared mount context.
     internal sealed class MiddlewareRegistration(Type handler, PathString mountPath, object[] arguments, ParameterInfo[] invocationDependencies, string? authorization) {
 
         // inner classes
@@ -24,6 +25,7 @@ namespace DProjects.XShell.Services {
 
         // methods
         internal static Prepared Prepare(ServerConfiguration.Middleware[] declarations) {
+            // Validate middleware declarations and prepare their private options for activation.
             var contributions = new Dictionary<string, (JsonElement Value, string Source)>(StringComparer.Ordinal);
             return new Prepared(Prepare(declarations, contributions), ClientConfiguration.Snapshot(contributions));
         }
@@ -45,8 +47,12 @@ namespace DProjects.XShell.Services {
             }
             return registrations;
         }
-        internal bool Matches(PathString path) => !mountPath.HasValue || mountPath == "/" || path.StartsWithSegments(mountPath);
+        internal bool Matches(PathString path) {
+            // Check whether the middleware's mount contains the request path.
+            return !mountPath.HasValue || mountPath == "/" || path.StartsWithSegments(mountPath);
+        }
         internal void Register(IApplicationBuilder app, int index, AuthorizationPolicy? policy = null) {
+            // Compose configured middleware with the application pipeline in declaration order.
             var field = $"middlewares[{index}]";
             // Detect missing request dependencies before listening without instantiating scoped services.
             if (invocationDependencies.Length > 0) {
@@ -63,9 +69,12 @@ namespace DProjects.XShell.Services {
 
             // Use native middleware activation and redact initialization errors before ASP.NET Core logs them.
             app.Use(next => {
-                RequestDelegate Build(RequestDelegate continuation) => !mountPath.HasValue || mountPath == "/"
-                    ? BuildPrivateMiddleware(app, continuation, field)
-                    : BuildMountedMiddleware(app, continuation, field);
+                RequestDelegate Build(RequestDelegate continuation) {
+                    // Choose private or mounted activation according to the configured path.
+                    return !mountPath.HasValue || mountPath == "/"
+                        ? BuildPrivateMiddleware(app, continuation, field)
+                        : BuildMountedMiddleware(app, continuation, field);
+                }
                 if (policy == null) return Build(next);
 
                 // Expose the policy's principal to this handler and restore the caller's principal before continuing.
@@ -130,6 +139,7 @@ namespace DProjects.XShell.Services {
             return InvokeAsync;
 
             async Task InvokeAsync(HttpContext context) {
+                // Run the mounted middleware with its public path and authentication context.
                 var request = context.Request;
                 if (!request.Path.StartsWithSegments(mountPath, out var matched, out var remaining)) {
                     await next(context);

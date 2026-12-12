@@ -14,21 +14,17 @@ using Microsoft.Extensions.Options;
 
 namespace DProjects.XShell.Services.Auth.Authentication {
 
+    // Registers an HTTP message-signature scheme and binds its verification settings.
     public sealed class HttpSignatureAuthentication : IAuthenticationRegistrar {
 
         // inner classes
         private sealed class Options {
-
-            // inner classes
             internal sealed class Definition {
-
-                // props
                 public required string Algorithm { get; init; }
                 public required string Key { get; init; }
                 public CredentialClaim[] Claims { get; init; } = [];
             }
 
-            // props
             public required string Origin { get; init; }
             [DisallowNull]
             public Dictionary<string, Definition>? Credentials { get; init; }
@@ -84,6 +80,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         }
     }
 
+    // Defines the origin, request limits, required headers, and credential source for a signature scheme.
     internal sealed class HttpSignatureOptions : AuthenticationSchemeOptions {
 
         // props
@@ -119,6 +116,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
 
         // methods
         internal static HttpSignatureCredential Bind(string algorithm, string key, string field, string? subject, Claim[]? inlineClaims = null) {
+            // Validate a configured signature credential before it enters the authentication handler.
             try {
                 return new HttpSignatureCredential(subject, algorithm, ReadKey(algorithm, key, field), inlineClaims);
             } catch (Exception exception) when (exception is CryptographicException or ArgumentException) {
@@ -151,6 +149,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             throw new ServerConfigurationException($"{field}: {error}");
         }
         private static bool IsP256(byte[] bytes) {
+            // Restrict signature credentials to the supported elliptic curve.
             try {
                 using var ecdsa = ECDsa.Create();
                 ecdsa.ImportSubjectPublicKeyInfo(bytes, out var consumed);
@@ -175,6 +174,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         }
     }
 
+    // Validates signed requests and resolves the identity enrolled for their verification key.
     internal sealed class HttpSignatureHandler(IOptionsMonitor<HttpSignatureOptions> options, ILoggerFactory logger, UrlEncoder encoder,
         HttpSignatureReplayCache replay) :
         AuthenticationHandler<HttpSignatureOptions>(options, logger, encoder) {
@@ -203,7 +203,10 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         }
 
         // methods private
-        private static AuthenticateResult InvalidSignature() => AuthenticateResult.Fail("Invalid HTTP Message Signature.");
+        private static AuthenticateResult InvalidSignature() {
+            // Return a consistent authentication failure for rejected signatures.
+            return AuthenticateResult.Fail("Invalid HTTP Message Signature.");
+        }
         private async ValueTask<HttpSignatureCredential?> FindCredentialAsync(string keyId) {
             // Resolve exactly one source in the request scope, keeping store failures generic.
             var services = Context.RequestServices;

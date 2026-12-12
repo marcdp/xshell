@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace DProjects.XShell.Services.Auth.Authentication {
 
+    // Tracks recently accepted signatures so replay detection is shared across handlers.
     internal sealed class HttpSignatureReplayCache {
 
         // fields

@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace DProjects.XShell.Services {
 
+    // Resolves configured filesystem paths and checks directory boundaries and links.
     internal static partial class PhysicalPaths {
 
         // methods
@@ -16,8 +17,14 @@ namespace DProjects.XShell.Services {
                 .Any(part => part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)) throw new ArgumentException("Invalid physical directory.", nameof(directory));
             return absolute;
         }
-        internal static bool IsInside(string path, string root) => Contains(path, root, includeRoot: true);
-        internal static bool IsStrictlyInside(string path, string root) => Contains(path, root, includeRoot: false);
+        internal static bool IsInside(string path, string root) {
+            // Check containment using directory boundaries rather than a path prefix alone.
+            return Contains(path, root, includeRoot: true);
+        }
+        internal static bool IsStrictlyInside(string path, string root) {
+            // Require a descendant path and exclude the root itself.
+            return Contains(path, root, includeRoot: false);
+        }
         internal static string ResolveLinks(FileSystemInfo item) {
             // Resolve parent links as well as a link at the selected path.
             var parent = item is DirectoryInfo directory ? directory.Parent : ((FileInfo)item).Directory;

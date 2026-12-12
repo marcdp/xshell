@@ -13,29 +13,33 @@ using Microsoft.AspNetCore.TestHost;
 
 namespace DProjects.XShell.Test {
 
+    // Exercises static serving, development resource compilation, and live repository and descriptor inventories.
     public sealed class DevRepositoryMiddlewareTests {
 
         // inner classes
         private sealed record InventoryEntry(string Path, long Size, string Hash);
         private sealed record MiddlewareResponse(int StatusCode, byte[] Body, string? ContentType, IHeaderDictionary Headers, int NextCalls) {
-
-            // props
             public string Text => Encoding.UTF8.GetString(Body);
         }
         private sealed class TemporaryDirectory : IDisposable {
-
-            // props
             public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
 
-            // methods
-            public string PathFor(string name) => Path.Combine(Root, name.Replace('/', Path.DirectorySeparatorChar));
-            public void Write(string name, string contents) => Write(name, Encoding.UTF8.GetBytes(contents));
+            public string PathFor(string name) {
+                // Resolve a fixture path within the temporary workspace.
+                return Path.Combine(Root, name.Replace('/', Path.DirectorySeparatorChar));
+            }
+            public void Write(string name, string contents) {
+                // Write the write to the temporary fixture workspace.
+                Write(name, Encoding.UTF8.GetBytes(contents));
+            }
             public void Write(string name, byte[] contents) {
+                // Write the write to the temporary fixture workspace.
                 var path = PathFor(name);
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 File.WriteAllBytes(path, contents);
             }
             public void Dispose() {
+                // Delete the fixture's temporary files when it leaves scope.
                 if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
             }
         }
@@ -125,6 +129,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task StaticRootMount_ServesExistingFiles() {
+            // Verify that static root mount serves existing files.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/index.json", "authored catalog");
             var response = await SendStaticAsync(workspace.PathFor("resources"), "/index.json", requestBasePath: "/");
@@ -133,6 +138,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task TranslatedMiss_RestoresPathWhenDownstreamThrows() {
+            // Verify that translated miss restores path when downstream throws.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(workspace.PathFor("resources"),
@@ -140,6 +146,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task ExistingStaticResource_IsServedWithoutCallingNext() {
+            // Verify that existing static resource is served without calling next.
             using var workspace = new TemporaryDirectory();
             byte[] contents = [0, 1, 127, 128, 255];
             workspace.Write("resources/module/file.txt", contents);
@@ -152,6 +159,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task RequestOutsideResourcePath_FallsThroughOnce() {
+            // Verify that request outside resource path falls through once.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/module/file.txt", "resource");
 
@@ -166,6 +174,7 @@ namespace DProjects.XShell.Test {
         [InlineData("manifest.jsonc", "application/json")]
         [InlineData("readme.md", "text/markdown")]
         public async Task XShellStaticExtensions_UseExpectedContentType(string fileName, string contentType) {
+            // Verify that XShell static extensions use expected content type.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/" + fileName, "content");
 
@@ -177,6 +186,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task StaticResource_UsesNoCacheHeadersOnlyInDevelopment() {
+            // Verify that static resource uses no cache headers only in development.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/file.txt", "content");
 
@@ -192,6 +202,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentModuleDescriptor_IsCanonicalJsonWithCurrentLocalInventory() {
+            // Verify that development module descriptor is canonical JSON with current local inventory.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", """
                 // authored configuration
@@ -233,6 +244,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentModuleDescriptor_PreservesAreaRouteDeclarations() {
+            // Verify that development module descriptor preserves area route declarations.
             using var workspace = new TemporaryDirectory();
             // Serve an authored module contribution through the same manifest endpoint used by bootstrap.
             workspace.Write("resources/demo/manifest.jsonc", """
@@ -258,6 +270,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentModuleManifestJson_IsDiscovered() {
+            // Verify that development module manifest JSON is discovered.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.json", ModuleDescriptor);
 
@@ -269,6 +282,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task LegacyModuleFilename_IsNotDiscoveredForCompilation() {
+            // Verify that legacy module filename is not discovered for compilation.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/module.jsonc", ModuleDescriptor);
             workspace.Write("resources/demo/component.html", "<template><p>Legacy</p></template>");
@@ -280,6 +294,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentDescriptor_HeadHasGetHeadersWithoutBody() {
+            // Verify that development descriptor HEAD has GET headers without body.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
             workspace.Write("resources/demo/a.txt", "alpha");
@@ -296,6 +311,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentXShellDescriptor_PreservesMetadataAndEmbedsFrameworkInventory() {
+            // Verify that development XShell descriptor preserves metadata and embeds framework inventory.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/xshell/manifest.jsonc", """
                 { "xshell": {
@@ -325,6 +341,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentNestedXShellManifest_UsesFrameworkDiscoveryContext() {
+            // Verify that development nested XShell manifest uses framework discovery context.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/DProjects.XShell/xshell/manifest.jsonc", "{ \"xshell\": {} }");
             workspace.Write("resources/DProjects.XShell/xshell/bootstrap.js", "bootstrap");
@@ -338,6 +355,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentNestedXShellJavaScript_BypassesModuleCompilation() {
+            // Verify that development nested XShell JavaScript bypasses module compilation.
             using var workspace = new TemporaryDirectory();
             const string source = "export const framework = true;";
             workspace.Write("resources/DProjects.XShell/xshell/manifest.jsonc", "{ \"xshell\": {} }");
@@ -351,6 +369,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentDescriptor_AmbiguousSourceRepresentationsAreRejected() {
+            // Verify that development descriptor ambiguous source representations are rejected.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.json", ModuleDescriptor);
             workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
@@ -362,6 +381,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentModuleDescriptor_RequiresExactlyOneLocalDefinition() {
+            // Verify that development module descriptor requires exactly one local definition.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", "{ \"modules\": { \"a\": {}, \"b\": {} } }");
 
@@ -372,6 +392,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentHtmlSfc_IsCompiledAtJavaScriptPathWithoutAuthoredDefaults() {
+            // Verify that development HTML SFC is compiled at JavaScript path without authored defaults.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", """{ "modules": { "demo": {} } }""");
             workspace.Write("resources/demo/pages/page.html", "<template><p>Hello</p></template>");
@@ -387,6 +408,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentRootJavaScript_DoesNotUsePageRenderEngine() {
+            // Verify that development root JavaScript does not use page render engine.
             using var workspace = new TemporaryDirectory();
             const string source = "export default { value: 1 };";
             workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
@@ -401,6 +423,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentHtmlSfc_HeadCompilesAtJavaScriptPathWithoutBody() {
+            // Verify that development HTML SFC HEAD compiles at JavaScript path without body.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
             workspace.Write("resources/demo/component.html", "<template><p>Héllo</p></template>");
@@ -416,6 +439,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentHtmlSfc_IsNotServedAtAuthoredPath() {
+            // Verify that development HTML SFC is not served at authored path.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
             workspace.Write("resources/demo/component.html", "<template><p>Hello</p></template>");
@@ -428,6 +452,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentRuntimePathCollision_IsRejected() {
+            // Verify that development runtime path collision is rejected.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
             workspace.Write("resources/demo/component.js", "export default {};");
@@ -442,6 +467,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentJavaScript_CompilesResourceReferences() {
+            // Verify that development JavaScript compiles resource references.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
             const string source = "export default { meta: { renderEngine: 'html' }, style: `.card { background: url('./image.png'); }` };";
@@ -457,6 +483,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentJavaScript_HeadHasGetHeadersWithoutBody() {
+            // Verify that development JavaScript HEAD has GET headers without body.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
             workspace.Write("resources/demo/component.js", "export default { meta: { renderEngine: 'html' }, label: 'café' };");
@@ -473,6 +500,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentCss_CompilesRelativeResourceUrl() {
+            // Verify that development CSS compiles relative resource URL.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
             workspace.Write("resources/demo/styles/site.css", ".card { background: url('../image.png'); }");
@@ -487,6 +515,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentCss_HeadHasGetHeadersWithoutBody() {
+            // Verify that development CSS HEAD has GET headers without body.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
             workspace.Write("resources/demo/styles/site.css", ".café { background: url('../image.png'); }");
@@ -505,6 +534,7 @@ namespace DProjects.XShell.Test {
         [InlineData("PUT", "/_resources/demo/styles/site.css")]
         [InlineData("POST", "/_resources/demo/component.html")]
         public async Task DevelopmentCompiler_OtherMethodsContinueDownstream(string method, string requestPath) {
+            // Verify that development compiler other methods continue downstream.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", ModuleDescriptor);
             workspace.Write("resources/demo/component.js", "export default { label: 'compiled' };");
@@ -520,6 +550,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentResourceWithoutModuleDescriptor_UsesStaticFileStage() {
+            // Verify that development resource without module descriptor uses static file stage.
             using var workspace = new TemporaryDirectory();
             const string source = "export default { style: `url('./image.png')` };";
             workspace.Write("resources/orphan.js", source);
@@ -533,6 +564,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentMissingCompiledResource_Returns404() {
+            // Verify that development missing compiled resource returns 404.
             using var workspace = new TemporaryDirectory();
             Directory.CreateDirectory(workspace.PathFor("resources"));
 
@@ -546,6 +578,7 @@ namespace DProjects.XShell.Test {
         [InlineData("../outside.js")]
         [InlineData("%252e%252e/outside.txt")]
         public async Task Traversal_DoesNotServeFileOutsideResourceRoot(string relativePath) {
+            // Verify that traversal does not serve file outside resource root.
             using var workspace = new TemporaryDirectory();
             workspace.Write("outside.txt", "outside secret");
             workspace.Write("outside.js", "outside secret");
@@ -561,6 +594,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DescriptorTraversal_DoesNotIndexDirectoryOutsideResourceRoot() {
+            // Verify that descriptor traversal does not index directory outside resource root.
             using var workspace = new TemporaryDirectory();
             workspace.Write("outside/manifest.jsonc", ModuleDescriptor);
             workspace.Write("outside/secret.txt", "outside secret");
@@ -576,6 +610,7 @@ namespace DProjects.XShell.Test {
         [InlineData("demo", "{ \"modules\": { \"demo\": { \"version\": \"0.9.0\", \"dependencies\": { \"xshell\": \"module:xshell:*\" } } } }")]
         [InlineData("xshell", "{ \"xshell\": { \"version\": \"0.9.0\" } }")]
         public async Task DevelopmentRepositoryIndex_GetAndHeadIncludeGeneration(string moduleId, string manifest) {
+            // Verify that development repository index GET and HEAD include generation.
             using var workspace = new TemporaryDirectory();
             workspace.Write($"resources/{moduleId}/manifest.jsonc", manifest);
             var root = workspace.PathFor("resources");
@@ -607,6 +642,7 @@ namespace DProjects.XShell.Test {
         [InlineData("demo")]
         [InlineData("xshell")]
         public async Task DevelopmentManifest_OmitsAuthoredArtifactIntegrity(string moduleId) {
+            // Verify that development manifest omits authored artifact integrity.
             using var workspace = new TemporaryDirectory();
             const string definition = """{ "version": "0.9.0", "assets": { "url": "url:./", "integrity": "stale" } }""";
             var source = moduleId == "xshell" ? $$"""{ "xshell": {{definition}} }""" : $$"""{ "modules": { "demo": {{definition}} } }""";
@@ -700,6 +736,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentRepositoryIndex_ReflectsManifestVersionChanges() {
+            // Verify that development repository index reflects manifest version changes.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", "{ \"modules\": { \"demo\": { \"version\": \"0.9.0\" } } }");
             var root = workspace.PathFor("resources");
@@ -714,6 +751,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentRepositoryIndex_GetAndHeadReflectCurrentModules() {
+            // Verify that development repository index GET and HEAD reflect current modules.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/x-demo/manifest.jsonc", "{ \"modules\": { \"x-demo\": { \"version\": \"1.2.3\" } } }");
             workspace.Write("resources/xshell/manifest.jsonc", "{ \"xshell\": { \"version\": \"0.9.0\" } }");
@@ -751,6 +789,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentRepositoryIndex_PreservesMiddlewareMetadataAcrossDiscovery() {
+            // Verify that development repository index preserves middleware metadata across discovery.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             var root = workspace.PathFor("resources");
@@ -791,6 +830,7 @@ namespace DProjects.XShell.Test {
         [InlineData("Development")]
         [InlineData("local")]
         public async Task DevelopmentRepositoryIndex_RejectsInvalidOrDuplicateTags(string tag) {
+            // Verify that development repository index rejects invalid or duplicate tags.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             var root = workspace.PathFor("resources");
@@ -803,6 +843,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentRepositoryIndex_HandlesBasePathsAndProductionFallsThrough() {
+            // Verify that development repository index handles base paths and production falls through.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             var root = workspace.PathFor("resources");
@@ -817,6 +858,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task DevelopmentRepositoryIndex_DoesNotExposeMalformedManifestDetails() {
+            // Verify that development repository index does not expose malformed manifest details.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", "{ invalid");
 
@@ -831,6 +873,7 @@ namespace DProjects.XShell.Test {
         [InlineData("/_resources/demo/0.9.0.dev/index.json", 204, 1)]
         [InlineData("/_resources/../index.json", 404, 0)]
         public async Task DevelopmentRepositoryIndex_OnlyGeneratesTheRootIndex(string path, int status, int nextCalls) {
+            // Verify that the development repository generates the root index without intercepting other index paths.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             var response = await SendAsync(workspace.PathFor("resources"), path);
@@ -839,6 +882,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task VersionedResources_UsePhysicalFilesAndExistingCompilationStages() {
+            // Verify that versioned resources use physical files and existing compilation stages.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             workspace.Write("resources/demo/pages/page.html",
@@ -883,6 +927,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task VersionedFrameworkScripts_AndHeadUsePhysicalFiles() {
+            // Verify that versioned framework scripts and HEAD use physical files.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/xshell/manifest.jsonc", "{ \"xshell\": { \"version\": \"0.9.0\" } }");
             workspace.Write("resources/xshell/bootstrap.js", "bootstrap");
@@ -912,6 +957,7 @@ namespace DProjects.XShell.Test {
         [InlineData("0.9.0.dev")]
         [InlineData("0.9.0.dev/%2foutside.txt")]
         public async Task InvalidVersionedPaths_Return404(string suffix) {
+            // Verify that invalid versioned paths return 404.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             workspace.Write("resources/demo/file.txt", "inside");
@@ -924,6 +970,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task VersionedPath_RejectsManifestVersionMismatch() {
+            // Verify that versioned path rejects manifest version mismatch.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             workspace.Write("resources/demo/file.txt", "inside");
@@ -935,6 +982,7 @@ namespace DProjects.XShell.Test {
         [InlineData("/_resources/demo/0.9.0.dev/file.txt")]
         [InlineData("/_resources/demo/0.9.0.dev/manifest.json")]
         public async Task UnsupportedMethod_DoesNotServeGeneratedResources(string path) {
+            // Verify that unsupported method does not serve generated resources.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             workspace.Write("resources/demo/file.txt", "inside");
@@ -945,6 +993,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task NestedSymbolicLink_OutsideRootIsRejected() {
+            // Verify that nested symbolic link outside root is rejected.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             workspace.Write("outside/secret.txt", "outside secret");
@@ -966,6 +1015,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task UnsafeDefaultDocument_IsRejectedBeforeServingOrRedirecting() {
+            // Verify that unsafe default document is rejected before serving or redirecting.
             using var workspace = new TemporaryDirectory();
             workspace.Write("outside.html", "outside secret");
             var folder = Directory.CreateDirectory(workspace.PathFor("resources/folder"));
@@ -985,6 +1035,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task LinkedAlternativeHtml_OutsideRootIsNotCompiled() {
+            // Verify that linked alternative HTML outside root is not compiled.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             workspace.Write("outside/component.html", "<template>outside secret</template>");
@@ -1002,6 +1053,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task VersionedPath_IsDevelopmentOnly_AndUnversionedStillWorks() {
+            // Verify that versioned path is development only and unversioned still works.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
             workspace.Write("resources/demo/file.txt", "source");
@@ -1015,15 +1067,21 @@ namespace DProjects.XShell.Test {
         }
 
         // methods private
-        private static ServerConfiguration.Middleware Declaration(Type handler, string mount, string directory, JsonElement? options = null) => new() {
-            Handler = handler.FullName!,
-            Path = mount,
-            Options = options ?? JsonSerializer.SerializeToElement(new { directory })
-        };
-        private static Task<MiddlewareResponse> SendStaticAsync(string resourceRoot, string requestPath, string requestBasePath = "/_resources") =>
-            SendAsync(resourceRoot, requestPath, requestBasePath: requestBasePath, handler: typeof(StaticFilesMiddleware));
+        private static ServerConfiguration.Middleware Declaration(Type handler, string mount, string directory, JsonElement? options = null) {
+            // Build the middleware declaration passed to the test host.
+            return new() {
+                Handler = handler.FullName!,
+                Path = mount,
+                Options = options ?? JsonSerializer.SerializeToElement(new { directory })
+            };
+        }
+        private static Task<MiddlewareResponse> SendStaticAsync(string resourceRoot, string requestPath, string requestBasePath = "/_resources") {
+            // Send the static and return the result to the test.
+            return SendAsync(resourceRoot, requestPath, requestBasePath: requestBasePath, handler: typeof(StaticFilesMiddleware));
+        }
         private static async Task<MiddlewareResponse> SendAsync(string resourceRoot, string requestPath, string? method = null,
             string requestBasePath = "/_resources", bool failDownstream = false, Type? handler = null, JsonElement? options = null) {
+            // Send a request through the fixture pipeline and capture its response.
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = resourceRoot });
             builder.WebHost.UseTestServer();
             await using var host = builder.Build();
@@ -1056,6 +1114,7 @@ namespace DProjects.XShell.Test {
                 context.Response.Headers, nextCalls);
         }
         private static void AssertNoCache(MiddlewareResponse response) {
+            // Check the development response's cache directives for revalidation.
             var directives = response.Headers.CacheControl.ToString().Split(',',
                 StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
             Assert.Contains("no-cache", directives);
@@ -1065,6 +1124,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal("0", response.Headers.Expires.ToString());
         }
         private static void AssertCompiledHeadMatchesGet(MiddlewareResponse get, MiddlewareResponse head) {
+            // Check that HEAD returns the same resource metadata as GET without transferring the body.
             Assert.Equal(get.StatusCode, head.StatusCode);
             Assert.Equal(get.ContentType, head.ContentType);
             Assert.Equal(get.Body.Length, get.Headers.ContentLength);
@@ -1076,6 +1136,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal(0, head.NextCalls);
         }
         private static InventoryEntry[] ReadInventory(JsonElement inventory) {
+            // Read generated inventory entries into values that the test can compare.
             return inventory.EnumerateArray().Select(item => new InventoryEntry(
                 item.GetProperty("path").GetString()!, item.GetProperty("size").GetInt64(), item.GetProperty("hash").GetString()!
             )).ToArray();

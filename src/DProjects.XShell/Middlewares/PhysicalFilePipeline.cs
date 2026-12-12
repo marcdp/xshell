@@ -9,11 +9,11 @@ using Microsoft.Extensions.Hosting;
 
 namespace DProjects.XShell.Middlewares {
 
+    // Builds the shared physical-file serving pipeline and validates paths against its mount root.
     internal sealed class PhysicalFilePipeline {
 
         // ctor
         internal PhysicalFilePipeline(string directoryOption, IHostEnvironment environment, ServerConfigurationContext? configuration) {
-            // Resolve and validate the configured directory before exposing it.
             var directory = PhysicalPaths.ResolvePhysicalDirectory(directoryOption, configuration?.DirectoryPath ?? environment.ContentRootPath);
             var physicalPath = PhysicalPaths.ResolveLinks(new DirectoryInfo(directory));
             if (configuration != null && (PhysicalPaths.IsInside(configuration.SelectedPath, directory) || PhysicalPaths.IsInside(configuration.FilePath, physicalPath))) {
@@ -31,6 +31,7 @@ namespace DProjects.XShell.Middlewares {
         // methods
         internal Func<HttpContext, PathString, Task> Build(IServiceProvider services, RequestDelegate next, IHostApplicationLifetime lifetime,
             Action<HttpResponse>? prepareResponse = null) {
+            // Prepare the shared physical-file middleware for the selected mount directory.
             var fileProvider = new PhysicalFileProvider(DirectoryPath);
             var requestPathsKey = new object();
 
@@ -113,6 +114,7 @@ namespace DProjects.XShell.Middlewares {
 
         // methods private
         private bool IsSafePath(string relativePath) {
+            // Reject request paths that cannot safely address a mounted file.
             try {
                 var decoded = relativePath.TrimStart('/');
                 for (var i = 0; i < 8; i++) {

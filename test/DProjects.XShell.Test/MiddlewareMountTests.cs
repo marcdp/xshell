@@ -7,21 +7,17 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Test {
 
+    // Verifies path translation, mount precedence, and restoration of the original request path.
     public sealed class MiddlewareMountTests {
 
         // inner classes
         public sealed class PathTraceMiddleware(RequestDelegate next, PathTraceMiddleware.Options options) {
-
-            // inner classes
             public sealed class Options {
-
-                // props
                 public string Name { get; init; } = "";
                 public bool Stop { get; init; }
                 public bool Fail { get; init; }
             }
 
-            // methods
             public async Task InvokeAsync(HttpContext context) {
                 // Observe both sides of the continuation and exercise early exits.
                 TracePath(context, options.Name + " before");
@@ -46,6 +42,7 @@ namespace DProjects.XShell.Test {
         [InlineData("/temp", "/Temp/", "/gateway/Temp", "/")]
         [InlineData("/filesystems/documents", "/filesystems/documents/file.txt", "/gateway/filesystems/documents", "/file.txt")]
         public async Task Register_ExposesLocalPathsAndPreservesDownstreamRequest(string mountPath, string path, string localBase, string localPath) {
+            // Verify that the middleware mount code exposes local paths and preserves downstream request.
             using var services = new ServiceCollection().BuildServiceProvider();
             var app = BuildPipeline(services, Declaration(mountPath, "mounted"));
             var context = CreateRequest(path);
@@ -64,6 +61,7 @@ namespace DProjects.XShell.Test {
         [InlineData("/temp-other")]
         [InlineData("/unrelated/temp")]
         public async Task Register_MatchesCompleteSegments(string path) {
+            // Verify that the middleware mount code matches complete segments.
             using var services = new ServiceCollection().BuildServiceProvider();
             var app = BuildPipeline(services, Declaration("/temp", "mounted"));
             var context = CreateRequest(path);
@@ -75,6 +73,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Register_OverlappingAndDuplicateMountsRunInOrderUntilHandled() {
+            // Verify that registering overlapping and duplicate mounts run in order until handled.
             using var services = new ServiceCollection().BuildServiceProvider();
             var app = BuildPipeline(services, Declaration("/temp", "first"), Declaration("/temp/files", "second"),
                 Declaration("/temp", "third", stop: true), Declaration("/temp/files", "unreached"));
@@ -96,6 +95,7 @@ namespace DProjects.XShell.Test {
         [InlineData(false)]
         [InlineData(true)]
         public async Task Register_RestoresOriginalPathsWhenMiddlewareThrows(bool throwDownstream) {
+            // Verify that registration restores original paths when middleware throws.
             using var services = new ServiceCollection().BuildServiceProvider();
             var app = BuildPipeline(services, Declaration("/temp", "first", fail: !throwDownstream),
                 Declaration("/temp/files", "second", fail: throwDownstream));
@@ -121,12 +121,16 @@ namespace DProjects.XShell.Test {
             });
             return builder.Build();
         }
-        private static ServerConfiguration.Middleware Declaration(string path, string name, bool stop = false, bool fail = false) => new() {
-            Handler = typeof(PathTraceMiddleware).AssemblyQualifiedName!,
-            Path = path,
-            Options = JsonSerializer.SerializeToElement(new { name, stop, fail })
-        };
+        private static ServerConfiguration.Middleware Declaration(string path, string name, bool stop = false, bool fail = false) {
+            // Build the middleware declaration passed to the test host.
+            return new() {
+                Handler = typeof(PathTraceMiddleware).AssemblyQualifiedName!,
+                Path = path,
+                Options = JsonSerializer.SerializeToElement(new { name, stop, fail })
+            };
+        }
         private static DefaultHttpContext CreateRequest(string path) {
+            // Construct a request context with the path exercised by the mount test.
             var context = new DefaultHttpContext();
             context.Request.Path = path;
             context.Request.PathBase = "/gateway";
@@ -134,12 +138,15 @@ namespace DProjects.XShell.Test {
             return context;
         }
         private static void AssertOriginalPaths(HttpContext context, string path) {
+            // Check that the middleware mount restores the original request paths.
             Assert.Equal(path, context.Request.Path.Value);
             Assert.Equal("/gateway", context.Request.PathBase.Value);
             Assert.Equal("?key=value", context.Request.QueryString.Value);
             Assert.Empty(context.Items);
         }
-        private static void TracePath(HttpContext context, string label) =>
+        private static void TracePath(HttpContext context, string label) {
+            // Record the path observed inside the mount so the test can verify path restoration.
             context.Response.Headers.Append("X-Path", $"{label}:{context.Request.PathBase}|{context.Request.Path}|{context.Request.QueryString}");
+        }
     }
 }

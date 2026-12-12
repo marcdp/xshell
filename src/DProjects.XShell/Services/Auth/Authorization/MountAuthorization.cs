@@ -9,20 +9,20 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Services.Auth.Authorization {
 
+    // Evaluates mount policies while tracking the authentication state associated with each request.
     internal static class MountAuthorization {
 
         // inner classes
         private sealed class MountAuthenticationResultFeature : IAuthenticateResultFeature {
-
-            // props
             public AuthenticateResult? AuthenticateResult { get; set; }
         }
 
         internal readonly record struct AuthenticationState(ClaimsPrincipal User, AuthenticateResult? Result) {
-
-            // methods
-            internal static AuthenticationState Capture(HttpContext context) => new(context.User,
-                context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult);
+            internal static AuthenticationState Capture(HttpContext context) {
+                // Save the request principal and native authentication result before evaluating a mount.
+                return new(context.User,
+                    context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult);
+            }
             internal void Restore(HttpContext context) {
                 // Changing HttpContext.User can clear the native default result and its ticket properties.
                 var feature = context.Features.Get<IAuthenticateResultFeature>();

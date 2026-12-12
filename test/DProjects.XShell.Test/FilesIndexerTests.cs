@@ -3,17 +3,19 @@ using DProjects.XShell.Services.Modules;
 
 namespace DProjects.XShell.Test {
 
+    // Checks deterministic file inventories, normalized paths, content hashes, and cancellation.
     public sealed class FilesIndexerTests {
 
         // inner classes
         private sealed class TemporaryDirectory : IDisposable {
-
-            // props
             public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
 
-            // methods
-            public string PathFor(string name) => Path.Combine(Root, name.Replace('/', Path.DirectorySeparatorChar));
+            public string PathFor(string name) {
+                // Resolve a fixture path within the temporary workspace.
+                return Path.Combine(Root, name.Replace('/', Path.DirectorySeparatorChar));
+            }
             public void Dispose() {
+                // Delete the fixture's temporary files when it leaves scope.
                 if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
             }
         }
@@ -21,6 +23,7 @@ namespace DProjects.XShell.Test {
         // methods
         [Fact]
         public async Task CreateAsync_IndexesNestedFilesWithNormalizedLogicalPaths() {
+            // Verify that the file indexer indexes nested files with normalized logical paths.
             using var workspace = new TemporaryDirectory();
             var root = workspace.PathFor("source");
             WriteFile(root, "root.txt", [1]);
@@ -36,6 +39,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task CreateAsync_ReportsExactByteSizeAndLowercaseSha256() {
+            // Verify that the file indexer reports exact byte size and lowercase SHA-256.
             using var workspace = new TemporaryDirectory();
             var root = workspace.PathFor("source");
             byte[] contents = [0, 1, 127, 128, 255];
@@ -50,6 +54,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task CreateAsync_ExcludesRootDescriptorsIgnoringCase() {
+            // Verify that the file indexer excludes root descriptors ignoring case.
             using var workspace = new TemporaryDirectory();
             var root = workspace.PathFor("source");
             WriteFile(root, "manifest.jsonc", [1]);
@@ -63,6 +68,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task CreateAsync_SortsByOrdinalLogicalPathRegardlessOfCreationOrder() {
+            // Verify that the file indexer sorts by ordinal logical path regardless of creation order.
             using var workspace = new TemporaryDirectory();
             var root = workspace.PathFor("source");
             WriteFile(root, "z.txt", [1]);
@@ -77,6 +83,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task CreateAsync_IdenticalLogicalTreesProduceIdenticalInventoriesAcrossLocationsAndCreationOrders() {
+            // Verify that the same logical files yield identical inventories regardless of location or creation order.
             using var workspace = new TemporaryDirectory();
             var firstRoot = workspace.PathFor("first/source");
             var secondRoot = workspace.PathFor("second/source");
@@ -96,6 +103,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task CreateAsync_EmptyDirectoryProducesEmptyArray() {
+            // Require an empty inventory for a directory with no files.
             using var workspace = new TemporaryDirectory();
             var root = workspace.PathFor("empty");
             Directory.CreateDirectory(root);
@@ -106,6 +114,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task CreateAsync_AlreadyCancelledTokenThrows() {
+            // Check that indexing honors cancellation before reading fixture files.
             using var workspace = new TemporaryDirectory();
             var root = workspace.PathFor("source");
             WriteFile(root, "file.txt", [1]);
@@ -117,6 +126,7 @@ namespace DProjects.XShell.Test {
 
         // methods private
         private static void WriteFile(string root, string relativePath, byte[] contents) {
+            // Write the file to the temporary fixture workspace.
             var path = Path.Combine(root, relativePath.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllBytes(path, contents);

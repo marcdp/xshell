@@ -9,32 +9,26 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Test {
 
+    // Exercises middleware handler resolution, options binding, and dependency injection during host activation.
     public sealed class MiddlewareRegistrationTests {
 
         // inner classes
         // Test middleware follows the same conventions as an external assembly.
         public sealed class ExampleMiddleware {
-
-            // inner classes
             public sealed class Options {
-
-                // props
                 public string Message { get; init; } = "default";
                 public string Path { get; init; } = "";
             }
 
-            // fields
             private readonly RequestDelegate mNext;
             private readonly Options mOptions;
 
-            // ctor
             public ExampleMiddleware(RequestDelegate next, Options options, ActivationLog log) {
                 mNext = next;
                 mOptions = options;
                 log.Options.Add(options);
             }
 
-            // methods
             public async Task InvokeAsync(HttpContext context, RequestDependency dependency) {
                 // Record request order and short-circuit only when the configured path matches.
                 context.Response.Headers.Append("X-Example", mOptions.Message);
@@ -46,49 +40,46 @@ namespace DProjects.XShell.Test {
             }
         }
         public sealed class ActivationLog {
-
-            // props
             public List<ExampleMiddleware.Options> Options { get; } = [];
         }
         public sealed class RequestDependency {
-
-            // props
             public string Suffix => " from DI";
         }
         public sealed class NoOptionsMiddleware(RequestDelegate next) {
-
-            // methods
             public Task Invoke(HttpContext context) {
+                // Pass the request to the next handler so middleware order can be observed.
                 context.Response.Headers.Append("X-Example", "no-options");
                 return next(context);
             }
         }
         public abstract class AbstractMiddleware;
         public sealed class FactoryMiddleware : IMiddleware {
-
-            // methods
-            public Task InvokeAsync(HttpContext context, RequestDelegate next) => next(context);
+            public Task InvokeAsync(HttpContext context, RequestDelegate next) {
+                // Forward the request unchanged to the next middleware.
+                return next(context);
+            }
         }
         public sealed class InvalidInvokeMiddleware {
-
-            // methods
-            public ValueTask InvokeAsync(HttpContext context) => ValueTask.CompletedTask;
+            public ValueTask InvokeAsync(HttpContext context) {
+                // Supply a ValueTask return type so registration can reject an unsupported middleware signature.
+                return ValueTask.CompletedTask;
+            }
         }
         public sealed class AmbiguousConstructorMiddleware(RequestDelegate next) {
-
-            // ctor
             public AmbiguousConstructorMiddleware(RequestDelegate next, RequestDependency dependency) : this(next) { }
 
-            // methods
-            public Task InvokeAsync(HttpContext context) => next(context);
+            public Task InvokeAsync(HttpContext context) {
+                // Forward the request unchanged to the next middleware.
+                return next(context);
+            }
         }
         public sealed class MismatchedOptionsMiddleware(RequestDelegate next) {
-
-            // inner classes
             public sealed class Options;
 
-            // methods
-            public Task InvokeAsync(HttpContext context) => next(context);
+            public Task InvokeAsync(HttpContext context) {
+                // Forward the request unchanged to the next middleware.
+                return next(context);
+            }
         }
 
         // methods
@@ -96,6 +87,7 @@ namespace DProjects.XShell.Test {
         [InlineData("DProjects.XShell.UnknownMiddleware", "could not be resolved")]
         [InlineData("Private.Name, https://example.test/secret.dll", "could not be resolved")]
         public void Prepare_ResolvesUnqualifiedNamesOnlyWithinXShell(string reference, string message) {
+            // Verify that the middleware registration code resolves unqualified names only within XShell.
             var exception = Assert.Throws<ServerConfigurationException>(() =>
                 MiddlewareRegistration.Prepare([new ServerConfiguration.Middleware { Handler = reference }]));
 
@@ -112,6 +104,7 @@ namespace DProjects.XShell.Test {
         [InlineData(typeof(AmbiguousConstructorMiddleware), "single public middleware constructor")]
         [InlineData(typeof(MismatchedOptionsMiddleware), "unambiguous constructor parameter")]
         public void Prepare_RejectsUnsupportedConventions(Type type, string message) {
+            // Verify that the middleware registration code rejects unsupported conventions.
             var exception = Assert.Throws<ServerConfigurationException>(() => MiddlewareRegistration.Prepare([Declaration(type)]));
 
             Assert.StartsWith("middlewares[0].", exception.Message);
@@ -122,6 +115,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"unknown":"private-marker"}""", "middlewares[1].options.unknown")]
         [InlineData("""{"message":null}""", "middlewares[1].options.message")]
         public void Prepare_RejectsInvalidOptionsWithTheirDeclarationPath(string options, string path) {
+            // Verify that the middleware registration code rejects invalid options with their declaration path.
             var exception = Assert.Throws<ServerConfigurationException>(() => MiddlewareRegistration.Prepare([
                 Declaration(typeof(NoOptionsMiddleware)), Declaration(typeof(ExampleMiddleware), options)
             ]));
@@ -134,6 +128,7 @@ namespace DProjects.XShell.Test {
         [InlineData(typeof(DProjects.XShell.Middlewares.AppMiddleware),
             """{"client":{"example.settings":{"name":"private-marker","name":"second"}}}""")]
         public void Prepare_RejectsDuplicatePropertiesInProgrammaticOptions(Type handler, string options) {
+            // Verify that the middleware registration code rejects duplicate properties in programmatic options.
             var exception = Assert.Throws<ServerConfigurationException>(() =>
                 MiddlewareRegistration.Prepare([Declaration(typeof(NoOptionsMiddleware)), Declaration(handler, options)]));
 
@@ -142,6 +137,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Prepare_RejectsOptionsForMiddlewareWithoutAnOptionsClass() {
+            // Verify that the middleware registration code rejects options for middleware without an options class.
             var exception = Assert.Throws<ServerConfigurationException>(() =>
                 MiddlewareRegistration.Prepare([Declaration(typeof(NoOptionsMiddleware), """{"message":"private-marker"}""")]));
 
@@ -150,6 +146,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Prepare_ReportsMissingEnvironmentVariableInTypedOptions() {
+            // Verify that the middleware registration code reports missing environment variable in typed options.
             var name = "XSHELL_MIDDLEWARE_TEST_" + Guid.NewGuid().ToString("N");
             var exception = Assert.Throws<ServerConfigurationException>(() =>
                 MiddlewareRegistration.Prepare([Declaration(typeof(ExampleMiddleware), $$"""{"message":"${env:{{name}}}"}""")]));
@@ -203,6 +200,7 @@ namespace DProjects.XShell.Test {
         [InlineData(false, "Invoke or InvokeAsync dependencies")]
         [InlineData(true, "constructor dependencies and options")]
         public async Task UseXShell_ReportsMissingDependenciesBeforeServingRequests(bool registerInvocationDependency, string message) {
+            // Verify that UseXShell reports missing dependencies before serving requests.
             var builder = CreateBuilder();
             if (registerInvocationDependency) builder.Services.AddScoped<RequestDependency>();
             builder.AddXShell(Configuration([Declaration(typeof(ExampleMiddleware))]));
@@ -219,14 +217,19 @@ namespace DProjects.XShell.Test {
 
         // methods private
         private static WebApplicationBuilder CreateBuilder() {
+            // Prepare a host builder with the options used by the test.
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
             return builder;
         }
-        private static ServerConfiguration Configuration(ServerConfiguration.Middleware[] declarations) => new() {
-            Middlewares = declarations
-        };
+        private static ServerConfiguration Configuration(ServerConfiguration.Middleware[] declarations) {
+            // Wrap the supplied middleware declarations in the server configuration used by registration.
+            return new() {
+                Middlewares = declarations
+            };
+        }
         private static ServerConfiguration.Middleware Declaration(Type type, string? options = null, string path = "") {
+            // Build the middleware declaration passed to the test host.
             var reference = type.AssemblyQualifiedName!;
             if (options == null) return new ServerConfiguration.Middleware { Handler = reference, Path = path };
             return new ServerConfiguration.Middleware { Handler = reference, Path = path, Options = JsonSerializer.Deserialize<JsonElement>(options) };

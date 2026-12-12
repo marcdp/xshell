@@ -6,12 +6,11 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace DProjects.XShell.Services.Auth.Authentication {
 
+    // Registers an ASP.NET Core JWT bearer scheme from the server configuration.
     public sealed class JwtBearerAuthentication : IAuthenticationRegistrar {
 
         // inner classes
         private sealed class Options {
-
-            // props
             public required string Authority { get; init; }
             public required string Audience { get; init; }
         }

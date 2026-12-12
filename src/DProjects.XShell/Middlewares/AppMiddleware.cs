@@ -12,12 +12,11 @@ using Microsoft.Extensions.Hosting;
 
 namespace DProjects.XShell.Middlewares {
 
+    // Serves the browser bootstrap and application navigation fallback at the configured mount.
     public sealed partial class AppMiddleware {
 
         // inner classes
         public sealed class Options {
-
-            // props
             public string Module { get; init; } = "";
             public string Description { get; init; } = "";
             public string[] Repositories { get; init; } = [];
@@ -40,7 +39,6 @@ namespace DProjects.XShell.Middlewares {
         public AppMiddleware(RequestDelegate next, Options options, IHostEnvironment environment,
             [FromKeyedServices(ClientConfiguration.Key)] IReadOnlyDictionary<string, JsonElement> contributions,
             ServerConfigurationContext? configuration = null) {
-            // Validate application options and merge client settings before loading bundled resources.
             Validate(options);
             mClient = ClientConfiguration.Merge(options.Client, contributions);
             mNext = next;
@@ -61,6 +59,7 @@ namespace DProjects.XShell.Middlewares {
 
         // methods
         public async Task InvokeAsync(HttpContext context) {
+            // Serve the application bootstrap for matching navigation requests and pass other traffic downstream.
             var request = context.Request;
             var path = request.Path.Value ?? "";
             var publicBasePath = request.PathBase.ToUriComponent();
@@ -137,7 +136,7 @@ namespace DProjects.XShell.Middlewares {
             }
         }
         private static async Task WriteTextAsync(HttpContext context, string content, string contentType) {
-            // HEAD uses the same content headers as GET.
+            // Send a UTF-8 response with the same content headers for HEAD and GET.
             var bytes = Encoding.UTF8.GetBytes(content);
             context.Response.ContentType = contentType;
             context.Response.ContentLength = bytes.Length;

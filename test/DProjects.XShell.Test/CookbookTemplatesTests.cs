@@ -3,11 +3,13 @@ using DProjects.XShell.Services.XTemplate;
 
 namespace DProjects.XShell.Test {
 
+    // Compiles the published Cookbook examples to catch invalid templates in the shipped module.
     public sealed class CookbookTemplatesTests {
 
         // methods
         [Fact]
         public void AllCookbookTemplatesCompile() {
+            // Compile the shipped Cookbook templates to catch invalid examples in the source tree.
             var root = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell", "x-demo");
             Assert.True(Directory.Exists(root), $"Missing cookbook resources: {root}");
             var compiled = 0;
@@ -32,6 +34,7 @@ namespace DProjects.XShell.Test {
 
         // methods private
         private static void Compile(string template, string file) {
+            // Compile the supplied fixture markup for comparison with the expected output.
             try {
                 new XTemplateCompiler().Compile(template);
             } catch (Exception error) {

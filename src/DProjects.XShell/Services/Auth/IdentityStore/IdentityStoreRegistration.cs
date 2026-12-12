@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Services.Auth.IdentityStore {
 
+    // Activates the configured local identity store and validates its registration at startup.
     internal static class IdentityStoreRegistration {
 
         // methods

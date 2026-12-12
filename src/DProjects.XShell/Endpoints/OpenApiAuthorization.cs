@@ -10,6 +10,7 @@ using Microsoft.OpenApi;
 
 namespace DProjects.XShell.Endpoints {
 
+    // Describes the endpoint's authorization requirements and supported authentication schemes in OpenAPI.
     internal sealed class OpenApiAuthorization : IOpenApiOperationTransformer {
 
         // methods
@@ -77,7 +78,9 @@ namespace DProjects.XShell.Endpoints {
             }
             return [];
         }
-        private static OpenApiSecurityScheme Header(string name) =>
-            new() { Type = SecuritySchemeType.ApiKey, In = ParameterLocation.Header, Name = name };
+        private static OpenApiSecurityScheme Header(string name) {
+            // Describe an API-key security scheme that reads its credential from the specified header.
+            return new() { Type = SecuritySchemeType.ApiKey, In = ParameterLocation.Header, Name = name };
+        }
     }
 }

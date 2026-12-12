@@ -8,6 +8,7 @@ using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
 
+    // Checks generated bootstrap markup, client metadata encoding, and repository selection through the browser parser.
     public sealed class BootstrapFilesBuilderTests {
 
         // methods
@@ -30,6 +31,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Build_AppParams_RoundTripsSpecialCharactersWithoutInjectingMarkup() {
+            // Verify that special characters survive the bootstrap parameter round trip without introducing markup.
             var parameters = new Dictionary<string, string> {
                 ["a"] = "123",
                 ["ampersand"] = "x&y",
@@ -55,12 +57,14 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Build_AppParams_EmptyParamsProducesEmptyContentAttribute() {
+            // Verify that the generated parameters tag has empty content for an empty parameter set.
             var index = BuildIndex([]);
 
             Assert.Equal("", GetContentAttribute(GetAppParamsTag(index)));
         }
         [Fact]
         public void Build_EmitsOnlyExplicitTempOverride() {
+            // Verify that the bootstrap files builder code emits only explicit temp override.
             var generated = BuildIndex(new AppMiddleware.Options());
             var explicitValue = BuildIndex(new AppMiddleware.Options {
                 Client = new Dictionary<string, JsonElement> { ["services.temp.options.url"] = JsonSerializer.SerializeToElement("/explicit-temp") }
@@ -71,6 +75,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Build_EmitsMultipleOverridesWithHtmlEncodedPathsAndValues() {
+            // Verify that the bootstrap files builder code emits multiple overrides with HTML encoded paths and values.
             var label = JsonSerializer.SerializeToElement("España & <commands> \"quoted\"", new JsonSerializerOptions {
                 Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
             });
@@ -90,6 +95,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Build_ContributedJsonRetainsItsTypesThroughTheBrowserParser() {
+            // Check that the browser reads the contributed values with their original JSON types.
             var config = new AppMiddleware.Options {
                 Client = new() {
                     ["services.other.options.value"] = JsonSerializer.SerializeToElement("true"),
@@ -168,6 +174,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Build_PreservesReservedBootstrapMetadataAlongsideLegitimateOverrides() {
+            // Verify that the bootstrap files builder code preserves reserved bootstrap metadata alongside legitimate overrides.
             var index = BuildIndex(new AppMiddleware.Options {
                 Module = "module:app:1.0.0",
                 Client = new Dictionary<string, JsonElement> { ["services.navigation.options.mode"] = JsonSerializer.SerializeToElement("hash") }
@@ -179,6 +186,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task GeneratedIndex_ResolvesExactXShellVersion() {
+            // Verify that the generated index resolves exact XShell version.
             using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", """{"0.9.0":{"url":"xshell/published-old/manifest.json","hash":"dev","dependencies":{}},"0.9.10":{"url":"xshell/published-new/manifest.json","hash":"dev","dependencies":{}}}""");
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
             var xshell = result.RootElement.GetProperty("started").GetProperty("xshell");
@@ -189,6 +197,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task GeneratedIndex_LatestUsesNumericStableVersionFromFirstSuitableRepository() {
+            // Verify that the generated index latest uses numeric stable version from first suitable repository.
             using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.9":{"url":"xshell/nine/manifest.json","hash":"dev","dependencies":{}},"0.9.10":{"url":"xshell/ten/manifest.json","hash":"dev","dependencies":{}},"0.9.11-rc.1":{"url":"xshell/preview/manifest.json","hash":"dev","dependencies":{}},"bad":{"url":"xshell/malformed/manifest.json","hash":"dev","dependencies":{}}}""",
                 """{"9.0.0":{"url":"xshell/later/manifest.json","hash":"dev","dependencies":{}}}""");
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
@@ -208,6 +217,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task GeneratedIndex_FallsBackToNextRepository() {
+            // Verify that the generated index falls back to next repository.
             using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.10-rc.1":{"url":"xshell/preview/manifest.json","hash":"dev","dependencies":{}}}""",
                 """{"0.9.9":{"url":"xshell/fallback/manifest.json","hash":"dev","dependencies":{}}}""");
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
@@ -218,6 +228,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task GeneratedIndex_RejectsUnsupportedVersionExpression() {
+            // Verify that the generated index rejects unsupported version expression.
             using var result = await RunGeneratedIndexAsync("module:xshell:^0.9", """{"0.9.0":{"url":"xshell/dev/manifest.json","hash":"dev","dependencies":{}}}""");
             Assert.False(result.RootElement.GetProperty("ok").GetBoolean());
             Assert.Contains("Invalid version requirement", result.RootElement.GetProperty("error").GetString());
@@ -230,6 +241,7 @@ namespace DProjects.XShell.Test {
         [InlineData("package/manifest.json#section", "Invalid manifest URL")]
         [InlineData("http://[invalid", "Invalid URL")]
         public async Task GeneratedIndex_RejectsMissingOrInvalidManifestUrl(string? url, string error) {
+            // Verify that the generated index rejects missing or invalid manifest URL.
             var versions = url == null ? """{"0.9.0":{}}""" : "{\"0.9.0\":{\"url\":" + JsonSerializer.Serialize(url) + "}}";
             using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", versions);
             Assert.False(result.RootElement.GetProperty("ok").GetBoolean());
@@ -237,6 +249,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task GeneratedIndex_DoesNotFallBackToObsoletePathProperty() {
+            // Verify that the generated index does not fall back to obsolete path property.
             using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", """{"0.9.0":{"path":"legacy/"}}""");
 
             Assert.False(result.RootElement.GetProperty("ok").GetBoolean());
@@ -246,6 +259,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"0.9.0":{"url":"xshell/manifest.json","dependencies":{}}}""", "Missing package hash")]
         [InlineData("""{"0.9.0":{"url":"xshell/manifest.json","hash":"dev","dependencies":[]}}""", "Invalid dependencies")]
         public async Task GeneratedIndex_RejectsMalformedVersionEntries(string versions, string message) {
+            // Verify that the generated index rejects malformed version entries.
             using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", versions);
             Assert.False(result.RootElement.GetProperty("ok").GetBoolean());
             Assert.Contains(message, result.RootElement.GetProperty("error").GetString());
@@ -256,6 +270,7 @@ namespace DProjects.XShell.Test {
         [InlineData("http://cdn.example.test/xshell/0.9.0.dev/manifest.json", "http://cdn.example.test/xshell/0.9.0.dev/manifest.json")]
         [InlineData("/assets/xshell/manifest.json", "https://example.test/assets/xshell/manifest.json")]
         public async Task GeneratedIndex_ResolvesManifestUrlsFromTheRepository(string url, string expected) {
+            // Verify that the generated index resolves manifest URLs from the repository.
             var versions = JsonSerializer.Serialize(new Dictionary<string, object> { ["0.9.0"] = new { url, hash = "dev", dependencies = new { } } });
             using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", versions);
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
@@ -263,6 +278,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task ProductionIndexes_ResolveAndLoadSelectedManifestsInActiveBootstrap() {
+            // Verify that production indexes resolve and load selected manifests in active bootstrap.
             var directory = Directory.CreateTempSubdirectory("xshell-index-test-");
             try {
                 // publish real packages with stable, prerelease and build-metadata versions
@@ -342,14 +358,17 @@ namespace DProjects.XShell.Test {
 
         // methods private
         private static string BuildIndex(Dictionary<string, string> parameters) {
+            // Render the bootstrap page used to verify the generated client metadata.
             return BuildIndex(new AppMiddleware.Options {
                 Params = parameters
             });
         }
         private static string BuildIndex(AppMiddleware.Options options, string basePath = "") {
+            // Render the bootstrap page used to verify the generated client metadata.
             return BootstrapFilesBuilder.RenderIndex(BootstrapFilesBuilder.Load(GetBootstrapPath())["/index.html"], options, basePath, "Development", options.Client);
         }
         private static async Task<JsonDocument> RunGeneratedIndexAsync(string xshellReference, string firstVersions, string? secondVersions = null) {
+            // Execute the generated bootstrap against the fixture repositories and capture its result.
             var directory = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
             try {
@@ -429,28 +448,34 @@ namespace DProjects.XShell.Test {
             }
         }
         private static string GetAppParamsTag(string index) {
+            // Locate the generated bootstrap metadata that carries application parameters.
             return Regex.Match(index, "<meta name=\"xshell:app.params\"[^>]*>").Value;
         }
         private static string GetContentAttribute(string tag) {
+            // Extract the attribute payload so the test can check its encoding.
             return Regex.Match(tag, "content=\"(?<value>[^\"]*)\"").Groups["value"].Value;
         }
         private static string[] GetOverrideValues(string index, string path) {
+            // Collect the decoded metadata values written for a specific client override.
             return Regex.Matches(index, "<meta name=\"(?<name>[^\"]*)\" content=\"(?<value>[^\"]*)\">")
                 .Where(match => WebUtility.HtmlDecode(match.Groups["name"].Value) == "xshell:" + path)
                 .Select(match => WebUtility.HtmlDecode(match.Groups["value"].Value))
                 .ToArray();
         }
         private static string GetBootstrapPath() {
+            // Locate the source bootstrap resources from the project directory metadata.
             var projectDirectory = typeof(XShellExtensions).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                 .Single(attribute => attribute.Key == "ProjectDirectory").Value!;
             return Path.Combine(projectDirectory, "Resources", "DProjects.XShell", "bootstrap");
         }
         private static Dictionary<string, string> ParseUrlSearchParams(string serializedParams) {
+            // Recover the individual bootstrap parameters from the serialized query string.
             return serializedParams.Split('&', StringSplitOptions.RemoveEmptyEntries).ToDictionary(
                 pair => DecodeUrlSearchParam(pair.Split('=', 2)[0]),
                 pair => DecodeUrlSearchParam(pair.Split('=', 2).ElementAtOrDefault(1) ?? ""));
         }
         private static string DecodeUrlSearchParam(string value) {
+            // Decode percent escapes and form-encoded spaces in a bootstrap parameter.
             return Uri.UnescapeDataString(value.Replace("+", " "));
         }
     }

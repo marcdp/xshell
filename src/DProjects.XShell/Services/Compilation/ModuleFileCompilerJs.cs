@@ -1,9 +1,11 @@
 namespace DProjects.XShell.Services.Compilation {
 
+    // Selects template compilation for authored JavaScript definitions and preserves ordinary modules.
     internal class ModuleFileCompilerJs {
 
         // methods
         public ModuleFileCompiler.FileContent Compile(ModuleFileCompilerContext context, string js) {
+            // Compile JavaScript resource contents using the module's renderer settings.
             ArgumentNullException.ThrowIfNull(context);
             ArgumentNullException.ThrowIfNull(js);
 
@@ -58,7 +60,6 @@ namespace DProjects.XShell.Services.Compilation {
                 js = new XTemplate.XTemplateJavaScriptCompiler(new XTemplate.XTemplateCompiler()).Transform(js, currentComponentName);
             }
 
-            // return
             return new ModuleFileCompiler.FileContent { ContentType = "application/javascript", Content = js };
         }
 

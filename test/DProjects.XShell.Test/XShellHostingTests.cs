@@ -11,28 +11,25 @@ using Microsoft.AspNetCore.TestHost;
 
 namespace DProjects.XShell.Test {
 
+    // Exercises host routing, application fallback, and generated bootstrap resources.
     public sealed class XShellHostingTests {
 
         // inner classes
         private sealed class HostingApplication : IAsyncDisposable {
-
-            // fields
             private readonly WebApplication mApp;
             private readonly string mTempPath;
 
-            // ctor
             private HostingApplication(WebApplication app, string tempPath) {
                 mApp = app;
                 mTempPath = tempPath;
                 Client = app.GetTestClient();
             }
 
-            // props
             public HttpClient Client { get; }
 
-            // methods
             public static async Task<HostingApplication> StartAsync(string appBasePath = "/app", string[]? unhandledPrefixes = null, string[]? repositories = null,
                 Action<WebApplication>? configureEndpoints = null, bool enableTemp = false) {
+                // Start the start async and return the result to the test.
                 var tempPath = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
                 var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
                 builder.WebHost.UseTestServer();
@@ -74,6 +71,7 @@ namespace DProjects.XShell.Test {
                 }
             }
             public async ValueTask DisposeAsync() {
+                // Complete asynchronous cleanup after the fixture's work has finished.
                 Client.Dispose();
                 await mApp.DisposeAsync();
                 if (Directory.Exists(mTempPath)) Directory.Delete(mTempPath, recursive: true);
@@ -83,6 +81,7 @@ namespace DProjects.XShell.Test {
         // methods
         [Fact]
         public async Task AppBasePath_RedirectsToTrailingSlash() {
+            // Verify that app base path redirects to trailing slash.
             await using var host = await HostingApplication.StartAsync();
 
             using var response = await host.Client.GetAsync("/app", TestContext.Current.CancellationToken);
@@ -92,6 +91,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task AppBaseRoot_ServesBootstrapHtml() {
+            // Verify that app base root serves bootstrap HTML.
             await using var host = await HostingApplication.StartAsync();
 
             using var response = await host.Client.GetAsync("/app/", TestContext.Current.CancellationToken);
@@ -100,6 +100,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task ExplicitIndexAndAppBaseRoot_ServeSameBootstrapHtml() {
+            // Compare the bootstrap served at the application root with the explicit index response.
             await using var host = await HostingApplication.StartAsync();
 
             using var root = await host.Client.GetAsync("/app/", TestContext.Current.CancellationToken);
@@ -113,6 +114,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task ClientRoute_WithOrWithoutQuery_FallsBackToIndex() {
+            // Verify that client route with or without query falls back to index.
             await using var host = await HostingApplication.StartAsync();
 
             using var index = await host.Client.GetAsync("/app/index.html", TestContext.Current.CancellationToken);
@@ -151,6 +153,7 @@ namespace DProjects.XShell.Test {
         [InlineData("/app/_bootstrap/xshell/utils/storage-names.js", "application/javascript")]
         [InlineData("/app/customers/42", "text/html")]
         public async Task GeneratedResponse_HeadHasGetHeadersWithoutBody(string path, string contentType) {
+            // Verify that generated response HEAD has GET headers without body.
             await using var host = await HostingApplication.StartAsync();
 
             using var get = await host.Client.GetAsync(path, TestContext.Current.CancellationToken);
@@ -176,6 +179,7 @@ namespace DProjects.XShell.Test {
         [InlineData("/app/_bootstrap/xshell/services/profiles/color.js")]
         [InlineData("/app/_bootstrap/xshell/utils/storage-names.js")]
         public async Task DevelopmentBootstrapScripts_DisableCaching(string path) {
+            // Verify that development bootstrap scripts disable caching.
             await using var host = await HostingApplication.StartAsync();
 
             using var get = await host.Client.GetAsync(path, TestContext.Current.CancellationToken);
@@ -192,6 +196,7 @@ namespace DProjects.XShell.Test {
         [InlineData("POST", "/app/index.html")]
         [InlineData("PUT", "/app/sw.js")]
         public async Task NonRetrievalRequests_DoNotReceiveGeneratedContent(string method, string path) {
+            // Verify that non retrieval requests do not receive generated content.
             await using var host = await HostingApplication.StartAsync();
 
             using var response = await host.Client.SendAsync(new HttpRequestMessage(new HttpMethod(method), path), TestContext.Current.CancellationToken);
@@ -201,6 +206,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task ServiceWorker_EntryPointIsGenerated() {
+            // Verify that service worker entry point is generated.
             await using var host = await HostingApplication.StartAsync();
 
             using var response = await host.Client.GetAsync("/app/sw.js", TestContext.Current.CancellationToken);
@@ -215,6 +221,7 @@ namespace DProjects.XShell.Test {
         [InlineData("")]
         [InlineData("/app")]
         public async Task ResourceNamespace_ServesResourceWithoutClaimingAppIndex(string appBasePath) {
+            // Verify that resource namespace serves resource without claiming app index.
             await using var host = await HostingApplication.StartAsync(appBasePath: appBasePath);
             var resourcesBasePath = appBasePath + "/_resources/DProjects.XShell";
 
@@ -258,6 +265,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Repository_InvalidRouteIsNotRewritten() {
+            // Verify that repository invalid route is not rewritten.
             const string repositoryUrl = "/prefix/_resources/Other/index.json";
             await using var host = await HostingApplication.StartAsync(appBasePath: "/prefix", repositories: [repositoryUrl]);
             using var html = await host.Client.GetAsync("/prefix/index.html", TestContext.Current.CancellationToken);
@@ -269,6 +277,7 @@ namespace DProjects.XShell.Test {
         [InlineData("resources")]
         [InlineData("/prefix/")]
         public async Task InvalidAppBasePath_IsRejected(string appBasePath) {
+            // Verify that invalid app base path is rejected.
             var exception = await Assert.ThrowsAsync<ServerConfigurationException>(() =>
                 HostingApplication.StartAsync(appBasePath: appBasePath));
 
@@ -276,6 +285,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task TempRequest_IsHandledBeforeAppBaseRedirect() {
+            // Verify that temp request is handled before app base redirect.
             await using var host = await HostingApplication.StartAsync(enableTemp: true);
 
             using var response = await host.Client.GetAsync("/temp/missing", TestContext.Current.CancellationToken);
@@ -287,6 +297,7 @@ namespace DProjects.XShell.Test {
         [InlineData("/app/server/echo")]
         [InlineData("/app/index.html")]
         public async Task RegisteredEndpoint_WinsOverSpaFallback(string path) {
+            // Verify that registered endpoint wins over SPA fallback.
             await using var host = await HostingApplication.StartAsync(configureEndpoints: app => app.MapGet(path, () => "server-response"));
 
             using var response = await host.Client.GetAsync(path, TestContext.Current.CancellationToken);
@@ -298,6 +309,7 @@ namespace DProjects.XShell.Test {
         [InlineData("/app/action")]
         [InlineData("/app/index.html")]
         public async Task RegisteredPostEndpoint_ExecutesInsideAppBase(string path) {
+            // Verify that registered post endpoint executes inside app base.
             await using var host = await HostingApplication.StartAsync(configureEndpoints: app => app.MapPost(path, () => "posted"));
 
             using var response = await host.Client.PostAsync(path, null, TestContext.Current.CancellationToken);
@@ -311,6 +323,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task RegisteredApiEndpoint_ExecutesUnderUnhandledPrefix() {
+            // Verify that registered API endpoint executes under unhandled prefix.
             await using var host = await HostingApplication.StartAsync(
                 configureEndpoints: app => app.MapGet("/app/api/status", () => "api-response"));
 
@@ -324,6 +337,7 @@ namespace DProjects.XShell.Test {
         [InlineData("/app/API-extra/missing")]
         [InlineData("/app/_internal/missing")]
         public async Task DefaultUnhandledPrefixes_BypassSpaFallback(string path) {
+            // Check that default unhandled prefixes remain available to the rest of the host pipeline.
             await using var host = await HostingApplication.StartAsync();
 
             using var response = await host.Client.GetAsync(path, TestContext.Current.CancellationToken);
@@ -333,6 +347,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task CustomUnhandledPrefix_BypassesSpaFallback() {
+            // Verify that custom unhandled prefix bypasses SPA fallback.
             await using var host = await HostingApplication.StartAsync(unhandledPrefixes: ["/server"]);
 
             using var response = await host.Client.GetAsync("/app/server/missing", TestContext.Current.CancellationToken);
@@ -347,6 +362,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task RequestOutsideAppBase_FallsThrough() {
+            // Verify that request outside app base falls through.
             await using var host = await HostingApplication.StartAsync();
 
             using var response = await host.Client.GetAsync("/outside", TestContext.Current.CancellationToken);
@@ -356,6 +372,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task RootMountedApp_ServesSpaAndPreservesUnhandledPaths() {
+            // Verify that root mounted app serves SPA and preserves unhandled paths.
             await using var host = await HostingApplication.StartAsync(appBasePath: "");
 
             using var root = await host.Client.GetAsync("/", TestContext.Current.CancellationToken);
@@ -376,6 +393,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task RootMountedApp_PostClientRouteDoesNotReceiveSpaFallback() {
+            // Verify that root mounted app post client route does not receive SPA fallback.
             await using var host = await HostingApplication.StartAsync(appBasePath: "");
 
             using var response = await host.Client.PostAsync("/client-route", null, TestContext.Current.CancellationToken);
@@ -385,6 +403,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Bootstrap_ReflectsHostingConfiguration() {
+            // Verify that bootstrap reflects hosting configuration.
             await using var host = await HostingApplication.StartAsync();
 
             using var response = await host.Client.GetAsync("/app/index.html", TestContext.Current.CancellationToken);
@@ -400,6 +419,7 @@ namespace DProjects.XShell.Test {
 
         // methods private
         private static void AssertBootstrap(HttpResponseMessage response, string body) {
+            // Compare the bootstrap with the behavior expected by the fixture.
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
             Assert.Contains("xshell:app.basePath", body);

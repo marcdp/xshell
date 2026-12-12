@@ -2,6 +2,7 @@ using DProjects.XShell.Services;
 
 namespace DProjects.XShell.Test {
 
+    // Checks filesystem containment against directory boundaries and platform-specific case sensitivity.
     public sealed class PhysicalPathsTests {
 
         // methods

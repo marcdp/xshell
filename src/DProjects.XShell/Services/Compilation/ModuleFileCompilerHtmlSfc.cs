@@ -2,6 +2,7 @@ using DProjects.XShell.Services.XTemplate;
 
 namespace DProjects.XShell.Services.Compilation {
 
+    // Compiles single-file X Template resources from their markup, styles, and module script.
     internal class ModuleFileCompilerHtmlSfc {
 
         // inner classes
@@ -11,6 +12,7 @@ namespace DProjects.XShell.Services.Compilation {
 
         // methods
         public ModuleFileCompiler.FileContent Compile(ModuleFileCompilerContext context, string html) {
+            // Compile the HTML resource using the selected module and render configuration.
             ArgumentNullException.ThrowIfNull(context);
             ArgumentNullException.ThrowIfNull(html);
 
@@ -30,6 +32,7 @@ namespace DProjects.XShell.Services.Compilation {
             return new ModuleFileCompilerJs().Compile(context, js);
         }
         internal string ExtractDefinitionSource(string html) {
+            // Extract the module script from a valid single-file template, using an empty definition when the script is omitted.
             ArgumentNullException.ThrowIfNull(html);
 
             // expose the embedded definition through the same structural parsing used by compilation
@@ -40,6 +43,7 @@ namespace DProjects.XShell.Services.Compilation {
 
         // methods private
         private Sections ReadSections(string html) {
+            // Extract the supported top-level sections while advancing past each section's contents.
             string? style = null;
             string? template = null;
             string? moduleScript = null;
@@ -70,6 +74,7 @@ namespace DProjects.XShell.Services.Compilation {
             return new Sections(style, template, moduleScript);
         }
         private bool TryReadNextStartTag(string html, ref int position, out HtmlTag tag) {
+            // Advance to the next start tag while skipping unrelated markup.
             while (position < html.Length) {
                 var start = html.IndexOf('<', position);
                 if (start < 0) break;
@@ -95,6 +100,7 @@ namespace DProjects.XShell.Services.Compilation {
             return false;
         }
         private HtmlCloseTag FindRawTextCloseTag(string html, int position, string name) {
+            // Find the end of script or style content without parsing it as markup.
             while (position < html.Length) {
                 var start = html.IndexOf("</", position, StringComparison.Ordinal);
                 if (start < 0) break;
@@ -110,6 +116,7 @@ namespace DProjects.XShell.Services.Compilation {
             throw new InvalidOperationException($"Malformed HTML: <{name}> element is not closed.");
         }
         private HtmlCloseTag FindTemplateCloseTag(string html, int position) {
+            // Match the template's closing tag while accounting for nested markup.
             var depth = 1;
             while (position < html.Length) {
                 var start = html.IndexOf('<', position);
@@ -144,6 +151,7 @@ namespace DProjects.XShell.Services.Compilation {
             throw new InvalidOperationException("Malformed HTML: <template> element is not closed.");
         }
         private int FindTagEnd(string html, int position, int tagStart) {
+            // Find the tag boundary without treating quoted delimiters as markup.
             char quote = '\0';
             while (position < html.Length) {
                 var character = html[position++];
@@ -158,6 +166,7 @@ namespace DProjects.XShell.Services.Compilation {
             throw new InvalidOperationException($"Malformed HTML: tag at offset {tagStart} is not closed.");
         }
         private bool IsModuleScript(string tag) {
+            // Distinguish the definition script from other script tags.
             var position = 1;
             while (position < tag.Length && !char.IsWhiteSpace(tag[position]) && tag[position] != '>') position++;
             while (position < tag.Length) {
@@ -189,11 +198,18 @@ namespace DProjects.XShell.Services.Compilation {
             return false;
         }
         private bool IsSelfClosingTag(string html, int start, int end) {
+            // Detect whether the start tag already closes the element.
             var position = end - 1;
             while (position > start && char.IsWhiteSpace(html[position])) position--;
             return html[position] == '/';
         }
-        private bool IsTagNameCharacter(char character) => char.IsLetterOrDigit(character) || character is '-' or ':';
-        private bool IsAttributeNameCharacter(char character) => !char.IsWhiteSpace(character) && character is not '=' and not '>' and not '/';
+        private bool IsTagNameCharacter(char character) {
+            // Recognize the characters accepted in a markup tag name.
+            return char.IsLetterOrDigit(character) || character is '-' or ':';
+        }
+        private bool IsAttributeNameCharacter(char character) {
+            // Recognize characters that can continue an attribute name.
+            return !char.IsWhiteSpace(character) && character is not '=' and not '>' and not '/';
+        }
     }
 }

@@ -17,16 +17,14 @@ using Microsoft.Extensions.Options;
 
 namespace DProjects.XShell.Test {
 
+    // Verifies identity disclosure, authentication ticket selection, and policy enforcement at the identity endpoint.
     public sealed partial class ServerSecurityTests {
 
         // inner classes
         public sealed class MeHostHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder) :
             AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder) {
-
-            // fields
             internal static readonly DateTimeOffset Expires = new(2031, 1, 2, 3, 4, 5, TimeSpan.FromHours(2));
 
-            // methods
             protected override Task<AuthenticateResult> HandleAuthenticateAsync() {
                 // Include an unrelated unauthenticated identity and private ticket properties to exercise response boundaries.
                 var anonymous = new ClaimsIdentity([new Claim("sub", "anonymous"), new Claim("role", "anonymous")]);
@@ -42,6 +40,7 @@ namespace DProjects.XShell.Test {
         // methods
         [Fact]
         public async Task Me_ApiKeyReturnsOnlySelectedClaimsAndEnforcesTransportPolicyAndRoute() {
+            // Verify that me API key returns only selected claims and enforces transport policy and route.
             var api = Scheme<ApiKeyAuthentication>(new { credentials = new {
                 writer = new { secretHash = Hash(WriterKey), claims = new[] {
                     new { type = "iss", value = Issuer }, new { type = "sub", value = "writer-id" }, new { type = "sub", value = "writer-id" },
@@ -254,6 +253,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"claims":[" "]}""", "options.claims")]
         [InlineData("""{"claims":["name","name"]}""", "options.claims")]
         public async Task Me_RejectsInvalidOptionsAtStartup(string json, string expected) {
+            // Verify that me rejects invalid options at startup.
             var error = await Assert.ThrowsAsync<ServerConfigurationException>(async () => {
                 var builder = CreateBuilder();
                 builder.AddXShell(new ServerConfiguration { Endpoints = [new() {
@@ -267,20 +267,27 @@ namespace DProjects.XShell.Test {
         }
 
         // methods private
-        private static JsonElement ResolveSchema(JsonElement document, JsonElement schema) =>
-            schema.TryGetProperty("$ref", out var reference)
+        private static JsonElement ResolveSchema(JsonElement document, JsonElement schema) {
+            // Follow the OpenAPI reference to the schema used by response assertions.
+            return schema.TryGetProperty("$ref", out var reference)
                 ? document.GetProperty("components").GetProperty("schemas").GetProperty(reference.GetString()!.Split('/')[^1]) : schema;
-        private static ServerConfiguration.Endpoint MeMount(string path, string? policy, object? options = null, bool openApi = false) => new() {
-            Path = path, Handler = typeof(MeEndpoint).FullName!, Authorization = policy, OpenApi = openApi,
-            Options = JsonSerializer.SerializeToElement(options ?? new { })
-        };
+        }
+        private static ServerConfiguration.Endpoint MeMount(string path, string? policy, object? options = null, bool openApi = false) {
+            // Build the middleware mount declaration with the policy that the test exercises.
+            return new() {
+                Path = path, Handler = typeof(MeEndpoint).FullName!, Authorization = policy, OpenApi = openApi,
+                Options = JsonSerializer.SerializeToElement(options ?? new { })
+            };
+        }
         private static async Task<JsonDocument> ReadIdentity(HttpResponseMessage response) {
+            // Read the successful response as the endpoint's identity payload.
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
             Assert.Equal("private, no-store", response.Headers.NonValidated["Cache-Control"].ToString());
             return JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         }
         private static void AssertIdentity(JsonElement identity, string? issuer, string? subject, DateTime? expires, params (string Type, string Value)[] claims) {
+            // Compare the identity response with the expected claims and metadata.
             Assert.Equal(4, identity.EnumerateObject().Count());
             Assert.Equal(issuer, identity.GetProperty("issuer").GetString());
             Assert.Equal(subject, identity.GetProperty("subject").GetString());
@@ -296,6 +303,7 @@ namespace DProjects.XShell.Test {
             }).ToArray());
         }
         private static async Task AssertRejected(HttpResponseMessage response, HttpStatusCode status) {
+            // Check the denied response status and ensure it contains no identity payload.
             Assert.Equal(status, response.StatusCode);
             Assert.Equal("private, no-store", response.Headers.NonValidated["Cache-Control"].ToString());
             Assert.Empty(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));

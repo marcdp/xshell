@@ -5,6 +5,7 @@ using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Commands {
 
+    // Builds and publishes immutable packages from an authored module or repository directory.
     [Description("Build and incrementally publish a local XShell module repository")]
     [Example("xshell pack ./resources/x-demo ./repository", "Package a single source module")]
     [Example("xshell pack ./resources ./repository", "Package every module in a source repository")]
@@ -37,7 +38,7 @@ namespace DProjects.XShell.Commands {
 
         // methods
         public async Task<int> ExecuteAsync(CancellationToken cancellationToken) {
-            // validate paths before touching the destination
+            // Validate the source and destination before building and publishing the repository packages.
             if (string.IsNullOrWhiteSpace(Source)) throw new ArgumentException("Source directory is required.");
             if (string.IsNullOrWhiteSpace(Output)) throw new ArgumentException("Output directory is required.");
             var sourcePath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Source));
@@ -87,8 +88,12 @@ namespace DProjects.XShell.Commands {
             if (modules.Count == 0) throw new InvalidOperationException($"No source modules with {ManifestFileNames.Json} or {ManifestFileNames.Jsonc} found in '{sourcePath}'.");
             return modules.Values.OrderBy(module => module.Id, StringComparer.Ordinal).ToArray();
         }
-        private static StringComparer PathComparer() => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        private static StringComparer PathComparer() {
+            // Use the host filesystem's case sensitivity when comparing paths.
+            return OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        }
         private static bool IsSameOrInside(string path, string root) {
+            // Accept the root itself and descendants with a complete directory boundary.
             var normalizedPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
             var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
             var rootPrefix = Path.EndsInDirectorySeparator(normalizedRoot) ? normalizedRoot : normalizedRoot + Path.DirectorySeparatorChar;

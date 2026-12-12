@@ -4,11 +4,13 @@ using DProjects.XShell.Services.XTemplate;
 
 namespace DProjects.XShell.Test {
 
+    // Checks compiled object and style bindings for structured output, ordering, and invalid inputs.
     public sealed class XTemplateStyleConformanceTests {
 
         // methods
         [Fact]
         public void WholeObjectXPropExpandsPreservesValuesRejectsInvalidSourcesAndRespectsSourceOrder() {
+            // Verify that whole object xprop expands preserves values rejects invalid sources and respects source order.
             var results = ExecuteWholeObjectProperties();
 
             Assert.Equal(new[] { "Grid", "3", "true" }, results["basic"]);
@@ -21,6 +23,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void WholeObjectXStyleExpandsStructuredStylesRejectsInvalidValuesAndRespectsSourceOrder() {
+            // Verify that whole object xstyle expands structured styles rejects invalid values and respects source order.
             var results = ExecuteWholeObjectStyles();
 
             Assert.Equal(new[] { "1px solid red", "", "8", "", "true", "", "false", "", "missing" }, results["basic"]);
@@ -31,6 +34,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void GeneratedJavaScriptNamedStylesPreserveSourceOrderNullScalarAndPrioritySemantics() {
+            // Verify that generated JavaScript named styles preserve source order null scalar and priority semantics.
             using var result = JsonDocument.Parse(ExecuteNamedStyleCompilerSemantics());
             var root = result.RootElement;
 
@@ -45,11 +49,13 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void JavaScriptRuntimeRejectsSpreadAndDynamicGenericStyleAttributes() {
+            // Verify that JavaScript runtime rejects spread and dynamic generic style attributes.
             Assert.Equal(new[] { true, true }, ExecuteGenericStyleRejections());
         }
 
         // methods private
         private static string ExecuteNamedStyleCompilerSemantics() {
+            // Compare compiled style bindings when literal and dynamic declarations occur in different orders.
             var runtimePath = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell", "xshell", "render-engines", "x.js");
             var modulePath = Path.Combine(Path.GetTempPath(), $"xtemplate-named-style-semantics-{Guid.NewGuid():N}.mjs");
             var compiler = new XTemplateCompiler();
@@ -95,6 +101,7 @@ namespace DProjects.XShell.Test {
             }
         }
         private static bool[] ExecuteGenericStyleRejections() {
+            // Run generic attribute bindings that try to set style and record whether the runtime rejects them.
             var runtimePath = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell", "xshell", "render-engines", "x.js");
             var modulePath = Path.Combine(Path.GetTempPath(), $"xtemplate-style-rejections-{Guid.NewGuid():N}.mjs");
             try {
@@ -123,6 +130,7 @@ namespace DProjects.XShell.Test {
             }
         }
         private static Dictionary<string, string[]> ExecuteWholeObjectProperties() {
+            // Capture the properties emitted by compiled object bindings across the fixture cases.
             var runtimePath = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell", "xshell", "render-engines", "x.js");
             var modulePath = Path.Combine(Path.GetTempPath(), $"xtemplate-whole-object-properties-{Guid.NewGuid():N}.mjs");
             try {
@@ -179,6 +187,7 @@ namespace DProjects.XShell.Test {
             }
         }
         private static Dictionary<string, string[]> ExecuteWholeObjectStyles() {
+            // Capture the style declarations emitted for object bindings and their source order.
             var runtimePath = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell", "xshell", "render-engines", "x.js");
             var modulePath = Path.Combine(Path.GetTempPath(), $"xtemplate-whole-object-styles-{Guid.NewGuid():N}.mjs");
             try {

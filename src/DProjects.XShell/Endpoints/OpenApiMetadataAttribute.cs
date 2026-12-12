@@ -1,5 +1,6 @@
 namespace DProjects.XShell.Endpoints {
 
+    // Declares the title, version, and description for an endpoint's OpenAPI document.
     [AttributeUsage(AttributeTargets.Class, Inherited = false)]
     public sealed class OpenApiMetadataAttribute(string title, string apiVersion) : Attribute {
 

@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace DProjects.XShell.Services.Modules {
 
+    // Reads module identities and dependency declarations from their authored manifests.
     internal static class ModuleManifest {
 
         // inner classes
@@ -13,8 +14,12 @@ namespace DProjects.XShell.Services.Modules {
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         // methods
-        internal static bool IsValidVersion(string? version) => version != null && VersionPattern.IsMatch(version);
+        internal static bool IsValidVersion(string? version) {
+            // Check that a manifest version matches the supported version syntax.
+            return version != null && VersionPattern.IsMatch(version);
+        }
         internal static string? FindManifest(string directory) {
+            // Locate the authored descriptor and reject competing manifest formats.
             var json = Path.Combine(directory, ManifestFileNames.Json);
             var jsonc = Path.Combine(directory, ManifestFileNames.Jsonc);
             if (File.Exists(json) && File.Exists(jsonc)) {
@@ -23,6 +28,7 @@ namespace DProjects.XShell.Services.Modules {
             return File.Exists(json) ? json : File.Exists(jsonc) ? jsonc : null;
         }
         internal static async Task<ManifestInfo> ReadManifestAsync(string manifestPath, CancellationToken cancellationToken = default) {
+            // Read the manifest identity and dependencies from the authored descriptor.
             var directory = Path.GetDirectoryName(Path.GetFullPath(manifestPath)) ?? throw new InvalidOperationException("Manifest has no containing directory.");
             if (FindManifest(directory) is not string selected || !Path.GetFullPath(selected).Equals(Path.GetFullPath(manifestPath), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) {
                 throw new InvalidOperationException($"Manifest '{manifestPath}' is missing or ambiguous.");

@@ -5,10 +5,12 @@ namespace DProjects.XShell.Services.Modules {
 
     internal enum DescriptorKind { Module, XShell }
 
+    // Distinguishes framework and module descriptors by the directory that owns them.
     internal static class DescriptorClassifier {
 
         // methods
         public static DescriptorKind GetKind(string descriptorPath) {
+            // Distinguish the framework descriptor from ordinary module descriptors by its parent directory.
             ArgumentException.ThrowIfNullOrWhiteSpace(descriptorPath);
 
             // Descriptor paths may be filesystem paths or slash-separated request paths.
@@ -24,6 +26,7 @@ namespace DProjects.XShell.Services.Modules {
         }
     }
 
+    // Generates a descriptor's current file inventory and resource metadata.
     internal sealed class DescriptorInventory {
 
         // fields
@@ -31,7 +34,7 @@ namespace DProjects.XShell.Services.Modules {
 
         // methods
         public async Task<string> CreateJsonAsync(string descriptorPath, DescriptorKind kind, CancellationToken cancellationToken) {
-            // parse the authored JSON or JSONC descriptor
+            // Generate a descriptor with the current resource inventory from the authored JSON or JSONC.
             var root = JsonNode.Parse(await File.ReadAllTextAsync(descriptorPath, cancellationToken), documentOptions: new JsonDocumentOptions {
                 CommentHandling = JsonCommentHandling.Skip,
                 AllowTrailingCommas = true
@@ -64,6 +67,7 @@ namespace DProjects.XShell.Services.Modules {
             }
 
             static void RemoveIntegrity(JsonObject? definition) {
+                // Remove production-only integrity metadata from the descriptor copy.
                 if (definition?["assets"] is JsonObject assets && assets.Remove("integrity") && assets.Count == 0) {
                     definition.Remove("assets");
                 }

@@ -4,12 +4,11 @@ using Microsoft.Extensions.Hosting;
 
 namespace DProjects.XShell.Middlewares {
 
+    // Exposes a configured directory through the host's static-file middleware.
     public sealed class StaticFilesMiddleware {
 
         // inner classes
         public sealed class Options {
-
-            // props
             public string Directory { get; init; } = "";
         }
 
@@ -20,7 +19,6 @@ namespace DProjects.XShell.Middlewares {
         // ctor
         public StaticFilesMiddleware(RequestDelegate next, IServiceProvider services, Options options, IHostEnvironment environment,
             IHostApplicationLifetime lifetime, ServerConfigurationContext? configuration = null) {
-            // Build the native static file pipeline for this directory.
             mFiles = new PhysicalFilePipeline(options.Directory, environment, configuration);
             mPipeline = mFiles.Build(services, next, lifetime);
         }

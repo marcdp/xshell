@@ -6,33 +6,33 @@ using DProjects.XShell.Services;
 
 namespace DProjects.XShell.Test {
 
+    // Verifies private configuration loading, option binding, environment references, and physical path resolution.
     public sealed class ServerConfigurationTests {
 
         // inner classes
         private sealed class EnumOptions {
-
-            // props
             public Features Features { get; init; }
         }
 
         private sealed class ConfigFile : IDisposable {
-
-            // fields
             private readonly string mPath;
 
-            // ctor
             public ConfigFile(string content) {
                 Directory = System.IO.Directory.CreateTempSubdirectory("xshell-server-config-").FullName;
                 mPath = Path.Combine(Directory, "server.jsonc");
                 File.WriteAllText(mPath, content);
             }
 
-            // props
             public string Directory { get; }
 
-            // methods
-            public async Task<ServerConfiguration> LoadAsync() => (await ServerConfigurationLoader.LoadAsync(mPath, TestContext.Current.CancellationToken)).Configuration;
-            public void Dispose() => System.IO.Directory.Delete(Directory, recursive: true);
+            public async Task<ServerConfiguration> LoadAsync() {
+                // Read the load async from the fixture's output.
+                return (await ServerConfigurationLoader.LoadAsync(mPath, TestContext.Current.CancellationToken)).Configuration;
+            }
+            public void Dispose() {
+                // Delete the fixture's temporary files when it leaves scope.
+                System.IO.Directory.Delete(Directory, recursive: true);
+            }
         }
 
         // methods
@@ -60,6 +60,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task PhysicalPaths_AllowEmbeddedSchemeMarkerOnlyForConfigFilesOnUnix() {
+            // Verify that Unix configuration paths can contain a literal colon without treating it as a scheme.
             Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows does not support colons in directory names.");
             using var workspace = new ConfigFile("{}");
             var directory = System.IO.Directory.CreateDirectory(Path.Combine(workspace.Directory, "local:"));
@@ -136,6 +137,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task LoadAsync_AllowsAnEmptyServerConfiguration() {
+            // Verify that the configuration loader allows an empty server configuration.
             using var file = new ConfigFile("{}");
             var config = await file.LoadAsync();
             Assert.Null(config.Server.Environment);
@@ -143,6 +145,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task LoadAsync_ExpandsEnvironmentReferencesOnceAsStringData() {
+            // Verify that the configuration loader expands environment references once as string data.
             var name = "XSHELL_TEST_" + Guid.NewGuid().ToString("N");
             const string value = "text with \"quotes\" and ${env:OTHER_VARIABLE}";
             Environment.SetEnvironmentVariable(name, value);
@@ -170,6 +173,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task LoadAsync_IdentifiesMissingEnvironmentVariableAndField() {
+            // Verify that the configuration loader identifies missing environment variable and field.
             var name = "XSHELL_TEST_MISSING_" + Guid.NewGuid().ToString("N");
             using var file = new ConfigFile($$"""
                 { "server": { "environment": "${env:{{name}}}" } }
@@ -204,6 +208,7 @@ namespace DProjects.XShell.Test {
         [InlineData("{\"middlewares\":[{\"handler\":\"Example\",\"options\":null}]}", "middlewares[0].options")]
         [InlineData("{\"middlewares\":[{\"handler\":\"Example\",\"enabled\":true}]}", "$.middlewares[0].enabled")]
         public async Task Configuration_RejectsInvalidDeclarationsWithoutEchoingValues(string json, string error) {
+            // Verify that configuration rejects invalid declarations without echoing values.
             using var file = new ConfigFile(json);
 
             var exception = await Assert.ThrowsAsync<ServerConfigurationException>(async () =>
@@ -236,6 +241,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task LoadAsync_PreservesAuthoredMiddlewarePaths() {
+            // Verify that the configuration loader preserves authored middleware paths.
             using var file = new ConfigFile("""
                 {
 
@@ -266,6 +272,7 @@ namespace DProjects.XShell.Test {
         [InlineData("false")]
         [InlineData("null")]
         public async Task Configuration_RejectsInvalidMiddlewareMountPaths(string pathJson) {
+            // Verify that configuration rejects invalid middleware mount paths.
             using var file = new ConfigFile($$"""
                 {
 

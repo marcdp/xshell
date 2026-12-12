@@ -4,6 +4,7 @@ using DProjects.XShell.Services.Auth.Passwords;
 
 namespace DProjects.XShell.Services.Auth.IdentityStore {
 
+    // Provides local identity and credential lookups backed by validated JSON configuration.
     public sealed class JsonIdentityStore : IIdentityStore, ICredentialSource<ApiKeyCredential>, ICredentialSource<HttpSignatureCredential>, IPasswordCredentialSource {
 
         // fields
@@ -28,18 +29,22 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
 
         // methods
         public ValueTask<IdentityRecord?> FindAsync(string subject, CancellationToken cancellationToken = default) {
+            // Resolve the subject from the store while honoring request cancellation.
             cancellationToken.ThrowIfCancellationRequested();
             return ValueTask.FromResult(mIdentities.GetValueOrDefault(subject));
         }
         ValueTask<PasswordCredential?> IPasswordCredentialSource.FindAsync(string subject, CancellationToken cancellationToken) {
+            // Resolve the subject from the store while honoring request cancellation.
             cancellationToken.ThrowIfCancellationRequested();
             return ValueTask.FromResult(mPasswords.GetValueOrDefault(subject));
         }
         ValueTask<IReadOnlyDictionary<string, ApiKeyCredential>> ICredentialSource<ApiKeyCredential>.GetAsync(string scheme, CancellationToken cancellationToken) {
+            // Provide the credentials available for the requested authentication scheme.
             cancellationToken.ThrowIfCancellationRequested();
             return ValueTask.FromResult<IReadOnlyDictionary<string, ApiKeyCredential>>(mApiKeys.GetValueOrDefault(scheme) ?? FrozenDictionary<string, ApiKeyCredential>.Empty);
         }
         ValueTask<IReadOnlyDictionary<string, HttpSignatureCredential>> ICredentialSource<HttpSignatureCredential>.GetAsync(string scheme, CancellationToken cancellationToken) {
+            // Provide the credentials available for the requested authentication scheme.
             cancellationToken.ThrowIfCancellationRequested();
             return ValueTask.FromResult<IReadOnlyDictionary<string, HttpSignatureCredential>>(mSignatures.GetValueOrDefault(scheme) ?? FrozenDictionary<string, HttpSignatureCredential>.Empty);
         }

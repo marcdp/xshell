@@ -2,13 +2,17 @@ using System.Security.Cryptography;
 
 namespace DProjects.XShell.Services.Packaging {
 
+    // Computes and validates the SHA-256 integrity values used for production artifacts.
     internal static class ArtifactIntegrity {
 
         // fields
         private const string Prefix = "sha256-";
 
         // methods
-        internal static string Compute(ReadOnlySpan<byte> bytes) => Encode(SHA256.HashData(bytes));
+        internal static string Compute(ReadOnlySpan<byte> bytes) {
+            // Hash the artifact bytes before publishing their integrity value.
+            return Encode(SHA256.HashData(bytes));
+        }
         internal static async Task<string> ComputeFileAsync(string path, CancellationToken cancellationToken) {
             // Hash the artifact stream without loading a ZIP into memory.
             await using var stream = File.OpenRead(path);
@@ -23,6 +27,9 @@ namespace DProjects.XShell.Services.Packaging {
         }
 
         // methods private
-        private static string Encode(ReadOnlySpan<byte> digest) => Prefix + Convert.ToBase64String(digest);
+        private static string Encode(ReadOnlySpan<byte> digest) {
+            // Format the SHA-256 digest for use by Fetch integrity.
+            return Prefix + Convert.ToBase64String(digest);
+        }
     }
 }

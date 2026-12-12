@@ -1,5 +1,6 @@
 namespace DProjects.XShell.Services.Compilation {
 
+    // Carries the owning module's settings and logical resource path through compilation.
     internal sealed class ModuleFileCompilerContext {
 
         // ctor

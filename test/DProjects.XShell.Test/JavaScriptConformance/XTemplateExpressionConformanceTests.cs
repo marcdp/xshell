@@ -4,6 +4,7 @@ using DProjects.XShell.Services.XTemplate;
 
 namespace DProjects.XShell.Test {
 
+    // Compares compiled JavaScript expression results with the server evaluator across the supported language rules.
     public sealed class XTemplateExpressionConformanceTests {
 
         // inner classes
@@ -12,6 +13,7 @@ namespace DProjects.XShell.Test {
         // methods
         [Fact]
         public void GeneratedJavaScriptMatchesTheServerEvaluatorForExpressionConformanceCases() {
+            // Verify that generated JavaScript matches the server evaluator for expression conformance cases.
             var cases = CreateCases();
             var expected = cases.Select(EvaluateServer).ToArray();
             var actual = EvaluateJavaScript(cases);
@@ -20,6 +22,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void GeneratedJavaScriptPreservesTransformerNullLaziness() {
+            // Verify that generated JavaScript preserves transformer null laziness.
             var state = new Dictionary<string, object?>();
             var results = EvaluateJavaScript([
                 new ConformanceCase("null | number(1 / 0)", state),
@@ -31,6 +34,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void GeneratedJavaScriptMatchesTheInvariantTransformerProfileWithoutALocale() {
+            // Verify that generated JavaScript matches the invariant transformer profile without alocale.
             var state = new Dictionary<string, object?>();
             var cases = new[] {
                 new ConformanceCase("1234.5 | number(2)", state),
@@ -45,6 +49,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void GeneratedJavaScriptMatchesInvariantLargeNumberFormatting() {
+            // Verify that generated JavaScript matches invariant large number formatting.
             var state = new Dictionary<string, object?>();
             var cases = new[] {
                 new ConformanceCase("100000000000000000000 | number(0)", state),
@@ -60,6 +65,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void GeneratedJavaScriptMatchesUnicodeStringPredicateSemantics() {
+            // Verify that generated JavaScript matches Unicode string predicate semantics.
             var state = new Dictionary<string, object?>();
             var cases = new[] {
                 new ConformanceCase("'A😀B' | contains('😀')", state),
@@ -74,6 +80,7 @@ namespace DProjects.XShell.Test {
 
         // methods private
         private static IReadOnlyList<ConformanceCase> CreateCases() {
+            // Construct the cases for use by the fixture.
             var state = new Dictionary<string, object?> {
                 ["name"] = "  ada  ",
                 ["missing"] = null,
@@ -113,6 +120,7 @@ namespace DProjects.XShell.Test {
             ];
         }
         private static string EvaluateServer(ConformanceCase test) {
+            // Evaluate and normalize the cases on the server for comparison with JavaScript results.
             try {
                 var context = new XTemplateExpressionContext(new Dictionary<string, object?> { ["state"] = test.State }, locale: test.Locale);
                 return Normalize(XTemplateExpressions.Evaluate(test.Expression, context));
@@ -121,6 +129,7 @@ namespace DProjects.XShell.Test {
             }
         }
         private static string[] EvaluateJavaScript(IReadOnlyList<ConformanceCase> cases) {
+            // Run the generated JavaScript fixtures and collect their expression results.
             var runtimePath = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell", "xshell", "render-engines", "x.js");
             Assert.True(File.Exists(runtimePath), $"The copied browser runtime was not found at '{runtimePath}'.");
             var modulePath = Path.Combine(Path.GetTempPath(), $"xtemplate-conformance-{Guid.NewGuid():N}.mjs");
@@ -137,6 +146,7 @@ namespace DProjects.XShell.Test {
             }
         }
         private static string CreateJavaScriptModule(string runtimePath, IReadOnlyList<ConformanceCase> cases) {
+            // Construct the JavaScript module for use by the fixture.
             var runs = new StringBuilder("[");
             foreach (var test in cases) {
                 if (runs.Length > 1) runs.Append(',');
@@ -166,12 +176,15 @@ namespace DProjects.XShell.Test {
                 console.log(JSON.stringify(results));
                 """;
         }
-        private static string Normalize(object? value) => value switch {
-            null => "null",
-            bool boolean => $"boolean:{boolean.ToString().ToLowerInvariant()}",
-            double number => $"number:{number.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}",
-            string text => $"string:{text}",
-            _ => "unsupported"
-        };
+        private static string Normalize(object? value) {
+            // Convert expression results to a common representation for JavaScript and .NET comparisons.
+            return value switch {
+                null => "null",
+                bool boolean => $"boolean:{boolean.ToString().ToLowerInvariant()}",
+                double number => $"number:{number.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}",
+                string text => $"string:{text}",
+                _ => "unsupported"
+            };
+        }
     }
 }

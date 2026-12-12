@@ -4,11 +4,13 @@ using Xunit;
 
 namespace DProjects.XShell.Test {
 
+    // Checks that single-file templates compile their markup, styles, and module script into the expected definition.
     public sealed class ModuleFileCompilerHtmlSfcTests {
 
         // methods
         [Fact]
         public void Compile_StyleTemplateAndModuleScript_ProducesCanonicalCompiledJavaScript() {
+            // Verify that a style, template, and module script compile into the expected JavaScript definition.
             var html = """
                 <style>
                     .user-card { padding: 1rem; }
@@ -42,6 +44,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Compile_WithoutStyle_InjectsOnlyTemplate() {
+            // Verify that a single-file definition without a style block receives only the template property.
             var result = Compile("""
                 <template><p>content</p></template>
                 <script type="module">export default { meta: { renderEngine: "x" } };</script>
@@ -53,6 +56,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Compile_WithoutModuleScript_UsesDefaultModuleDefinition() {
+            // Verify that a missing module script falls back to the default definition.
             var result = Compile("""
                 <template><div>Hello</div></template>
                 """);
@@ -64,6 +68,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Compile_StyleAndTemplateWithoutModuleScript_InjectsBothProperties() {
+            // Verify that styles and markup are both included when the module script is omitted.
             var result = Compile("""
                 <style>
                 .title { font-weight: bold; }
@@ -78,6 +83,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Compile_StyleResource_RejectsConfigurationOnlyUrlScheme() {
+            // Reject configuration-only URL schemes in embedded stylesheets.
             var exception = Assert.Throws<InvalidOperationException>(() =>
                 Compile("<style>.x{background:url(url:./image.png)}</style><template><p>content</p></template>"));
 
@@ -88,6 +94,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Compile_TemplateResource_RejectsConfigurationOnlyUrlScheme() {
+            // Reject configuration-only URL schemes in embedded template markup.
             var exception = Assert.Throws<InvalidOperationException>(() =>
                 Compile("<template><img src=\"url:./image.png\"></template>"));
 
@@ -98,6 +105,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Compile_BackticksSubstitutionsAndBackslashes_ProducesStaticTemplateLiterals() {
+            // Verify that generated template literals preserve backticks, substitution markers, and backslashes as text.
             var result = Compile("""
                 <style>.sample::before { content: "` ${style}"; background: url(C:\assets\image.png); }</style>
                 <template><pre>` ${template} C:\templates\sample</pre></template>
@@ -110,6 +118,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public void Compile_NonModuleScriptAndFalseExports_UsesOnlyRealModuleDefaultExport() {
+            // Verify that only the actual default export of the module script supplies the definition.
             var result = Compile("""
                 <script>const ignored = "export default { template: `ignored` }";</script>
                 <template><p>real</p></template>
@@ -130,6 +139,7 @@ namespace DProjects.XShell.Test {
         [InlineData("<template>x</template><script type=\"module\">export default {};</script><script type=\"module\">export default {};</script>", "multiple <script type=\"module\">")]
         [InlineData("<script type=\"module\">export default {};</script>", "exactly one <template>")]
         public void Compile_InvalidSectionCounts_Throws(string html, string message) {
+            // Verify that the single-file compiler rejects missing required sections or duplicate sections.
             var exception = Assert.Throws<InvalidOperationException>(() => Compile(html));
 
             Assert.Contains(message, exception.Message, StringComparison.OrdinalIgnoreCase);
@@ -139,6 +149,7 @@ namespace DProjects.XShell.Test {
         [InlineData("const value = 1;", "must contain a default export")]
         [InlineData("export default createDefinition();", "must be an object literal")]
         public void Compile_InvalidDefaultExport_Throws(string moduleScript, string message) {
+            // Verify that the single-file module script must export an object definition.
             var html = $"<template><p>content</p></template><script type=\"module\">{moduleScript}</script>";
 
             var exception = Assert.Throws<InvalidOperationException>(() => Compile(html));
@@ -152,6 +163,7 @@ namespace DProjects.XShell.Test {
         [InlineData("[\"template\"]: `existing`")]
         [InlineData("style")]
         public void Compile_ExistingHtmlOwnedProperty_Throws(string property) {
+            // Reject a module definition that declares a property owned by its HTML sections.
             var html = $"<template><p>content</p></template><script type=\"module\">const style = 'x'; export default {{ {property} }};</script>";
 
             var exception = Assert.Throws<InvalidOperationException>(() => Compile(html));
@@ -161,6 +173,7 @@ namespace DProjects.XShell.Test {
 
         // methods private
         private static ModuleFileCompiler.FileContent Compile(string html) {
+            // Compile the HTML resource using the selected module and render configuration.
             var config = new ModuleFileCompiler.Config {
                 Modules = new Dictionary<string, ModuleFileCompiler.ModuleConfig> {
                     ["test"] = new ModuleFileCompiler.ModuleConfig {

@@ -2,10 +2,12 @@ using System.Text;
 
 namespace DProjects.XShell.Services.Compilation {
 
+    // Normalizes module-relative resource references in authored stylesheets.
     internal class ModuleFileCompilerCss {
 
         // methods
         public ModuleFileCompiler.FileContent Compile(ModuleFileCompilerContext context, string css) {
+            // Compile the stylesheet with URLs resolved relative to its module resource.
             ArgumentNullException.ThrowIfNull(context);
             ArgumentNullException.ThrowIfNull(css);
 
@@ -114,14 +116,17 @@ namespace DProjects.XShell.Services.Compilation {
             index = tokenEnd + 1;
         }
         private static bool IsCommentStart(string css, int index) {
+            // Identify a CSS comment before interpreting the following source as a rule.
             return css[index] == '/' && index + 1 < css.Length && css[index + 1] == '*';
         }
         private static bool IsImportStart(string css, int index) {
+            // Recognize an import token without matching a longer CSS identifier.
             const string import = "@import";
             if (index + import.Length > css.Length || !css.AsSpan(index, import.Length).Equals(import, StringComparison.OrdinalIgnoreCase)) return false;
             return index + import.Length == css.Length || !IsIdentifierCharacter(css[index + import.Length]);
         }
         private static bool IsUrlFunctionStart(string css, int index, out int openingParenthesis) {
+            // Recognize a CSS URL function at a token boundary.
             openingParenthesis = -1;
             if (index > 0 && IsIdentifierCharacter(css[index - 1])) return false;
             const string url = "url";
@@ -134,6 +139,7 @@ namespace DProjects.XShell.Services.Compilation {
             return true;
         }
         private static bool IsIdentifierCharacter(char character) {
+            // Recognize characters that can continue an identifier.
             return character == '-' || character == '_' || character == '\\' || char.IsLetterOrDigit(character) || character >= 0x80;
         }
         private static int FindStringEnd(string css, int start) {

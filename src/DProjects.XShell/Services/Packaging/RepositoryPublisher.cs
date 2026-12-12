@@ -2,6 +2,7 @@ using DProjects.XShell.Services.Modules;
 
 namespace DProjects.XShell.Services.Packaging {
 
+    // Installs completed generations and commits repository selections under the publication lock.
     internal sealed class RepositoryPublisher {
 
         // fields
@@ -58,6 +59,7 @@ namespace DProjects.XShell.Services.Packaging {
             }
 
             async Task<IReadOnlyList<BuiltPackage>> PublishPackagesAsync(IReadOnlyList<BuiltPackage> packages) {
+                // Install completed packages before publishing their catalog selections.
                 cancellationToken.ThrowIfCancellationRequested();
 
                 // Validate every incoming target and resolve its actual manifest digest before merging the catalog.
@@ -168,8 +170,10 @@ namespace DProjects.XShell.Services.Packaging {
         }
 
         // methods private
-        private static bool PathsOverlap(string first, string second) =>
-            PhysicalPaths.IsInside(first, second) || PhysicalPaths.IsInside(second, first);
+        private static bool PathsOverlap(string first, string second) {
+            // Detect when one path addresses the same location as another or one of its descendants.
+            return PhysicalPaths.IsInside(first, second) || PhysicalPaths.IsInside(second, first);
+        }
         private static bool RequireUnredirectedDirectory(DirectoryInfo directory) {
             // Check ancestors before looking up an entry, including dangling redirections.
             if (directory.Parent is DirectoryInfo parent && !RequireUnredirectedDirectory(parent)) return false;
@@ -212,9 +216,12 @@ namespace DProjects.XShell.Services.Packaging {
             }
             directory.Delete(recursive: true);
         }
-        private static IOException UnexpectedStagingEntry(FileSystemInfo entry) =>
-            new($"Unexpected entry in Pack publication staging: '{entry.FullName}'. Inspect the staging directory and move the conflicting entry before retrying.");
+        private static IOException UnexpectedStagingEntry(FileSystemInfo entry) {
+            // Report an unrecognized entry in the reserved package staging directory.
+            return new($"Unexpected entry in Pack publication staging: '{entry.FullName}'. Inspect the staging directory and move the conflicting entry before retrying.");
+        }
         private static async Task CleanupTemporaryDirectoryAsync(DirectoryInfo directory, bool publication, Func<string, Task>? reportWarning) {
+            // Clear the reserved staging location so a later publication can start cleanly.
             try {
                 DeleteTemporaryDirectory(directory, publication);
             } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
@@ -228,6 +235,7 @@ namespace DProjects.XShell.Services.Packaging {
             } catch (Exception) { }
         }
         private static async Task CopyArtifactAsync(string source, string target, string name, CancellationToken cancellationToken) {
+            // Copy a completed package artifact into repository staging.
             await using var input = File.OpenRead(Path.Combine(source, name));
             await using var output = new FileStream(Path.Combine(target, name), FileMode.CreateNew, FileAccess.Write, FileShare.None);
             await input.CopyToAsync(output, cancellationToken);
@@ -287,9 +295,12 @@ namespace DProjects.XShell.Services.Packaging {
             }
             return false;
         }
-        private static Task WarnCleanupAsync(Func<string, Task>? reportWarning, string path, string reason) =>
-            reportWarning?.Invoke($"Warning: Could not clean up superseded generations at '{path}': {reason}") ?? Task.CompletedTask;
+        private static Task WarnCleanupAsync(Func<string, Task>? reportWarning, string path, string reason) {
+            // Report a cleanup failure without replacing the publication outcome.
+            return reportWarning?.Invoke($"Warning: Could not clean up superseded generations at '{path}': {reason}") ?? Task.CompletedTask;
+        }
         private static FileStream AcquireLock(string lockPath) {
+            // Serialize writers through the repository's publication lock.
             try {
                 return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             } catch (IOException exception) {
@@ -297,6 +308,7 @@ namespace DProjects.XShell.Services.Packaging {
             }
         }
         private static void RequireFilePath(string path) {
+            // Reject repository paths that cannot safely hold the required file.
             if (Directory.Exists(path)) throw new IOException($"Cannot publish index '{path}': a directory occupies its path.");
         }
         private static async Task WriteIndexAsync(string path, string temporary, string content, CancellationToken cancellationToken) {

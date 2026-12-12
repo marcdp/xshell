@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace DProjects.XShell.Endpoints {
 
+    // Prepares configured endpoints for dependency injection, route mapping, and mount authorization.
     internal sealed class EndpointRegistration(string field, string path, Type handler, object[] arguments, string? authorization, EndpointOpenApi? openApi) {
 
         // inner classes
@@ -21,9 +22,11 @@ namespace DProjects.XShell.Endpoints {
         internal bool PreservesMountAuthorization => handler == typeof(MeEndpoint) && authorization != null;
 
         // methods
-        internal bool MatchesOutsideGroup(HttpContext context) =>
-            !ReferenceEquals(context.GetEndpoint()?.Metadata.GetMetadata<EndpointRegistration>(), this) &&
+        internal bool MatchesOutsideGroup(HttpContext context) {
+            // Distinguish endpoints added outside the service route group.
+            return !ReferenceEquals(context.GetEndpoint()?.Metadata.GetMetadata<EndpointRegistration>(), this) &&
             (path.Length == 0 || context.Request.Path.StartsWithSegments(path));
+        }
         internal static EndpointRegistration[] Prepare(ServerConfiguration.Endpoint[] declarations,
             Dictionary<string, (JsonElement Value, string Source)> contributions) {
             // Validate mounts as literal paths before collecting client contributions.

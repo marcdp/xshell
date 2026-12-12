@@ -4,21 +4,21 @@ using DProjects.XShell.Services.Modules;
 
 namespace DProjects.XShell.Test {
 
+    // Checks static resource metadata extraction, inventory integration, and diagnostics for invalid authored definitions.
     public sealed class ResourceMetadataBuilderTests {
 
         // inner classes
         private sealed class TemporaryDirectory : IDisposable {
-
-            // props
             public string Root { get; } = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
 
-            // methods
             public void Write(string path, string content) {
+                // Write the write to the temporary fixture workspace.
                 var target = Path.Combine(Root, path);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 File.WriteAllText(target, content);
             }
             public void Dispose() {
+                // Delete the fixture's temporary files when it leaves scope.
                 if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
             }
         }
@@ -26,6 +26,7 @@ namespace DProjects.XShell.Test {
         // methods
         [Fact]
         public async Task JavaScriptResources_ExtractStaticMetadataWithComponentPrecedence() {
+            // Verify that JavaScript resources extract static metadata with component precedence.
             using var files = new TemporaryDirectory();
             files.Write("pages/nested/page.js", """
                 export default { meta: { title: `Page title`, description: "Line\nTwo", icon: 'x-page' } };
@@ -51,6 +52,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task HtmlAndMarkdownPages_UseAuthoredDefinitionsAndHeadings() {
+            // Verify that HTML and markdown pages use authored definitions and headings.
             using var files = new TemporaryDirectory();
             files.Write("pages/page.html", """
                 <template><p>Page</p></template>
@@ -72,6 +74,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task JsonResources_ExtractOnlySupportedMetadata() {
+            // Verify that JSON resources extract only supported metadata.
             using var files = new TemporaryDirectory();
             files.Write("contracts/example.json", """
                 { "label": "Example", "description": "Contract description", "icon": "x-example", "methods": { "run": {} } }
@@ -91,6 +94,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task ContractTags_AreCopiedForJavaScriptAndJsonResourcesInDeclarationOrder() {
+            // Verify that contract tags are copied for JavaScript and JSON resources in declaration order.
             using var files = new TemporaryDirectory();
             files.Write("pages/page.js", "export default { contract: { tags: ['navigation', 'settings'] }, meta: { title: 'Settings' } };");
             files.Write("components/x-chart.js", "export default { contract: { tags: [\"ui\", /* chart */ \"charts\"] } };");
@@ -111,6 +115,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task MissingAndEmptyContractTags_RemainDistinct() {
+            // Verify that missing and empty contract tags remain distinct.
             using var files = new TemporaryDirectory();
             files.Write("components/missing.js", "export default { contract: {} };");
             files.Write("components/empty.js", "export default { contract: { tags: [] } };");
@@ -134,6 +139,7 @@ namespace DProjects.XShell.Test {
         [InlineData("[\"data\", \"data\"]")]
         [InlineData("[\"\"]")]
         public async Task InvalidContractTags_ProducePathAndPropertyDiagnostics(string expression) {
+            // Verify that invalid contract tags produce path and property diagnostics.
             using var files = new TemporaryDirectory();
             files.Write("components/invalid.js", $"export default {{ contract: {{ tags: {expression} }} }};");
 
@@ -145,6 +151,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task InvalidJsonContractTags_ProducePathAndPropertyDiagnostics() {
+            // Verify that invalid JSON contract tags produce path and property diagnostics.
             using var files = new TemporaryDirectory();
             files.Write("contracts/invalid.json", "{ \"tags\": [\"storage\", \"storage\"] }");
 
@@ -157,6 +164,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task RepresentativeResources_ExposeAuthoredTags() {
+            // Verify that representative resources expose authored tags.
             var resources = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell");
             var builder = new ResourceMetadataBuilder();
 
@@ -192,6 +200,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task MissingMetadataAndOrdinaryFiles_RemainSmallAndOptional() {
+            // Verify that missing metadata and ordinary files remain small and optional.
             using var files = new TemporaryDirectory();
             files.Write("pages/plain.js", "export default { state: {} };");
             files.Write("pages/dynamic-contract.js", "export default { contract: createContract(), meta: { title: 'Dynamic contract' } };");
@@ -211,6 +220,7 @@ namespace DProjects.XShell.Test {
         [InlineData("export default { meta: getMeta() };", "meta")]
         [InlineData("export default { meta: { title: `Hello ${name}` } };", "meta.title")]
         public async Task DynamicJavaScriptMetadata_ProducesPathAndPropertyDiagnostic(string source, string property) {
+            // Verify that dynamic JavaScript metadata produces path and property diagnostic.
             using var files = new TemporaryDirectory();
             files.Write("pages/dynamic.js", source);
 
@@ -228,6 +238,7 @@ namespace DProjects.XShell.Test {
         [InlineData("export default { contract: {} };", "execute")]
         [InlineData("export default { contract: { execute: createExecute() } };", "execute")]
         public async Task InvalidCommandDefinitions_ProducePathAndShapeDiagnostics(string source, string expected) {
+            // Verify that invalid command definitions produce path and shape diagnostics.
             using var files = new TemporaryDirectory();
             files.Write("commands/run.js", source);
 
@@ -240,6 +251,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task QueryResources_AppearInFrameworkAndModuleInventories() {
+            // Verify that query resources appear in framework and module inventories.
             using var files = new TemporaryDirectory();
             files.Write("xshell/manifest.jsonc", """{ "xshell": { "version": "1.0.0" } }""");
             files.Write("sample/manifest.jsonc", """{ "modules": { "sample": { "version": "1.0.0" } } }""");
@@ -288,6 +300,7 @@ namespace DProjects.XShell.Test {
         [InlineData("export default { contract: { query: {} } };", "returns")]
         [InlineData("export default { contract: { query: { returns: returnType } } };", "returns")]
         public async Task InvalidQueryDefinitions_ProducePathAndShapeDiagnostics(string source, string expected) {
+            // Verify that invalid query definitions produce path and shape diagnostics.
             using var files = new TemporaryDirectory();
             files.Write("queries/find.js", source);
 
@@ -300,6 +313,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task InvalidRecognizedResources_ProduceSourceDiagnostics() {
+            // Verify that invalid recognized resources produce source diagnostics.
             using var files = new TemporaryDirectory();
             files.Write("contracts/invalid.json", "{ \"label\": 123 }");
             files.Write("pages/invalid.html", "<script type=\"module\">export default {};</script>");
@@ -317,6 +331,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task Enrichment_PreservesPhysicalValuesAndOrdering() {
+            // Verify that enrichment preserves physical values and ordering.
             using var files = new TemporaryDirectory();
             files.Write("pages/b.js", "export default { meta: { title: \"B\" } };");
             files.Write("a.txt", "alpha");
@@ -331,12 +346,14 @@ namespace DProjects.XShell.Test {
 
         // methods private
         private static void AssertMetadata(JsonObject? actual, string type, params (string Name, string Value)[] properties) {
+            // Compare the resource metadata and its properties with the expected descriptor.
             Assert.NotNull(actual);
             Assert.Equal(type, actual["type"]!.GetValue<string>());
             Assert.Equal(properties.Length + 1, actual.Count);
             foreach (var property in properties) Assert.Equal(property.Value, actual[property.Name]!.GetValue<string>());
         }
         private static string[] ReadTags(JsonObject? resource) {
+            // Read authored tags from the resource metadata used by the assertions.
             var tags = resource!["tags"];
             if (tags == null) return Array.Empty<string>();
             return tags!.AsArray().Select(tag => tag!.GetValue<string>()).ToArray();
