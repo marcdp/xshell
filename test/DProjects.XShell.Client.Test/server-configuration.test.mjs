@@ -196,13 +196,13 @@ test("the checked-in demo starts with its repository and API mounts", async () =
             assert.equal((await fetch(new URL(id + "/index.json", catalogUrl))).status, 404);
         }
         assert.deepEqual(metadata, {
-            id: "xshell-dev",
-            label: "XShell Development",
-            description: "Local development repository for the XShell demo.",
+            id: "xshell",
+            label: "XShell",
+            description: "XShell framework and modules.",
             author: "Marc Delos Poch",
             website: "https://github.com/marcdp/xshell",
             icon: "x-xshell",
-            tags: ["development"]
+            tags: ["framework"]
         });
         const html = await (await fetch(url + "/")).text();
         assert.match(html, /name="xshell:app.repository" content="\/_resources\/DProjects.XShell\/index.json"/);

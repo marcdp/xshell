@@ -1,9 +1,9 @@
 {
-    "id": "xshell-dev",
-    "label": "XShell Development",
-    "description": "Local development repository for the XShell demo.",
+    "id": "xshell",
+    "label": "XShell",
+    "description": "XShell framework and modules.",
     "author": "Marc Delos Poch",
     "website": "https://github.com/marcdp/xshell",
     "icon": "x-xshell",
-    "tags": ["development"]
+    "tags": ["framework"]
 }

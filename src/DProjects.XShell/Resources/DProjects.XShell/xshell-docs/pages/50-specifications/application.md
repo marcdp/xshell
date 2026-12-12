@@ -66,10 +66,10 @@ Bootstrap generates `config.app`; authored manifests must not use it as an appli
     "safeMode": false,
     "repositories": [
       {
-        "id": "xshell-dev",
+        "id": "xshell",
         "url": "https://example.test/demo/_resources/DProjects.XShell/index.json",
-        "label": "XShell Development",
-        "tags": ["development", "local"]
+        "label": "XShell",
+        "tags": ["framework"]
       }
     ],
     "environment": "Development"

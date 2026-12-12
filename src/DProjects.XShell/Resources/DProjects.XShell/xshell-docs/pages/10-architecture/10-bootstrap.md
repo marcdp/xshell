@@ -88,9 +88,9 @@ repository metadata. This example shows the same catalog shape used by Developme
 
 ```json
 {
-  "id": "xshell-dev",
-  "label": "XShell Development",
-  "tags": ["development", "local"],
+  "id": "xshell",
+  "label": "XShell",
+  "tags": ["framework"],
   "modules": {
     "x": {
       "versions": {

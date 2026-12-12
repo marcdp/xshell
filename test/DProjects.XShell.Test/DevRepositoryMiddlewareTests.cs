@@ -800,28 +800,39 @@ namespace DProjects.XShell.Test {
                 """;
             workspace.Write("resources/index.json", authored);
             var root = workspace.PathFor("resources");
+            var indexPath = workspace.PathFor("resources/index.json");
+            var authoredBytes = File.ReadAllBytes(indexPath);
 
-            var response = await SendAsync(root, "/_resources/index.json");
-            var head = await SendAsync(root, "/_resources/index.json", HttpMethods.Head);
-            using var index = JsonDocument.Parse(response.Text);
+            // Both URL casings must generate the same catalog from the single authored file.
+            string? expectedCatalog = null;
+            foreach (var requestPath in new[] { "/_resources/index.json", "/_resources/INDEX.JSON" }) {
+                var response = await SendAsync(root, requestPath);
+                var head = await SendAsync(root, requestPath, HttpMethods.Head);
+                Assert.Equal(200, response.StatusCode);
+                Assert.Equal(200, head.StatusCode);
+                Assert.Equal("application/json", response.ContentType);
+                Assert.Equal(response.ContentType, head.ContentType);
+                Assert.Equal(response.Body.Length, response.Headers.ContentLength);
+                Assert.Equal(response.Body.Length, head.Headers.ContentLength);
+                Assert.Empty(head.Body);
+                AssertNoCache(response);
+                AssertNoCache(head);
+                expectedCatalog ??= response.Text;
+                Assert.Equal(expectedCatalog, response.Text);
 
-            Assert.Equal(200, response.StatusCode);
-            Assert.Equal(200, head.StatusCode);
-            Assert.Equal(response.Body.Length, head.Headers.ContentLength);
-            Assert.Equal(response.ContentType, head.ContentType);
-            Assert.Empty(head.Body);
-            AssertNoCache(response);
-            AssertNoCache(head);
-            Assert.Equal("xshell-dev", index.RootElement.GetProperty("id").GetString());
-            Assert.Equal("Development", index.RootElement.GetProperty("label").GetString());
-            Assert.Equal("Local modules.", index.RootElement.GetProperty("description").GetString());
-            Assert.Equal("XShell Team", index.RootElement.GetProperty("author").GetString());
-            Assert.Equal("https://example.test", index.RootElement.GetProperty("website").GetString());
-            Assert.Equal("x-module", index.RootElement.GetProperty("icon").GetString());
-            Assert.Equal(["local", "development"], index.RootElement.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()));
-            Assert.Equal("demo/0.9.0.dev/manifest.json", index.RootElement.GetProperty("modules").GetProperty("demo")
-                .GetProperty("versions").GetProperty("0.9.0").GetProperty("url").GetString());
-            Assert.Equal(authored, File.ReadAllText(workspace.PathFor("resources/index.json")));
+                // Check the generated selections alongside all authored metadata.
+                using var index = JsonDocument.Parse(response.Text);
+                Assert.Equal("xshell-dev", index.RootElement.GetProperty("id").GetString());
+                Assert.Equal("Development", index.RootElement.GetProperty("label").GetString());
+                Assert.Equal("Local modules.", index.RootElement.GetProperty("description").GetString());
+                Assert.Equal("XShell Team", index.RootElement.GetProperty("author").GetString());
+                Assert.Equal("https://example.test", index.RootElement.GetProperty("website").GetString());
+                Assert.Equal("x-module", index.RootElement.GetProperty("icon").GetString());
+                Assert.Equal(["local", "development"], index.RootElement.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()));
+                Assert.Equal("demo/0.9.0.dev/manifest.json", index.RootElement.GetProperty("modules").GetProperty("demo")
+                    .GetProperty("versions").GetProperty("0.9.0").GetProperty("url").GetString());
+                Assert.Equal(authoredBytes, File.ReadAllBytes(indexPath));
+            }
 
             // Read fresh metadata and rediscover the module after the source changes.
             const string updatedMetadata = """{ "label": "Updated" }""";

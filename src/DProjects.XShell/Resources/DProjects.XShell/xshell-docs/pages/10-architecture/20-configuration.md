@@ -87,7 +87,7 @@ Bootstrap generates, rather than authors, `config.app`:
     "baseUrl": "https://example.test/demo/",
     "params": { "tenant": "acme" },
     "repositories": [
-      { "id": "xshell-dev", "url": "https://example.test/demo/_resources/DProjects.XShell/index.json", "tags": ["development", "local"] }
+      { "id": "xshell", "url": "https://example.test/demo/_resources/DProjects.XShell/index.json", "tags": ["framework"] }
     ],
     "environment": "Development"
   }
