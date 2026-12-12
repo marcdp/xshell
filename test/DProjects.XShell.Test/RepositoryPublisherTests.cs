@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-using DProjects.XShell.Configuration;
+using DProjects.XShell.Services;
 using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
@@ -23,7 +23,7 @@ namespace DProjects.XShell.Test {
             byte[]? manifest = null, archive = null;
             var result = await publisher.PublishAsync(repository, async (workspace, _) => {
                 first = workspace;
-                var systemTemp = ServerConfigurationContext.ResolveLinks(new DirectoryInfo(Path.GetTempPath()));
+                var systemTemp = PhysicalPaths.ResolveLinks(new DirectoryInfo(Path.GetTempPath()));
                 Assert.Equal(Path.Combine(systemTemp, "xshell", "pack"), Path.GetDirectoryName(first));
                 Assert.False(Directory.Exists(staging));
                 Assert.Throws<IOException>(() => {

@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
+using DProjects.XShell.Services;
 
 namespace DProjects.XShell.Configuration {
 
@@ -31,9 +32,9 @@ namespace DProjects.XShell.Configuration {
             string text;
             string resolvedPath;
             try {
-                if (NonFilePath(path)) throw new ArgumentException();
+                if (PhysicalPaths.HasUriScheme(path)) throw new ArgumentException();
                 path = Path.GetFullPath(path);
-                resolvedPath = ServerConfigurationContext.ResolveLinks(new FileInfo(path));
+                resolvedPath = PhysicalPaths.ResolveLinks(new FileInfo(path));
                 text = await File.ReadAllTextAsync(path, cancellationToken);
             } catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) {
                 throw new ServerConfigurationException("The file specified by --config does not exist.");
@@ -89,12 +90,6 @@ namespace DProjects.XShell.Configuration {
             var path = exception.Path;
             return field == null ? path ?? "$" : path?.StartsWith('$') == true ? field + path[1..] : field;
         }
-
-        [GeneratedRegex(@"\A[a-zA-Z][a-zA-Z0-9+.-]*:")]
-        private static partial Regex Scheme();
-
-        private static bool NonFilePath(string path) => Scheme().IsMatch(path) && !(OperatingSystem.IsWindows() && path.Length > 2 &&
-            path[1] == ':' && (path[2] == '/' || path[2] == '\\'));
 
         private sealed partial class EnvironmentStringConverter : JsonConverter<string> {
 

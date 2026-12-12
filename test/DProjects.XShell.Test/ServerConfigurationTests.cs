@@ -8,6 +8,46 @@ namespace DProjects.XShell.Test {
 
     public sealed class ServerConfigurationTests {
 
+        [Theory]
+        [InlineData("https://example.test/server.jsonc")]
+        [InlineData("file:///etc/server.jsonc")]
+        [InlineData("provider+v1.0:server.jsonc")]
+        public async Task PhysicalPaths_RejectSchemePrefixes(string path) {
+            // Both callers reject schemes while retaining their own diagnostics.
+            var fileError = await Assert.ThrowsAsync<ServerConfigurationException>(() =>
+                ServerConfigurationLoader.LoadAsync(path, TestContext.Current.CancellationToken));
+            Assert.Equal("--config must specify a valid filesystem path.", fileError.Message);
+
+            var directoryError = Assert.Throws<ArgumentException>("directory", () =>
+                PhysicalPaths.ResolvePhysicalDirectory(path, Path.GetTempPath()));
+            Assert.StartsWith("Expected a physical directory.", directoryError.Message);
+        }
+
+        [Theory]
+        [InlineData("C:/server.jsonc", true)]
+        [InlineData(@"C:\server.jsonc", true)]
+        [InlineData("C:server.jsonc", false)]
+        public void PhysicalPaths_RecognizeRootedDrivePathsOnlyOnWindows(string path, bool rooted) {
+            // Drive-relative paths still match the scheme prefix on Windows.
+            Assert.Equal(!(rooted && OperatingSystem.IsWindows()), PhysicalPaths.HasUriScheme(path));
+        }
+
+        [Fact]
+        public async Task PhysicalPaths_AllowEmbeddedSchemeMarkerOnlyForConfigFilesOnUnix() {
+            Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows does not support colons in directory names.");
+            using var workspace = new ConfigFile("{}");
+            var directory = System.IO.Directory.CreateDirectory(Path.Combine(workspace.Directory, "local:"));
+            var file = Path.Combine(directory.FullName, "server.jsonc");
+            await File.WriteAllTextAsync(file, "{}", TestContext.Current.CancellationToken);
+
+            // An embedded marker is a valid Unix file path after normalization.
+            var (_, context) = await ServerConfigurationLoader.LoadAsync(directory.FullName + "//server.jsonc", TestContext.Current.CancellationToken);
+            Assert.Equal(file, context.SelectedPath);
+            var directoryError = Assert.Throws<ArgumentException>("directory", () =>
+                PhysicalPaths.ResolvePhysicalDirectory(directory.FullName + "//", workspace.Directory));
+            Assert.StartsWith("Expected a physical directory.", directoryError.Message);
+        }
+
         [Fact]
         public void Deserialize_BindsCombinedFlagsFromCaseInsensitiveNames() {
             // Exercise the same enum binding with an options type unrelated to filesystem permissions.

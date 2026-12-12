@@ -445,7 +445,7 @@ namespace DProjects.XShell.Test {
                 .ToArray();
         }
         private static string GetBootstrapPath() {
-            var projectDirectory = typeof(Extensions).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            var projectDirectory = typeof(XShellExtensions).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                 .Single(attribute => attribute.Key == "ProjectDirectory").Value!;
             return Path.Combine(projectDirectory, "Resources", "DProjects.XShell", "bootstrap");
         }

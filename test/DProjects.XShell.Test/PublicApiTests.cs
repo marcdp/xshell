@@ -8,7 +8,7 @@ namespace DProjects.XShell.Test {
         // methods
         [Fact]
         public void ExportedTypes_PreserveHostAndXTemplateApisWithoutImplementationTypes() {
-            var assembly = typeof(Extensions).Assembly;
+            var assembly = typeof(XShellExtensions).Assembly;
             var exportedNames = assembly.GetExportedTypes().Select(GetRequiredFullName).ToHashSet(StringComparer.Ordinal);
 
             Assert.Null(assembly.GetType("DProjects.XShell.Services.BoostrapFilesBuilder"));
@@ -16,7 +16,7 @@ namespace DProjects.XShell.Test {
             // keep host and documented renderer extension points available to applications
             Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.DevelopmentMiddleware.Options)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.StaticFilesMiddleware.Options)), exportedNames);
-            Assert.Contains(GetRequiredFullName(typeof(Extensions)), exportedNames);
+            Assert.Contains(GetRequiredFullName(typeof(XShellExtensions)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.XShellWebMiddleware.Options)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(DProjects.XShell.Middlewares.TempMiddleware.Options)), exportedNames);
             Assert.Contains(GetRequiredFullName(typeof(Commands.Server)), exportedNames);

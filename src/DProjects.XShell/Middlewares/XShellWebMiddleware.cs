@@ -36,7 +36,7 @@ namespace DProjects.XShell.Middlewares {
 
         // ctor
         public XShellWebMiddleware(RequestDelegate next, Options options, IHostEnvironment environment,
-            [FromKeyedServices(MiddlewareRegistration.ClientConfigurationKey)] IReadOnlyDictionary<string, JsonElement> contributions,
+            [FromKeyedServices(ClientConfiguration.Key)] IReadOnlyDictionary<string, JsonElement> contributions,
             ServerConfigurationContext? configuration = null) {
             // Validate application options and merge client settings before loading bundled resources.
             Validate(options);
@@ -46,9 +46,9 @@ namespace DProjects.XShell.Middlewares {
             mEnvironment = environment.EnvironmentName;
             mDevelopment = environment.IsDevelopment();
             var bootstrap = Path.Combine(GetResourcePath(mDevelopment), "bootstrap");
-            mBootstrapPath = ServerConfigurationContext.ResolveLinks(new DirectoryInfo(bootstrap));
-            if (configuration != null && (ServerConfigurationContext.IsInside(configuration.SelectedPath, bootstrap) ||
-                ServerConfigurationContext.IsInside(configuration.FilePath, mBootstrapPath))) {
+            mBootstrapPath = PhysicalPaths.ResolveLinks(new DirectoryInfo(bootstrap));
+            if (configuration != null && (PhysicalPaths.IsInside(configuration.SelectedPath, bootstrap) ||
+                PhysicalPaths.IsInside(configuration.FilePath, mBootstrapPath))) {
                 throw new ServerConfigurationException("XShellWebMiddleware: Place the server configuration outside the bundled bootstrap directory.");
             }
 
@@ -79,8 +79,8 @@ namespace DProjects.XShell.Middlewares {
             // Serve known bootstrap files before considering SPA fallback.
             if (path != "/index.html" && mBootstrapFiles.TryGetValue(path, out var content)) {
                 if (mDevelopment && path.EndsWith(".js", StringComparison.OrdinalIgnoreCase)) {
-                    var file = ServerConfigurationContext.ResolveLinks(new FileInfo(BootstrapFilesBuilder.GetBootstrapFilePath(mBootstrapPath, path)));
-                    if (!ServerConfigurationContext.IsInside(file, BootstrapFilesBuilder.GetBootstrapFileRoot(mBootstrapPath, path))) {
+                    var file = PhysicalPaths.ResolveLinks(new FileInfo(BootstrapFilesBuilder.GetBootstrapFilePath(mBootstrapPath, path)));
+                    if (!PhysicalPaths.IsInside(file, BootstrapFilesBuilder.GetBootstrapFileRoot(mBootstrapPath, path))) {
                         await mNext(context);
                         return;
                     }
@@ -108,10 +108,10 @@ namespace DProjects.XShell.Middlewares {
             // Exact app settings override contributions. Parent and child paths would depend on application order.
             var result = new Dictionary<string, JsonElement>(contributions, StringComparer.Ordinal);
             foreach (var (path, value) in client) {
-                if (!MiddlewareRegistration.IsValidClientConfigurationPath(path) || !MiddlewareRegistration.IsValidClientConfigurationValue(value)) {
+                if (!ClientConfiguration.IsValidPath(path) || !ClientConfiguration.IsValidValue(value)) {
                     throw new ServerConfigurationException("XShellWebMiddleware options.client: Expected safe dotted paths and JSON values. Host app metadata is reserved.");
                 }
-                if (result.Keys.Any(other => MiddlewareRegistration.ClientPathsOverlap(path, other))) {
+                if (result.Keys.Any(other => ClientConfiguration.PathsOverlap(path, other))) {
                     throw new ServerConfigurationException("XShellWebMiddleware options.client: A client setting overlaps a parent or child path.");
                 }
                 result[path] = value.Clone();

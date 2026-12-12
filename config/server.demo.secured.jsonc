@@ -5,32 +5,6 @@
 
     // auth
     "auth": {
-        // local identities and their API key enrollments
-        "identityStore": {
-            "handler": "DProjects.XShell.Services.Auth.IdentityStore.JsonIdentityStoreRegistrar",
-            "options": {
-                "issuer": "${env:XSHELL_DEMO_ORIGIN}",
-                "identities": {
-                    "test-user": {
-                        "enabled": true,
-                        "claims": [
-                            {"type": "name", "value": "Test User"},
-                            {"type": "role", "value": "admin"}
-                        ],
-                        "credentials": {
-                            "apiKeys": [
-                                {
-                                    "id": "test-key",
-                                    "scheme": "api-key",
-                                    "secretHash": "zJSii9o1mSb7+mB8Cuu+kWngTu/voFu5x5bsDqLGGlk=" // SHA-256 of the fixed localhost demo key
-                                }
-                            ]
-                        }
-                    }
-                }
-            }
-        },
-
         // authentication schemes available
         "authentication": {
             "schemes": {
@@ -55,6 +29,31 @@
                     "schemes": ["api-key"],
                     "requireAuthenticatedUser": true,
                     "roles": ["admin"]
+                }
+            }
+        },
+        // local identities and their API key enrollments
+        "identityStore": {
+            "handler": "DProjects.XShell.Services.Auth.IdentityStore.JsonIdentityStoreRegistrar",
+            "options": {
+                "issuer": "${env:XSHELL_DEMO_ORIGIN}",
+                "identities": {
+                    "test-user": {
+                        "enabled": true,
+                        "claims": [
+                            {"type": "name", "value": "Test User"},
+                            {"type": "role", "value": "admin"}
+                        ],
+                        "credentials": {
+                            "apiKeys": [
+                                {
+                                    "id": "test-key",
+                                    "scheme": "api-key",
+                                    "secretHash": "zJSii9o1mSb7+mB8Cuu+kWngTu/voFu5x5bsDqLGGlk=" // SHA-256 of the fixed localhost demo key
+                                }
+                            ]
+                        }
+                    }
                 }
             }
         }

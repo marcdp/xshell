@@ -138,10 +138,11 @@ manifests, put `files` on module references, or contribute `xshell.files` from m
 
 ## Server-side project and service organization
 
-- Keep the application entry point, assembly declarations, project definition, and primary hosting integration extensions at the project root.
+- Keep the application entry point, assembly declarations, project definition, and `XShellExtensions.cs` at the project root.
 - Organize cohesive subsystems into responsibility-based directories. Keep supporting types alongside their owning subsystem.
 - Keep server configuration contracts, loading, context, and configured-type resolution together under `Configuration/`.
-- Keep independent, single-file services directly under `Services/`.
+- Keep independent, single-file services directly under `Services/`. Keep shared physical filesystem and HTTP request path operations separate.
+- Delegate client configuration processing from middleware registration to the dedicated client configuration implementation.
 - Align namespaces with their corresponding directories, including for public types.
 - Keep shared implementation outside public extension classes when it falls outside their primary responsibility.
 - Split files or add directory levels only when justified by subsystem complexity.

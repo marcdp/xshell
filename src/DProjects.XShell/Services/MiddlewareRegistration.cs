@@ -18,16 +18,10 @@ namespace DProjects.XShell.Services {
 
         internal sealed record Prepared(MiddlewareRegistration[] Registrations, IReadOnlyDictionary<string, JsonElement> ClientConfiguration);
 
-        // consts
-        internal const string ClientConfigurationKey = "DProjects.XShell.ClientConfiguration";
-
         internal string? Authorization => authorization;
         private FilesystemHttpMiddleware.Options? FilesystemOptions => arguments.FirstOrDefault() as FilesystemHttpMiddleware.Options;
         internal string? FilesystemPolicy => FilesystemOptions is { AllowAnonymous: false } options &&
             !string.IsNullOrEmpty(options.AuthorizationPolicy) ? options.AuthorizationPolicy : null;
-
-        // vars
-        private static readonly JsonSerializerOptions ClientJsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
         // methods
         internal static Prepared Prepare(ServerConfiguration.Middleware[] declarations) {
@@ -43,7 +37,7 @@ namespace DProjects.XShell.Services {
                 var mountPath = new PathString(declaration.Path);
                 var optionsType = type.GetNestedType("Options", BindingFlags.Public | BindingFlags.NonPublic);
                 var arguments = BindArguments(type, optionsType, declaration.Options, field);
-                CollectClientConfiguration(type, optionsType, declaration.Path, arguments, index, contributions);
+                ClientConfiguration.Collect(type, optionsType, declaration.Path, arguments, index, contributions);
                 registrations[index] = new MiddlewareRegistration(type, mountPath, arguments, dependencies, declaration.Authorization);
             }
             return new Prepared(registrations, contributions.ToDictionary(item => item.Key, item => item.Value.Value, StringComparer.Ordinal).AsReadOnly());
@@ -66,9 +60,9 @@ namespace DProjects.XShell.Services {
                 try {
                     directory = registration.GetPhysicalDirectory(baseDirectory, environment.IsDevelopment());
                     if (directory == null) continue;
-                    var physicalPath = ServerConfigurationContext.ResolveLinks(new DirectoryInfo(directory));
-                    if (filesystem != null && configuration != null && (ServerConfigurationContext.IsInside(configuration.SelectedPath, directory) ||
-                        ServerConfigurationContext.IsInside(configuration.FilePath, physicalPath))) {
+                    var physicalPath = PhysicalPaths.ResolveLinks(new DirectoryInfo(directory));
+                    if (filesystem != null && configuration != null && (PhysicalPaths.IsInside(configuration.SelectedPath, directory) ||
+                        PhysicalPaths.IsInside(configuration.FilePath, physicalPath))) {
                         throw new ServerConfigurationException("A hosted filesystem must not contain the private server configuration file.");
                     }
                     directory = physicalPath;
@@ -76,7 +70,7 @@ namespace DProjects.XShell.Services {
                     throw new ServerConfigurationException("Could not validate a middleware resource directory.");
                 }
                 if (hasProtectedMounts && roots.Any(root => !string.Equals(root.Policy, registration.Authorization, StringComparison.OrdinalIgnoreCase) &&
-                    (ServerConfigurationContext.IsInside(directory, root.Directory) || ServerConfigurationContext.IsInside(root.Directory, directory)))) {
+                    (PhysicalPaths.IsInside(directory, root.Directory) || PhysicalPaths.IsInside(root.Directory, directory)))) {
                     throw new ServerConfigurationException("Overlapping middleware resource directories must use the same authorization policy.");
                 }
                 roots.Add((directory, registration.Authorization));
@@ -149,7 +143,7 @@ namespace DProjects.XShell.Services {
                 _ => null
             };
             if (directory == null) return null;
-            return ServerConfigurationContext.ResolvePhysicalDirectory(directory, baseDirectory);
+            return PhysicalPaths.ResolvePhysicalDirectory(directory, baseDirectory);
         }
 
         private static void ValidateMiddlewares(ServerConfiguration.Middleware[] middlewares) {
@@ -173,76 +167,6 @@ namespace DProjects.XShell.Services {
                 }
             }
         }
-
-        private static void CollectClientConfiguration(Type type, Type? optionsType, string mountPath, object[] arguments, int index,
-            Dictionary<string, (JsonElement Value, int Index)> contributions) {
-            // Invoke the public convention once with the same options instance used for activation.
-            var field = $"middlewares[{index}].GetClientConfiguration";
-            Dictionary<string, object?> values;
-            try {
-                var methods = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static |
-                    BindingFlags.Instance | BindingFlags.FlattenHierarchy).Where(method => method.Name == "GetClientConfiguration").ToArray();
-                if (methods.Length == 0) return;
-                var method = methods[0];
-                Type[] expected = optionsType == null ? [typeof(string)] : [typeof(string), optionsType];
-                if (methods.Length != 1 || !method.IsPublic || !method.IsStatic || method.IsGenericMethod ||
-                    method.ReturnType != typeof(Dictionary<string, object?>) ||
-                    !method.GetParameters().Select(parameter => parameter.ParameterType).SequenceEqual(expected)) {
-                    throw new ServerConfigurationException($"{field}: Expected one public static method returning Dictionary<string, object?> and taking the mount path and, when applicable, the nested Options type.");
-                }
-                values = (Dictionary<string, object?>?)method.Invoke(null, [mountPath, .. arguments]) ??
-                    throw new ServerConfigurationException($"{field}: Expected a non-null configuration dictionary.");
-            } catch (TargetInvocationException exception) when (exception.InnerException is OperationCanceledException cancellation) {
-                ExceptionDispatchInfo.Capture(cancellation).Throw();
-                throw;
-            } catch (Exception exception) when (exception is not (ServerConfigurationException or OperationCanceledException)) {
-                throw new ServerConfigurationException($"{field}: Could not collect client configuration. Check the contribution method.");
-            }
-
-            // Snapshot only explicitly returned data and compose it before considering application overrides.
-            foreach (var (path, value) in values) {
-                if (!IsValidClientConfigurationPath(path)) {
-                    throw new ServerConfigurationException($"{field}: Expected a safe dotted path relative to config.xshell. Host metadata is reserved.");
-                }
-                JsonElement snapshot;
-                try {
-                    snapshot = JsonSerializer.SerializeToElement(value, ClientJsonOptions);
-                } catch (Exception exception) when (exception is not OperationCanceledException) {
-                    throw new ServerConfigurationException($"{field}: Value at '{path}' could not be serialized as JSON.");
-                }
-                if (!IsValidClientConfigurationValue(snapshot)) {
-                    throw new ServerConfigurationException($"{field}: Value at '{path}' contains a forbidden object property.");
-                }
-                if (contributions.TryGetValue(path, out var existing)) {
-                    if (JsonElement.DeepEquals(existing.Value, snapshot)) continue;
-                    throw new ServerConfigurationException($"{field}: Conflicting contribution at '{path}' from middlewares[{existing.Index}].");
-                }
-                foreach (var (otherPath, other) in contributions) {
-                    if (ClientPathsOverlap(path, otherPath)) {
-                        throw new ServerConfigurationException($"{field}: Contribution at '{path}' overlaps '{otherPath}' from middlewares[{other.Index}].");
-                    }
-                }
-                contributions.Add(path, (snapshot, index));
-            }
-        }
-
-        internal static bool IsValidClientConfigurationPath(string path) =>
-            path is not ("app" or "xshell") &&
-            !path.StartsWith("app.", StringComparison.Ordinal) && !path.StartsWith("xshell.", StringComparison.Ordinal) &&
-            !path.Split('.').Any(part => part.Length == 0 || IsUnsafeClientKey(part));
-
-        internal static bool ClientPathsOverlap(string first, string second) =>
-            first.StartsWith(second + ".", StringComparison.Ordinal) || second.StartsWith(first + ".", StringComparison.Ordinal);
-
-        internal static bool IsValidClientConfigurationValue(JsonElement value) => value.ValueKind switch {
-            JsonValueKind.Object => value.EnumerateObject().All(property =>
-                !IsUnsafeClientKey(property.Name) && IsValidClientConfigurationValue(property.Value)),
-            JsonValueKind.Array => value.EnumerateArray().All(IsValidClientConfigurationValue),
-            JsonValueKind.Undefined => false,
-            _ => true
-        };
-
-        private static bool IsUnsafeClientKey(string key) => key is "__proto__" or "prototype" or "constructor";
 
         private RequestDelegate BuildPrivateMiddleware(IApplicationBuilder app, RequestDelegate next, string field) {
             // Keep native activation and report only sanitized startup errors.

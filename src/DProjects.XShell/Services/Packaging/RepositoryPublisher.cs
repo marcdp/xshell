@@ -1,4 +1,3 @@
-using DProjects.XShell.Configuration;
 using DProjects.XShell.Services.Modules;
 
 namespace DProjects.XShell.Services.Packaging {
@@ -38,9 +37,9 @@ namespace DProjects.XShell.Services.Packaging {
             // Recover only the reserved sibling and allocate a private workspace for this execution.
             var staging = new DirectoryInfo(Path.Combine(parent, $".{Path.GetFileName(repositoryPath)}.pack.tmp"));
             // Resolve system temp aliases before reserving the XShell workspace hierarchy.
-            var systemTemp = ServerConfigurationContext.ResolveLinks(new DirectoryInfo(Path.GetTempPath()));
+            var systemTemp = PhysicalPaths.ResolveLinks(new DirectoryInfo(Path.GetTempPath()));
             var workspaceRoot = new DirectoryInfo(Path.Combine(systemTemp, "xshell", "pack"));
-            if (sourcePath != null) sourcePath = ServerConfigurationContext.ResolveLinks(new DirectoryInfo(sourcePath));
+            if (sourcePath != null) sourcePath = PhysicalPaths.ResolveLinks(new DirectoryInfo(sourcePath));
             if (PathsOverlap(workspaceRoot.FullName, repositoryPath) || PathsOverlap(workspaceRoot.FullName, staging.FullName) ||
                 (sourcePath != null && (PathsOverlap(staging.FullName, sourcePath) || PathsOverlap(workspaceRoot.FullName, sourcePath)))) {
                 throw new IOException("Pack source and repository paths must be separate from the reserved temporary directories.");
@@ -153,7 +152,7 @@ namespace DProjects.XShell.Services.Packaging {
 
         // private methods
         private static bool PathsOverlap(string first, string second) =>
-            ServerConfigurationContext.IsInside(first, second) || ServerConfigurationContext.IsInside(second, first);
+            PhysicalPaths.IsInside(first, second) || PhysicalPaths.IsInside(second, first);
 
         private static bool RequireUnredirectedDirectory(DirectoryInfo directory) {
             // Check ancestors before looking up an entry, including dangling redirections.
@@ -267,7 +266,7 @@ namespace DProjects.XShell.Services.Packaging {
 
                     // Skip redirected paths or contents before deleting the recognized generation.
                     try {
-                        if (!ServerConfigurationContext.IsInside(generation.FullName, module.FullName) ||
+                        if (!PhysicalPaths.IsInside(generation.FullName, module.FullName) ||
                             HasRedirectedPath(generation) || ContainsRedirectedEntry(generation)) {
                             throw new IOException("The generation path or contents cannot be safely removed.");
                         }

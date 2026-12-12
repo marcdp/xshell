@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using DProjects.XShell.Configuration;
 using DProjects.XShell.Middlewares;
 
 namespace DProjects.XShell.Services {
@@ -28,8 +27,8 @@ namespace DProjects.XShell.Services {
             foreach (var resource in ProfileSupport) {
                 var path = SupportPrefix + resource;
                 var root = GetBootstrapFileRoot(bootstrapPath, path);
-                var file = ServerConfigurationContext.ResolveLinks(new FileInfo(GetBootstrapFilePath(bootstrapPath, path)));
-                if (!ServerConfigurationContext.IsInside(file, root)) {
+                var file = PhysicalPaths.ResolveLinks(new FileInfo(GetBootstrapFilePath(bootstrapPath, path)));
+                if (!PhysicalPaths.IsInside(file, root)) {
                     throw new InvalidOperationException("A profile bootstrap resource escapes the bundled resource directory.");
                 }
                 result.Add(path, File.ReadAllText(file));

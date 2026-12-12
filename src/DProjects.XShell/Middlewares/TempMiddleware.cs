@@ -1,5 +1,6 @@
 using DProjects.Utils;
 using DProjects.XShell.Configuration;
+using DProjects.XShell.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Net.Http.Headers;
@@ -32,11 +33,11 @@ namespace DProjects.XShell.Middlewares {
             mOptions = options;
             if (options.ExpirationTime <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(options.ExpirationTime));
             if (options.FileSizeLimit <= 0) throw new ArgumentOutOfRangeException(nameof(options.FileSizeLimit));
-            mStorageDirectory = ServerConfigurationContext.ResolvePhysicalDirectory(options.Directory, configuration?.DirectoryPath ?? environment.ContentRootPath);
+            mStorageDirectory = PhysicalPaths.ResolvePhysicalDirectory(options.Directory, configuration?.DirectoryPath ?? environment.ContentRootPath);
 
             // Keep the private configuration outside the storage tree and check directory writability.
             var directory = Directory.CreateDirectory(mStorageDirectory);
-            if (configuration != null && IsInside(configuration.FilePath, ServerConfigurationContext.ResolveLinks(directory))) {
+            if (configuration != null && IsInside(configuration.FilePath, PhysicalPaths.ResolveLinks(directory))) {
                 throw new ArgumentException("Temporary storage must not contain the private server configuration file.", nameof(options.Directory));
             }
             using (new FileStream(Path.Combine(mStorageDirectory, Guid.NewGuid().ToString("N") + ".probe"), FileMode.CreateNew,

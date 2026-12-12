@@ -1,0 +1,88 @@
+using System.Reflection;
+using System.Runtime.ExceptionServices;
+using System.Text.Json;
+using DProjects.XShell.Configuration;
+
+namespace DProjects.XShell.Services {
+
+    internal static class ClientConfiguration {
+
+        // consts
+        internal const string Key = "DProjects.XShell.ClientConfiguration";
+
+        // vars
+        private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+        // methods
+        internal static void Collect(Type type, Type? optionsType, string mountPath, object[] arguments, int index,
+            Dictionary<string, (JsonElement Value, int Index)> contributions) {
+            // Invoke the public convention once with the same options instance used for activation.
+            var field = $"middlewares[{index}].GetClientConfiguration";
+            Dictionary<string, object?> values;
+            try {
+                var methods = type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static |
+                    BindingFlags.Instance | BindingFlags.FlattenHierarchy).Where(method => method.Name == "GetClientConfiguration").ToArray();
+                if (methods.Length == 0) return;
+                var method = methods[0];
+                Type[] expected = optionsType == null ? [typeof(string)] : [typeof(string), optionsType];
+                if (methods.Length != 1 || !method.IsPublic || !method.IsStatic || method.IsGenericMethod ||
+                    method.ReturnType != typeof(Dictionary<string, object?>) ||
+                    !method.GetParameters().Select(parameter => parameter.ParameterType).SequenceEqual(expected)) {
+                    throw new ServerConfigurationException($"{field}: Expected one public static method returning Dictionary<string, object?> and taking the mount path and, when applicable, the nested Options type.");
+                }
+                values = (Dictionary<string, object?>?)method.Invoke(null, [mountPath, .. arguments]) ??
+                    throw new ServerConfigurationException($"{field}: Expected a non-null configuration dictionary.");
+            } catch (TargetInvocationException exception) when (exception.InnerException is OperationCanceledException cancellation) {
+                ExceptionDispatchInfo.Capture(cancellation).Throw();
+                throw;
+            } catch (Exception exception) when (exception is not (ServerConfigurationException or OperationCanceledException)) {
+                throw new ServerConfigurationException($"{field}: Could not collect client configuration. Check the contribution method.");
+            }
+
+            // Snapshot only explicitly returned data and compose it before considering application overrides.
+            foreach (var (path, value) in values) {
+                if (!IsValidPath(path)) {
+                    throw new ServerConfigurationException($"{field}: Expected a safe dotted path relative to config.xshell. Host metadata is reserved.");
+                }
+                JsonElement snapshot;
+                try {
+                    snapshot = JsonSerializer.SerializeToElement(value, JsonOptions);
+                } catch (Exception exception) when (exception is not OperationCanceledException) {
+                    throw new ServerConfigurationException($"{field}: Value at '{path}' could not be serialized as JSON.");
+                }
+                if (!IsValidValue(snapshot)) {
+                    throw new ServerConfigurationException($"{field}: Value at '{path}' contains a forbidden object property.");
+                }
+                if (contributions.TryGetValue(path, out var existing)) {
+                    if (JsonElement.DeepEquals(existing.Value, snapshot)) continue;
+                    throw new ServerConfigurationException($"{field}: Conflicting contribution at '{path}' from middlewares[{existing.Index}].");
+                }
+                foreach (var (otherPath, other) in contributions) {
+                    if (PathsOverlap(path, otherPath)) {
+                        throw new ServerConfigurationException($"{field}: Contribution at '{path}' overlaps '{otherPath}' from middlewares[{other.Index}].");
+                    }
+                }
+                contributions.Add(path, (snapshot, index));
+            }
+        }
+
+        internal static bool IsValidPath(string path) =>
+            path is not ("app" or "xshell") &&
+            !path.StartsWith("app.", StringComparison.Ordinal) && !path.StartsWith("xshell.", StringComparison.Ordinal) &&
+            !path.Split('.').Any(part => part.Length == 0 || IsUnsafeKey(part));
+
+        internal static bool PathsOverlap(string first, string second) =>
+            first.StartsWith(second + ".", StringComparison.Ordinal) || second.StartsWith(first + ".", StringComparison.Ordinal);
+
+        internal static bool IsValidValue(JsonElement value) => value.ValueKind switch {
+            JsonValueKind.Object => value.EnumerateObject().All(property =>
+                !IsUnsafeKey(property.Name) && IsValidValue(property.Value)),
+            JsonValueKind.Array => value.EnumerateArray().All(IsValidValue),
+            JsonValueKind.Undefined => false,
+            _ => true
+        };
+
+        // methods (private)
+        private static bool IsUnsafeKey(string key) => key is "__proto__" or "prototype" or "constructor";
+    }
+}

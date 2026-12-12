@@ -1,6 +1,7 @@
 
 using System.Text;
 using DProjects.XShell.Configuration;
+using DProjects.XShell.Services;
 using Microsoft.Extensions.Hosting;
 
 using Microsoft.AspNetCore.Http;
@@ -91,7 +92,7 @@ namespace DProjects.XShell.Middlewares {
             if (!TryGetDescriptorKind(relativePath, out var descriptorKind)) return false;
             var requestedFile = Path.GetFullPath(Path.Combine(mFiles.DirectoryPath, relativePath.TrimStart('/')));
             var directory = Path.GetDirectoryName(requestedFile) ?? "";
-            if (!ServerConfigurationContext.IsInside(directory, mFiles.DirectoryPath) || !Directory.Exists(directory)) {
+            if (!PhysicalPaths.IsInside(directory, mFiles.DirectoryPath) || !Directory.Exists(directory)) {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return true;
             }
@@ -135,7 +136,7 @@ namespace DProjects.XShell.Middlewares {
 
             // The nearest descriptor determines whether this is an authored module resource.
             string? moduleJson = null;
-            for (var directory = Path.GetDirectoryName(file); directory != null && ServerConfigurationContext.IsInside(directory, mFiles.DirectoryPath);
+            for (var directory = Path.GetDirectoryName(file); directory != null && PhysicalPaths.IsInside(directory, mFiles.DirectoryPath);
                 directory = Path.GetDirectoryName(directory)) {
                 var candidate = FindDescriptor(directory);
                 if (candidate == null) continue;

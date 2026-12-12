@@ -361,7 +361,7 @@ namespace DProjects.XShell.Test {
             await using var app = builder.Build();
             app.UseXShell();
             await app.StartAsync(cancellation);
-            var project = typeof(Extensions).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(item => item.Key == "ProjectDirectory").Value!;
+            var project = typeof(XShellExtensions).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(item => item.Key == "ProjectDirectory").Value!;
             var harness = Path.GetFullPath(Path.Combine(project, "..", "..", "test", "DProjects.XShell.Client.Test", "helpers", "server-security.mjs"));
             var trustFile = Path.GetTempFileName();
             try {

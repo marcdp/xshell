@@ -39,7 +39,7 @@ namespace DProjects.XShell.Test {
             var browser = scenario == "identity-preferences-firefox" ? "XSHELL_TEST_FIREFOX" : "XSHELL_TEST_BROWSER";
             Assert.SkipWhen(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(browser)), $"Set {browser} to a browser executable.");
             var token = TestContext.Current.CancellationToken;
-            var assembly = typeof(Extensions).Assembly;
+            var assembly = typeof(XShellExtensions).Assembly;
             var project = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(item => item.Key == "ProjectDirectory").Value!;
             var resources = Path.Combine(project, "Resources", "DProjects.XShell");
             var harness = Path.GetFullPath(Path.Combine(project, "..", "..", "test", "DProjects.XShell.Client.Test", "helpers", "production-runtime.mjs"));

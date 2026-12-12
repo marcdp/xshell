@@ -1,4 +1,5 @@
 using DProjects.XShell.Configuration;
+using DProjects.XShell.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
@@ -16,9 +17,9 @@ namespace DProjects.XShell.Middlewares {
         // ctor
         internal PhysicalFilePipeline(string directoryOption, IHostEnvironment environment, ServerConfigurationContext? configuration) {
             // Resolve and validate the configured directory before exposing it.
-            var directory = ServerConfigurationContext.ResolvePhysicalDirectory(directoryOption, configuration?.DirectoryPath ?? environment.ContentRootPath);
-            var physicalPath = ServerConfigurationContext.ResolveLinks(new DirectoryInfo(directory));
-            if (configuration != null && (ServerConfigurationContext.IsInside(configuration.SelectedPath, directory) || ServerConfigurationContext.IsInside(configuration.FilePath, physicalPath))) {
+            var directory = PhysicalPaths.ResolvePhysicalDirectory(directoryOption, configuration?.DirectoryPath ?? environment.ContentRootPath);
+            var physicalPath = PhysicalPaths.ResolveLinks(new DirectoryInfo(directory));
+            if (configuration != null && (PhysicalPaths.IsInside(configuration.SelectedPath, directory) || PhysicalPaths.IsInside(configuration.FilePath, physicalPath))) {
                 throw new ArgumentException("The resource directory must not contain the private server configuration file.", nameof(directoryOption));
             }
             using (var entries = Directory.EnumerateFileSystemEntries(physicalPath).GetEnumerator()) {
@@ -108,7 +109,7 @@ namespace DProjects.XShell.Middlewares {
         internal bool Contains(string path) {
             // Account for links in parent directories as well as a link at the requested entry.
             var item = Directory.Exists(path) ? (FileSystemInfo)new DirectoryInfo(path) : new FileInfo(path);
-            return ServerConfigurationContext.IsInside(path, DirectoryPath) && ServerConfigurationContext.IsInside(ServerConfigurationContext.ResolveLinks(item), DirectoryPath);
+            return PhysicalPaths.IsInside(path, DirectoryPath) && PhysicalPaths.IsInside(PhysicalPaths.ResolveLinks(item), DirectoryPath);
         }
 
         // methods (private)

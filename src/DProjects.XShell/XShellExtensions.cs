@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Authorization;
 
 namespace DProjects.XShell {
 
-    public static class Extensions {
+    public static class XShellExtensions {
 
         private sealed record SecuritySettings(string[] SchemeNames, string[] PolicyNames, bool HasCors);
 
@@ -23,7 +23,7 @@ namespace DProjects.XShell {
             builder.Services.AddSingleton(prepared);
             builder.Services.AddSingleton(new SecuritySettings(config.Auth.Authentication.Schemes.Keys.ToArray(),
                 config.Auth.Authorization.Policies.Keys.ToArray(), config.Cors != null));
-            builder.Services.AddKeyedSingleton(MiddlewareRegistration.ClientConfigurationKey, prepared.ClientConfiguration);
+            builder.Services.AddKeyedSingleton(ClientConfiguration.Key, prepared.ClientConfiguration);
         }
         public static void UseXShell(this WebApplication app) {
             // Register handlers in declaration order. WebApplication owns endpoint routing.

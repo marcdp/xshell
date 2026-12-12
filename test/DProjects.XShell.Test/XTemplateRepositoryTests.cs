@@ -205,7 +205,7 @@ namespace DProjects.XShell.Test {
         }
 
         private static string GetResourceDirectory() {
-            var projectDirectory = typeof(Extensions).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(attribute => attribute.Key == "ProjectDirectory").Value;
+            var projectDirectory = typeof(XShellExtensions).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(attribute => attribute.Key == "ProjectDirectory").Value;
             return Path.Combine(projectDirectory!, "Resources", "DProjects.XShell");
         }
 
