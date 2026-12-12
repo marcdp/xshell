@@ -1,7 +1,20 @@
 {
+    // server
     "server": {
         "environment": "Development"
     },
+
+    // auth
+    "auth": {
+        "authentication": {
+            "schemes": {}
+        },
+        "authorization": {
+            "policies": {}
+        }
+    },
+
+    // middlewares
     "middlewares": [
         {
             "path": "/_resources/DProjects.XShell",

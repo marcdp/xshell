@@ -49,7 +49,7 @@ When using `AddXShell` with C# objects, construct the values from the embedding 
             "defaultScheme": "api",
             "schemes": {
                 "api": {
-                    "implementation": "api-key",
+                    "handler": "DProjects.XShell.Services.Auth.Authentication.ApiKeyAuthentication",
                     "options": {
                         "headerName": "X-API-Key",
                         "credentials": {
@@ -61,7 +61,7 @@ When using `AddXShell` with C# objects, construct the values from the embedding 
                     }
                 },
                 "signature": {
-                    "implementation": "http-signature",
+                    "handler": "DProjects.XShell.Services.Auth.Authentication.HttpSignatureAuthentication",
                     "options": {
                         "origin": "https://backup.example",
                         "credentials": {
@@ -74,7 +74,7 @@ When using `AddXShell` with C# objects, construct the values from the embedding 
                     }
                 },
                 "partner": {
-                    "implementation": "jwt-bearer",
+                    "handler": "DProjects.XShell.Services.Auth.Authentication.JwtBearerAuthentication",
                     "options": { "authority": "https://identity.example", "audience": "xshell-backup" }
                 }
             }
@@ -101,7 +101,8 @@ When using `AddXShell` with C# objects, construct the values from the embedding 
 }
 ```
 
-Scheme names are independent of their implementations. Each named scheme has its own options and credentials. Scheme references are case sensitive.
+Scheme names are independent of their `handler` class references. Each named scheme has its own options and credentials. Scheme references are
+case sensitive. Use `handler` and `options` for every declared scheme. The host rejects the former `implementation` property.
 `defaultScheme` supplies native defaults. `defaultAuthenticateScheme`, `defaultChallengeScheme`, and `defaultForbidScheme` can select separate
 registered schemes. ASP.NET Core can select a sole registered scheme automatically. With several schemes, specify the accepted schemes on the policy
 or configure unambiguous defaults for authentication, challenge, and forbid. Embedding applications can supply schemes and policies through native
@@ -117,9 +118,20 @@ For static credentials, `claims` is an ordered array of `{ "type": "...", "value
 the three implementations, `name` supplies the display name and `role` supplies role membership. Include `sub` as a stable subject claim
 when the application needs one. Configure the external issuer to emit the claim types required by the policy.
 
+### Custom scheme registration
+
+An authentication `handler` identifies a startup registrar. Use a fully qualified class name for a registrar in XShell's assembly and an
+assembly-qualified name for a registrar in another assembly that the host's .NET loader can resolve. The class must be public and concrete,
+implement `DProjects.XShell.Services.Auth.Authentication.IAuthenticationRegistrar`, and have a public parameterless constructor.
+
+XShell calls `Register` during startup with the native `AuthenticationBuilder` and the configured scheme name. Use `options.Bind<T>()` with a
+typed options model to apply the server's strict binding rules and `${env:NAME}` expansion. Validate any additional constraints and register
+the native ASP.NET Core handler and its dependencies under that scheme name. Deploy trusted registrar assemblies and keep their options in
+private server configuration.
+
 ## API keys
 
-The `api-key` handler accepts a single opaque value in the configured custom header and defaults to `X-API-Key`. It accepts printable ASCII
+`ApiKeyAuthentication` registers a handler that accepts a single opaque value in the configured custom header and defaults to `X-API-Key`. It accepts printable ASCII
 without outer spaces or commas. Use a unique random key with at least 256 bits of entropy. Compute SHA-256 over the ASCII bytes of the exact key
 string, then save the digest as canonical standard Base64 in `secretHash`. Send the original key in the Connection. Keep the key and its
 verifier in private provisioning channels. This verifier format relies on high-entropy keys.
@@ -135,7 +147,7 @@ restart the host, update the client credential, then remove the old verifier and
 
 ## HTTP Message Signatures
 
-The `http-signature` handler verifies the [Vault RFC 9421 profile](100-vault.md#http-message-signature) with the `xshell` label and
+`HttpSignatureAuthentication` registers a handler that verifies the [Vault RFC 9421 profile](100-vault.md#http-message-signature) with the `xshell` label and
 `xshell-v1` tag. Enroll each key under its exact case-sensitive `keyId`. Each enrollment binds one algorithm and a set of server-controlled claims.
 
 | Algorithm | Server `key` | Vault `key` |
@@ -160,7 +172,7 @@ verifier process when replay protection is required across all requests. A multi
 
 ## JWT Bearer
 
-`jwt-bearer` uses ASP.NET Core’s native Bearer handler. Set `authority` to the issuer’s HTTPS discovery base URL and `audience` to the
+`JwtBearerAuthentication` registers ASP.NET Core’s native Bearer handler. Set `authority` to the issuer’s HTTPS discovery base URL and `audience` to the
 intended API audience. The handler validates issuer, signature, audience, and lifetime against discovery metadata and public signing keys.
 It accepts RSA PKCS#1, RSA-PSS, and ECDSA SHA-2 JWT algorithms and uses one minute of clock skew. Provision an issued access token to
 Vault’s `httpBearer` provider. Token issuance and refresh are handled by your issuer and client provisioning flow.

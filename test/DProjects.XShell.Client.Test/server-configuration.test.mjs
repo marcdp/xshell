@@ -109,7 +109,9 @@ test("server rejects obsolete and invalid auth declarations before listening", (
         [{ auth: { authentication: null } }, "$.auth.authentication"],
         [{ auth: { authorization: { policies: null } } }, "$.auth.authorization.policies"],
         [{ auth: { loginProvider: {} } }, "$.auth.loginProvider"],
-        [{ auth: { authentication: { defaultScheme: "missing" } } }, "auth.authentication.defaultScheme"]
+        [{ auth: { authentication: { defaultScheme: "missing" } } }, "auth.authentication.defaultScheme"],
+        [{ auth: { authentication: { schemes: { demo: { implementation: "api-key", options: {} } } } } }, "$.auth.authentication.schemes.demo.implementation"],
+        [{ auth: { authentication: { schemes: { demo: { handler: "NoSuchRegistrar, MissingAssembly", options: {} } } } } }, "auth.authentication.schemes.demo.handler"]
     ]) {
         const result = command(["--config", writeConfig("invalid-auth.jsonc", config)]);
         assert.equal(result.status, 126, result.error ?? result.stderr);

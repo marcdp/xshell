@@ -9,7 +9,7 @@ namespace DProjects.XShell {
 
     public static class Extensions {
 
-        private sealed record SecuritySettings(string[] PolicyNames, bool HasCors);
+        private sealed record SecuritySettings(string[] SchemeNames, string[] PolicyNames, bool HasCors);
 
         // methods
         public static void AddXShell(this WebApplicationBuilder builder, ServerConfiguration config) {
@@ -20,7 +20,8 @@ namespace DProjects.XShell {
             var prepared = MiddlewareRegistration.Prepare(config.Middlewares);
             AuthRegistration.Add(builder, config);
             builder.Services.AddSingleton(prepared);
-            builder.Services.AddSingleton(new SecuritySettings(config.Auth.Authorization.Policies.Keys.ToArray(), config.Cors != null));
+            builder.Services.AddSingleton(new SecuritySettings(config.Auth.Authentication.Schemes.Keys.ToArray(),
+                config.Auth.Authorization.Policies.Keys.ToArray(), config.Cors != null));
             builder.Services.AddKeyedSingleton(MiddlewareRegistration.ClientConfigurationKey, prepared.ClientConfiguration);
         }
         public static void UseXShell(this WebApplication app) {
@@ -28,7 +29,7 @@ namespace DProjects.XShell {
             ArgumentNullException.ThrowIfNull(app);
             var prepared = app.Services.GetRequiredService<MiddlewareRegistration.Prepared>();
             var settings = app.Services.GetRequiredService<SecuritySettings>();
-            var policies = AuthRegistration.Use(app, prepared.Registrations, settings.PolicyNames, settings.HasCors);
+            var policies = AuthRegistration.Use(app, prepared.Registrations, settings.SchemeNames, settings.PolicyNames, settings.HasCors);
             MiddlewareRegistration.ValidatePhysicalMounts(app.Services, prepared.Registrations);
             MountAuthorization.Use(app, prepared.Registrations, policies);
             var pipeline = (IApplicationBuilder)app;

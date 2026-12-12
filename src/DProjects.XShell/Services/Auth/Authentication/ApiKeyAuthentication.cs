@@ -9,13 +9,43 @@ using Microsoft.Extensions.Options;
 
 namespace DProjects.XShell.Services.Auth.Authentication {
 
-    internal sealed class ApiKeyConfiguration {
-        public string HeaderName { get; init; } = "X-API-Key";
-        public required Dictionary<string, Definition> Credentials { get; init; }
+    public sealed class ApiKeyAuthentication : IAuthenticationRegistrar {
 
-        internal sealed class Definition {
-            public required string SecretHash { get; init; }
-            public CredentialClaim[] Claims { get; init; } = [];
+        // options
+        private sealed class Options {
+            public string HeaderName { get; init; } = "X-API-Key";
+            public required Dictionary<string, Definition> Credentials { get; init; }
+
+            internal sealed class Definition {
+                public required string SecretHash { get; init; }
+                public CredentialClaim[] Claims { get; init; } = [];
+            }
+        }
+
+        // methods
+        public void Register(AuthenticationBuilder builder, string scheme, AuthenticationRegistrarOptions options) {
+            // Validate credentials and configure the native handler for this scheme.
+            var api = options.Bind<Options>();
+            ConfiguredCredentials<ApiKeyCredential>.Add(builder.Services, scheme, BindApiKeys(api, options.Path));
+            builder.AddScheme<ApiKeyOptions, ApiKeyHandler>(scheme, handler => handler.HeaderName = api.HeaderName);
+        }
+
+        // methods (private)
+        private static IReadOnlyDictionary<string, ApiKeyCredential> BindApiKeys(Options config, string field) {
+            // Compile canonical verifiers and reject ambiguous credential sets at startup.
+            if (!ApiKeyHandler.IsHeaderName(config.HeaderName) || config.Credentials is not { Count: > 0 and <= 1024 }) {
+                throw new ServerConfigurationException($"{field}: Expected a custom API key header and 1 to 1024 credentials.");
+            }
+            var result = new Dictionary<string, ApiKeyCredential>(StringComparer.Ordinal);
+            var verifiers = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (id, definition) in config.Credentials) {
+                if (!AuthRegistration.IsName(id) || definition == null || !Credentials.TryDecode(definition.SecretHash, 32, 32, out var hash) ||
+                    !verifiers.Add(definition.SecretHash)) {
+                    throw new ServerConfigurationException($"{field}.credentials: Expected named credentials with distinct Base64 SHA-256 verifiers.");
+                }
+                result.Add(id, new ApiKeyCredential(hash, Credentials.BindClaims(definition.Claims, $"{field}.credentials.claims")));
+            }
+            return result;
         }
     }
 

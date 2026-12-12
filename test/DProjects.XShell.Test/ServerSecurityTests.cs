@@ -8,6 +8,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using DProjects.XShell.Middlewares;
+using DProjects.XShell.Services.Auth.Authentication;
 using DProjects.XShell.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -32,6 +33,8 @@ namespace DProjects.XShell.Test {
 
         [Fact]
         public async Task NamedSchemes_EnforceRolesClaimsAndNativeDefaultsBeforeMiddleware() {
+            const string backupWriter = "backup-writer-credential";
+            const string backupReader = "backup-reader-credential";
             using var rsa = RSA.Create(2048);
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
@@ -41,7 +44,7 @@ namespace DProjects.XShell.Test {
                         DefaultChallengeScheme = "jwt",
                         Schemes = new() {
                             ["first"] = ApiScheme(),
-                            ["second"] = ApiScheme("X-Backup-Key"),
+                            ["second"] = ApiScheme("X-Backup-Key", backupWriter, backupReader),
                             ["jwt"] = JwtScheme()
                         }
                     },
@@ -77,20 +80,24 @@ namespace DProjects.XShell.Test {
             Assert.Equal(HttpStatusCode.OK, publicResponse.StatusCode);
             using var earlier = await Send(client, "/write", "X-API-Key", WriterKey);
             Assert.Equal(HttpStatusCode.Unauthorized, earlier.StatusCode);
-            using var denied = await Send(client, "/second", "X-Backup-Key", ReaderKey);
+            using var denied = await Send(client, "/second", "X-Backup-Key", backupReader);
             Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
-            using var valid = await Send(client, "/second", "X-Backup-Key", WriterKey);
+            using var valid = await Send(client, "/second", "X-Backup-Key", backupWriter);
             Assert.Equal("writer|writer|other,write|", await valid.Content.ReadAsStringAsync(cancellation));
             Assert.True(valid.Headers.CacheControl is { Private: true, NoStore: true });
             using var invalid = await Send(client, "/second", "X-Backup-Key", "unknown");
             Assert.Equal(HttpStatusCode.Unauthorized, invalid.StatusCode);
-            using var combined = await Send(client, "/second", "X-Backup-Key", $"{WriterKey}, {ReaderKey}");
+            using var wrongCredential = await Send(client, "/second", "X-Backup-Key", WriterKey);
+            Assert.Equal(HttpStatusCode.Unauthorized, wrongCredential.StatusCode);
+            using var wrongHeader = await Send(client, "/second", "X-API-Key", backupWriter);
+            Assert.Equal(HttpStatusCode.Unauthorized, wrongHeader.StatusCode);
+            using var combined = await Send(client, "/second", "X-Backup-Key", $"{backupWriter}, {backupReader}");
             Assert.Equal(HttpStatusCode.Unauthorized, combined.StatusCode);
             using var defaultIdentity = await Send(client, "/default", "X-API-Key", ReaderKey);
             Assert.Equal("reader|reader||", await defaultIdentity.Content.ReadAsStringAsync(cancellation));
             using var routed = new HttpRequestMessage(HttpMethod.Get, "/second/host-ticket");
             routed.Headers.Add("X-API-Key", ReaderKey);
-            routed.Headers.Add("X-Backup-Key", WriterKey);
+            routed.Headers.Add("X-Backup-Key", backupWriter);
             using var routedResponse = await client.SendAsync(routed, cancellation);
             Assert.Equal("first", await routedResponse.Content.ReadAsStringAsync(cancellation));
             using var plaintext = await Send(client, "http://localhost/default", "X-API-Key", WriterKey);
@@ -195,19 +202,19 @@ namespace DProjects.XShell.Test {
         }
 
         [Theory]
-        [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"implementation":"unknown","options":{}}}}}}""", "auth.authentication.schemes.example.implementation")]
-        [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"implementation":"api-key","options":{"password":"private-marker"}}}}}}""", "auth.authentication.schemes.example.options.password")]
+        [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"implementation":"api-key","options":{}}}}}}""", "auth.authentication.schemes.example.implementation")]
+        [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"handler":"DProjects.XShell.Services.Auth.Authentication.ApiKeyAuthentication","options":{"password":"private-marker"}}}}}}""", "auth.authentication.schemes.example.options.password")]
         [InlineData("""{"auth":{"authentication":{"defaultScheme":"absent"}}}""", "auth.authentication.defaultScheme: References an unregistered scheme")]
         [InlineData("""{"auth":{"authorization":{"policies":{"one":{"schemes":["absent"]}}}}}""", "auth.authorization.policies.one.schemes: References an unregistered scheme")]
         [InlineData("""{"auth":{"authorization":{"policies":{"one":{"requireAuthenticatedUser":false}}}}}""", "auth.authorization.policies.one: Invalid authorization policy")]
         [InlineData("""{"middlewares":[{"handler":"DProjects.XShell.Middlewares.StaticFilesMiddleware","authorization":"absent"}]}""", "not registered")]
         [InlineData("""{"middlewares":[{"handler":"DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http","options":{"filesystemUrl":"mem:","authorizationPolicy":"absent"}}]}""", "unregistered authorization policy")]
         [InlineData("""{"cors":{"origins":["*"],"methods":["GET"]}}""", "explicit origins")]
-        [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"implementation":"jwt-bearer","options":{"authority":"http://issuer.example","audience":"xshell"}}}}}}""", "HTTPS authority")]
-        [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"implementation":"http-signature","options":{"origin":"https://service.example","credentials":{"key":{"algorithm":"ml-dsa-65","key":"private-marker"}}}}}}}}""", "Unsupported HTTP Message Signature algorithm")]
+        [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"handler":"DProjects.XShell.Services.Auth.Authentication.JwtBearerAuthentication","options":{"authority":"http://issuer.example","audience":"xshell"}}}}}}""", "HTTPS authority")]
+        [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"handler":"DProjects.XShell.Services.Auth.Authentication.HttpSignatureAuthentication","options":{"origin":"https://service.example","credentials":{"key":{"algorithm":"ml-dsa-65","key":"private-marker"}}}}}}}}""", "Unsupported HTTP Message Signature algorithm")]
         public void InvalidConfigurationFailsBeforeListening(string json, string expected) {
-            var configuration = (ServerConfiguration)ServerConfigurationLoader.Deserialize(JsonSerializer.Deserialize<JsonElement>(json), typeof(ServerConfiguration));
             var error = Assert.Throws<ServerConfigurationException>(() => {
+                var configuration = (ServerConfiguration)ServerConfigurationLoader.Deserialize(JsonSerializer.Deserialize<JsonElement>(json), typeof(ServerConfiguration));
                 var builder = CreateBuilder();
                 builder.AddXShell(configuration);
                 using var app = builder.Build();
@@ -269,7 +276,7 @@ namespace DProjects.XShell.Test {
                 var hash = Hash(WriterKey);
                 await File.WriteAllTextAsync(path, """
                     {
-                        "auth": {"authentication": {"schemes":{"key":{"implementation":"api-key","options":{"credentials":{"writer":{"secretHash":"HASH"}}}}}}},
+                        "auth": {"authentication": {"schemes":{"key":{"handler":"DProjects.XShell.Services.Auth.Authentication.ApiKeyAuthentication","options":{"credentials":{"writer":{"secretHash":"HASH"}}}}}}},
                         "middlewares":[{"handler":"DProjects.XShell.Middlewares.XShellWebMiddleware","options":{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"]}}]
                     }
                     """.Replace("HASH", hash, StringComparison.Ordinal), cancellation);
@@ -332,7 +339,7 @@ namespace DProjects.XShell.Test {
                 Auth = new() {
                     Authentication = new() { Schemes = new() {
                         ["api"] = ApiScheme(), ["jwt"] = JwtScheme(),
-                        ["signature"] = Scheme("http-signature", new {
+                        ["signature"] = Scheme<HttpSignatureAuthentication>(new {
                             origin, maxBodyBytes = 256, requiredHeaders = new[] { "x-test-content" },
                             credentials = new Dictionary<string, object> {
                                 ["hmac"] = new { algorithm = "hmac-sha256", key = Convert.ToBase64String(hmac), claims = Claims("hmac", "writer", "write") },
@@ -417,18 +424,19 @@ namespace DProjects.XShell.Test {
 
         private static string Hash(string key) => Convert.ToBase64String(SHA256.HashData(Encoding.ASCII.GetBytes(key)));
 
-        private static ServerConfiguration.AuthenticationScheme Scheme(string implementation, object options) => new() {
-            Implementation = implementation, Options = JsonSerializer.SerializeToElement(options)
+        private static ServerConfiguration.AuthenticationScheme Scheme<T>(object options) where T : IAuthenticationRegistrar => new() {
+            Handler = typeof(T).FullName!, Options = JsonSerializer.SerializeToElement(options)
         };
 
-        private static ServerConfiguration.AuthenticationScheme ApiScheme(string headerName = "X-API-Key") => Scheme("api-key", new {
+        private static ServerConfiguration.AuthenticationScheme ApiScheme(string headerName = "X-API-Key", string writerKey = WriterKey,
+            string readerKey = ReaderKey) => Scheme<ApiKeyAuthentication>(new {
             headerName, credentials = new {
-                writer = new { secretHash = Hash(WriterKey), claims = Claims("writer", "writer", "other", "write") },
-                reader = new { secretHash = Hash(ReaderKey), claims = Claims("reader", "reader") }
+                writer = new { secretHash = Hash(writerKey), claims = Claims("writer", "writer", "other", "write") },
+                reader = new { secretHash = Hash(readerKey), claims = Claims("reader", "reader") }
             }
         });
 
-        private static ServerConfiguration.AuthenticationScheme JwtScheme() => Scheme("jwt-bearer", new { authority = Issuer, audience = Audience });
+        private static ServerConfiguration.AuthenticationScheme JwtScheme() => Scheme<JwtBearerAuthentication>(new { authority = Issuer, audience = Audience });
 
         private static void UseIssuer(WebApplicationBuilder builder, RSA rsa) {
             // Supply a local discovery document while leaving native token validation enabled.

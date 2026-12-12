@@ -4,21 +4,93 @@ using System.Security.Cryptography;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace DProjects.XShell.Services.Auth.Authentication {
 
-    internal sealed class HttpSignatureConfiguration {
-        public required string Origin { get; init; }
-        public required Dictionary<string, Definition> Credentials { get; init; }
-        public int MaxBodyBytes { get; init; } = HttpSignatureProfile.MaximumBodyBytes;
-        public string[] RequiredHeaders { get; init; } = [];
+    public sealed class HttpSignatureAuthentication : IAuthenticationRegistrar {
 
-        internal sealed class Definition {
-            public required string Algorithm { get; init; }
-            public required string Key { get; init; }
-            public CredentialClaim[] Claims { get; init; } = [];
+        // options
+        private sealed class Options {
+            public required string Origin { get; init; }
+            public required Dictionary<string, Definition> Credentials { get; init; }
+            public int MaxBodyBytes { get; init; } = HttpSignatureProfile.MaximumBodyBytes;
+            public string[] RequiredHeaders { get; init; } = [];
+
+            internal sealed class Definition {
+                public required string Algorithm { get; init; }
+                public required string Key { get; init; }
+                public CredentialClaim[] Claims { get; init; } = [];
+            }
+        }
+
+        // methods
+        public void Register(AuthenticationBuilder builder, string scheme, AuthenticationRegistrarOptions options) {
+            // Validate the request profile and share replay protection across signature schemes.
+            var signature = options.Bind<Options>();
+            var field = options.Path;
+            var origin = AuthRegistration.ParseOrigin(signature.Origin, httpsOnly: true);
+            if (origin == null || signature.MaxBodyBytes is < 0 or > HttpSignatureProfile.MaximumBodyBytes ||
+                !AuthRegistration.ValidList(signature.RequiredHeaders, false, HttpSignatureProfile.IsCoveredHeader)) {
+                throw new ServerConfigurationException($"{field}: Expected an HTTPS origin, valid body limit and coverable request headers.");
+            }
+            ConfiguredCredentials<HttpSignatureCredential>.Add(builder.Services, scheme, BindSignatureKeys(signature, field));
+            builder.Services.TryAddSingleton<HttpSignatureReplayCache>();
+            builder.AddScheme<HttpSignatureOptions, HttpSignatureHandler>(scheme, handler => {
+                handler.Origin = origin;
+                handler.MaxBodyBytes = signature.MaxBodyBytes;
+                handler.RequiredHeaders = signature.RequiredHeaders;
+            });
+        }
+
+        // methods (private)
+        private static IReadOnlyDictionary<string, HttpSignatureCredential> BindSignatureKeys(Options config, string field) {
+            // Enroll only validated public keys or sufficiently long shared secrets for the selected algorithm.
+            if (config.Credentials is not { Count: > 0 }) throw new ServerConfigurationException($"{field}.credentials: Enroll at least one signing key.");
+            var result = new Dictionary<string, HttpSignatureCredential>(StringComparer.Ordinal);
+            foreach (var (id, definition) in config.Credentials) {
+                if (!HttpSignatureProfile.IsKeyId(id) || definition == null) {
+                    throw new ServerConfigurationException($"{field}.credentials: Invalid signing key identifier or definition.");
+                }
+                var bytes = Array.Empty<byte>();
+                var valid = definition.Algorithm switch {
+                    HttpSignatureProfile.Ecdsa => Credentials.TryDecode(definition.Key, 1, 256, out bytes) && IsP256(bytes),
+                    HttpSignatureProfile.Hmac => Credentials.TryDecode(definition.Key, 32, 3072, out bytes),
+                    _ => throw new ServerConfigurationException($"{field}.credentials: Unsupported HTTP Message Signature algorithm.")
+                };
+                if (!valid) throw new ServerConfigurationException($"{field}.credentials: Invalid verification key for the selected algorithm.");
+                // Normalize equivalent encodings of the public point and equivalent HMAC block keys for replay tracking.
+                var fingerprint = SignatureFingerprint(definition.Algorithm, bytes);
+                result.Add(id, new HttpSignatureCredential(definition.Algorithm, bytes, fingerprint,
+                    Credentials.BindClaims(definition.Claims, $"{field}.credentials.claims")));
+            }
+            return result;
+        }
+
+        private static bool IsP256(byte[] bytes) {
+            try {
+                using var ecdsa = ECDsa.Create();
+                ecdsa.ImportSubjectPublicKeyInfo(bytes, out var consumed);
+                return consumed == bytes.Length && ecdsa.ExportParameters(false).Curve.Oid.Value == "1.2.840.10045.3.1.7";
+            } catch (CryptographicException) {
+                return false;
+            }
+        }
+
+        private static string SignatureFingerprint(string algorithm, byte[] key) {
+            if (algorithm == HttpSignatureProfile.Ecdsa) {
+                using var ecdsa = ECDsa.Create();
+                ecdsa.ImportSubjectPublicKeyInfo(key, out _);
+                return algorithm + Convert.ToHexString(SHA256.HashData(ecdsa.ExportSubjectPublicKeyInfo()));
+            }
+            Span<byte> block = stackalloc byte[64];
+            block.Clear();
+            if (key.Length > block.Length) SHA256.HashData(key, block); else key.CopyTo(block);
+            var result = algorithm + Convert.ToHexString(SHA256.HashData(block));
+            CryptographicOperations.ZeroMemory(block);
+            return result;
         }
     }
 

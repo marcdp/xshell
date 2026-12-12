@@ -8,7 +8,7 @@
         "authentication": {
             "schemes": {
                 "api-key": {
-                    "implementation": "api-key",
+                    "handler": "DProjects.XShell.Services.Auth.Authentication.ApiKeyAuthentication",
                     "options": {
                         "headerName": "X-API-Key",
                         "credentials": {

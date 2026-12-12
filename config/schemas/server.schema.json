@@ -100,22 +100,22 @@
         "scheme": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["implementation", "options"],
+            "required": ["handler", "options"],
             "properties": {
-                "implementation": { "enum": ["api-key", "http-signature", "jwt-bearer"] },
+                "handler": { "$ref": "#/$defs/nonempty", "pattern": "\\S" },
                 "options": { "type": "object" }
             },
             "allOf": [
                 {
-                    "if": { "properties": { "implementation": { "const": "api-key" } } },
+                    "if": { "properties": { "handler": { "pattern": "^DProjects\\.XShell\\.Services\\.Auth\\.Authentication\\.ApiKeyAuthentication(?:\\s*,\\s*DProjects\\.XShell(?:\\s*,.+)?)?$" } } },
                     "then": { "properties": { "options": { "$ref": "#/$defs/apiKey" } } }
                 },
                 {
-                    "if": { "properties": { "implementation": { "const": "http-signature" } } },
+                    "if": { "properties": { "handler": { "pattern": "^DProjects\\.XShell\\.Services\\.Auth\\.Authentication\\.HttpSignatureAuthentication(?:\\s*,\\s*DProjects\\.XShell(?:\\s*,.+)?)?$" } } },
                     "then": { "properties": { "options": { "$ref": "#/$defs/httpSignature" } } }
                 },
                 {
-                    "if": { "properties": { "implementation": { "const": "jwt-bearer" } } },
+                    "if": { "properties": { "handler": { "pattern": "^DProjects\\.XShell\\.Services\\.Auth\\.Authentication\\.JwtBearerAuthentication(?:\\s*,\\s*DProjects\\.XShell(?:\\s*,.+)?)?$" } } },
                     "then": { "properties": { "options": { "$ref": "#/$defs/jwtBearer" } } }
                 }
             ]

@@ -5,6 +5,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using DProjects.XShell.Middlewares;
+using DProjects.XShell.Services.Auth.Authentication;
 using DProjects.XShell.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
@@ -19,7 +20,7 @@ namespace DProjects.XShell.Test {
 
         [Fact]
         public async Task Me_ApiKeyReturnsOnlySelectedClaimsAndEnforcesTransportPolicyAndRoute() {
-            var api = Scheme("api-key", new { credentials = new {
+            var api = Scheme<ApiKeyAuthentication>(new { credentials = new {
                 writer = new { secretHash = Hash(WriterKey), claims = new[] {
                     new { type = "iss", value = Issuer }, new { type = "sub", value = "writer-id" }, new { type = "sub", value = "writer-id" },
                     new { type = "name", value = "Writer" }, new { type = "role", value = "writer" }, new { type = "role", value = "reviewer" },
@@ -102,7 +103,7 @@ namespace DProjects.XShell.Test {
         [InlineData("sub")]
         public async Task Me_RejectsConflictingIdentityMetadata(string type) {
             // Supply conflicting authenticated claims with no additional claims requested.
-            var api = Scheme("api-key", new { credentials = new {
+            var api = Scheme<ApiKeyAuthentication>(new { credentials = new {
                 writer = new { secretHash = Hash(WriterKey), claims = new[] { new { type, value = "first" }, new { type, value = "second" } } }
             } });
             var builder = CreateBuilder();

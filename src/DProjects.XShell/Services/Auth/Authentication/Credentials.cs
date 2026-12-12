@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace DProjects.XShell.Services.Auth.Authentication {
 
@@ -11,9 +13,20 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         ValueTask<IReadOnlyDictionary<string, T>> GetAsync(string scheme, CancellationToken cancellationToken);
     }
 
-    internal sealed class ConfiguredCredentials<T>(Dictionary<string, IReadOnlyDictionary<string, T>> schemes) : ICredentialSource<T> {
+    internal sealed class ConfiguredCredentials<T>(IEnumerable<ConfiguredCredentials<T>.SchemeCredentials> schemes) : ICredentialSource<T> {
+        internal sealed record SchemeCredentials(string Name, IReadOnlyDictionary<string, T> Credentials);
+
+        private readonly Dictionary<string, IReadOnlyDictionary<string, T>> mSchemes =
+            schemes.ToDictionary(item => item.Name, item => item.Credentials, StringComparer.Ordinal);
+
+        internal static void Add(IServiceCollection services, string scheme, IReadOnlyDictionary<string, T> credentials) {
+            // Keep each scheme's credentials independent while sharing one source per credential type.
+            services.AddSingleton(new SchemeCredentials(scheme, credentials));
+            services.TryAddSingleton<ICredentialSource<T>, ConfiguredCredentials<T>>();
+        }
+
         public ValueTask<IReadOnlyDictionary<string, T>> GetAsync(string scheme, CancellationToken cancellationToken) =>
-            ValueTask.FromResult(schemes[scheme]);
+            ValueTask.FromResult(mSchemes[scheme]);
     }
 
     internal static class Credentials {

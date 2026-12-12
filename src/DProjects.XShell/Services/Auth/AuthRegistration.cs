@@ -1,17 +1,13 @@
 using System.Net;
-using System.Security.Cryptography;
 using System.Text.Json;
 using DProjects.XShell.Services.Auth.Authentication;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
-using Microsoft.IdentityModel.Tokens;
 
 namespace DProjects.XShell.Services.Auth {
 
@@ -20,11 +16,6 @@ namespace DProjects.XShell.Services.Auth {
         private const string CorsPolicy = "DProjects.XShell.Cors";
 
         private sealed record TrustedProxySettings(ForwardedHeadersOptions Options);
-
-        private sealed class JwtConfiguration {
-            public required string Authority { get; init; }
-            public required string Audience { get; init; }
-        }
 
         internal static void Add(WebApplicationBuilder builder, ServerConfiguration configuration) {
             // Register native policies and schemes before the builder creates the host's service provider.
@@ -61,7 +52,7 @@ namespace DProjects.XShell.Services.Auth {
             AddTrustedProxies(services, configuration.Server.TrustedProxies);
         }
 
-        internal static AuthorizationPolicy?[] Use(WebApplication app, MiddlewareRegistration[] registrations, string[] policyNames, bool hasCors) {
+        internal static AuthorizationPolicy?[] Use(WebApplication app, MiddlewareRegistration[] registrations, string[] schemeNames, string[] policyNames, bool hasCors) {
             // Resolve names against the final ASP.NET Core DI registrations, including schemes supplied by the embedding host.
             var services = app.Services;
             var schemes = services.GetService<IAuthenticationSchemeProvider>();
@@ -70,6 +61,11 @@ namespace DProjects.XShell.Services.Auth {
             var references = registrations.Select(middleware => middleware.Authorization)
                 .Concat(policyNames).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase);
             var resolved = new Dictionary<string, AuthorizationPolicy>(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in schemeNames) {
+                if (schemes?.GetSchemeAsync(name).GetAwaiter().GetResult() == null) {
+                    throw new ServerConfigurationException($"auth.authentication.schemes.{name}.handler: Registrar did not register the configured scheme name.");
+                }
+            }
             if (schemes != null) {
                 var options = services.GetRequiredService<IOptions<AuthenticationOptions>>().Value;
                 foreach (var (name, field) in new[] {
@@ -137,149 +133,36 @@ namespace DProjects.XShell.Services.Auth {
         }
 
         private static void AddSchemes(AuthenticationBuilder builder, Dictionary<string, ServerConfiguration.AuthenticationScheme> schemes) {
-            var apiKeys = new Dictionary<string, IReadOnlyDictionary<string, ApiKeyCredential>>(StringComparer.Ordinal);
-            var signatures = new Dictionary<string, IReadOnlyDictionary<string, HttpSignatureCredential>>(StringComparer.Ordinal);
             foreach (var (name, scheme) in schemes) {
-                if (!IsName(name) || scheme == null || scheme.Options.ValueKind != JsonValueKind.Object) {
-                    throw new ServerConfigurationException("auth.authentication.schemes: Each scheme requires a valid name, an implementation and an options object.");
+                if (!IsName(name)) throw new ServerConfigurationException("auth.authentication.schemes: Expected a valid scheme name.");
+                var field = $"auth.authentication.schemes.{name}";
+                if (scheme == null) throw new ServerConfigurationException($"{field}: Expected a scheme object.");
+                if (string.IsNullOrWhiteSpace(scheme.Handler)) throw new ServerConfigurationException($"{field}.handler: Expected a class reference.");
+                if (scheme.Options.ValueKind != JsonValueKind.Object) throw new ServerConfigurationException($"{field}.options: Expected an object.");
+
+                // Resolve and activate only the configured registrar using the same class resolution as middleware.
+                var type = ConfiguredType.Resolve(scheme.Handler);
+                if (type == null) {
+                    throw new ServerConfigurationException($"{field}.handler: Registrar type could not be resolved. Use a full type name for XShell types or an assembly-qualified name.");
+                }
+                if (!type.IsClass || !type.IsVisible || type.IsAbstract || type.ContainsGenericParameters ||
+                    !typeof(IAuthenticationRegistrar).IsAssignableFrom(type) || type.GetConstructor(Type.EmptyTypes) == null) {
+                    throw new ServerConfigurationException($"{field}.handler: Expected a public, concrete IAuthenticationRegistrar with a public parameterless constructor.");
+                }
+                IAuthenticationRegistrar registrar;
+                try {
+                    registrar = (IAuthenticationRegistrar)Activator.CreateInstance(type)!;
+                } catch (Exception exception) when (exception is not OperationCanceledException) {
+                    throw new ServerConfigurationException($"{field}.handler: Could not initialize the authentication registrar.");
                 }
 
-                // Bind each supported implementation to its own configuration type.
-                var field = $"auth.authentication.schemes.{name}.options";
-                switch (scheme.Implementation) {
-                    case "api-key":
-                        var api = (ApiKeyConfiguration)ServerConfigurationLoader.Deserialize(scheme.Options, typeof(ApiKeyConfiguration), field);
-                        apiKeys.Add(name, BindApiKeys(api, field));
-                        builder.AddScheme<ApiKeyOptions, ApiKeyHandler>(name, options => options.HeaderName = api.HeaderName);
-                        break;
-                    case "http-signature":
-                        var signature = (HttpSignatureConfiguration)ServerConfigurationLoader.Deserialize(scheme.Options, typeof(HttpSignatureConfiguration), field);
-                        var origin = ParseOrigin(signature.Origin, httpsOnly: true);
-                        if (origin == null || signature.MaxBodyBytes is < 0 or > HttpSignatureProfile.MaximumBodyBytes ||
-                            !ValidList(signature.RequiredHeaders, false, HttpSignatureProfile.IsCoveredHeader)) {
-                            throw new ServerConfigurationException($"{field}: Expected an HTTPS origin, valid body limit and coverable request headers.");
-                        }
-                        signatures.Add(name, BindSignatureKeys(signature, field));
-                        builder.AddScheme<HttpSignatureOptions, HttpSignatureHandler>(name, options => {
-                            options.Origin = origin;
-                            options.MaxBodyBytes = signature.MaxBodyBytes;
-                            options.RequiredHeaders = signature.RequiredHeaders;
-                        });
-                        break;
-                    case "jwt-bearer":
-                        AddJwt(builder, name, (JwtConfiguration)ServerConfigurationLoader.Deserialize(scheme.Options, typeof(JwtConfiguration), field), field);
-                        break;
-                    default:
-                        throw new ServerConfigurationException($"auth.authentication.schemes.{name}.implementation: Unsupported authentication implementation.");
+                // Preserve validated configuration diagnostics and redact other registrar errors.
+                try {
+                    registrar.Register(builder, name, new AuthenticationRegistrarOptions(scheme.Options, $"{field}.options"));
+                } catch (Exception exception) when (exception is not (ServerConfigurationException or OperationCanceledException)) {
+                    throw new ServerConfigurationException($"{field}.options: Could not register the authentication scheme. Check the handler and its options.");
                 }
             }
-            if (apiKeys.Count != 0) builder.Services.TryAddSingleton<ICredentialSource<ApiKeyCredential>>(new ConfiguredCredentials<ApiKeyCredential>(apiKeys));
-            if (signatures.Count != 0) {
-                builder.Services.TryAddSingleton<ICredentialSource<HttpSignatureCredential>>(new ConfiguredCredentials<HttpSignatureCredential>(signatures));
-                builder.Services.TryAddSingleton<HttpSignatureReplayCache>();
-            }
-        }
-
-        private static IReadOnlyDictionary<string, ApiKeyCredential> BindApiKeys(ApiKeyConfiguration config, string field) {
-            // Compile canonical verifiers and reject ambiguous credential sets at startup.
-            if (!ApiKeyHandler.IsHeaderName(config.HeaderName) || config.Credentials is not { Count: > 0 and <= 1024 }) {
-                throw new ServerConfigurationException($"{field}: Expected a custom API key header and 1 to 1024 credentials.");
-            }
-            var result = new Dictionary<string, ApiKeyCredential>(StringComparer.Ordinal);
-            var verifiers = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var (id, definition) in config.Credentials) {
-                if (!IsName(id) || definition == null || !Credentials.TryDecode(definition.SecretHash, 32, 32, out var hash) ||
-                    !verifiers.Add(definition.SecretHash)) {
-                    throw new ServerConfigurationException($"{field}.credentials: Expected named credentials with distinct Base64 SHA-256 verifiers.");
-                }
-                result.Add(id, new ApiKeyCredential(hash, Credentials.BindClaims(definition.Claims, $"{field}.credentials.claims")));
-            }
-            return result;
-        }
-
-        private static IReadOnlyDictionary<string, HttpSignatureCredential> BindSignatureKeys(HttpSignatureConfiguration config, string field) {
-            // Enroll only validated public keys or sufficiently long shared secrets for the selected algorithm.
-            if (config.Credentials is not { Count: > 0 }) throw new ServerConfigurationException($"{field}.credentials: Enroll at least one signing key.");
-            var result = new Dictionary<string, HttpSignatureCredential>(StringComparer.Ordinal);
-            foreach (var (id, definition) in config.Credentials) {
-                if (!HttpSignatureProfile.IsKeyId(id) || definition == null) {
-                    throw new ServerConfigurationException($"{field}.credentials: Invalid signing key identifier or definition.");
-                }
-                var bytes = Array.Empty<byte>();
-                var valid = definition.Algorithm switch {
-                    HttpSignatureProfile.Ecdsa => Credentials.TryDecode(definition.Key, 1, 256, out bytes) && IsP256(bytes),
-                    HttpSignatureProfile.Hmac => Credentials.TryDecode(definition.Key, 32, 3072, out bytes),
-                    _ => throw new ServerConfigurationException($"{field}.credentials: Unsupported HTTP Message Signature algorithm.")
-                };
-                if (!valid) throw new ServerConfigurationException($"{field}.credentials: Invalid verification key for the selected algorithm.");
-                // Normalize equivalent encodings of the public point and equivalent HMAC block keys for replay tracking.
-                var fingerprint = SignatureFingerprint(definition.Algorithm, bytes);
-                result.Add(id, new HttpSignatureCredential(definition.Algorithm, bytes, fingerprint,
-                    Credentials.BindClaims(definition.Claims, $"{field}.credentials.claims")));
-            }
-            return result;
-        }
-
-        private static bool IsP256(byte[] bytes) {
-            try {
-                using var ecdsa = ECDsa.Create();
-                ecdsa.ImportSubjectPublicKeyInfo(bytes, out var consumed);
-                return consumed == bytes.Length && ecdsa.ExportParameters(false).Curve.Oid.Value == "1.2.840.10045.3.1.7";
-            } catch (CryptographicException) {
-                return false;
-            }
-        }
-
-        private static string SignatureFingerprint(string algorithm, byte[] key) {
-            if (algorithm == HttpSignatureProfile.Ecdsa) {
-                using var ecdsa = ECDsa.Create();
-                ecdsa.ImportSubjectPublicKeyInfo(key, out _);
-                return algorithm + Convert.ToHexString(SHA256.HashData(ecdsa.ExportSubjectPublicKeyInfo()));
-            }
-            Span<byte> block = stackalloc byte[64];
-            block.Clear();
-            if (key.Length > block.Length) SHA256.HashData(key, block); else key.CopyTo(block);
-            var result = algorithm + Convert.ToHexString(SHA256.HashData(block));
-            CryptographicOperations.ZeroMemory(block);
-            return result;
-        }
-
-        private static void AddJwt(AuthenticationBuilder builder, string name, JwtConfiguration config, string field) {
-            // Resolve issuer metadata and signing keys through the native HTTPS discovery handler.
-            if (!Uri.TryCreate(config.Authority, UriKind.Absolute, out var authority) || authority.Scheme != "https" ||
-                authority.Host.Length == 0 || authority.UserInfo.Length != 0 || authority.Query.Length != 0 || authority.Fragment.Length != 0 ||
-                string.IsNullOrWhiteSpace(config.Audience)) {
-                throw new ServerConfigurationException($"{field}: Expected an HTTPS authority and a nonempty audience.");
-            }
-            builder.AddJwtBearer(name, options => {
-                options.Authority = authority.AbsoluteUri.TrimEnd('/');
-                options.Audience = config.Audience;
-                options.RequireHttpsMetadata = true;
-                options.MapInboundClaims = false;
-                options.IncludeErrorDetails = false;
-                options.TokenValidationParameters = new TokenValidationParameters {
-                    NameClaimType = Credentials.NameClaim,
-                    RoleClaimType = Credentials.RoleClaim,
-                    RequireSignedTokens = true,
-                    RequireExpirationTime = true,
-                    RequireAudience = true,
-                    ValidAudience = config.Audience,
-                    ValidAlgorithms = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512"],
-                    ValidateIssuerSigningKey = true,
-                    ValidateIssuer = true,
-                    ValidateAudience = true,
-                    IgnoreTrailingSlashWhenValidatingAudience = false,
-                    ValidateLifetime = true,
-                    ClockSkew = TimeSpan.FromMinutes(1)
-                };
-                options.Events = new JwtBearerEvents {
-                    OnMessageReceived = context => {
-                        if (!context.Request.IsHttps && context.Request.Headers.Authorization.Any(value =>
-                            value?.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) == true)) context.Fail("Invalid Bearer transport.");
-                        return Task.CompletedTask;
-                    }
-                };
-            });
         }
 
         private static void AddTrustedProxies(IServiceCollection services, string[] addresses) {
@@ -336,13 +219,13 @@ namespace DProjects.XShell.Services.Auth {
                 policy.WithOrigins(origins).WithMethods(methods).WithHeaders(headers)));
         }
 
-        private static bool ValidList(string[]? values, bool nonempty, Func<string, bool> predicate) =>
+        internal static bool ValidList(string[]? values, bool nonempty, Func<string, bool> predicate) =>
             values != null && (!nonempty || values.Length != 0) && values.All(predicate) && values.Distinct(StringComparer.Ordinal).Count() == values.Length;
 
         private static bool IsHttpToken(string? value) => value is { Length: > 0 and <= 128 } && value != "*" &&
             value.All(character => char.IsAsciiLetterOrDigit(character) || "!#$%&'*+-.^_`|~".Contains(character));
 
-        private static Uri? ParseOrigin(string? value, bool httpsOnly) =>
+        internal static Uri? ParseOrigin(string? value, bool httpsOnly) =>
             Uri.TryCreate(value, UriKind.Absolute, out var origin) && origin.Host.Length != 0 && !origin.Host.Contains('*') &&
             origin.UserInfo.Length == 0 && (origin.Scheme == "https" || (!httpsOnly && origin.Scheme == "http")) &&
             value == origin.GetLeftPart(UriPartial.Authority) ? origin : null;

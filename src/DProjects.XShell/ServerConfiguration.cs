@@ -33,7 +33,7 @@ namespace DProjects.XShell {
         }
 
         public sealed class AuthenticationScheme {
-            public required string Implementation { get; init; }
+            public required string Handler { get; init; }
             public required JsonElement Options { get; init; }
         }
 

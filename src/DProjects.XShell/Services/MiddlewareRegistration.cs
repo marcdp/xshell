@@ -299,17 +299,8 @@ namespace DProjects.XShell.Services {
         }
 
         private static Type ResolveType(string reference, string field) {
-            // Use standard assembly-name resolution. Unqualified names belong to XShell's assembly.
-            Type? type = null;
-            try {
-                if (reference.IndexOfAny(['/', '\\', ':']) < 0) {
-                    type = Type.GetType(reference, assemblyResolver: null,
-                        (assembly, name, ignoreCase) => (assembly ?? typeof(Extensions).Assembly).GetType(name, false, ignoreCase), throwOnError: false);
-                }
-            } catch (Exception exception) when (exception is ArgumentException or TypeLoadException or IOException or BadImageFormatException or
-                NotSupportedException or AmbiguousMatchException) {
-                // Loader diagnostics can contain the supplied name or assembly location.
-            }
+            // Apply middleware-specific activation constraints after resolving the shared class reference.
+            var type = ConfiguredType.Resolve(reference);
             if (type == null) {
                 throw new ServerConfigurationException($"{field}.handler: Middleware type could not be resolved. Use a full type name for XShell types or an assembly-qualified name.");
             }

@@ -2,7 +2,7 @@
 
 ## Status
 
-Configuration consolidation implemented. The Login Provider, challenge protocol and token lifecycle remain proposed.
+Configuration consolidation and class-based authentication registration implemented. The Login Provider, challenge protocol and token lifecycle remain proposed.
 
 ## Context
 
@@ -51,6 +51,10 @@ existing authentication defaults and authorization policy semantics.
 Request authentication and interactive login remain independent. API-key and external JWT deployments need no local Login Provider. A local issuer and JWT Bearer handler share explicit trust settings but do not depend directly on each other. Share smaller capabilities where needed, such as password validation between a future HTTP Basic handler and interactive password login. Avoid a universal credential or membership interface.
 
 Functional middleware continues to consume `HttpContext.User` and existing authorization boundaries. Browser-local Identity metadata and Vault unlock do not establish server trust.
+
+Each declared authentication scheme names a `handler` class and its `options`. XShell resolves `IAuthenticationRegistrar` implementations at
+startup using the same class resolution as middleware. Each registrar binds and validates its options and registers a native ASP.NET Core
+handler under the configured scheme name. Authorization policies continue to refer to scheme names.
 
 ### Interactive authentication
 
