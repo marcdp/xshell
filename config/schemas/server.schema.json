@@ -191,12 +191,11 @@
         "apiKey": {
             "type": "object",
             "additionalProperties": false,
-            "oneOf": [{ "required": ["credentials"] }, { "required": ["credentialSource"] }],
             "properties": {
                 "headerName": { "$ref": "#/$defs/nonempty", "default": "X-API-Key" },
-                "credentialSource": { "const": "identityStore" },
                 "credentials": {
                     "type": "object",
+                    "description": "Inline credentials for this scheme. Omit to use the server Identity Store.",
                     "minProperties": 1,
                     "maxProperties": 1024,
                     "propertyNames": { "$ref": "#/$defs/name" },

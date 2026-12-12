@@ -40,7 +40,8 @@ namespace DProjects.XShell.Test {
                             } } }
                         } }),
                         Authentication = new() { Schemes = new() {
-                            ["local"] = StoredApiScheme(), ["other"] = StoredApiScheme(), ["inline"] = ApiScheme(), ["jwt"] = JwtScheme()
+                            ["local"] = StoredApiScheme(), ["other"] = Scheme<ApiKeyAuthentication>(new { headerName = "X-Other-Key" }),
+                            ["inline"] = ApiScheme(), ["jwt"] = JwtScheme()
                         } },
                         Authorization = new() { Policies = new() {
                             ["admin"] = new() { Schemes = ["local"], Roles = ["admin"], Claims = [new() { Type = "scope", Values = ["edit"] }] },
@@ -94,9 +95,11 @@ namespace DProjects.XShell.Test {
             await AssertRejected(nonTls, HttpStatusCode.Unauthorized);
             using var reader = await Send(client, "/me", "X-API-Key", "test-local-reader-key");
             await AssertRejected(reader, HttpStatusCode.Forbidden);
-            using var misplacedStoreKey = await Send(client, "/other", "X-API-Key", LocalKey);
+            using var misplacedStoreKey = await Send(client, "/other", "X-Other-Key", LocalKey);
             Assert.Equal(HttpStatusCode.Unauthorized, misplacedStoreKey.StatusCode);
-            using var other = await Send(client, "/other", "X-API-Key", OtherSchemeKey);
+            using var wrongHeader = await Send(client, "/other", "X-API-Key", OtherSchemeKey);
+            Assert.Equal(HttpStatusCode.Unauthorized, wrongHeader.StatusCode);
+            using var other = await Send(client, "/other", "X-Other-Key", OtherSchemeKey);
             Assert.Equal(HttpStatusCode.OK, other.StatusCode);
             using var misplacedInlineKey = await Send(client, "/inline", "X-API-Key", LocalKey);
             Assert.Equal(HttpStatusCode.Unauthorized, misplacedInlineKey.StatusCode);
@@ -156,19 +159,22 @@ namespace DProjects.XShell.Test {
         }
 
         [Theory]
-        [InlineData("{}")]
-        [InlineData("""{"credentialSource":"other","credentials":{"key":{"secretHash":"private-marker"}}}""")]
-        [InlineData("""{"credentialSource":"identityStore","credentials":{"key":{"secretHash":"private-marker"}}}""")]
-        [InlineData("""{"credentialSource":"identityStore","credentials":null}""")]
-        [InlineData("""{"credentialSource":null,"credentials":{"key":{"secretHash":"private-marker"}}}""")]
-        public void IdentityStore_RejectsInvalidSourceSelection(string options) {
+        [InlineData("""{"credentials":null}""", ".credentials")]
+        [InlineData("""{"credentials":{}}""", ".credentials")]
+        [InlineData("""{"credentials":[]}""", ".credentials")]
+        [InlineData("""{"credentials":{"key":{"secretHash":"private-marker"}}}""", ".credentials")]
+        [InlineData("""{"credentialSource":"identityStore"}""", ".credentialSource")]
+        public void IdentityStore_RejectsInvalidApiKeyOptionsEvenWhenTheStoreIsRegistered(string options, string field) {
             var builder = CreateBuilder();
             var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration {
-                Auth = new() { Authentication = new() { Schemes = new() {
-                    ["local"] = new() { Handler = typeof(ApiKeyAuthentication).FullName!, Options = JsonSerializer.Deserialize<JsonElement>(options) }
-                } } }
+                Auth = new() {
+                    IdentityStore = JsonStore(new { issuer = LocalIssuer, identities = new { } }),
+                    Authentication = new() { Schemes = new() {
+                        ["local"] = new() { Handler = typeof(ApiKeyAuthentication).FullName!, Options = JsonSerializer.Deserialize<JsonElement>(options) }
+                    } }
+                }
             }));
-            Assert.Contains("auth.authentication.schemes.local.options", error.Message);
+            Assert.Contains("auth.authentication.schemes.local.options" + field, error.Message);
             Assert.DoesNotContain("private-marker", error.Message);
         }
 
@@ -254,7 +260,7 @@ namespace DProjects.XShell.Test {
         }
 
         // methods (private)
-        private static ServerConfiguration.AuthenticationScheme StoredApiScheme() => Scheme<ApiKeyAuthentication>(new { credentialSource = "identityStore" });
+        private static ServerConfiguration.AuthenticationScheme StoredApiScheme() => Scheme<ApiKeyAuthentication>(new { });
 
         private static ServerConfiguration.IdentityStoreOptions JsonStore(object options) => new() {
             Handler = typeof(JsonIdentityStoreRegistrar).FullName!, Options = JsonSerializer.SerializeToElement(options)

@@ -15,15 +15,13 @@ namespace DProjects.XShell.Services.Auth.Authentication {
 
     public sealed class ApiKeyAuthentication : IAuthenticationRegistrar {
 
-        /// <summary>Configuration value and DI service key for the identity store API key source.</summary>
+        /// <summary>DI service key for the identity store API key source.</summary>
         public const string IdentityStoreCredentialSource = "identityStore";
         internal const int CredentialLimit = 1024;
 
         // options
         private sealed class Options {
             public string HeaderName { get; init; } = "X-API-Key";
-            [DisallowNull]
-            public string? CredentialSource { get; init; }
             [DisallowNull]
             public Dictionary<string, Definition>? Credentials { get; init; }
 
@@ -38,21 +36,20 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             // Validate credentials and configure the native handler for this scheme.
             var api = options.Bind<Options>();
             if (!ApiKeyHandler.IsHeaderName(api.HeaderName)) throw new ServerConfigurationException($"{options.Path}.headerName: Expected a custom API key header.");
-            var useIdentityStore = api.CredentialSource == IdentityStoreCredentialSource;
-            if ((!useIdentityStore && api.CredentialSource != null) || useIdentityStore == (api.Credentials != null)) {
-                throw new ServerConfigurationException($"{options.Path}: Specify either inline credentials or credentialSource 'identityStore'.");
-            }
-            if (api.Credentials is { } inline) {
+            var inline = api.Credentials;
+            if (inline != null) {
                 ConfiguredCredentials<ApiKeyCredential>.Add(builder.Services, scheme, BindApiKeys(inline, options.Path));
             } else {
-                var field = $"{options.Path}.credentialSource";
+                var field = options.Path;
                 builder.Services.AddSingleton(new AuthRegistration.StartupValidation(services => {
                     AuthRegistration.ValidateIdentityStore(services, field);
                     AuthRegistration.RequireService<ICredentialSource<ApiKeyCredential>>(services, field, IdentityStoreCredentialSource);
                 }));
             }
+            var headerName = api.HeaderName;
+            var useIdentityStore = inline == null;
             builder.AddScheme<ApiKeyOptions, ApiKeyHandler>(scheme, handler => {
-                handler.HeaderName = api.HeaderName;
+                handler.HeaderName = headerName;
                 handler.UseIdentityStore = useIdentityStore;
             });
         }

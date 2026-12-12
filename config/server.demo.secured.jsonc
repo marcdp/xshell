@@ -11,8 +11,7 @@
                 "api-key": {
                     "handler": "DProjects.XShell.Services.Auth.Authentication.ApiKeyAuthentication",
                     "options": {
-                        "headerName": "X-API-Key",
-                        "credentialSource": "identityStore"
+                        "headerName": "X-API-Key"
                     }
                 }
             }

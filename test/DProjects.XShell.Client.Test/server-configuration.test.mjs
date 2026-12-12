@@ -113,6 +113,8 @@ test("server rejects obsolete and invalid auth declarations before listening", (
         [{ auth: { authorization: { policies: null } } }, "$.auth.authorization.policies"],
         [{ auth: { loginProvider: {} } }, "$.auth.loginProvider"],
         [{ auth: { authentication: { defaultScheme: "missing" } } }, "auth.authentication.defaultScheme"],
+        [{ auth: { authentication: { schemes: { demo: { handler: apiKeyHandler, options: {} } } } } }, "options: A required IIdentityStore service"],
+        [{ auth: { authentication: { schemes: { demo: { handler: apiKeyHandler, options: { credentialSource: "identityStore" } } } } } }, "options.credentialSource"],
         [{ auth: { authentication: { schemes: { demo: { implementation: "api-key", options: {} } } } } }, "$.auth.authentication.schemes.demo.implementation"],
         [{ auth: { authentication: { schemes: { demo: { handler: "NoSuchRegistrar, MissingAssembly", options: {} } } } } }, "auth.authentication.schemes.demo.handler"]
     ]) {
@@ -204,7 +206,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
                     }
                 }
             } },
-            authentication: { schemes: { local: { handler: apiKeyHandler, options: { credentialSource: "identityStore" } } } }
+            authentication: { schemes: { local: { handler: apiKeyHandler, options: {} } } }
         },
         middlewares: [{
             handler: dynamicResourcesHandler,

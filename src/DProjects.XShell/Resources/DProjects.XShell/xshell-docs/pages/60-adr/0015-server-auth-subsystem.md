@@ -63,8 +63,10 @@ authentication schemes. The registrar owns its options and registers the store a
 JSON registrar validates enrollments and holds an immutable snapshot. The final host validates the runtime registrations and named scheme references
 before listening.
 
-An API key scheme selects either its inline credentials or the Identity Store source. Each stored credential references a subject and an exact
-scheme name. After key verification, the handler reads the identity’s current status and claims from the store, derives the issuer and subject
+At startup, an API key scheme uses its inline `credentials` when provided and uses the Identity Store when `credentials` is omitted.
+The host rejects invalid inline credentials and requires the Identity Store and its API key source to resolve for store-backed schemes.
+The obsolete `credentialSource` option is rejected. Each stored credential references a subject and an exact scheme name.
+After key verification, the handler reads the identity’s current status and claims from the store, derives the issuer and subject
 claims from authoritative metadata, and establishes the principal. Authorization and `MeMiddleware` consume that principal through the existing
 pipeline. External JWT Bearer and HTTP Message Signature schemes retain their existing trust and credential configuration.
 

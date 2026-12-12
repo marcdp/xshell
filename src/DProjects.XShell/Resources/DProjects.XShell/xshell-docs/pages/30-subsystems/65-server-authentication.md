@@ -148,8 +148,11 @@ restart the host, update the client credential, then remove the old verifier and
 ### Identity Store
 
 Use the optional `auth.identityStore` to keep local identities, account status and claims together when several API keys belong to the same
-account. An API key scheme selects this source with `credentialSource: "identityStore"`. For independently managed credentials, use inline
-`credentials` as in the [private configuration example](#private-configuration). Each API key scheme requires exactly one of these settings.
+account. An API key scheme uses the Identity Store when its `options` omit `credentials`. With `options: {}`, the scheme also uses the default
+`X-API-Key` header. For independently managed keys, supply a nonempty inline `credentials` object as in the
+[private configuration example](#private-configuration). An inline scheme uses only its own credentials, even when the server has an Identity Store.
+The host selects the source at startup. It rejects null, empty, or malformed `credentials` and the obsolete `credentialSource` property.
+If a scheme needs the Identity Store, both the store and its API key source must resolve before the server starts listening.
 
 ```jsonc
 {
@@ -173,7 +176,7 @@ account. An API key scheme selects this source with `credentialSource: "identity
             "schemes": {
                 "api-key": {
                     "handler": "DProjects.XShell.Services.Auth.Authentication.ApiKeyAuthentication",
-                    "options": { "credentialSource": "identityStore" }
+                    "options": { "headerName": "X-API-Key" }
                 }
             }
         },
