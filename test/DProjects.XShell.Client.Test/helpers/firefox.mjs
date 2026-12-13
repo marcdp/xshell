@@ -44,7 +44,8 @@ export async function withFirefoxPage(profile, url, run) {
         };
         await send("session.new", {capabilities:{}});
         const {contexts:[{context}]} = await send("browsingContext.getTree");
-        await send("browsingContext.navigate", {context, url, wait:"complete"});
+        const navigate = url => send("browsingContext.navigate", {context, url, wait:"complete"});
+        await navigate(url);
         const evaluateIn = context => async expression => {
             const result = await send("script.evaluate", {target:{context}, awaitPromise:true,
                 expression:"(async () => JSON.stringify(await (" + expression + ")))()"});
@@ -56,7 +57,7 @@ export async function withFirefoxPage(profile, url, run) {
             await send("browsingContext.navigate", {context, url, wait:"complete"});
             return {evaluate:evaluateIn(context), close:() => send("browsingContext.close", {context})};
         };
-        await run({evaluate:evaluateIn(context), createPage});
+        await run({evaluate:evaluateIn(context), navigate, createPage});
     } finally {
         socket?.close();
         child.kill();

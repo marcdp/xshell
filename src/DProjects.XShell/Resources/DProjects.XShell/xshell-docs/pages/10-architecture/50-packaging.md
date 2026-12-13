@@ -114,17 +114,20 @@ For example, the published asset fields for the demo package shown in the catalo
 }
 ```
 
-All artifact integrity values use `sha256-` followed by all 32 digest bytes encoded in standard padded Base64. These fields form a verification chain from
-a trusted catalog to the published manifest and then to the ZIP. Bootstrap verifies the external production manifest with native Fetch before
+Repository `files[].hash`, manifest `files[].hash`, and canonical generation identities use complete lowercase hexadecimal SHA-256.
+Manifest `assets.integrity`, Service Worker mapping integrity, and native browser integrity parameters use SHA-256 SRI, with `sha256-`
+followed by all 32 digest bytes in canonical padded Base64. Browser consumers convert the catalog's hexadecimal file hash to SRI when
+calling native integrity APIs.
+
+A trusted catalog anchors verification of the published manifest and ZIP. Bootstrap verifies the external production manifest with native Fetch before
 parsing it. It passes the selected ZIP URL and expected digest to the Service Worker, which verifies network ZIP responses with Fetch and cached
 ZIP bytes with Web Crypto before applying its ZIP format checks. Successful verification establishes consistency with the trusted index. The index,
 repository operator, package publisher, host bootstrap scripts and arbitrary same-origin code are outside that verification.
 See [Service Worker package verification](110-service-worker.md#zip-package-verification).
 
 Pack checks individually published copies against their ZIP entries and uses the canonical inventory's path, size, and hash for each copy.
-Repository file hashes are complete lowercase hexadecimal SHA-256 digests of the installed bytes. The browser decodes those hashes to
-digest bytes and formats them as padded Base64 with the `sha256-` prefix for native integrity checks. Production Bootstrap module preloading
-checks the advertised script digest before evaluation. The catalog's ZIP hash represents the same digest as the manifest's `assets.integrity`.
+Production Bootstrap module preloading checks the advertised script digest before evaluation. Bootstrap checks that the catalog's ZIP hash and
+the manifest's `assets.integrity` represent the same digest.
 See [Bootstrap](10-bootstrap.md#host-to-framework-handoff).
 
 Both environments publish dependencies in declaration order. Bootstrap traverses that order when composing configuration, so the owning

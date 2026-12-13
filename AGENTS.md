@@ -101,7 +101,9 @@ In particular:
   Production generation names use the complete SHA-256 digest of canonical content as 64 lowercase hexadecimal characters. Development uses
   `<version>.dev`. Pack leaves legacy 16-character directories alone. Keep generation identity independent of publication integrity. Production index
   entries digest all published artifacts, including the generated manifest and ZIP. The catalog ZIP digest must match the owning manifest's
-  `assets.integrity`. They use full SHA-256 and canonical padded Base64. Development catalogs omit the ZIP and use null sizes and hashes for other files. Development descriptors omit integrity. Framework Bootstrap and
+  `assets.integrity`. Repository and manifest file hashes and canonical generation identities use complete lowercase hexadecimal SHA-256.
+  Manifest `assets.integrity`, worker mapping integrity, and browser integrity parameters use SHA-256 SRI with canonical padded Base64.
+  Development catalogs omit the ZIP and use null sizes and hashes for other files. Development descriptors omit integrity. Framework Bootstrap and
   module inspection use the selected manifest artifact's digest as native Fetch `integrity` before parsing it. Bootstrap pairs the verified
   manifest's ZIP digest with its physical package URL in worker mappings. The worker
   requires this digest for ZIPs, verifies network responses through Fetch and cached bytes through Web Crypto, then runs the existing ZIP checks.

@@ -2470,8 +2470,8 @@ async function verifyDashboardInteractions(page) {
         [["legendchange", {plot: "sales", series: "software", visible: false}]]);
 }
 
-async function verifyBootstrapIntegrity(packages) {
-    // Serve tampered bytes, then exercise the verified and cached module using the real host entry.
+async function verifyBootstrapIntegrity(packages, firefox = false) {
+    // Exercise the same physical script and repository mutations in both browser engines.
     site = {name: "prefix", prefix: "/apps/demo"};
     const app = localhostOrigin(appServer), base = app + site.prefix;
     const framework = packages.get("xshell");
@@ -2482,46 +2482,78 @@ async function verifyBootstrapIntegrity(packages) {
     const catalogPath = join(repository, "index.json");
     const originalCatalog = await readFile(catalogPath);
     const altered = Buffer.concat([Buffer.from("globalThis.corruptBootstrapExecuted = true;\n"), original]);
-    try {
-        await withChromiumPage(join(workspace, "profile-bootstrap-tampered"), async page => {
-            await writeFile(file, altered);
-            await page.send("Page.navigate", {url: base + "/"});
-            await waitFor(page, 'document.querySelector("main pre")?.textContent.includes("Cannot import the selected XShell Bootstrap")',
-                "The host accepted corrupt framework JavaScript.");
-            assert.equal(await page.evaluate("typeof globalThis.corruptBootstrapExecuted"), "undefined");
-            assert.ok(!page.events.some(({method, params}) => method === "Network.requestWillBeSent" &&
-                params.request.url === app + "/repository/" + framework.entry.baseUrl + "manifest.json"));
-
+    const failed = 'document.querySelector("main pre")?.textContent.includes("Cannot import the selected XShell Bootstrap")';
+    const visit = async (label, url, run) => {
+        const profile = join(workspace, "profile-bootstrap-" + label);
+        if (firefox) return withFirefoxPage(profile, url, run);
+        await withChromiumPage(profile, async page => {
+            const navigate = url => page.send("Page.navigate", {url});
+            await navigate(url);
+            await run({...page, navigate});
         });
-
-        // With HTTP caching disabled, each document must still evaluate the preloaded module.
-        await writeFile(file, original);
-        await withChromiumPage(join(workspace, "profile-bootstrap-fresh"), async page => {
-            await page.send("Page.navigate", {url: base + "/"});
+    };
+    const countRequests = url => requests.filter(request => request.url === url).length;
+    const assertRejected = (page, since, sinceEvent = 0) => {
+        // Check the failed startup for both server traffic and Chromium's browser-level request events.
+        const traffic = requests.slice(since);
+        assert.ok(!traffic.some(({url}) => new URL(url).pathname.endsWith("/manifest.json")),
+            "A module manifest was requested after rejecting the Bootstrap.");
+        assert.ok(!page.events?.slice(sinceEvent).some(({method, params}) => method === "Network.requestWillBeSent" &&
+            new URL(params.request.url).pathname.endsWith("/manifest.json")));
+    };
+    const assertFreshStartup = async (label, mount, scriptUrl) => {
+        // With no-store responses, an independent import would send another script request in the same document.
+        const scriptsBefore = countRequests(scriptUrl), hostBefore = countRequests(mount + "/index.js");
+        await visit(label, mount + "/", async page => {
             await waitForPage(page, home);
-            const scriptRequests = page.events.filter(({method, params}) =>
-                method === "Network.requestWillBeSent" && params.request.url === physicalUrl);
-            assert.ok(scriptRequests.length > 0);
-            assert.equal(scriptRequests.length, new Set(scriptRequests.map(({params}) => params.loaderId)).size);
+            const scriptRequests = countRequests(scriptUrl) - scriptsBefore;
+            assert.ok(scriptRequests > 0);
+            assert.equal(scriptRequests, countRequests(mount + "/index.js") - hostBefore, "Expected one Bootstrap request per host document.");
+            if (page.events) {
+                const scriptEvents = page.events.filter(({method, params}) =>
+                    method === "Network.requestWillBeSent" && params.request.url === scriptUrl);
+                assert.ok(scriptEvents.length > 0);
+                assert.equal(scriptEvents.length, new Set(scriptEvents.map(({params}) => params.loaderId)).size);
+            }
         });
+    };
+    try {
+        await writeFile(file, altered);
+        const firstRequest = requests.length, before = countRequests(physicalUrl);
+        await visit("tampered", base + "/", async page => {
+            await waitFor(page, failed, "The host accepted corrupt framework JavaScript.");
+            assert.equal(await page.evaluate("typeof globalThis.corruptBootstrapExecuted"), "undefined");
+            assertRejected(page, firstRequest);
+            assert.equal(countRequests(physicalUrl) - before, 1, "The failed preload must have no fallback request.");
+        });
+
+        await writeFile(file, original);
+        await assertFreshStartup("fresh", base, physicalUrl);
+        if (firefox) {
+            site = {name: "cross", prefix: ""};
+            await assertFreshStartup("cross", app, origin(repoServer) + route);
+            site = {name: "prefix", prefix: "/apps/demo"};
+        }
 
         cacheableManifest = file;
-        await withChromiumPage(join(workspace, "profile-bootstrap-cache"), async page => {
-            const before = countDownloads(physicalUrl);
-            await page.send("Page.navigate", {url: base + "/"});
+        const beforeCache = countRequests(physicalUrl);
+        await visit("cache", base + "/", async page => {
             await waitForPage(page, home);
-            assertPhysicalBootstrap(page, await effectiveConfig(page));
-            const fetched = countDownloads(physicalUrl);
-            assert.equal(fetched - before, 1, "The evaluated module must reuse the preload and fresh HTTP cache.");
+            if (page.events) assertPhysicalBootstrap(page, await effectiveConfig(page));
+            const fetched = countRequests(physicalUrl);
+            assert.equal(fetched - beforeCache, 1, "The evaluated module must reuse the preload and fresh HTTP cache.");
             const catalog = JSON.parse(originalCatalog);
             Object.assign(physicalFile(catalog.modules.xshell.versions[framework.version], "/bootstrap/index.js"), fileMetadata("/bootstrap/index.js", altered));
             await writeFile(catalogPath, JSON.stringify(catalog));
-            await page.send("Page.navigate", {url: base + "/?verify-cached-bootstrap"});
-            await waitFor(page, 'location.search === "?verify-cached-bootstrap" && document.querySelector("main pre")?.textContent.includes("Cannot import the selected XShell Bootstrap")',
+            const since = requests.length, sinceEvent = page.events?.length;
+            await page.navigate(base + "/?verify-cached-bootstrap");
+            await waitFor(page, `location.search === "?verify-cached-bootstrap" && ${failed}`,
                 "The host ignored the advertised digest when loading cached JavaScript.");
-            assert.equal(countDownloads(physicalUrl), fetched, "The mismatched digest should be checked against the cached script.");
+            assertRejected(page, since, sinceEvent);
+            assert.equal(await page.evaluate("typeof globalThis.corruptBootstrapExecuted"), "undefined");
+            assert.equal(countRequests(physicalUrl), fetched, "The mismatched digest should be checked against the cached script.");
         });
-        console.log("Verified Bootstrap executable integrity for tampered, fresh and cached responses");
+        console.log(`Verified ${firefox ? "Firefox" : "Chromium"} Bootstrap executable integrity for tampered, fresh and cached responses`);
     } finally {
         cacheableManifest = undefined;
         await writeFile(file, original);
@@ -3029,6 +3061,8 @@ async function runPackedScenarios() {
         await verifyPackedFilesystemAuthentication();
     } else if (scenario === "profiles") {
         await verifyConcurrentProfiles(packages);
+    } else if (scenario === "bootstrap-firefox") {
+        await verifyBootstrapIntegrity(packages, true);
     } else if (scenario === "bootstrap") {
         await runSite(packages, "root", "", {startupOnly: true});
         await runSite(packages, "prefix", "/apps/demo", {startupOnly: true});

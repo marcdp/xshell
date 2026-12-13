@@ -23,6 +23,11 @@ namespace DProjects.XShell.Test {
             return RunProductionRuntimeAsync("bootstrap");
         }
         [Fact]
+        public Task PackedVersionedBootstrapVerifiesExecutableIntegrityInFirefox() {
+            // Exercise the native Firefox module preload, fresh import and cached-response integrity paths.
+            return RunProductionRuntimeAsync("bootstrap-firefox");
+        }
+        [Fact]
         public Task DevelopmentCookbookUsesTheConfiguredFilesystemEndpoint() {
             // Launch the development Cookbook and use its HTTP provider against the configured filesystem.
             return RunProductionRuntimeAsync("development-filesystem");
@@ -78,7 +83,7 @@ namespace DProjects.XShell.Test {
             // Run a packed repository scenario through the production bootstrap in its native browser.
 
             // Select the native browser required by the scenario.
-            var browser = scenario == "identity-preferences-firefox" ? "XSHELL_TEST_FIREFOX" : "XSHELL_TEST_BROWSER";
+            var browser = scenario.EndsWith("-firefox", StringComparison.Ordinal) ? "XSHELL_TEST_FIREFOX" : "XSHELL_TEST_BROWSER";
             Assert.SkipWhen(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(browser)), $"Set {browser} to a browser executable.");
             var token = TestContext.Current.CancellationToken;
             var assembly = typeof(XShellExtensions).Assembly;
@@ -150,6 +155,7 @@ namespace DProjects.XShell.Test {
                     await process.WaitForExitAsync(token);
                     Assert.True(process.ExitCode == 0, output + errors);
                     Assert.Contains(scenario switch {
+                        "bootstrap-firefox" => "Verified Firefox Bootstrap executable integrity",
                         "bootstrap" => "Verified the versioned Bootstrap on all static Production mounts",
                         "zip-integrity" => "Verified ZIP integrity in Chromium",
                         "manifest-integrity" => "Verified manifest integrity with mixed Production and Development repositories",

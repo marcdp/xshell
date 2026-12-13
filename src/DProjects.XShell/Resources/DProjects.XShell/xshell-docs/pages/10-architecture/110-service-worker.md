@@ -25,7 +25,8 @@ references to a definition share one mapping; they do not create additional live
 Bootstrap generates the mappings in `config.xshell.serviceWorker.mappings` after resolving the effective XShell and module configuration and
 finalizing each `assets.path`, `assets.url`, and `configUrl`. The array contains one XShell rule followed by one rule per effective module. Each rule has
 an absolute virtual `src` URL under the application base URL, a normalized physical `dst` URL, and `version`, `name`, and `exceptions` metadata.
-ZIP destinations also require the selected manifest's `integrity`, a complete SHA-256 digest in canonical padded Base64 with the `sha256-` prefix.
+ZIP destinations also require the selected manifest's `assets.integrity`. The manifest value and the worker mapping both use SHA-256 SRI
+with canonical padded Base64 and the `sha256-` prefix. The repository ZIP file hash encodes the same digest in lowercase hexadecimal.
 Directory destinations omit `integrity`.
 Bootstrap then registers the application-level `/sw.js` and sends this array directly in `registerMappings`. The worker validates the whole
 registration batch and persists its routing fields in IndexedDB. After resolver generation from the embedded inventories, bootstrap freezes the
@@ -69,7 +70,8 @@ The worker reads only the integrity-aware cache. On activation it removes the ob
 single-segment mount without hyphens. The previous naming scheme flattened slashes into hyphens, so names such as
 `xshell-sw-packages-apps-demo` could belong to either `/apps/demo/` or `/apps-demo/`. Ambiguous names and nonstandard script locations are left alone.
 
-The trusted repository index supplies the manifest digest, and the verified manifest supplies the archive digest. This chain establishes artifact
+The trusted repository index supplies the hexadecimal manifest file hash. Framework Bootstrap converts it to SRI for native Fetch and checks that
+the repository ZIP file hash agrees with the verified manifest's SRI digest before registering mappings. This chain establishes artifact
 consistency with the index. The index, repository operator, publisher, host bootstrap scripts and other same-origin JavaScript are outside that
 verification. The registry shares the origin's trust boundary with same-origin code.
 
