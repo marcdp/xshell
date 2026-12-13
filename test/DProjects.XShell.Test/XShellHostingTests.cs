@@ -345,7 +345,6 @@ namespace DProjects.XShell.Test {
         [InlineData("/app/api/missing")]
         [InlineData("/app/API-extra/missing")]
         [InlineData("/app/_internal/missing")]
-        [InlineData("/app/_bootstrap/xshell/services/profiles/startup.js")]
         public async Task DefaultUnhandledPrefixes_BypassSpaFallback(string path) {
             // Check that default unhandled prefixes remain available to the rest of the host pipeline.
             await using var host = await HostingApplication.StartAsync();

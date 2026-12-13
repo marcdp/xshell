@@ -260,8 +260,6 @@ function assertPhysicalBootstrap(page, config) {
     const runtimeIndex = responses.findIndex(response => response.url.endsWith(config.xshell.resolver.esm.xshell.src) && response.fromServiceWorker);
     assert.ok(bootstrapIndex >= 0, expected);
     assert.ok(runtimeIndex > bootstrapIndex, config.xshell.resolver.esm.xshell.src);
-    assert.ok(!page.events.some(({method, params}) => method === "Network.requestWillBeSent" &&
-        new URL(params.request.url).pathname.includes("/_bootstrap/xshell/")));
 }
 
 function domMatches(selector, text) {

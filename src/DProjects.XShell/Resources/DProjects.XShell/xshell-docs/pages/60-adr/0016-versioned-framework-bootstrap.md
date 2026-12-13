@@ -29,8 +29,8 @@ these shared persistence rules with regression tests.
 
 ## Consequences
 
-The application can serve ordinary static host files and repository generations. The special `/_bootstrap/xshell/` support namespace is
-retired. The updated host requires a framework generation that publishes a compatible Bootstrap.
+Ordinary static hosting serves both the stable host files and repository generations. The host requires a framework generation that
+publishes a compatible, self-contained Bootstrap.
 
 Publication installs the same canonical script bytes beside the ZIP and inside it. Fetch integrity protects the selected production manifest,
 and the worker verifies the entire ZIP. The browser's direct Bootstrap import relies on trusted repository hosting and its CSP and CORS

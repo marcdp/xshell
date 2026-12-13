@@ -67,7 +67,7 @@ The application handler combines the contribution snapshot with its own `options
 
 The stable entry imports `bootstrap/index.js` from the directory of the selected framework manifest. The framework script owns Profile
 admission, configuration composition, Service Worker registration and runtime initialization. The application host serves the four startup files
-above. The repository serves the versioned framework file and the `/_bootstrap/xshell/` support routes have been removed.
+above. The repository serves the self-contained framework Bootstrap.
 
 ## Static production hosting
 
