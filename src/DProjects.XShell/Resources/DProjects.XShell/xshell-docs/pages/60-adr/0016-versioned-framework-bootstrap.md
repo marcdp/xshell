@@ -6,6 +6,8 @@ Implemented. Supersedes the application startup ownership in [ADR-0006](0006-rep
 
 [ADR-0017](0017-repository-published-artifacts.md) supersedes host-side manifest verification, the version 1 handoff, and direct script loading in Production.
 
+[ADR-0021](0021-application-root-startup-configuration.md) supersedes the HTML-based startup contract.
+
 ## Context
 
 The stable host selected the framework package and also performed application startup with code tied to the host deployment. Profile admission

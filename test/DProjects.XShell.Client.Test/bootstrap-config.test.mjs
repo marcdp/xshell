@@ -17,7 +17,8 @@ import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
 const bootstrapPath = new URL("bootstrap/index.js", resources);
 // Replace the two browser imports with fixtures, and isolate Profile admission for composition scenarios.
-const bootstrapSource = readFileSync(bootstrapPath, "utf8").replace("await import(url)", "await importBootstrap(url.split('#')[0])");
+const bootstrapSource = readFileSync(bootstrapPath, "utf8").replace("import.meta.url", "bootstrapUrl")
+    .replace("await import(url)", "await importBootstrap(url.split('#')[0])");
 const startupSource = frameworkScript.replace("await initializeProfile(appBasePath)", "await admitFixture(appBasePath)")
     .replace("await import(xshellUrl)", "await importXShell(xshellUrl)");
 const origin = "https://example.test";
@@ -82,14 +83,14 @@ function application(root = {}, modules = {}) {
 
 async function start(documents, { repositories = [repositoryUrl], root = "module:app:latest", basePath = "/app", environment = "Development",
     controller = true, reply = { type: "registered", mappingVersion: 2 }, storage = new Map(), history = { state: null }, unavailable = false,
-    href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {}, fetchFailure, overrides, bootstrapError, bootstrapVersion = 5, missingStart = false, preserveManifestSize = false } = {}) {
+    href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {}, fetchFailure, overrides, bootstrapError, bootstrapVersion = 6, missingStart = false, preserveManifestSize = false,
+    params = { mode: "host", theme: "dark" }, applicationResponse } = {}) {
     const calls = [], requests = [], errors = [], warnings = [], worker = { reloads: 0 };
-    const metadata = {
-        "xshell:app.module": root, "xshell:app.basePath": basePath,
-        "xshell:app.environment": environment, "xshell:app.params": "mode=host&theme=dark",
-        "xshell:services.temp.options.providers.default.implementation": JSON.stringify("/providers/temp-http.js"),
-        "xshell:services.temp.options.providers.default.options.url": JSON.stringify(basePath + "/api/temp"), ...overrides
-    };
+    const applicationUrl = origin + basePath + "/index.json";
+    const applicationIndex = { module: root, environment, repositories, params, client: {
+        "services.temp.options.providers.default.implementation": "/providers/temp-http.js",
+        "services.temp.options.providers.default.options.url": basePath + "/api/temp", ...overrides
+    } };
     let config, imported, delegated, errorPage, notice;
     const phases = [];
     const listeners = [];
@@ -98,7 +99,8 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
             setAttribute() {}, addEventListener() {}, remove() {} };
     }
     const context = vm.createContext({
-        URL, URLSearchParams, performance, structuredClone, crypto, btoa, TextDecoder,
+        URL, performance, structuredClone, crypto, btoa, TextDecoder,
+        bootstrapUrl: origin + basePath + "/index.js?cache=1#host",
         async admitFixture() {
             phases.push("profile");
             if (profileError) throw profileError;
@@ -106,16 +108,10 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
         },
         console: { log() {}, warn(label) { warnings.push(label); }, error(label, error) { if (label === "bootstrap: error") errors.push(error); } },
         document: {
-            baseURI: origin + basePath + "/", location: { origin }, readyState: "loading",
-            querySelector(selector) {
-                const name = selector.match(/meta\[name="(.+)"\]/)?.[1];
-                return Object.hasOwn(metadata, name) ? { content: metadata[name] } : null;
-            },
-            querySelectorAll(selector) {
-                if (selector === 'meta[name="xshell:app.repository"]') return repositories.map(content => ({ content }));
-                assert.equal(selector, 'meta[name^="xshell:"]');
-                return Object.entries(metadata).map(([name, content]) => ({ name, content }));
-            },
+            get baseURI() { assert.fail("Startup must not use document.baseURI"); },
+            location: { origin }, readyState: "loading",
+            querySelector(selector) { assert.ok(!selector.startsWith("meta"), "Startup must not read HTML metadata"); return null; },
+            querySelectorAll() { assert.fail("Startup must not read HTML metadata"); },
             addEventListener(name, callback) {
                 if (name === "DOMContentLoaded" && callback.name === "render") listeners.push(callback);
             },
@@ -125,9 +121,10 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
             body: { append(value) { notice = value; }, replaceChildren(value) { errorPage = value; } }
         },
         async fetch(url, options) {
-            calls.push(url);
             phases.push(url);
             requests.push({ url, options });
+            if (url === applicationUrl) return applicationResponse ? applicationResponse() : Response.json(applicationIndex);
+            calls.push(url);
             fetchFailure?.(url);
             const value = structuredClone(documents.get(url));
             if (!preserveManifestSize && value?.modules && url.endsWith("/index.json")) {
@@ -187,6 +184,71 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
     for (const listener of listeners) listener();
     return { calls, requests, errors, warnings, worker, config, imported, delegated, phases, errorPage, notice };
 }
+
+test("the Bootstrap URL anchors the application index and all repository URL forms", async () => {
+    const basePath = "/apps/demo%20shop";
+    const relative = origin + basePath + "/repositories/main/index.json";
+    const urls = [relative, relative, origin + "/_repositories/xshell/index.json", repositoryUrl];
+    const repositories = ["repositories/main/index.json", "./repositories/main/index.json", "/_repositories/xshell/index.json", repositoryUrl];
+    const docs = application();
+    docs.set(relative, { modules: {} });
+    docs.set(urls[2], { modules: {} });
+
+    for (const route of ["/", "/orders/details/123?category=retail#details"]) {
+        const result = await start(docs, { basePath, repositories, href: origin + basePath + route });
+        assert.deepEqual(result.errors, []);
+        assert.deepEqual(plain(result.requests[0]), { url: origin + basePath + "/index.json", options: { cache: "no-cache" } });
+        assert.deepEqual(result.calls.slice(0, 3), [...new Set(urls)]);
+        assert.deepEqual(plain(result.config.app.repositories.map(repo => repo.url)), urls);
+        assert.equal(result.config.app.basePath, basePath);
+        assert.equal(result.config.app.baseUrl, origin + basePath + "/");
+        assert.ok(result.calls.includes(manifestHref("app", "1.0.0")));
+    }
+});
+
+test("invalid application indexes fail before repository discovery without reading HTML metadata", async () => {
+    const index = { module: "module:app:latest", environment: "Development", repositories: [repositoryUrl] };
+    const fixtures = [
+        [() => new Response(null, { status: 404 }), /Cannot load application index: HTTP 404/],
+        [() => new Response(null, { status: 503 }), /Cannot load application index: HTTP 503/],
+        [() => Promise.reject(new Error("network")), /Cannot fetch application index/],
+        [() => new Response("{"), /Invalid JSON in application index/],
+        [() => Response.json([]), /Invalid application index/],
+        [() => Response.json({ ...index, graph: {} }), /Invalid application index/],
+        ...[
+            [{ module: undefined }, /module reference/i], [{ module: "module:app:^1" }, /Invalid version requirement/],
+            [{ module: "module:APP:latest" }, /module reference/i], [{ environment: " " }, /environment/],
+            [{ repositories: undefined }, /repositories/], [{ repositories: [] }, /repositories/], [{ repositories: "repo" }, /repositories/],
+            [{ repositories: [repositoryUrl, "file:///repo/index.json"] }, /repositories\[1\]/],
+            [{ repositories: ["https://user:pass@repo.test/index.json"] }, /credentials/],
+            [{ repositories: [null] }, /repositories/], [{ params: { count: 1 } }, /params/], [{ params: [] }, /params/],
+            [{ client: null }, /client overrides/], [{ client: { "app.environment": true } }, /client overrides/],
+            [{ client: { "xshell.services": {} } }, /client overrides/], [{ client: { "services..value": 1 } }, /client overrides/],
+            [{ client: { "services.a.options": JSON.parse('{"__proto__":{}}') } }, /client overrides/]
+        ].map(([properties, error]) => [() => Response.json({ ...index, ...properties }), error])
+    ];
+
+    for (const [applicationResponse, diagnostic] of fixtures) {
+        const result = await start(application(), { applicationResponse });
+        assert.match(result.errors[0]?.message ?? "", diagnostic);
+        assert.deepEqual(result.phases, [origin + "/app/index.json"]);
+        assert.equal(result.delegated, undefined);
+    }
+});
+
+test("static indexes can omit params and client and use each supported version selector", async () => {
+    for (const selector of ["latest", "1.0.0", "^1.0.0", "~1.0.0"]) {
+        const applicationResponse = () => Response.json({ module: "module:app:" + selector, environment: "Production", repositories: [repositoryUrl] });
+        const result = await start(application({ params: { authored: true } }), { basePath: "", applicationResponse });
+        assert.deepEqual(result.errors, []);
+        assert.deepEqual(plain(result.config.app.params), {});
+        assert.deepEqual(plain(result.config.modules.app.params), {});
+        assert.equal(result.config.app.version, "1.0.0");
+        assert.equal(result.config.app.environment, "Production");
+        assert.equal(result.calls[0], repositoryUrl);
+        assert.equal(result.requests[0].url, origin + "/index.json");
+    }
+});
 
 test("repository indexes select the root and dependencies before bootstrapping effective configuration", async () => {
     const docs = application({
@@ -254,21 +316,21 @@ test("the host delegates to the physical Bootstrap with the verified catalog sel
     assert.deepEqual(result.errors, []);
     assert.equal(result.delegated, entry.baseUrl + "bootstrap/index.js");
     assert.equal(result.config.xshell.assets.url, entry.baseUrl + "module.zip");
-    assert.deepEqual(result.phases.slice(0, 4), [repositoryUrl, result.delegated, "profile", manifestUrl]);
+    assert.deepEqual(result.phases.slice(0, 5), [origin + "/app/index.json", repositoryUrl, result.delegated, "profile", manifestUrl]);
     assert.equal(result.calls.filter(url => url === repositoryUrl).length, 1);
     assert.equal(result.calls.filter(url => url === manifestUrl).length, 1);
     assert.deepEqual({ ...result.requests.find(({url}) => url === manifestUrl).options }, { signal: undefined, integrity: manifestIntegrity });
 
     const rejected = await start(docs, { fetchFailure(url) { if (url === manifestUrl) throw new TypeError("Integrity check failed"); } });
     assert.match(rejected.errors[0].message, /Cannot fetch module index: xshell@0.9.0/);
-    assert.deepEqual(rejected.phases, [repositoryUrl, rejected.delegated, "profile", manifestUrl, manifestHref("app", "1.0.0")]);
+    assert.deepEqual(rejected.phases, [origin + "/app/index.json", repositoryUrl, rejected.delegated, "profile", manifestUrl, manifestHref("app", "1.0.0")]);
 });
 
 test("the host rejects invalid framework startup before admitting a Profile", async () => {
     for (const [options, expected] of [
         [{ bootstrapError: new TypeError("HTTP 404") }, /Cannot import the selected XShell Bootstrap.*bootstrap\/index.js/],
         [{ bootstrapError: new SyntaxError("Invalid module") }, /Cannot import the selected XShell Bootstrap/],
-        [{ bootstrapVersion: 2 }, /Incompatible XShell Bootstrap/],
+        [{ bootstrapVersion: 5 }, /Incompatible XShell Bootstrap/],
         [{ missingStart: true }, /Incompatible XShell Bootstrap/]
     ]) {
         const failed = await start(application(), options);
@@ -282,7 +344,7 @@ test("the host rejects invalid framework startup before admitting a Profile", as
     framework.files = framework.files.filter(file => file.path !== "/bootstrap/index.js");
     const failed = await start(unpublished);
     assert.match(failed.errors[0].message, /does not advertise published Bootstrap/);
-    assert.deepEqual(failed.phases, [repositoryUrl]);
+    assert.deepEqual(failed.phases, [origin + "/app/index.json", repositoryUrl]);
 });
 
 test("an installed module cannot supply a missing framework dependency of the root", async () => {
@@ -290,12 +352,12 @@ test("an installed module cannot supply a missing framework dependency of the ro
     delete docs.get(repositoryUrl).modules.app.versions["1.0.0"].dependencies.xshell;
     const failed = await start(docs, { storage: storeSelection({ modules: [], pending: ["module:addon:1.0.0"] }) });
     assert.match(failed.errors[0].message, /application root must select the XShell framework/);
-    assert.deepEqual(failed.phases, [repositoryUrl]);
+    assert.deepEqual(failed.phases, [origin + "/app/index.json", repositoryUrl]);
     assert.equal(failed.worker.reloads, 0);
 });
 
 test("both repository parsers enforce the same generation and published-artifact contract", () => {
-    const hostSource = readFileSync(bootstrapPath, "utf8").replace(/main\(\);\s*$/, "return readGeneration;");
+    const hostSource = readFileSync(bootstrapPath, "utf8").replace("import.meta.url", "bootstrapUrl").replace(/main\(\);\s*$/, "return readGeneration;");
     const host = vm.compileFunction(hostSource, ["document"])({ querySelectorAll: () => [] });
     const framework = vm.compileFunction(frameworkScript + "\nreturn readGeneration;")();
     const version = "1.2.3-rc.2+build.7", hash = generationHash("app", version);
@@ -395,7 +457,7 @@ test("the framework Bootstrap has only the final runtime import", async () => {
     assert.doesNotMatch(source, /^\s*import\b(?!\s*\()/m);
     assert.doesNotMatch(source, /^\s*export\s+(?:\*[^\n]*|\{[^}]*\})\s+from\b/m);
     assert.deepEqual(source.match(/\bimport\s*\([^)]*\)/g), ["import(xshellUrl)"]);
-    assert.equal((await import(frameworkPath.href)).bootstrapVersion, 5);
+    assert.equal((await import(frameworkPath.href)).bootstrapVersion, 6);
 });
 
 const standardEngines = {renderEngine: "x", stateEngine: "proxy"};
@@ -880,7 +942,7 @@ test("production uses indexed hashes and sends the generated application-relativ
     const frameworkUrl = manifestHref("xshell", "0.9.0");
     for (const basePath of ["", "/app"]) {
         const { config, worker, errors } = await start(docs, { basePath, environment: "Production", overrides: {
-            "xshell:assets.url": "https://override.test/other.zip", "xshell:assets.hash": rawHash(manifestIntegrity)
+            "assets.url": "https://override.test/other.zip", "assets.hash": rawHash(manifestIntegrity), "assets.basePath": "/replaced"
         } });
         assert.deepEqual(errors, []);
         assert.deepEqual(worker.registration, [basePath + "/sw.js", { scope: basePath + "/" }]);
@@ -897,6 +959,7 @@ test("production uses indexed hashes and sends the generated application-relativ
         assert.equal(config.modules.app.assets.url, new URL("module.zip", rootUrl).href);
         assert.equal(config.modules.app.assets.hash, rawHash(zipIntegrity));
         assert.equal(config.xshell.assets.hash, rawHash(zipIntegrity));
+        assert.equal(config.xshell.assets.basePath, "/_assets");
     }
 });
 
@@ -1422,7 +1485,7 @@ test("framework Bootstrap fails closed on profile errors before loading the rema
     const failed = await start(application(), {profileError:new Error("Profiles registry is unavailable")});
     assert.match(failed.errors[0].message, /Profiles registry/);
     assert.deepEqual(failed.calls, [repositoryUrl]);
-    assert.deepEqual(failed.phases, [...failed.calls, failed.delegated, "profile"]);
+    assert.deepEqual(failed.phases, [origin + "/app/index.json", ...failed.calls, failed.delegated, "profile"]);
     assert.equal(failed.config, undefined);
     const incompatible = await start(application(), {runtimeVersion:0});
     assert.match(incompatible.errors[0].message, /does not support/);

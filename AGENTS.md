@@ -82,6 +82,10 @@ In particular:
 - keep module metadata, dependencies, packaging and generated inventories at the owning index root. Module indexes reject top-level
   `modules` and `app`. Modules may contribute shared `xshell` settings without overriding framework metadata. Bootstrap assigns each
   owning definition independently and composes the effective `app`, `modules` and `xshell` configuration;
+- treat the application-root `index.json` as the authoritative browser startup configuration. It declares the root module, environment, ordered
+  repository URLs, application parameters, and client overrides. The stable host derives the mount from its own script URL and resolves relative
+  repositories against it, independent of HTML metadata and current SPA routes. The host resolves and verifies the selected framework Bootstrap,
+  which owns module index loading and effective configuration composition;
 - keep the selected root module distinct from `config.app` and from the composed application;
 - keep the host-fixed effective `/_assets` namespace and `xshell.assets.basePath` semantics aligned with ADR-0001;
 - do not describe authored `configUrl` values as browser dependency discovery in the active repository-driven bootstrap;

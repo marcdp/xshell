@@ -118,7 +118,7 @@ namespace DProjects.XShell.Test {
                         origin ?? await stderr);
                     foreach (var (name, basePath, repositoryUrl) in new[] {
                         ("root", "", "/repository/index.json"),
-                        ("prefix", "/apps/demo", "/repository/index.json"),
+                        ("prefix", "/apps/demo", "../../repository/index.json"),
                         ("cross", "", origin + "/repository/index.json")
                     }) {
                         var csp = new AppMiddleware.Options().ContentSecurityPolicy;
@@ -141,7 +141,9 @@ namespace DProjects.XShell.Test {
                         var folder = Path.Combine(workspace.FullName, name);
                         Directory.CreateDirectory(folder);
                         var files = BootstrapFilesBuilder.Load(Path.Combine(resources, "bootstrap"));
-                        files["/index.html"] = BootstrapFilesBuilder.RenderIndex(files["/index.html"], options, basePath, "Production", options.Client);
+                        files["/index.html"] = BootstrapFilesBuilder.RenderIndex(files["/index.html"], options, basePath);
+                        await File.WriteAllBytesAsync(Path.Combine(folder, "index.json"),
+                            BootstrapFilesBuilder.BuildApplicationIndex(options, "Production", options.Client), token);
                         foreach (var (path, content) in files) {
                             var target = Path.Combine(folder, path.TrimStart('/'));
                             Directory.CreateDirectory(Path.GetDirectoryName(target)!);

@@ -1,7 +1,3 @@
-// App entry point
-const meta = name => document.querySelector(`meta[name="${name}"]`)?.content;
-const configuredRepositoryUrls = [...document.querySelectorAll('meta[name="xshell:app.repository"]')].map(element => element.content);
-
 // timings
 const started = performance.now();
 const timings = {
@@ -92,10 +88,50 @@ function selectVersion(versions, requirement) {
     return Object.keys(versions).filter(version => matches(version, requirement)).sort((a, b) => compareVersions(b, a))[0];
 }
 
-function normalizeRepositoryUrl(repositoryUrl, baseUrl) {
-    // Resolve the host-configured catalog URL against the document base.
-    if (!repositoryUrl.endsWith("index.json")) throw new Error(`Invalid repository URL: ${repositoryUrl}`);
-    return new URL(repositoryUrl, baseUrl).href;
+async function loadApplicationIndex(appBaseUrl) {
+    // Read the trusted startup inputs from the host mount before discovering repositories.
+    const indexUrl = new URL("index.json", appBaseUrl);
+    const response = await fetch(indexUrl.href, { cache: "no-cache" }).catch(error => {
+        throw new Error(`Cannot fetch application index: ${indexUrl.href}`, { cause: error });
+    });
+    if (!response.ok) throw new Error(`Cannot load application index: HTTP ${response.status} (${indexUrl.href})`);
+    const application = await response.json().catch(error => {
+        throw new Error(`Invalid JSON in application index: ${indexUrl.href}`, { cause: error });
+    });
+
+    // Validate startup input types before using any part of the index.
+    const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+    if (!isObject(application) || Object.keys(application).some(key => !["module", "environment", "repositories", "params", "client"].includes(key))) {
+        throw new Error("Invalid application index. Expected module, environment and repositories, with optional params and client.");
+    }
+    const { module, environment, repositories, params = {}, client = {} } = application;
+    if (typeof module !== "string" || module !== module.trim()) throw new Error("Invalid application root module reference.");
+    const { version } = parseModuleReference(module);
+    matches("0.0.0", version);
+    if (typeof environment !== "string" || !environment.trim()) throw new Error("Application environment must be a non-empty string.");
+    if (!Array.isArray(repositories) || !repositories.length) throw new Error("Application repositories must be a non-empty array of index URLs.");
+    if (!isObject(params) || Object.values(params).some(value => typeof value !== "string")) {
+        throw new Error("Application params must be an object with string values.");
+    }
+
+    // Reject unsafe dotted paths and nested keys while retaining native JSON override values.
+    const forbidden = new Set(["__proto__", "prototype", "constructor"]);
+    const safeValue = value => Array.isArray(value) ? value.every(safeValue) : !isObject(value) ||
+        Object.entries(value).every(([key, member]) => !forbidden.has(key) && safeValue(member));
+    if (!isObject(client) || Object.entries(client).some(([path, value]) => {
+        const keys = path.split(".");
+        return ["app", "xshell"].includes(keys[0]) || keys.some(key => !key || forbidden.has(key)) || !safeValue(value);
+    })) throw new Error("Application client overrides must be an object with safe dotted paths and JSON values.");
+
+    // Resolve every catalog URL against the application root, preserving order and duplicates.
+    const repositoryUrls = repositories.map((reference, position) => {
+        const url = typeof reference === "string" && reference.endsWith("index.json") ? URL.parse(reference, appBaseUrl) : null;
+        if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+            throw new Error(`Invalid application repositories[${position}]. Expected an HTTP(S) index URL without credentials.`);
+        }
+        return url.href;
+    });
+    return { module, environment, repositoryUrls, params, client };
 }
 
 function resolvePublishedUrl(baseUrl, path) {
@@ -204,7 +240,7 @@ function readRepositoryMetadata(url, repositoryIndex) {
     return repository;
 }
 
-async function loadRepositories(repositoryUrls, baseUrl) {
+async function loadRepositories(repositoryUrls) {
     // Read each distinct catalog once while retaining every configured position.
     const requests = new Map(), repositoriesByPosition = new Map();
     function fetchIndex(url) {
@@ -216,8 +252,7 @@ async function loadRepositories(repositoryUrls, baseUrl) {
         return requests.get(url);
     }
     const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
-    const results = await Promise.allSettled(repositoryUrls.map(async repositoryUrl => {
-        const url = normalizeRepositoryUrl(repositoryUrl, baseUrl);
+    const results = await Promise.allSettled(repositoryUrls.map(async url => {
         const repositoryIndex = await fetchIndex(url);
         if (!isRecord(repositoryIndex?.modules)) throw new Error(`Invalid repository index: ${url}`);
 
@@ -257,10 +292,7 @@ async function loadRepositories(repositoryUrls, baseUrl) {
         throw new Error(`Cannot resolve module: ${reference}`);
     }
     if (!repositoriesByPosition.size) throw new Error("No XShell repositories available.");
-    const repositories = repositoryUrls.map((repositoryUrl, position) => {
-        const url = normalizeRepositoryUrl(repositoryUrl, baseUrl);
-        return readRepositoryMetadata(url, repositoriesByPosition.get(position)?.repositoryIndex);
-    });
+    const repositories = repositoryUrls.map((url, position) => readRepositoryMetadata(url, repositoriesByPosition.get(position)?.repositoryIndex));
     return { repositories, resolveVersion };
 }
 
@@ -338,18 +370,17 @@ async function loadPublishedModule(generation, path) {
 
 // application entry
 async function main() {
-    // Read host inputs and use the document base for relative repository URLs.
+    // Start at the stable script's mount independently of the current navigation.
     showSpinner();
     timings.record("spinner shown");
     try {
-        const appBasePath = (meta("xshell:app.basePath") ?? "").replace(/\/+$/, "");
-        const appBaseUrl = new URL(`${appBasePath}/`, document.location.origin).href;
-        const environment = meta("xshell:app.environment");
-        const params = meta("xshell:app.params") ?? "";
-        const overrides = [...document.querySelectorAll('meta[name^="xshell:"]')].map(({ name, content }) => ({ name, content }));
-        const { repositories, resolveVersion } = await loadRepositories(configuredRepositoryUrls, document.baseURI);
+        const appBaseUrl = new URL("./", import.meta.url).href;
+        const appBasePath = new URL(appBaseUrl).pathname.replace(/\/+$/, "");
+        const { module, environment, repositoryUrls, params, client } = await loadApplicationIndex(appBaseUrl);
+        timings.record("application index loaded");
+        const { repositories, resolveVersion } = await loadRepositories(repositoryUrls);
         timings.record("repositories loaded");
-        const graph = resolveRootGraph(meta("xshell:app.module"), resolveVersion);
+        const graph = resolveRootGraph(module, resolveVersion);
         timings.record("modules versions loaded");
 
         // A Production application must use immutable generations throughout the root graph.
@@ -358,11 +389,11 @@ async function main() {
             if (development) throw new Error(`Development generation in Production: ${development.name}@${development.version}`);
         }
         const bootstrap = await loadPublishedModule(graph.framework, "/bootstrap/index.js");
-        if (bootstrap.bootstrapVersion !== 5 || typeof bootstrap.start !== "function") {
-            throw new Error(`Incompatible XShell Bootstrap: ${graph.framework.baseUrl}. Expected bootstrapVersion 5 and a start function.`);
+        if (bootstrap.bootstrapVersion !== 6 || typeof bootstrap.start !== "function") {
+            throw new Error(`Incompatible XShell Bootstrap: ${graph.framework.baseUrl}. Expected bootstrapVersion 6 and a start function.`);
         }
         timings.record("framework bootstrap imported");
-        await bootstrap.start({ appBasePath, appBaseUrl, environment, params, overrides, repositories, graph, resolveVersion, timings });
+        await bootstrap.start({ appBasePath, appBaseUrl, environment, params, client, repositories, graph, resolveVersion, timings });
     } catch (error) {
         // Report failures before the selected framework can provide its recovery UI.
         timings.record("Failed phase");

@@ -27,6 +27,7 @@ This section records significant XShell design decisions, their context, and imp
 - [ADR-0018: Repository file inventories](0018-repository-file-inventories.md) records shared file metadata and integrity conversion.
 - [ADR-0019: Repository-owned physical assets](0019-repository-owned-physical-assets.md) records artifact ownership and hexadecimal worker hashes.
 - [ADR-0020: Unified module indexes](0020-unified-module-indexes.md) records the descriptor and exclusive configuration ownership.
+- [ADR-0021: Application-root startup configuration](0021-application-root-startup-configuration.md) records the application index and Bootstrap version 6.
 
 ## Conventions
 

@@ -5,12 +5,8 @@ import vm from "node:vm";
 import { frameworkPath, frameworkScript, composeModuleIndexes, normalizeConfiguration } from "./helpers/module-index-composition.mjs";
 import Areas from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/areas.js";
 
-const metadata = [];
-const source = frameworkScript +
-    "\nglobalThis.__bootstrapOverrides = { fillXShellOverrides: config => fillXShellOverrides(config, metadata), parseXShellOverrideValue };";
-const context = vm.createContext({metadata});
-new vm.Script(source, { filename: frameworkPath.pathname }).runInContext(context);
-const api = context.__bootstrapOverrides;
+const source = frameworkScript + "\nfillXShellOverrides;";
+const apply = new vm.Script(source, { filename: frameworkPath.pathname }).runInNewContext(vm.createContext({}));
 const plain = value => JSON.parse(JSON.stringify(value));
 
 test("manifest arrays merge by ID in bootstrap precedence order", () => {
@@ -214,29 +210,19 @@ test("inventory paths normalize while generated resource metadata remains verbat
     assert.deepEqual(module.unrelated.prefixes, ["/_assets/x/1.0.0.dev/ordinary.js"]);
 });
 
-function apply(config, entries) {
-    metadata.splice(0, metadata.length, ...Object.entries(entries).map(([name, content]) => ({ name, content })));
-    return api.fillXShellOverrides(config);
-}
+test("override values preserve native JSON and strings resembling JSON literals", () => {
+    const values = {
+        enabled: true, count: 123, empty: null, object: { key: "value" }, items: [1, "two", false],
+        strings: ["true", "123", "null", '{"key":"value"}', "[1,2]", "/temp"]
+    };
+    const config = { xshell: { flags: {} } };
 
-test("override values use JSON-first parsing with an explicit string fallback", () => {
-    const cases = new Map([
-        ["true", true],
-        ["123", 123],
-        ["null", null],
-        ['{"key":"value"}', { key: "value" }],
-        ['[1,"two",false]', [1, "two", false]],
-        ['"true"', "true"],
-        ['"123"', "123"],
-        ["/temp", "/temp"]
-    ]);
+    apply(config, Object.fromEntries(Object.entries(values).map(([key, value]) => ["flags." + key, value])));
 
-    for (const [content, expected] of cases) {
-        assert.deepEqual(plain(api.parseXShellOverrideValue(content)), expected);
-    }
+    assert.deepEqual(plain(config.xshell.flags), values);
 });
 
-test("multiple overrides are applied in metadata order", () => {
+test("multiple overrides are applied in declaration order", () => {
     const config = { xshell: { services: {
         navigation: { options: { mode: "path" } },
         areas: { options: { definitions: { shop: { routes: { "/old": "/_assets/shop/1.0.0.dev/pages/old.js" } } } } }
@@ -244,11 +230,11 @@ test("multiple overrides are applied in metadata order", () => {
     const routes = { "/orders/{id}": "/_assets/shop/1.0.0.dev/pages/order.js" };
 
     apply(config, {
-        "xshell:services.navigation.options.mode": '"hash"',
-        "xshell:services.areas.options.definitions.shop.routes": JSON.stringify(routes),
-        "xshell:flags.enabled": "true",
-        "xshell:flags.values": "[1,2]",
-        "xshell:flags.label": '"literal:/host"'
+        "services.navigation.options.mode": "hash",
+        "services.areas.options.definitions.shop.routes": routes,
+        "flags.enabled": true,
+        "flags.values": [1, 2],
+        "flags.label": "literal:/host"
     });
 
     assert.deepEqual(plain(config.xshell), {
@@ -260,7 +246,7 @@ test("multiple overrides are applied in metadata order", () => {
 test("an existing service gains options when an override traverses it", () => {
     const config = { xshell: { services: { commands: { contract: "commands", implementation: "/commands.js", lifetime: "singleton" } } } };
 
-    apply(config, { "xshell:services.commands.options.timeout": "30" });
+    apply(config, { "services.commands.options.timeout": 30 });
 
     assert.deepEqual(plain(config.xshell.services.commands.options), { timeout: 30 });
 });
@@ -268,36 +254,25 @@ test("an existing service gains options when an override traverses it", () => {
 test("unknown services and arbitrary missing intermediate paths remain rejected", () => {
     const config = { xshell: { services: { commands: { contract: "commands", implementation: "/commands.js", lifetime: "singleton" }, navigation: { options: {} } } } };
 
-    assert.throws(() => apply(config, { "xshell:services.unknown.options.timeout": "30" }),
+    assert.throws(() => apply(config, { "services.unknown.options.timeout": 30 }),
         /Unknown configuration path: services\.unknown\.options\.timeout/);
-    assert.throws(() => apply(config, { "xshell:services.navigation.options.missing.value": "30" }),
+    assert.throws(() => apply(config, { "services.navigation.options.missing.value": 30 }),
         /Unknown configuration path: services\.navigation\.options\.missing\.value/);
 });
 
 test("invalid paths, incompatible intermediates, and prototype-pollution segments are rejected", () => {
     const config = { xshell: { services: { navigation: { options: { mode: "path" } } }, values: [] } };
 
-    assert.throws(() => apply(config, { "xshell:services.navigation.options..mode": '"hash"' }), /Invalid configuration override/);
-    assert.throws(() => apply(config, { "xshell:values.0.name": '"value"' }), /Invalid configuration path/);
+    assert.throws(() => apply(config, { "services.navigation.options..mode": "hash" }), /Invalid configuration override/);
+    assert.throws(() => apply(config, { "values.0.name": "value" }), /Invalid configuration path/);
     for (const segment of ["__proto__", "prototype", "constructor"]) {
-        assert.throws(() => apply(config, { [`xshell:services.navigation.options.${segment}.polluted`]: "true" }), /Invalid configuration override/);
+        assert.throws(() => apply(config, { [`services.navigation.options.${segment}.polluted`]: "true" }), /Invalid configuration override/);
     }
     assert.equal({}.polluted, undefined);
 });
 
-test("reserved app metadata is not applied as a config.xshell override", () => {
-    const config = { xshell: { services: { navigation: { options: { mode: "path" } } } } };
-
-    apply(config, {
-        "xshell:app.environment": "Development",
-        "xshell:services.navigation.options.mode": '"hash"'
-    });
-
-    assert.deepEqual(plain(config.xshell), { services: { navigation: { options: { mode: "hash" } } } });
-});
-
 test("bootstrap applies overrides before XShell initialization and configuration validation", () => {
-    const applyIndex = frameworkScript.indexOf("config = fillXShellOverrides(config, overrides)");
+    const applyIndex = frameworkScript.indexOf("config = fillXShellOverrides(config, client)");
     const initIndex = frameworkScript.indexOf("await xshell.init(deepFreeze(config), timings,");
 
     assert.notEqual(applyIndex, -1);
@@ -332,13 +307,13 @@ test("manifest merging recursively applies value precedence inside matching arra
     assert.deepEqual(modules, original);
 });
 
-test("menu metadata overrides use the normal service options path and replacement rules", () => {
+test("menu overrides use the normal service options path and replacement rules", () => {
     const config = { xshell: { services: { menus: { options: { definitions: {
         global: { scope: "global", label: "Before", items: [{ label: "Original" }] }
     } } } } } };
     apply(config, {
-        "xshell:services.menus.options.definitions.global.label": '"After"',
-        "xshell:services.menus.options.definitions.global.items": '[{"label":"Replacement"}]'
+        "services.menus.options.definitions.global.label": "After",
+        "services.menus.options.definitions.global.items": [{ label: "Replacement" }]
     });
     assert.deepEqual(plain(config.xshell.services.menus.options.definitions.global),
         { scope: "global", label: "After", items: [{ label: "Replacement" }] });

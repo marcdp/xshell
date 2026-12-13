@@ -5,8 +5,11 @@ using DProjects.XShell.Middlewares;
 
 namespace DProjects.XShell.Services {
 
-    // Loads bundled bootstrap files and renders the application entry page with host-provided settings.
+    // Loads bundled startup files and generates the browser-facing application documents.
     internal static partial class BootstrapFilesBuilder {
+
+        // fields
+        private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
         // methods
         internal static Dictionary<string, string> Load(string bootstrapPath) {
@@ -19,27 +22,24 @@ namespace DProjects.XShell.Services {
             }
             return result;
         }
-        internal static string RenderIndex(string template, AppMiddleware.Options options, string publicBasePath, string environment,
-            IReadOnlyDictionary<string, JsonElement> client) {
+        internal static string RenderIndex(string template, AppMiddleware.Options options, string publicBasePath) {
             // Substitute only tokens in the bundled template. Authored values are data even if they contain a token.
             return Placeholder().Replace(template, match => match.Value switch {
                 "{description}" => WebUtility.HtmlEncode(options.Description),
                 "{contentSecurityPolicy}" => WebUtility.HtmlEncode(options.ContentSecurityPolicy),
                 "{basePath}" => WebUtility.HtmlEncode(publicBasePath),
-                "{module}" => WebUtility.HtmlEncode(options.Module),
-                "{params}" => WebUtility.HtmlEncode(string.Join("&", options.Params.Select(item =>
-                    Uri.EscapeDataString(item.Key) + "=" + Uri.EscapeDataString(item.Value)))),
-                "{environment}" => WebUtility.HtmlEncode(environment),
-                "{repositories}" => string.Join("\n", options.Repositories.Select(repositoryUrl =>
-                    $"<meta name=\"xshell:app.repository\" content=\"{WebUtility.HtmlEncode(repositoryUrl)}\">")),
-                "{client}" => string.Join("\n", client.Select(item =>
-                    $"<meta name=\"xshell:{WebUtility.HtmlEncode(item.Key)}\" content=\"{WebUtility.HtmlEncode(item.Value.GetRawText())}\">")),
                 _ => match.Value
             });
         }
+        internal static byte[] BuildApplicationIndex(AppMiddleware.Options options, string environment, IReadOnlyDictionary<string, JsonElement> client) {
+            // Serialize only the browser-facing startup inputs.
+            return JsonSerializer.SerializeToUtf8Bytes(new {
+                module = options.Module, environment, repositories = options.Repositories, @params = options.Params, client
+            }, JsonOptions);
+        }
 
         // methods private
-        [GeneratedRegex(@"\{(?:description|basePath|module|params|repositories|contentSecurityPolicy|client|environment)\}")]
+        [GeneratedRegex(@"\{(?:description|basePath|contentSecurityPolicy)\}")]
         private static partial Regex Placeholder();
     }
 }

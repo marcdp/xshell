@@ -100,7 +100,7 @@ function staticServer(repositoryOnly) {
                 if (repositoryOnly || site.name !== "cross") file = publishedResources.get(path) ?? join(repository, path.slice("/repository/".length));
             } else if (!repositoryOnly && (site.prefix === "" || path.startsWith(site.prefix + "/"))) {
                 const relative = path.slice(site.prefix.length);
-                if (["/index.html", "/index.js", "/sw.js", "/favicon.svg"].includes(relative)) {
+                if (["/index.html", "/index.json", "/index.js", "/sw.js", "/favicon.svg"].includes(relative)) {
                     file = join(workspace, site.name, relative.slice(1));
                 } else if (relative === "/" || (!relative.startsWith("/_assets/") && request.headers["sec-fetch-mode"] === "navigate")) {
                     file = join(workspace, site.name, "index.html");
@@ -1696,7 +1696,7 @@ async function runHostedCookbook({packed = false} = {}) {
     const tempMounts = {default: "/temp", large: "/temp-large"};
     const mixed = scenario === "module-index-integrity";
     const directory = mixed ? join(workspace, "development-resources") : resources;
-    const repositories = ["/repository/index.json"];
+    const repositories = ["repository/index.json"];
     const productionOrigin = mixed ? origin(repoServer) : localhostOrigin(repoServer);
     if (mixed) {
         // Force one Cookbook dependency to resolve from the packed catalog alongside the dev generations.
@@ -1705,6 +1705,7 @@ async function runHostedCookbook({packed = false} = {}) {
     }
     const chartApp = {handler:"DProjects.XShell.Middlewares.AppMiddleware",
         options:{module:`module:x-demo:${expected.get("x-demo").Version}`, repositories,
+            params:{integration:"hosted + JSON"}, client:{"services.logger.options.provider":"console"},
             contentSecurityPolicy:"default-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
                 "connect-src 'self' " + productionOrigin + "; object-src 'none'; base-uri 'self'; frame-src 'self' blob:"}};
     await writeFile(configPath, JSON.stringify({
@@ -1743,6 +1744,10 @@ async function runHostedCookbook({packed = false} = {}) {
             await waitForPage(page, home);
             const config = await effectiveConfig(page);
             assert.equal(config.app.environment, packed ? "Production" : "Development");
+            assert.equal(config.app.params.integration, "hosted + JSON");
+            assert.equal(config.xshell.services.logger.options.provider, "console");
+            assert.equal(config.app.repositories[0].url, address + "/repository/index.json");
+            assert.ok(page.events.some(event => event.method === "Network.responseReceived" && event.params.response.url === address + "/index.json"));
             assertPhysicalBootstrap(page, config);
             if (tempScenario) {
                 if (packed) assert.ok(config.xshell.assets.hash);
@@ -2587,11 +2592,13 @@ async function verifyModuleIndexIntegrity(packages) {
     const writeAlternate = integrity => writeFile(alternatePath, JSON.stringify({ modules: { [optionalId]: { versions: {
         [optional.version]: { ...optional.entry, baseUrl: optionalBase, files: optional.entry.files.map(file => file.path === "/index.json" ? { ...file, hash: rawHash(integrity) } : file) }
     } } } }));
-    const htmlPath = join(workspace, "prefix", "index.html"), html = await readFile(htmlPath, "utf8");
+    const indexPath = join(workspace, "prefix", "index.json"), index = await readFile(indexPath, "utf8");
     try {
         // Advertise the same immutable URL from two catalogs with independently selected digests.
         await writeAlternate(wrongDigest);
-        await writeFile(htmlPath, html.replace("</head>", `<meta name="xshell:app.repository" content="/repository/${optionalId}/index.json"></head>`));
+        const application = JSON.parse(index);
+        application.repositories.push(`/repository/${optionalId}/index.json`);
+        await writeFile(indexPath, JSON.stringify(application));
         cacheableManifest = optional.moduleIndexPath;
         await withChromiumPage(join(workspace, "profile-manifest-inspection"), async page => {
             await page.send("Page.navigate", {url: base + "/"});
@@ -2622,7 +2629,7 @@ async function verifyModuleIndexIntegrity(packages) {
     } finally {
         cacheableManifest = undefined;
         await writeFile(catalogPath, originalCatalog);
-        await writeFile(htmlPath, html);
+        await writeFile(indexPath, index);
         await rm(alternatePath, {force: true});
     }
 
@@ -2887,6 +2894,7 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
         assert.equal(config.app.environment, "Production");
         assert.equal(config.app.basePath, prefix);
         assert.equal(config.app.params.integration, "packed + static");
+        assert.ok(countDownloads(base + "/index.json"));
         const { modules, ...repositoryMetadata } = developmentCatalog;
         assert.deepEqual(config.app.repositories, [{ ...repositoryMetadata, url: packageOrigin + "/repository/index.json" }]);
         assert.equal(config.xshell.services.temp.options.providers.default.options.url, prefix + "/temp");
@@ -2933,6 +2941,14 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
         assert.ok(virtualRequests().some(response => response.url === app + xshellAssets + "/utils/storage-names.js" && response.fromServiceWorker));
         assertPhysicalBootstrap(page, config);
         if (startupOnly) {
+            const deepUrl = base + "/cookbook/hello/Production";
+            await page.send("Page.navigate", {url: deepUrl});
+            await waitForPage(page, "Pages can expose public properties");
+            await waitFor(page, `(${domMatches})("x-datafield", "Production")`, "The friendly route parameter did not render");
+            await page.send("Page.reload");
+            await waitForPage(page, "Pages can expose public properties");
+            await waitFor(page, `(${domMatches})("x-datafield", "Production")`, "The friendly route parameter did not render");
+            assert.equal((await effectiveConfig(page)).app.repositories[0].url, packageOrigin + "/repository/index.json");
             assertBrowserHealthy(page);
             return;
         }

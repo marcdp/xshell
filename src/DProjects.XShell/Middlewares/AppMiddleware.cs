@@ -9,10 +9,11 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace DProjects.XShell.Middlewares {
 
-    // Serves the browser bootstrap and application navigation fallback at the configured mount.
+    // Serves application startup files and navigation fallback at the configured mount.
     public sealed partial class AppMiddleware {
 
         // inner classes
@@ -29,21 +30,18 @@ namespace DProjects.XShell.Middlewares {
         // fields
         private readonly RequestDelegate mNext;
         private readonly Options mOptions;
-        private readonly string mEnvironment;
         private readonly bool mDevelopment;
         private readonly string mBootstrapPath;
         private readonly Dictionary<string, string> mBootstrapFiles;
-        private readonly IReadOnlyDictionary<string, JsonElement> mClient;
+        private readonly byte[] mApplicationIndex;
 
         // ctor
         public AppMiddleware(RequestDelegate next, Options options, IHostEnvironment environment,
             [FromKeyedServices(ClientConfiguration.Key)] IReadOnlyDictionary<string, JsonElement> contributions,
             ServerConfigurationContext? configuration = null) {
             Validate(options);
-            mClient = ClientConfiguration.Merge(options.Client, contributions);
             mNext = next;
             mOptions = options;
-            mEnvironment = environment.EnvironmentName;
             mDevelopment = environment.IsDevelopment();
             var bootstrap = Path.Combine(GetResourcePath(mDevelopment), "bootstrap");
             mBootstrapPath = PhysicalPaths.ResolveLinks(new DirectoryInfo(bootstrap));
@@ -52,8 +50,10 @@ namespace DProjects.XShell.Middlewares {
                 throw new ServerConfigurationException("AppMiddleware: Place the server configuration outside the bundled bootstrap directory.");
             }
 
-            // Load the bundled files once. Render the HTML against the current request base.
+            // Snapshot startup inputs and bundled files. Render the HTML against the current request base.
+            mApplicationIndex = BootstrapFilesBuilder.BuildApplicationIndex(options, environment.EnvironmentName, ClientConfiguration.Merge(options.Client, contributions));
             mBootstrapFiles = BootstrapFilesBuilder.Load(mBootstrapPath);
+            if (mBootstrapFiles.ContainsKey("/index.json")) throw new InvalidOperationException("The bundled bootstrap cannot supply the generated application index.json.");
             if (!mBootstrapFiles.ContainsKey("/index.html")) throw new InvalidOperationException("The bundled bootstrap is missing index.html.");
         }
 
@@ -66,7 +66,16 @@ namespace DProjects.XShell.Middlewares {
 
             // Respect registered routes and leave unsupported methods to the host.
             var endpoint = context.GetEndpoint();
-            if (endpoint is RouteEndpoint || (!HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method))) {
+            var isApplicationIndex = path.Equals("/index.json", StringComparison.OrdinalIgnoreCase);
+            if (!HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method)) {
+                await mNext(context);
+                return;
+            }
+            if (endpoint is RouteEndpoint) {
+                if (isApplicationIndex) {
+                    context.RequestServices.GetService<ILogger<AppMiddleware>>()?.LogWarning("Registered endpoint {Endpoint} takes precedence over the XShell application index at {Path}.",
+                        endpoint.DisplayName, publicBasePath + "/index.json");
+                }
                 await mNext(context);
                 return;
             }
@@ -74,6 +83,13 @@ namespace DProjects.XShell.Middlewares {
             // Canonicalize the application mount without changing the query.
             if (path.Length == 0 && publicBasePath.Length > 0 && endpoint == null) {
                 context.Response.Redirect(publicBasePath + "/" + request.QueryString.ToUriComponent());
+                return;
+            }
+
+            // Serve mutable startup inputs before static files and navigation fallback.
+            if (isApplicationIndex) {
+                context.Response.Headers.CacheControl = "no-store";
+                await WriteBytesAsync(context, mApplicationIndex, "application/json");
                 return;
             }
 
@@ -99,7 +115,7 @@ namespace DProjects.XShell.Middlewares {
                 await mNext(context);
                 return;
             }
-            var html = BootstrapFilesBuilder.RenderIndex(mBootstrapFiles["/index.html"], mOptions, publicBasePath, mEnvironment, mClient);
+            var html = BootstrapFilesBuilder.RenderIndex(mBootstrapFiles["/index.html"], mOptions, publicBasePath);
             await WriteTextAsync(context, html, "text/html");
         }
         internal static string GetResourcePath(bool development) {
@@ -135,9 +151,12 @@ namespace DProjects.XShell.Middlewares {
                 throw new ServerConfigurationException("AppMiddleware options.unhandledPrefixes must contain nonempty rooted request paths.");
             }
         }
-        private static async Task WriteTextAsync(HttpContext context, string content, string contentType) {
-            // Send a UTF-8 response with the same content headers for HEAD and GET.
-            var bytes = Encoding.UTF8.GetBytes(content);
+        private static Task WriteTextAsync(HttpContext context, string content, string contentType) {
+            // Encode bundled text as UTF-8 before writing it.
+            return WriteBytesAsync(context, Encoding.UTF8.GetBytes(content), contentType);
+        }
+        private static async Task WriteBytesAsync(HttpContext context, byte[] bytes, string contentType) {
+            // Send the same representation headers for HEAD and GET.
             context.Response.ContentType = contentType;
             context.Response.ContentLength = bytes.Length;
             if (!HttpMethods.IsHead(context.Request.Method)) await context.Response.Body.WriteAsync(bytes, context.RequestAborted);

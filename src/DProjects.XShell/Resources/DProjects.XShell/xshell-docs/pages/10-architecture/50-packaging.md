@@ -229,7 +229,8 @@ through that mapping may fail. Cached ZIPs may still serve requests, but continu
 
 Move each module's owning fields to the root and add its explicit `id`. Rename the source file to `index.json` or `index.jsonc` and keep shared
 framework configuration under `xshell`. Rebuild all required versions into a fresh repository and deploy it alongside the matching host and framework
-Bootstrap version 5. The canonical rename and new bytes produce new generation identities using the same hashing algorithm. Published legacy generations
+Bootstrap. See [Hosting](40-hosting.md#static-production-hosting) for the current version and application startup files.
+The canonical rename and new bytes produce new generation identities using the same hashing algorithm. Published legacy generations
 stay immutable. Repository catalogs advertising `/manifest.json` require regeneration.
 
 

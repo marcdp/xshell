@@ -1,10 +1,31 @@
 # Root Module and Application Metadata
 
-The host selects a **root module reference** through `xshell:app.module`:
+## Application index.json
 
-```html
-<meta name="xshell:app.module" content="module:shop:latest">
+The application mount's `index.json` is the authoritative browser startup document. A server-hosted application receives it automatically from
+`AppMiddleware`. A static application provides strict JSON alongside the stable script.
+
+```json
+{
+  "module": "module:shop:latest",
+  "environment": "Development",
+  "repositories": ["/_repositories/xshell/index.json"],
+  "params": { "tenant": "acme" },
+  "client": { "services.logger.options.provider": "console" }
+}
 ```
+
+| Property | Contract |
+| --- | --- |
+| `module` | Required root module reference. Supports an exact stable version, `latest`, a full caret requirement, or a full tilde requirement. |
+| `environment` | Required nonempty hosting environment string. |
+| `repositories` | Required nonempty ordered array of credential-free HTTP(S) index URLs ending in `index.json`. |
+| `params` | Optional object with string values and authored keys. Defaults to `{}`. |
+| `client` | Optional object with dotted paths relative to `config.xshell` and native JSON values. Defaults to `{}`. |
+
+The stable script derives the mount from its own module URL. Relative repository references resolve against that mount across all SPA routes.
+Repository-relative generation locations resolve against their repository index URLs. The application index declares what to start, repository
+indexes advertise available generations and physical files, and each module index owns its module definition and configuration contributions.
 
 The root module is the host-selected entry point and the last module manifest merged into effective configuration. The application includes
 the root, explicitly user-selected modules, their dependencies, the selected XShell framework, and host configuration. No `main`, `isRoot`,
@@ -16,17 +37,14 @@ The root uses an ordinary module manifest:
 
 ```jsonc
 {
-    "modules": {
-        "shop": {
-            "label": "Shop",
-            "version": "1.0.0",
-            "copyright": "",
-            "icon": "",
-            "dependencies": {
-                "xshell": "module:xshell:^1.0.0",
-                "x": "module:x:latest"
-            }
-        }
+    "id": "shop",
+    "label": "Shop",
+    "version": "1.0.0",
+    "copyright": "",
+    "icon": "",
+    "dependencies": {
+        "xshell": "module:xshell:^1.0.0",
+        "x": "module:x:latest"
     },
     "xshell": {
         "services": {
@@ -84,14 +102,14 @@ Bootstrap generates `config.app`; authored manifests must not use it as an appli
 | `version` | Selected root module version. |
 | `copyright` | Effective root copyright, or `""`. |
 | `icon` | Effective root icon, or `""`. |
-| `basePath` | Host application request-path prefix with trailing slashes removed. |
+| `basePath` | Encoded application mount pathname from the stable Bootstrap URL, with trailing slashes removed. |
 | `baseUrl` | Absolute application base-directory URL. |
-| `params` | Parsed `xshell:app.params`; also replaces the root module's effective `params`. |
+| `params` | The application index's `params` also replaces the root module's effective `params`. |
 | `installedModules` | Exact references explicitly selected by the user for this composition, in saved order. Empty in safe mode, where Preferences reads saved references through the Modules Service. |
 | `requiredModules` | IDs of the root module's transitive dependencies, excluding XShell and the root. A required ID can also occur in an explicit reference. |
 | `safeMode` | Whether `?xshell.safe=true` excluded explicit user selections for this startup. |
 | `repositories` | Repository objects in configured precedence order. Each entry has an `id`, an absolute index `url`, an ordered `tags` array, and optional `label`, `description`, `author`, `website`, and `icon` strings. |
-| `environment` | Value of `xshell:app.environment`. |
+| `environment` | The application index's `environment`. |
 
 Bootstrap builds `repositories` from the host's ordered list of repository index URLs and the indexes already loaded for resolution. It uses the
 advertised nonblank string `id` or falls back to the absolute index URL, including for unavailable repositories. Repository IDs can repeat, and
@@ -107,8 +125,9 @@ selection and safe mode fields.
 
 ## Hosting inputs
 
-The current application host inputs are `xshell:app.module`, `xshell:app.basePath`, `xshell:app.params`, `xshell:app.environment`, and repeatable
-`xshell:app.repository` values. `xshell:app.configPath`, `xshell:source`, and `xshell:xshell.environment` belong to the superseded bootstrap model.
+Bootstrap 6 reads the application index before repository discovery. The application HTML carries the mount-relative entry script, description,
+and CSP. Existing server options generate the document automatically. Static deployments replace XShell-specific HTML startup metadata with
+an application index and deploy matching host and framework Bootstrap versions.
 
 Pack publishes reusable module packages. Production application startup remains a host responsibility.
 

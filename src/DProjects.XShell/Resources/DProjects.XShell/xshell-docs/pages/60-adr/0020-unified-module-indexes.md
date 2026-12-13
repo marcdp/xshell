@@ -4,6 +4,8 @@
 
 Implemented. Supersedes the module descriptor filename and owning structure described by [ADR-0019](0019-repository-owned-physical-assets.md).
 
+[ADR-0021](0021-application-root-startup-configuration.md) supersedes Bootstrap compatibility version 5.
+
 ## Decision
 
 Each module, including the framework, owns an index with an explicit root-level `id` and all of its definition fields. Sources use

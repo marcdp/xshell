@@ -186,7 +186,7 @@ namespace DProjects.XShell.Test {
                 // Unhandled requests see all middleware in declaration order and reach bootstrap.
                 using var fallback = await client.GetAsync("/friendly-route", token);
                 var html = await fallback.Content.ReadAsStringAsync(token);
-                Assert.Contains("xshell:app.module", html);
+                Assert.Contains("type=\"module\" src=\"/index.js\"", html);
                 Assert.DoesNotContain(typeof(ExampleMiddleware).FullName!, html);
                 Assert.Equal(["no-options", "default", "default"], fallback.Headers.GetValues("X-Example"));
                 var options = app.Services.GetRequiredService<ActivationLog>().Options;

@@ -9,6 +9,8 @@ ordered repository discovery, framework selection and the application Service Wo
 
 [ADR-0017](0017-repository-published-artifacts.md) supersedes the version-entry representation and host manifest discovery described below.
 
+[ADR-0021](0021-application-root-startup-configuration.md) supersedes the HTML startup inputs described below.
+
 ## Context
 
 The previous browser bootstrap loaded a framework `bootstrap.js`, started from a root manifest URL, and recursively discovered module documents from

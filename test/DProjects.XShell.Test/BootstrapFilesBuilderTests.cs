@@ -1,14 +1,12 @@
 using DProjects.XShell.Middlewares;
-using System.Net;
 using System.Reflection;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using DProjects.XShell.Services;
 using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
 
-    // Checks generated bootstrap markup, client metadata encoding, and repository selection through the browser parser.
+    // Checks generated bootstrap markup, application startup JSON, and repository selection through the Bootstrap.
     public sealed class BootstrapFilesBuilderTests {
 
         // methods
@@ -19,88 +17,34 @@ namespace DProjects.XShell.Test {
                 BootstrapFilesBuilder.Load(GetBootstrapPath()).Keys.Order(StringComparer.Ordinal));
         }
         [Fact]
-        public void Build_ReplacesTemplateTokensInOnePass() {
-            // Authored markup and token-like text must survive as encoded data.
-            var index = BuildIndex(new AppMiddleware.Options {
-                Description = "{module} \"<demo>\" &", Module = "module:x-demo:0.9.0",
-                Repositories = ["/first/index.json", "/second/index.json"],
-                Client = new() { ["example.value"] = JsonSerializer.SerializeToElement("{environment}") }
-            }, "/app");
-
-            Assert.Contains("name=\"description\" content=\"{module} &quot;&lt;demo&gt;&quot; &amp;\"", index);
-            Assert.Equal(["\"{environment}\""], GetOverrideValues(index, "example.value"));
-            Assert.All(new[] { "{description}", "{basePath}", "{params}", "{repositories}", "{contentSecurityPolicy}", "{client}", "{config." },
-                token => Assert.DoesNotContain(token, index));
-            Assert.Equal(["{module}", "{environment}"], Regex.Matches(index, @"\{[a-zA-Z]+\}").Select(match => match.Value));
-            Assert.Equal(["/first/index.json", "/second/index.json"], Regex.Matches(index, "name=\"xshell:app.repository\" content=\"([^\"]+)\"")
-                .Select(match => match.Groups[1].Value));
-        }
-        [Fact]
-        public void Build_AppParams_RoundTripsSpecialCharactersWithoutInjectingMarkup() {
-            // Verify that special characters survive the bootstrap parameter round trip without introducing markup.
-            var parameters = new Dictionary<string, string> {
-                ["a"] = "123",
-                ["ampersand"] = "x&y",
-                ["equals"] = "x=y",
-                ["plus"] = "x+y",
-                ["space"] = "x y",
-                ["percent"] = "50%",
-                ["quote"] = "\"quoted\"",
-                ["unicode"] = "España ✓",
-                ["España ✓"] = "value",
-                ["a&b"] = "value",
-                ["injection"] = "value\" data-injected=\"true"
+        public void RenderIndex_EscapesAttributesAndSubstitutesTokensInOnePass() {
+            // Authored markup and token-like text survive as encoded attributes.
+            var options = new AppMiddleware.Options {
+                Description = "{basePath} \"<demo>\" &", ContentSecurityPolicy = "default-src 'self'; report-uri /csp?a=1&b=2"
             };
+            var html = BootstrapFilesBuilder.RenderIndex(BootstrapFilesBuilder.Load(GetBootstrapPath())["/index.html"], options, "/app%20demo");
 
-            var index = BuildIndex(parameters);
-            var appParamsTag = GetAppParamsTag(index);
-            var serializedParams = WebUtility.HtmlDecode(GetContentAttribute(appParamsTag));
-
-            Assert.Equal(parameters, ParseUrlSearchParams(serializedParams));
-            Assert.Contains("&amp;", appParamsTag);
-            Assert.Equal(4, appParamsTag.Count(character => character == '\"'));
-            Assert.DoesNotContain("data-injected=\"true\"", appParamsTag);
+            Assert.Contains("name=\"description\" content=\"{basePath} &quot;&lt;demo&gt;&quot; &amp;\"", html);
+            Assert.Contains("http-equiv=\"Content-Security-Policy\" content=\"default-src &#39;self&#39;; report-uri /csp?a=1&amp;b=2\"", html);
+            Assert.Contains("src=\"/app%20demo/index.js\"", html);
+            Assert.Contains("href=\"/app%20demo/favicon.svg\"", html);
+            Assert.DoesNotContain("name=\"xshell:", html);
         }
         [Fact]
-        public void Build_AppParams_EmptyParamsProducesEmptyContentAttribute() {
-            // Verify that the generated parameters tag has empty content for an empty parameter set.
-            var index = BuildIndex([]);
+        public void BuildApplicationIndex_PreservesParameterNamesAndValues() {
+            // Round-trip values and keys that previously required query-string escaping.
+            var parameters = new Dictionary<string, string> {
+                ["a"] = "123", ["ampersand"] = "x&y", ["equals"] = "x=y", ["plus"] = "x+y", ["space"] = "x y",
+                ["percent"] = "50%", ["quote"] = "\"quoted\"", ["unicode"] = "España ✓", ["España ✓"] = "value",
+                ["a&b"] = "value", ["injection"] = "value\" data-injected=\"true"
+            };
+            var options = new AppMiddleware.Options { Params = parameters };
+            using var index = JsonDocument.Parse(BootstrapFilesBuilder.BuildApplicationIndex(options, "Development", options.Client));
 
-            Assert.Equal("", GetContentAttribute(GetAppParamsTag(index)));
+            Assert.Equal(parameters, index.RootElement.GetProperty("params").Deserialize<Dictionary<string, string>>());
         }
         [Fact]
-        public void Build_EmitsOnlyExplicitTempOverride() {
-            // Verify that the bootstrap files builder code emits only explicit temp override.
-            var generated = BuildIndex(new AppMiddleware.Options());
-            var explicitValue = BuildIndex(new AppMiddleware.Options {
-                Client = new Dictionary<string, JsonElement> { ["services.temp.options.providers.default.options.url"] = JsonSerializer.SerializeToElement("/explicit-temp") }
-            });
-
-            Assert.Empty(GetOverrideValues(generated, "services.temp.options.providers.default.options.url"));
-            Assert.Equal([JsonSerializer.Serialize("/explicit-temp")], GetOverrideValues(explicitValue, "services.temp.options.providers.default.options.url"));
-        }
-        [Fact]
-        public void Build_EmitsMultipleOverridesWithHtmlEncodedPathsAndValues() {
-            // Verify that the bootstrap files builder code emits multiple overrides with HTML encoded paths and values.
-            var label = JsonSerializer.SerializeToElement("España & <commands> \"quoted\"", new JsonSerializerOptions {
-                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-            });
-            var index = BuildIndex(new AppMiddleware.Options {
-                Client = new Dictionary<string, JsonElement> {
-                    ["services.navigation.options.mode"] = JsonSerializer.SerializeToElement("hash"),
-                    ["services.commands.options.label\""] = label
-                }
-            });
-
-            Assert.Equal(["\"hash\""], GetOverrideValues(index, "services.navigation.options.mode"));
-            Assert.Equal([label.GetRawText()], GetOverrideValues(index, "services.commands.options.label\""));
-            Assert.Contains("&amp;", index);
-            Assert.Contains("&lt;commands&gt;", index);
-            Assert.Contains("&quot;", index);
-            Assert.DoesNotContain("name=\"xshell:services.commands.options.label\"\"", index);
-        }
-        [Fact]
-        public async Task Build_ContributedJsonRetainsItsTypesThroughTheBrowserParser() {
+        public async Task BuildApplicationIndex_ContributedJsonRetainsItsTypesThroughFrameworkOverrides() {
             // Check that the browser reads the contributed values with their original JSON types.
             var config = new AppMiddleware.Options {
                 Client = new() {
@@ -118,29 +62,23 @@ namespace DProjects.XShell.Test {
                 }),
                 ["services.other.options.value"] = JsonSerializer.SerializeToElement(false)
             };
-            var files = BootstrapFilesBuilder.Load(GetBootstrapPath());
-            var html = BootstrapFilesBuilder.RenderIndex(files["/index.html"], config, "", "Development", ClientConfiguration.Merge(config.Client, contributions));
-            Assert.DoesNotContain(markup, html);
-            Assert.Contains("&quot;", html);
-            Assert.Equal(["\"true\""], GetOverrideValues(html, "services.other.options.value"));
+            var index = BootstrapFilesBuilder.BuildApplicationIndex(config, "Development", ClientConfiguration.Merge(config.Client, contributions));
 
-            // Read the generated metadata as a browser would and execute the real bootstrap parser.
-            var elements = Regex.Matches(html, "<meta name=\"(?<name>xshell:[^\"]*)\" content=\"(?<content>[^\"]*)\">")
-                .Select(match => new { name = WebUtility.HtmlDecode(match.Groups["name"].Value), content = WebUtility.HtmlDecode(match.Groups["content"].Value) });
+            // Consume the generated JSON with the versioned Bootstrap's override logic.
             var directory = Directory.CreateTempSubdirectory("xshell-middleware-bootstrap-");
             try {
                 File.Copy(Path.Combine(GetBootstrapPath(), "..", "xshell", "bootstrap", "index.js"), Path.Combine(directory.FullName, "bootstrap.js"));
-                File.WriteAllText(Path.Combine(directory.FullName, "metadata.json"), JsonSerializer.Serialize(elements));
+                File.WriteAllBytes(Path.Combine(directory.FullName, "index.json"), index);
                 var harness = Path.Combine(directory.FullName, "harness.mjs");
                 File.WriteAllText(harness, """
                     import { readFileSync } from "node:fs";
                     import { runInNewContext } from "node:vm";
 
                     const load = name => readFileSync(new URL(name, import.meta.url), "utf8");
-                    const metadata = JSON.parse(load("metadata.json"));
+                    const { client } = JSON.parse(load("index.json"));
                     const source = load("bootstrap.js").replace(/^export /gm, "") +
-                        '\nfillXShellOverrides({ xshell: { services: { example: {}, other: {} } } }, metadata).xshell.services;';
-                    const services = runInNewContext(source, { metadata });
+                        '\nfillXShellOverrides({ xshell: { services: { example: {}, other: {} } } }, client).xshell.services;';
+                    const services = runInNewContext(source, { client });
                     console.log(JSON.stringify(services));
                     """);
                 var token = TestContext.Current.CancellationToken;
@@ -171,18 +109,6 @@ namespace DProjects.XShell.Test {
             } finally {
                 directory.Delete(recursive: true);
             }
-        }
-        [Fact]
-        public void Build_PreservesReservedBootstrapMetadataAlongsideLegitimateOverrides() {
-            // Verify that the bootstrap files builder code preserves reserved bootstrap metadata alongside legitimate overrides.
-            var index = BuildIndex(new AppMiddleware.Options {
-                Module = "module:app:1.0.0",
-                Client = new Dictionary<string, JsonElement> { ["services.navigation.options.mode"] = JsonSerializer.SerializeToElement("hash") }
-            }, "/app");
-
-            Assert.Contains("name=\"xshell:app.module\" content=\"module:app:1.0.0\"", index);
-            Assert.Contains("name=\"xshell:app.basePath\" content=\"/app\"", index);
-            Assert.Equal(["\"hash\""], GetOverrideValues(index, "services.navigation.options.mode"));
         }
         [Fact]
         public async Task GeneratedIndex_ResolvesExactXShellVersion() {
@@ -311,6 +237,8 @@ namespace DProjects.XShell.Test {
                     .Where(path => Path.GetExtension(path) is ".json" or ".js")
                     .ToDictionary(path => "/repo/" + Path.GetRelativePath(repository, path).Replace('\\', '/'), File.ReadAllText);
                 File.Copy(Path.Combine(GetBootstrapPath(), "index.js"), Path.Combine(directory.FullName, "bootstrap.js"));
+                var options = new AppMiddleware.Options { Module = "module:app:latest", Repositories = ["/repo/index.json"] };
+                routes["/index.json"] = System.Text.Encoding.UTF8.GetString(BootstrapFilesBuilder.BuildApplicationIndex(options, "Production", options.Client));
                 File.WriteAllText(Path.Combine(directory.FullName, "routes.json"), JsonSerializer.Serialize(routes));
                 var harness = Path.Combine(directory.FullName, "harness.mjs");
                 File.WriteAllText(harness, """
@@ -320,20 +248,17 @@ namespace DProjects.XShell.Test {
 
                     const load = name => readFileSync(new URL(name, import.meta.url), "utf8");
                     const routes = JSON.parse(load("routes.json"));
-                    const bootstrap = load("bootstrap.js").replace("await import(url)", "await importBootstrap(url.split('#')[0])");
+                    const bootstrap = load("bootstrap.js").replace("import.meta.url", "bootstrapUrl")
+                        .replace("await import(url)", "await importBootstrap(url.split('#')[0])");
                     let started;
                     const globals = {
-                        URL, performance, crypto, btoa, TextDecoder, location: { href: "https://example.test/" }, console: { log() {}, warn() {} },
-                        document: {
-                            baseURI: "https://example.test/", location: { origin: "https://example.test" },
-                            querySelector: selector => selector.includes("app.module") ? { content: "module:app:latest" } : null,
-                            querySelectorAll: selector => selector.includes("app.repository") ? [{ content: "/repo/index.json" }] : [],
-                            addEventListener() {}
-                        },
+                        URL, performance, crypto, btoa, TextDecoder, location: { href: "https://example.test/deep/route" }, console: { log() {}, warn() {} },
+                        bootstrapUrl: "https://example.test/index.js",
+                        document: { addEventListener() {}, querySelector() { return null; } },
                         async fetch(url, { integrity } = {}) {
                             const body = routes[new URL(url).pathname];
                             if (body === undefined) throw new Error("Unexpected request: " + url);
-                            if (new URL(url).pathname !== "/repo/index.json" && integrity !== "sha256-" + createHash("sha256").update(body).digest("base64")) {
+                            if (!["/index.json", "/repo/index.json"].includes(new URL(url).pathname) && integrity !== "sha256-" + createHash("sha256").update(body).digest("base64")) {
                                 throw new Error("Unexpected manifest integrity: " + url);
                             }
                             return { ok: true, json: async () => JSON.parse(body), arrayBuffer: async () => Buffer.from(body) };
@@ -379,16 +304,6 @@ namespace DProjects.XShell.Test {
         }
 
         // methods private
-        private static string BuildIndex(Dictionary<string, string> parameters) {
-            // Render the bootstrap page used to verify the generated client metadata.
-            return BuildIndex(new AppMiddleware.Options {
-                Params = parameters
-            });
-        }
-        private static string BuildIndex(AppMiddleware.Options options, string basePath = "") {
-            // Render the bootstrap page used to verify the generated client metadata.
-            return BootstrapFilesBuilder.RenderIndex(BootstrapFilesBuilder.Load(GetBootstrapPath())["/index.html"], options, basePath, "Development", options.Client);
-        }
         private static async Task<JsonDocument> RunGeneratedIndexAsync(string xshellReference, string firstVersions, string? secondVersions = null) {
             // Execute the generated bootstrap against the fixture repositories and capture its result.
             var directory = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
@@ -408,6 +323,8 @@ namespace DProjects.XShell.Test {
                 if (secondVersions != null) {
                     indexes["/second/index.json"] = new { modules = new { xshell = new { versions = JsonSerializer.Deserialize<JsonElement>(secondVersions) } } };
                 }
+                var options = new AppMiddleware.Options { Module = "module:app:1.0.0", Repositories = indexes.Keys.ToArray() };
+                File.WriteAllBytes(Path.Combine(directory, "index.json"), BootstrapFilesBuilder.BuildApplicationIndex(options, "Development", options.Client));
                 File.WriteAllText(Path.Combine(directory, "input.json"), JsonSerializer.Serialize(new { indexes }));
                 File.WriteAllText(Path.Combine(directory, "harness.mjs"), """
                     import { readFileSync } from 'node:fs';
@@ -416,25 +333,23 @@ namespace DProjects.XShell.Test {
                     const load = name => readFileSync(new URL(name, import.meta.url), 'utf8');
                     const { indexes } = JSON.parse(load('input.json'));
                     const origin = 'https://example.test/';
-                    const repositoryUrls = ['/first/index.json', '/second/index.json'].filter(path => path in indexes);
-                    const bootstrap = load('bootstrap.js').replace("await import(url)", "await importBootstrap(url.split('#')[0])");
+                    const index = JSON.parse(load('index.json'));
+                    const repositoryUrls = index.repositories;
+                    const bootstrap = load('bootstrap.js').replace("import.meta.url", "bootstrapUrl")
+                        .replace("await import(url)", "await importBootstrap(url.split('#')[0])");
                     try {
                         let modules;
                         await runInNewContext(bootstrap, {
                             URL, performance, console: { log() {}, warn() {}, error(label, error) { throw error; } },
-                            document: {
-                                baseURI: origin, location: { origin },
-                                querySelector: selector => selector.includes("app.module") ? { content: "module:app:1.0.0" }
-                                    : selector.includes("app.environment") ? { content: "Development" } : null,
-                                querySelectorAll: selector => selector.includes("app.repository") ? repositoryUrls.map(content => ({ content })) : [],
-                                addEventListener() {}
-                            },
+                            bootstrapUrl: origin + "index.js",
+                            document: { addEventListener() {}, querySelector() { return null; } },
                             async fetch(url) {
-                                const resource = indexes[new URL(url).pathname];
+                                const path = new URL(url).pathname;
+                                const resource = path === "/index.json" ? index : indexes[path];
                                 return { ok: resource !== undefined, json: async () => resource };
                             },
                             async importBootstrap(url) {
-                                return { bootstrapVersion: 5, start({ graph }) {
+                                return { bootstrapVersion: 6, start({ graph }) {
                                     if (url !== new URL("bootstrap/index.js", graph.framework.baseUrl).href) throw new Error("Unexpected Bootstrap URL: " + url);
                                     modules = graph.order;
                                 } };
@@ -457,36 +372,11 @@ namespace DProjects.XShell.Test {
                 if (Directory.Exists(directory)) Directory.Delete(directory, true);
             }
         }
-        private static string GetAppParamsTag(string index) {
-            // Locate the generated bootstrap metadata that carries application parameters.
-            return Regex.Match(index, "<meta name=\"xshell:app.params\"[^>]*>").Value;
-        }
-        private static string GetContentAttribute(string tag) {
-            // Extract the attribute payload so the test can check its encoding.
-            return Regex.Match(tag, "content=\"(?<value>[^\"]*)\"").Groups["value"].Value;
-        }
-        private static string[] GetOverrideValues(string index, string path) {
-            // Collect the decoded metadata values written for a specific client override.
-            return Regex.Matches(index, "<meta name=\"(?<name>[^\"]*)\" content=\"(?<value>[^\"]*)\">")
-                .Where(match => WebUtility.HtmlDecode(match.Groups["name"].Value) == "xshell:" + path)
-                .Select(match => WebUtility.HtmlDecode(match.Groups["value"].Value))
-                .ToArray();
-        }
         private static string GetBootstrapPath() {
             // Locate the source bootstrap resources from the project directory metadata.
             var projectDirectory = typeof(XShellExtensions).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                 .Single(attribute => attribute.Key == "ProjectDirectory").Value!;
             return Path.Combine(projectDirectory, "Resources", "DProjects.XShell", "bootstrap");
-        }
-        private static Dictionary<string, string> ParseUrlSearchParams(string serializedParams) {
-            // Recover the individual bootstrap parameters from the serialized query string.
-            return serializedParams.Split('&', StringSplitOptions.RemoveEmptyEntries).ToDictionary(
-                pair => DecodeUrlSearchParam(pair.Split('=', 2)[0]),
-                pair => DecodeUrlSearchParam(pair.Split('=', 2).ElementAtOrDefault(1) ?? ""));
-        }
-        private static string DecodeUrlSearchParam(string value) {
-            // Decode percent escapes and form-encoded spaces in a bootstrap parameter.
-            return Uri.UnescapeDataString(value.Replace("+", " "));
         }
     }
 }

@@ -90,10 +90,11 @@ namespace DProjects.XShell.Test {
                 using var client = app.GetTestClient();
                 Assert.Equal("one:True", await client.GetStringAsync("/first/probe", Cancellation));
                 Assert.Equal("two:True", await client.GetStringAsync("/second/probe", Cancellation));
-                var bootstrap = await client.GetStringAsync("/friendly/route", Cancellation);
-                Assert.Contains("name=\"xshell:services.probe.options.one\" content=\"&quot;/first&quot;\"", bootstrap);
-                Assert.Contains("name=\"xshell:services.probe.options.two\" content=\"&quot;/second&quot;\"", bootstrap);
-                Assert.Contains("name=\"xshell:services.temp.options.providers.default.options.url\" content=\"&quot;/legacy&quot;\"", bootstrap);
+                using var index = JsonDocument.Parse(await client.GetByteArrayAsync("/index.json", Cancellation));
+                var configuration = index.RootElement.GetProperty("client");
+                Assert.Equal("/first", configuration.GetProperty("services.probe.options.one").GetString());
+                Assert.Equal("/second", configuration.GetProperty("services.probe.options.two").GetString());
+                Assert.Equal("/legacy", configuration.GetProperty("services.temp.options.providers.default.options.url").GetString());
 
                 using var legacy = await client.GetAsync("/legacy", Cancellation);
                 Assert.Equal(HttpStatusCode.NoContent, legacy.StatusCode);

@@ -1,5 +1,5 @@
 // The host and the framework negotiate this interface before Profile admission.
-export const bootstrapVersion = 5;
+export const bootstrapVersion = 6;
 
 function showBootstrapError(error, safeMode, rolledBack, appBasePath) {
     const render = () => {
@@ -67,22 +67,10 @@ function showStartupNotice(safeMode, rolledBack) {
     document.body.append(notice);
 }
 
-function parseXShellOverrideValue(content) {
-    try {
-        return JSON.parse(content);
-    } catch {
-        return content;
-    }
-}
-
-function fillXShellOverrides(config, elements) {
-    // Apply host values to the composed configuration.
+function fillXShellOverrides(config, client) {
+    // Apply host values to the composed configuration in declaration order.
     const forbidden = new Set(["__proto__", "prototype", "constructor"]);
-    for (const element of elements) {
-        const path = element.name.substring("xshell:".length);
-
-        if (path.startsWith("app.")) continue;
-
+    for (const [path, value] of Object.entries(client)) {
         const keys = path.split(".");
         if (keys.some(key => !key || forbidden.has(key))) {
             throw new Error(`Invalid configuration override: ${path}`);
@@ -107,7 +95,7 @@ function fillXShellOverrides(config, elements) {
             }
         }
 
-        target[keys.at(-1)] = parseXShellOverrideValue(element.content);
+        target[keys.at(-1)] = value;
     }
 
     return config;
@@ -1059,7 +1047,7 @@ function fillModuleDefaults(config) {
 }
 
 // application startup
-export async function start({ appBasePath, appBaseUrl, environment, params, overrides, repositories, graph, resolveVersion, timings }) {
+export async function start({ appBasePath, appBaseUrl, environment, params, client, repositories, graph, resolveVersion, timings }) {
     // Admit the tab to its Profile before reading its optional module selection.
     const safeMode = new URL(location.href).searchParams.get("xshell.safe") === "true";
     const { root: app } = graph;
@@ -1073,7 +1061,7 @@ export async function start({ appBasePath, appBaseUrl, environment, params, over
 
         // Read and verify every selected descriptor after admitting the Profile and extending the graph.
         console.log("bootstrap: loading module indexes ...");
-        // The version 5 host handoff still supplies the index URL as manifestUrl.
+        // The host handoff still supplies the index URL as manifestUrl.
         for (const module of order) module.indexUrl ??= module.manifestUrl;
         await Promise.all(order.map(module => loadModuleIndex(module)));
         timings.record("module indexes downloaded");
@@ -1144,7 +1132,7 @@ export async function start({ appBasePath, appBaseUrl, environment, params, over
         let config = composeConfiguration(order);
         const effectiveRoot = config.modules[app.name];
         if (!effectiveRoot) throw new Error(`Root module '${app.name}' not found.`);
-        effectiveRoot.params = Object.fromEntries(new URLSearchParams(params));
+        effectiveRoot.params = params;
 
         config.app = {
             id: app.name,
@@ -1533,11 +1521,11 @@ export async function start({ appBasePath, appBaseUrl, environment, params, over
         config = fillXShell(config);
         config = fillModuleDefaults(config);
         config = fillXShellResolverRules(config);
-        const { url, path, hash } = config.xshell.assets;
-        config = fillXShellOverrides(config, overrides);
+        const { url, path, basePath, hash } = config.xshell.assets;
+        config = fillXShellOverrides(config, client);
 
-        // Keep host overrides from replacing the verified framework's physical container or its digest.
-        Object.assign(config.xshell.assets, { url, path });
+        // Keep the host-fixed namespace and the verified framework container after applying host overrides.
+        Object.assign(config.xshell.assets, { url, path, basePath });
         if (hash === undefined) delete config.xshell.assets.hash;
         else config.xshell.assets.hash = hash;
 

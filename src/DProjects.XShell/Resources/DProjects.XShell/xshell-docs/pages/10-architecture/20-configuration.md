@@ -84,7 +84,7 @@ Identity and descriptive fields come from the effective root module. `basePath`,
 Bootstrap combines the host's ordered repository URLs with available metadata in [`repositories`](../50-specifications/application.md#effective-configapp).
 It also emits the exact explicit references used for this startup, the root's transitive dependency IDs, and whether safe mode is active.
 It retains entries for unavailable repositories. The current hosting environment
-interface is `xshell:app.environment` → `config.app.environment`; `xshell:xshell.environment` and `config.xshell.environment` are obsolete.
+interface is the application index's `environment` → `config.app.environment`.
 
 Each ASP.NET application handler requires at least one repository index URL. List local or independently hosted repository indexes in
 `AppMiddleware`’s `options.repositories` in the [server configuration](40-hosting.md#server-command). For local mounts, select `DevRepositoryMiddleware` for dynamic repositories
@@ -184,16 +184,20 @@ the last manifest. After merging, bootstrap restores the selected framework's
 `xshell.resolver.esm.xshell` entry and its optional `label`, `description`, `tags`, and `icon` fields. Only the selected module index supplies
 these fields during module index composition. Its display text and tags retain their authored values during URL normalization.
 
-The root module's effective `params` is replaced with the parsed `xshell:app.params` host value. The same object becomes `config.app.params`.
+The application index's string-valued `params` object replaces the root module's effective `params`. The same object becomes `config.app.params`.
 
 ## Host overrides
 
-The host can override values below `config.xshell` without changing an authored manifest. Set typed JSON values in the application handler’s
-`options.client` in the [server configuration](40-hosting.md#server-command).
-Each path is emitted in generated `index.html` as shown below.
+The host can override values below `config.xshell` without changing the owning module index. On the server, set typed JSON values in the
+application handler's `options.client` in the [server configuration](40-hosting.md#server-command). Both server-hosted and static applications
+deliver overrides through the application index's `client` object.
 
-```html
-<meta name="xshell:<path>" content="<value>">
+```json
+{
+  "services.logger.options.provider": "indexeddb",
+  "services.logger.options.providers.indexeddb.options.maxEntries": 50000,
+  "services.temp.options.providers.default.options.url": "/uploads"
+}
 ```
 
 Paths are dotted and relative to `config.xshell`. For example, `services.temp.options.providers.default.options.url=/uploads` targets the
@@ -203,10 +207,8 @@ reserved for application and hosting inputs.
 Bootstrap applies overrides after module index normalization and merging and after framework and resolver rules are generated. It applies them before
 Service Worker mappings are generated, before the effective configuration is frozen, and before `xshell.init(config)`.
 
-Override content is parsed with `JSON.parse`. JSON objects, arrays, numbers, booleans, `null`, and quoted strings therefore retain their JSON value;
-content that is not valid JSON remains a string. To pass a string that resembles a JSON literal, use JSON string encoding: for example, `"true"`
-produces the string `true`, while `true` produces a boolean. No schema-specific coercion or URL normalization is performed. The effective
-configuration is subsequently validated during `XShell.init()`.
+Bootstrap assigns JSON values directly. Strings, numbers, booleans, nulls, arrays, and objects retain their types. For example, `"true"`
+produces the string `true`, while `true` produces a boolean. `XShell.init()` then validates the effective configuration.
 
 An override of `services.areas.options.definitions.shop.routes` replaces the entire route map. Supply a JSON object with effective Page
 targets, such as `{"/orders/{id}":"/_assets/shop/1.0.0.dev/pages/order.js"}`.

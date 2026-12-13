@@ -76,9 +76,9 @@ namespace DProjects.XShell.Test {
             var token = TestContext.Current.CancellationToken;
             await app.StartAsync(token);
             using var client = app.GetTestClient();
-            var html = await client.GetStringAsync("/", token);
+            using var index = JsonDocument.Parse(await client.GetByteArrayAsync("/index.json", token));
 
-            Assert.Contains($"name=\"xshell:{path}\" content=\"{System.Net.WebUtility.HtmlEncode(value)}\"", html);
+            Assert.Equal(value, index.RootElement.GetProperty("client").GetProperty(path).GetRawText());
         }
         [Theory]
         [InlineData(true)]
@@ -107,11 +107,11 @@ namespace DProjects.XShell.Test {
             var token = TestContext.Current.CancellationToken;
             await app.StartAsync(token);
             using var client = app.GetTestClient();
-            using var response = await client.GetAsync("/site/route", token);
-            var html = await response.Content.ReadAsStringAsync(token);
+            using var response = await client.GetAsync("/site/index.json", token);
+            using var index = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
 
             Assert.Equal("1", Assert.Single(response.Headers.GetValues("X-Contribution-Calls")));
-            Assert.Contains("name=\"xshell:example.path\" content=\"&quot;/site&quot;\"", html);
+            Assert.Equal("/site", index.RootElement.GetProperty("client").GetProperty("example.path").GetString());
             Assert.Same(unrelated, app.Services.GetRequiredService<IReadOnlyDictionary<string, JsonElement>>());
         }
         [Fact]
@@ -138,15 +138,16 @@ namespace DProjects.XShell.Test {
             Assert.Equal("/gateway/apps/admin/?view=a%2Fb", redirect.Headers.Location?.OriginalString);
             var admin = await client.GetStringAsync("/gateway/apps/admin/route", token);
             var portal = await client.GetStringAsync("/gateway/portal/route", token);
-            Assert.Contains("content=\"/gateway/apps/admin\"", admin);
             Assert.Contains("src=\"/gateway/apps/admin/index.js\"", admin);
-            Assert.Contains("content=\"module:x-admin:1.0.0\"", admin);
-            Assert.Contains("content=\"/repositories/admin/index.json\"", admin);
-            Assert.Contains("content=\"&quot;hash&quot;\"", admin);
-            Assert.Contains("content=\"/gateway/portal\"", portal);
-            Assert.Contains("content=\"module:x-portal:1.0.0\"", portal);
-            Assert.Contains("content=\"/repositories/portal/index.json\"", portal);
-            Assert.Contains("content=\"&quot;history&quot;\"", portal);
+            Assert.Contains("src=\"/gateway/portal/index.js\"", portal);
+            using var adminIndex = JsonDocument.Parse(await client.GetByteArrayAsync("/gateway/apps/admin/index.json", token));
+            using var portalIndex = JsonDocument.Parse(await client.GetByteArrayAsync("/gateway/portal/index.json", token));
+            Assert.Equal("module:x-admin:1.0.0", adminIndex.RootElement.GetProperty("module").GetString());
+            Assert.Equal("/repositories/admin/index.json", adminIndex.RootElement.GetProperty("repositories")[0].GetString());
+            Assert.Equal("hash", adminIndex.RootElement.GetProperty("client").GetProperty("services.navigation.options.mode").GetString());
+            Assert.Equal("module:x-portal:1.0.0", portalIndex.RootElement.GetProperty("module").GetString());
+            Assert.Equal("/repositories/portal/index.json", portalIndex.RootElement.GetProperty("repositories")[0].GetString());
+            Assert.Equal("history", portalIndex.RootElement.GetProperty("client").GetProperty("services.navigation.options.mode").GetString());
             using var outside = await client.GetAsync("/gateway/apps/admin-other", token);
             Assert.Equal(404, (int)outside.StatusCode);
         }

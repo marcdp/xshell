@@ -81,7 +81,7 @@ See [Configuration precedence](20-configuration.md#merge-and-precedence).
 
 ## Root module and application metadata
 
-The host chooses the root using `xshell:app.module`, for example `module:x-demo:latest`. No `main`, `root`, `isRoot`, or module-type field is stored
+The application index selects the root in `module`, for example `module:x-demo:latest`. No `main`, `root`, `isRoot`, or module-type field is stored
 in the manifest. The root contributes last, but it remains a module definition in `config.modules`.
 
 Bootstrap separately derives `config.app` from root metadata and host values. `config.app.id` is the root id, while base path, base URL, parameters,

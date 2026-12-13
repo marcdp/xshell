@@ -2,7 +2,8 @@
 
 Each module has one owning index with a root-level `id` and `version`. Author it as strict `index.json` or JSONC `index.jsonc`. Development
 and Production expose the module's strict `index.json` beneath its generation directory. Repository and module indexes are separate documents.
-The selected root uses the same module contract. Application startup still comes from host inputs. See [Application metadata](application.md) and [Module configuration](module.md).
+The selected root uses the same module contract. The mount-level [application index](application.md#application-indexjson) provides startup inputs.
+See [Module configuration](module.md) for the generation-level contract.
 
 ## Repository index schemas
 

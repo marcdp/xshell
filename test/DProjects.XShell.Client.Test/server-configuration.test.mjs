@@ -167,13 +167,13 @@ test("named Temp endpoints publish independent providers, capabilities, and Open
     });
     const {child, url} = await startServer(config);
     try {
-        const html = await (await fetch(url + "/")).text();
-        assert.match(html, /xshell:services\.temp\.options\.default" content="&quot;large&quot;"/);
+        const startup = await (await fetch(url + "/index.json")).json();
+        assert.equal(startup.client["services.temp.options.default"], "large");
         for (const [name, path, fileSizeLimit, partSizeLimit, expirationTime] of [
             ["default", "/small", 12, 3, 3600], ["large", "/large", 60, 8, 120]
         ]) {
-            assert.ok(html.includes('name="xshell:services.temp.options.providers.' + name + '.implementation" content="&quot;/providers/temp-http.js&quot;"'));
-            assert.ok(html.includes('name="xshell:services.temp.options.providers.' + name + '.options.url" content="&quot;' + path + '&quot;"'));
+            assert.equal(startup.client[`services.temp.options.providers.${name}.implementation`], "/providers/temp-http.js");
+            assert.equal(startup.client[`services.temp.options.providers.${name}.options.url`], path);
             const response = await fetch(url + path + "/capabilities");
             assert.equal(response.status, 200);
             assert.equal(response.headers.get("cache-control"), "no-store");
@@ -182,7 +182,7 @@ test("named Temp endpoints publish independent providers, capabilities, and Open
             assert.deepEqual(document.servers, [{url: path}]);
             assert.ok(document.paths["/capabilities"].get.responses["200"].content["application/json"].schema);
         }
-        assert.doesNotMatch(html, /fileSizeLimit|partSizeLimit|maxParts|expirationTime/);
+        assert.doesNotMatch(JSON.stringify(startup), /fileSizeLimit|partSizeLimit|maxParts|expirationTime/);
         assert.equal((await initializeUpload(url + "/small", "too-large.txt", 13)).status, 413);
         const uploaded = await uploadTemp(url + "/large", "large.txt", "a longer file");
         assert.equal(uploaded.status, 201);
@@ -310,7 +310,15 @@ test("password hash provisioning requires a terminal and emits no verifier on re
 });
 
 test("the checked-in demo starts with its repository and API mounts", async () => {
-    const config = fileURLToPath(new URL("../../config/server.demo.jsonc", import.meta.url));
+    // Keep the checked-in demo's routing and run its write tests against isolated storage.
+    const demo = new URL("../../config/server.demo.jsonc", import.meta.url);
+    const config = join(directory, "checked-in-demo.jsonc");
+    const demoConfiguration = readFileSync(demo, "utf8")
+        .replace(/("filesystemUrl"\s*:\s*)"[^"]+"/, '$1"mem:"')
+        .replace(/"\.\.\/obj\/demo-temp"/, () => JSON.stringify(join(directory, "demo-temp")))
+        .replace(/"\.\.\/src\/DProjects.XShell\/Resources\/DProjects.XShell"/, path =>
+            JSON.stringify(fileURLToPath(new URL(JSON.parse(path), demo))));
+    writeFileSync(config, demoConfiguration);
     const { publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1", publicKeyEncoding: { type: "spki", format: "der" } });
     const { child, url } = await startServer(config, {
         ...env,
@@ -349,9 +357,9 @@ test("the checked-in demo starts with its repository and API mounts", async () =
             icon: "x-xshell",
             tags: ["framework"]
         });
-        const html = await (await fetch(url + "/")).text();
-        assert.match(html, /name="xshell:app.repository" content="\/_repositories\/xshell\/index.json"/);
-        assert.match(html, /name="xshell:services.temp.options.providers.default.options.url" content="&quot;\/api\/temp&quot;"/);
+        const startup = await (await fetch(url + "/index.json")).json();
+        assert.deepEqual(startup.repositories, ["/_repositories/xshell/index.json"]);
+        assert.equal(startup.client["services.temp.options.providers.default.options.url"], "/api/temp");
         assert.equal((await fetch(url + "/api/temp/missing.txt")).status, 404);
         const document = await (await fetch(url + "/api/temp/openapi.json")).json();
         assert.deepEqual(document.servers, [{ url: "/api/temp" }]);
@@ -475,14 +483,17 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.equal(index.status, 200);
         const html = await index.text();
         assert.match(html, /name="description" content="Hosted demo"/);
-        assert.match(html, /name="xshell:app.module" content="module:x-demo:0.9.0"/);
-        assert.match(html, /name="xshell:app.params" content="tenant=north"/);
-        assert.match(html, /name="xshell:app.environment" content="Development"/);
+        assert.doesNotMatch(html, /name="xshell:/);
         assert.ok(html.includes('http-equiv="Content-Security-Policy" content="default-src &#39;self&#39;"'));
-        assert.match(html, /name="xshell:app.repository" content="\/demo\/_repositories\/xshell\/index.json"/);
-        assert.match(html, /name="xshell:services.navigation.options.mode" content="&quot;hash&quot;"/);
-        assert.match(html, /name="xshell:services.temp.options.providers.default.options.url" content="&quot;\/demo\/api\/temp&quot;"/);
-        assert.equal(html.match(/name="xshell:services.temp.options.providers.default.options.url"/g).length, 1);
+        const response = await fetch(base + "/index.json");
+        assert.match(response.headers.get("content-type"), /^application\/json/);
+        const startup = await response.json();
+        assert.equal(startup.module, "module:x-demo:0.9.0");
+        assert.equal(startup.environment, "Development");
+        assert.deepEqual(startup.params, { tenant: "north" });
+        assert.deepEqual(startup.repositories, ["/demo/_repositories/xshell/index.json"]);
+        assert.equal(startup.client["services.navigation.options.mode"], "hash");
+        assert.equal(startup.client["services.temp.options.providers.default.options.url"], "/demo/api/temp");
         assert.equal(await (await fetch(base + "/cookbook/route")).text(), html);
         const document = await (await fetch(base + "/api/temp/openapi.json")).json();
         assert.deepEqual(document.servers, [{ url: "/demo/api/temp" }]);
@@ -534,7 +545,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.equal((await fetch(filesystemUrl + "/written.txt", { method: "PUT", body: "denied" })).status, 405);
         const unmatchedApi = await fetch(filesystemUrl + "-other/nested/sample.txt");
         assert.equal(unmatchedApi.status, 404);
-        assert.doesNotMatch(await unmatchedApi.text(), /xshell:app.basePath/);
+        assert.doesNotMatch(await unmatchedApi.text(), /<script type="module"/);
 
         const uploads = url + "/filesystems";
         const listing = await fetch(uploads + "/folder", { headers: { accept: "application/vnd.dprojects.fs.entries+json" } });
@@ -589,11 +600,10 @@ test("server preserves explicit repositories and starts without a local reposito
     });
     const { child, url } = await startServer(config);
     try {
-        const html = await (await fetch(url + "/")).text();
-        assert.match(html, /name="xshell:app.environment" content="Production"/);
-        assert.match(html, /name="xshell:app.repository" content="\/repository\/index.json"/);
-        assert.match(html, /name="xshell:app.repository" content="https:\/\/example.test\/other\/index.json"/);
-        assert.doesNotMatch(html, /xshell:services.temp.options.providers.default.options.url/);
+        const startup = await (await fetch(url + "/index.json")).json();
+        assert.equal(startup.environment, "Production");
+        assert.deepEqual(startup.repositories, ["/repository/index.json", "https://example.test/other/index.json"]);
+        assert.deepEqual(startup.client, {});
         assert.equal((await fetch(url + "/api/temp", { method: "POST" })).status, 404);
         assert.equal((await fetch(url + "/api/filesystems/missing.txt")).status, 404);
         assert.equal((await fetch(url + "/_repositories/xshell/xshell/xshell.js")).status, 404);
