@@ -437,8 +437,8 @@ test("service configuration schema accepts object options and rejects other JSON
 
 test("configured AuthenticatedFetch resolves lazily and injects one transparent callable facade", async () => {
     const source = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/index.jsonc", import.meta.url), "utf8");
-    const {xshell} = JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
-    const registration = xshell.services.authenticatedFetch;
+    const {services: registrations} = JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
+    const registration = registrations.authenticatedFetch;
     assert.deepEqual(registration, {contract:"authenticated-fetch", implementation:"/services/authenticated-fetch.js", lifetime:"singleton"});
     assert.equal(new Validator(ConfigSchema.$defs.xshellService, "2020-12").validate(registration).valid, true);
     await validateContract("authenticated-fetch.json", AuthenticatedFetchContract);
@@ -865,8 +865,8 @@ test("an alternative configured Temp implementation replaces the framework defau
 
 test("the framework manifest registers Temp as a configured singleton", () => {
     const source = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/index.jsonc", import.meta.url), "utf8");
-    const { xshell } = JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
-    assert.deepEqual(xshell.services.temp, {
+    const { services } = JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
+    assert.deepEqual(services.temp, {
         contract: "temp", implementation: "/services/temp.js", lifetime: "singleton", options: { default: "default", providers: {} }
     });
 });

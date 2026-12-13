@@ -35,10 +35,10 @@ namespace DProjects.XShell.Test {
             var token = TestContext.Current.CancellationToken;
             Assert.Null(await RepositoryIndexBuilder.ReadAuthoredMetadataAsync(files.Root, token));
 
-            files.Write("index.json", "{}");
+            files.Write("index.json", """{"type":"repository"}""");
             Assert.Equal(default(RepositoryMetadata), (await RepositoryIndexBuilder.ReadAuthoredMetadataAsync(files.Root, token))!.Value);
 
-            files.Write("index.json", """{ "label": "", "tags": [] }""");
+            files.Write("index.json", """{ "type": "repository", "label": "", "tags": [] }""");
             var partial = (await RepositoryIndexBuilder.ReadAuthoredMetadataAsync(files.Root, token))!.Value;
             Assert.Equal("", partial.Label);
             Assert.Null(partial.Description);
@@ -47,15 +47,18 @@ namespace DProjects.XShell.Test {
         [Theory]
         [InlineData("{", "invalid JSON")]
         [InlineData("[]", "must contain an object")]
+        [InlineData("{}", "root-level type 'repository'")]
+        [InlineData("""{ "type": "Repository" }""", "root-level type 'repository'")]
+        [InlineData("""{ "type": "module" }""", "root-level type 'repository'")]
         [InlineData("""{ "label": "first", "label": "second" }""", "invalid JSON")]
-        [InlineData("""{ "id": 123 }""", "'id' must be a string")]
-        [InlineData("""{ "author": null }""", "'author' must be a string")]
-        [InlineData("""{ "tags": "framework" }""", "array of strings")]
-        [InlineData("""{ "tags": [123] }""", "array of strings")]
-        [InlineData("""{ "tags": ["Framework"] }""", "invalid tag")]
-        [InlineData("""{ "tags": ["framework", "framework"] }""", "duplicate tag")]
-        [InlineData("""{ "other": true }""", "unexpected property 'other'")]
-        [InlineData("""{ "modules": {} }""", "unexpected property 'modules'")]
+        [InlineData("""{ "type": "repository", "id": 123 }""", "'id' must be a string")]
+        [InlineData("""{ "type": "repository", "author": null }""", "'author' must be a string")]
+        [InlineData("""{ "type": "repository", "tags": "framework" }""", "array of strings")]
+        [InlineData("""{ "type": "repository", "tags": [123] }""", "array of strings")]
+        [InlineData("""{ "type": "repository", "tags": ["Framework"] }""", "invalid tag")]
+        [InlineData("""{ "type": "repository", "tags": ["framework", "framework"] }""", "duplicate tag")]
+        [InlineData("""{ "type": "repository", "other": true }""", "unexpected property 'other'")]
+        [InlineData("""{ "type": "repository", "modules": {} }""", "unexpected property 'modules'")]
         public async Task AuthoredMetadata_RejectsInvalidIndexes(string json, string message) {
             // Include the path and reason when authored metadata is invalid.
             using var files = new Files();
@@ -80,7 +83,7 @@ namespace DProjects.XShell.Test {
         public async Task AuthoredMetadata_RejectsSymbolicLinksOutsideTheSourceRoot() {
             // Prevent the metadata reader from following an index to a sibling directory.
             using var files = new Files();
-            files.Write("external/index.json", """{ "label": "Outside" }""");
+            files.Write("external/index.json", """{ "type": "repository", "label": "Outside" }""");
             var source = Directory.CreateDirectory(files.PathFor("source"));
             try {
                 File.CreateSymbolicLink(Path.Combine(source.FullName, "index.json"), files.PathFor("external/index.json"));
@@ -135,9 +138,9 @@ namespace DProjects.XShell.Test {
         public async Task Builder_IncludesSortedModulesAndFramework() {
             // Verify that builder includes sorted modules and framework.
             using var files = new Files();
-            files.Write("x-demo/index.jsonc", "{ \"id\": \"x-demo\", \"version\": \"1.2.3\" }");
-            files.Write("x-filesystem/index.json", "{ \"id\": \"x-filesystem\", \"version\": \"2.1.0\" }");
-            files.Write("xshell/index.jsonc", "{ \"id\": \"xshell\", \"version\": \"0.9.0\" }");
+            files.Write("x-demo/index.jsonc", "{ \"type\": \"module\", \"id\": \"x-demo\", \"version\": \"1.2.3\" }");
+            files.Write("x-filesystem/index.json", "{ \"type\": \"module\", \"id\": \"x-filesystem\", \"version\": \"2.1.0\" }");
+            files.Write("xshell/index.jsonc", "{ \"type\": \"module\", \"id\": \"xshell\", \"version\": \"0.9.0\" }");
 
             using var index = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(files.Root, TestContext.Current.CancellationToken));
             var modules = index.RootElement.GetProperty("modules");
@@ -155,7 +158,7 @@ namespace DProjects.XShell.Test {
         public async Task Builder_AdvertisesModuleWithPrereleaseVersion() {
             // Verify that builder advertises module with prerelease version.
             using var files = new Files();
-            files.Write("demo/index.jsonc", "{ \"id\": \"demo\", \"version\": \"1.0.0-rc.1\" }");
+            files.Write("demo/index.jsonc", "{ \"type\": \"module\", \"id\": \"demo\", \"version\": \"1.0.0-rc.1\" }");
 
             using var index = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(files.Root, TestContext.Current.CancellationToken));
             var demo = index.RootElement.GetProperty("modules").GetProperty("demo");
@@ -169,8 +172,8 @@ namespace DProjects.XShell.Test {
             // Verify that builder ignores directories without manifest or valid ID.
             using var files = new Files();
             Directory.CreateDirectory(files.PathFor("empty"));
-            files.Write("Invalid_Demo/index.jsonc", "{ \"id\": \"Invalid_Demo\", \"version\": \"1.0.0\" }");
-            files.Write("demo/index.jsonc", "{ \"id\": \"demo\", \"version\": \"1.0.0\" }");
+            files.Write("Invalid_Demo/index.jsonc", "{ \"type\": \"module\", \"id\": \"Invalid_Demo\", \"version\": \"1.0.0\" }");
+            files.Write("demo/index.jsonc", "{ \"type\": \"module\", \"id\": \"demo\", \"version\": \"1.0.0\" }");
 
             using var index = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(files.Root, TestContext.Current.CancellationToken));
 
@@ -178,9 +181,9 @@ namespace DProjects.XShell.Test {
         }
         [Theory]
         [InlineData("{ invalid", "invalid JSON")]
-        [InlineData("{ \"id\": \"wrong\", \"version\": \"1.0.0\" }", "directory name")]
-        [InlineData("""{ "id": "demo", "version": "bad" }""", "semantic version")]
-        [InlineData("""{ "id": "demo", "version": "1.0.0", "dependencies": [] }""", "dependencies")]
+        [InlineData("{ \"type\": \"module\", \"id\": \"wrong\", \"version\": \"1.0.0\" }", "directory name")]
+        [InlineData("""{ "type": "module", "id": "demo", "version": "bad" }""", "semantic version")]
+        [InlineData("""{ "type": "module", "id": "demo", "version": "1.0.0", "dependencies": [] }""", "dependencies")]
         public async Task Builder_RejectsMalformedManifest(string manifest, string message) {
             // Verify that builder rejects malformed manifest.
             using var files = new Files();
@@ -191,11 +194,38 @@ namespace DProjects.XShell.Test {
 
             Assert.Contains(message, exception.Message);
         }
+        [Theory]
+        [InlineData("xshell", """{"xshell":{}}""", "cannot contain an inner xshell property")]
+        [InlineData("xshell", """{"assets":{"url":"https://example.test/zip"}}""", "cannot define assets.url")]
+        [InlineData("xshell", """{"assets":{"hash":"authored"}}""", "cannot define assets.hash")]
+        [InlineData("xshell", """{"assets":{"path":"/other"}}""", "cannot define assets.path")]
+        [InlineData("xshell", """{"assets":{"integrity":"authored"}}""", "cannot define assets.integrity")]
+        [InlineData("demo", """{"assets":{"basePath":"app:/_assets"}}""", "cannot define assets.basePath")]
+        [InlineData("demo", """{"xshell":{"assets":{"basePath":"app:/_assets"}}}""", "cannot define assets.basePath")]
+        [InlineData("demo", """{"resolver":{}}""", "root-level resolver")]
+        [InlineData("demo", """{"services":{}}""", "root-level services")]
+        [InlineData("demo", """{"ui":{}}""", "root-level ui")]
+        [InlineData("demo", """{"serviceWorker":{}}""", "root-level serviceWorker")]
+        [InlineData("demo", """{"xshell":{"files":[]}}""", "framework-owned metadata")]
+        [InlineData("demo", """{"modules":{}}""", "cannot define top-level modules or app")]
+        [InlineData("xshell", """{"app":{}}""", "cannot define top-level modules or app")]
+        public async Task Builder_RejectsConfigurationOutsideItsOwningDescriptor(string id, string configuration, string diagnostic) {
+            // Apply the shared descriptor rules during Development catalog discovery.
+            using var files = new Files();
+            files.Write(id + "/index.jsonc", $$"""
+                { "type": "module", "id": "{{id}}", "version": "1.0.0", {{configuration[1..^1]}} }
+                """);
+
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                new RepositoryIndexBuilder().BuildAsync(files.Root, TestContext.Current.CancellationToken));
+
+            Assert.Contains(diagnostic, exception.Message);
+        }
         [Fact]
         public async Task Builder_RejectsAmbiguousManifestFormats() {
             // Verify that builder rejects ambiguous manifest formats.
             using var files = new Files();
-            const string manifest = "{ \"id\": \"demo\", \"version\": \"1.0.0\" }";
+            const string manifest = "{ \"type\": \"module\", \"id\": \"demo\", \"version\": \"1.0.0\" }";
             files.Write("demo/index.json", manifest);
             files.Write("demo/index.jsonc", manifest);
 

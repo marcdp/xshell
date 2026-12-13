@@ -21,12 +21,12 @@ test("framework manifest registers Areas declaratively with service options", as
     const source = await readFile(new URL("index.jsonc", frameworkUrl), "utf8");
 
     const manifest = JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, ""));
-    assert.deepEqual(manifest.xshell.services.areas, {
+    assert.deepEqual(manifest.services.areas, {
         contract: "areas", implementation: "/services/areas.js",
         lifetime: "singleton",
         options: { default: "main", definitions: {} }
     });
-    assert.deepEqual(manifest.xshell.services.menus, {
+    assert.deepEqual(manifest.services.menus, {
         contract: "menus", implementation: "/services/menus.js",
         lifetime: "singleton", options: { definitions: {} }
     });

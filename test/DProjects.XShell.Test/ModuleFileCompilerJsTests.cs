@@ -347,7 +347,7 @@ namespace DProjects.XShell.Test {
                 var file = Path.Combine(workspace.FullName, relativePath);
                 Directory.CreateDirectory(Path.GetDirectoryName(file)!);
                 var token = TestContext.Current.CancellationToken;
-                await File.WriteAllTextAsync(descriptor, $$"""{ "id": "test", "version": "1.0.0"{{defaults}} }""", token);
+                await File.WriteAllTextAsync(descriptor, $$"""{ "type": "module", "id": "test", "version": "1.0.0"{{defaults}} }""", token);
                 await File.WriteAllTextAsync(file, source, token);
                 return await new ModuleFileCompiler().CompileAsync(descriptor, file, token);
             } finally {

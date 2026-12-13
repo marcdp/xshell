@@ -7,6 +7,7 @@ The application mount's `index.json` is the authoritative browser startup docume
 
 ```json
 {
+  "type": "application",
   "module": "module:shop:latest",
   "environment": "Development",
   "repositories": ["/_repositories/xshell/index.json"],
@@ -17,6 +18,7 @@ The application mount's `index.json` is the authoritative browser startup docume
 
 | Property | Contract |
 | --- | --- |
+| `type` | Required case-sensitive string `application`. Identifies the physical startup document. |
 | `module` | Required root module reference. Supports an exact stable version, `latest`, a full caret requirement, or a full tilde requirement. |
 | `environment` | Required nonempty hosting environment string. |
 | `repositories` | Required nonempty ordered array of credential-free HTTP(S) index URLs ending in `index.json`. |
@@ -26,6 +28,7 @@ The application mount's `index.json` is the authoritative browser startup docume
 The stable script derives the mount from its own module URL. Relative repository references resolve against that mount across all SPA routes.
 Repository-relative generation locations resolve against their repository index URLs. The application index declares what to start, repository
 indexes advertise available generations and physical files, and each module index owns its module definition and configuration contributions.
+The document discriminator is consumed at validation and is omitted from `config.app`.
 
 The root module is the host-selected entry point and the last module manifest merged into effective configuration. The application includes
 the root, explicitly user-selected modules, their dependencies, the selected XShell framework, and host configuration. No `main`, `isRoot`,
@@ -37,6 +40,7 @@ The root uses an ordinary module manifest:
 
 ```jsonc
 {
+    "type": "module",
     "id": "shop",
     "label": "Shop",
     "version": "1.0.0",
@@ -128,7 +132,7 @@ selection and safe mode fields.
 Bootstrap 7 reads the application index before repository discovery. The versioned framework merges `xshell` as its final authored layer and
 preserves the application's resource strings. The server generates this object from its native handler contributions and `options.xshell`.
 Static deployments author `xshell` directly in the application index. Replace the former flat `client` object with nested members and deploy both
-Bootstrap scripts with compatibility version 7. See [Configuration](../10-architecture/20-configuration.md#application-contributions).
+Bootstrap scripts with compatibility version 8 and add the type to authored static indexes. See [Configuration](../10-architecture/20-configuration.md#application-contributions).
 
 Pack publishes reusable module packages. Production application startup remains a host responsibility.
 

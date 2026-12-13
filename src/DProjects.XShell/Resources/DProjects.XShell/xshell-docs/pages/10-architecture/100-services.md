@@ -392,12 +392,15 @@ registry. Calls to the selection methods reject with a host-capability error.
 | Method | Result |
 | --- | --- |
 | `getInstalledModules()` | Frozen exact references from browser storage. Returns the pending selection when present. |
-| `getAvailableModules(options?)` | `{ modules, loadedRepositories, failedRepositories }`. Each available entry has `id`, `repository`, and the `url` of its first catalog. Uses catalog indexes only and accepts `options.signal`. |
+| `getAvailableModules(options?)` | `{ modules, loadedRepositories, failedRepositories }`. Each entry has `id`, `repository`, and the `url` of its first catalog. Accepts `options.signal`. With `options.includeSizes`, each entry also has `size` in bytes or `null` if unknown. The latest stable generation in that catalog supplies the ZIP size or, for a directory, the total from its module index. |
 | `getRepository(position, options?)` | Reads one catalog at a zero-based position in `config.app.repositories`. Returns the configured `id` and `position`, normalized index `url`, current metadata, and advertised `modules`. Each module has `id`, catalog `url`, the latest stable `version` or `null`, and its resolved `manifestUrl` or `null`. Reads only the catalog. Accepts `options.signal`. |
 | `getRepositoryModule(id, options?)` | Returns `{ definition, dependencies, repository, repositoryPosition, assetsUrl, configUrl }` after loading the selected module index and verifying its digest for production. Accepts an exact stable `options.version` (defaults to latest) and `options.signal`. A zero-based `options.repositoryPosition` scopes the selection to that repository. Omit it to use normal precedence. |
 | `resolveInstallation(id, options?)` | Returns `{ id, reference, version, repository, configUrl, hash, manifestHash? }` for the highest stable version in the first configured repository that supplies one. `manifestHash` is the hexadecimal hash from the repository inventory. Development omits it. Accepts `options.signal`. |
 | `install(reference, candidate?)` | Validates an exact reference and stages its addition. A confirmed candidate must still match the module, version, repository, module index URL, generation hash and expected module index hash. |
 | `uninstall(id)` | Stages removal of an explicit reference by ID, including a reference to a required module. Safe mode can edit an existing pending selection. |
+
+With `options.includeSizes`, `getAvailableModules` also returns `repositorySizes` indexed by configured repository position. Each total sums all
+physical file entries advertised by that catalog across all module versions. Unavailable catalogs and catalogs with unknown file sizes report `null`.
 
 The two changes stage browser storage for the next normal startup. The caller reloads to apply a normal change or exits safe mode after making
 recovery edits. The effective configuration, runtime Module registry, service registrations and active Service Worker mappings are unaffected

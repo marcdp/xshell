@@ -1,4 +1,5 @@
 {
+    "type": "repository",
     "id": "xshell",
     "label": "XShell",
     "description": "XShell framework and modules.",

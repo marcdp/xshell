@@ -51,6 +51,9 @@ namespace DProjects.XShell.Services.Packaging {
             var root = PhysicalPaths.ResolveLinks(new DirectoryInfo(repositoryPath));
             var file = new FileInfo(Path.Combine(root, "index.json"));
             var context = $"Authored repository index '{file.FullName}'";
+            if (File.Exists(Path.Combine(root, ModuleIndexFileNames.Jsonc))) {
+                throw new InvalidOperationException($"{context} must use strict index.json without a competing index.jsonc.");
+            }
             FileAttributes attributes;
             try {
                 attributes = File.GetAttributes(file.FullName);
@@ -190,6 +193,7 @@ namespace DProjects.XShell.Services.Packaging {
             var tags = metadata.Tags ?? [];
             MetadataTags.Validate(tags, "Repository metadata 'tags'");
             return new JsonObject {
+                ["type"] = "repository",
                 ["id"] = metadata.Id ?? "",
                 ["label"] = metadata.Label ?? "",
                 ["description"] = metadata.Description ?? "",
@@ -254,10 +258,14 @@ namespace DProjects.XShell.Services.Packaging {
             }
         }
         private static RepositoryMetadata ReadMetadata(JsonElement root, string context, bool authored, bool readTags = true) {
-            // Share field validation while retaining compatibility with older published catalogs.
+            // Validate the document type before reading the metadata shared by source and published repositories.
             if (root.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"{context} must contain an object.");
+            if (!root.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String || type.GetString() != "repository") {
+                var guidance = authored ? "Add the discriminator to the authored repository index." : RegenerationGuidance;
+                throw new InvalidOperationException($"{context} must declare root-level type 'repository'. {guidance}");
+            }
             foreach (var property in root.EnumerateObject()) {
-                if (property.Name is "id" or "label" or "description" or "author" or "website" or "icon" or "tags") continue;
+                if (property.Name is "type" or "id" or "label" or "description" or "author" or "website" or "icon" or "tags") continue;
                 if (!authored && property.Name == "modules") continue;
                 throw new InvalidOperationException($"{context} contains unexpected property '{property.Name}'.");
             }

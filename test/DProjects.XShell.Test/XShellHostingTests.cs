@@ -271,7 +271,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal("text/javascript", get.Content.Headers.ContentType?.MediaType);
             Assert.Equal(get.Content.Headers.ContentType, head.Content.Headers.ContentType);
             Assert.True(get.Headers.CacheControl?.NoStore);
-            Assert.Contains("export const bootstrapVersion = 7", await get.Content.ReadAsStringAsync(token));
+            Assert.Contains("export const bootstrapVersion = 8", await get.Content.ReadAsStringAsync(token));
             Assert.Empty(await head.Content.ReadAsByteArrayAsync(token));
         }
         [Fact]
@@ -443,12 +443,13 @@ namespace DProjects.XShell.Test {
 
             // Only the browser-facing inputs and merged client contributions are serialized.
             var json = new UTF8Encoding(false, true).GetString(bytes);
-            Assert.StartsWith("{\n  \"module\": \"module:x-demo:0.9.0\",\n", json.ReplaceLineEndings("\n"));
+            Assert.StartsWith("{\n  \"type\": \"application\",\n  \"module\": \"module:x-demo:0.9.0\",\n", json.ReplaceLineEndings("\n"));
             Assert.DoesNotContain("directory", json);
             Assert.DoesNotContain("DProjects.XShell.Test", json);
             using var document = JsonDocument.Parse(json);
             var startup = document.RootElement;
-            Assert.Equal(["module", "environment", "repositories", "params", "xshell"], startup.EnumerateObject().Select(property => property.Name));
+            Assert.Equal(["type", "module", "environment", "repositories", "params", "xshell"], startup.EnumerateObject().Select(property => property.Name));
+            Assert.Equal("application", startup.GetProperty("type").GetString());
             Assert.Equal("module:x-demo:0.9.0", startup.GetProperty("module").GetString());
             Assert.Equal("Development", startup.GetProperty("environment").GetString());
             Assert.Equal(repositories, startup.GetProperty("repositories").EnumerateArray().Select(repository => repository.GetString()));

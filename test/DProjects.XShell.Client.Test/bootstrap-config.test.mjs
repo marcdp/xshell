@@ -7,7 +7,7 @@ import vm from "node:vm";
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 import { indexedDBName, lastActiveProfileKey, profileLifecycleName, tabProfileKey } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
 import modulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules.js";
-import { frameworkPath, frameworkScript, extendModuleGraph, fillResolverRules, loadModuleIndex, moduleSelectionKey, normalizeConfiguration } from "./helpers/module-index-composition.mjs";
+import { frameworkPath, frameworkScript, extendModuleGraph, fillResolverRules, loadModuleIndex, loadRepositories, moduleSelectionKey, normalizeConfiguration } from "./helpers/module-index-composition.mjs";
 
 import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with { type: "json" };
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
@@ -38,7 +38,7 @@ const readManifest = id => JSON.parse(readFileSync(new URL(id + "/index.jsonc", 
 
 function repository(modules, repositoryIndexUrl = repositoryUrl) {
     // Publish one catalog plus the selected manifests.
-    const catalog = { modules: {} };
+    const catalog = { type: "repository", modules: {} };
     const documents = new Map([[repositoryIndexUrl, catalog]]);
     for (const [id, versions] of Object.entries(modules)) {
         const entries = {};
@@ -67,7 +67,7 @@ function repository(modules, repositoryIndexUrl = repositoryUrl) {
 }
 
 const entry = (id, version = "1.0.0", { hash = generationHash(id, version), dependencies, ...definition } = {}) => ({
-    hash, dependencies, manifest: { id, version, files: [], ...definition }
+    hash, dependencies, manifest: { type: "module", id, version, files: [], ...definition }
 });
 const framework = () => ({
     hash: generationHash("xshell", "0.9.0"),
@@ -83,14 +83,14 @@ function application(root = {}, modules = {}) {
 
 async function start(documents, { repositories = [repositoryUrl], root = "module:app:latest", basePath = "/app", environment = "Development",
     controller = true, reply = { type: "registered", mappingVersion: 2 }, storage = new Map(), history = { state: null }, unavailable = false,
-    href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {}, fetchFailure, applicationXShell, bootstrapError, bootstrapVersion = 7, missingStart = false, preserveManifestSize = false,
+    href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {}, fetchFailure, applicationXShell, bootstrapError, bootstrapVersion = 8, missingStart = false, preserveManifestSize = false,
     params = { mode: "host", theme: "dark" }, applicationResponse } = {}) {
     const calls = [], requests = [], errors = [], warnings = [], worker = { reloads: 0 };
     const applicationUrl = origin + basePath + "/index.json";
     const xshell = applicationXShell ?? { services: { temp: { options: { providers: {
         default: { implementation: "/providers/temp-http.js", options: { url: basePath + "/api/temp" } }
     } } } } };
-    const applicationIndex = { module: root, environment, repositories, params, xshell };
+    const applicationIndex = { type: "application", module: root, environment, repositories, params, xshell };
     let config, imported, delegated, errorPage, notice;
     const phases = [];
     const listeners = [];
@@ -191,8 +191,8 @@ test("the Bootstrap URL anchors the application index and all repository URL for
     const urls = [relative, relative, origin + "/_repositories/xshell/index.json", repositoryUrl];
     const repositories = ["repositories/main/index.json", "./repositories/main/index.json", "/_repositories/xshell/index.json", repositoryUrl];
     const docs = application();
-    docs.set(relative, { modules: {} });
-    docs.set(urls[2], { modules: {} });
+    docs.set(relative, { type: "repository", modules: {} });
+    docs.set(urls[2], { type: "repository", modules: {} });
 
     for (const route of ["/", "/orders/details/123?category=retail#details"]) {
         const result = await start(docs, { basePath, repositories, href: origin + basePath + route });
@@ -207,14 +207,16 @@ test("the Bootstrap URL anchors the application index and all repository URL for
 });
 
 test("invalid application indexes fail before repository discovery without reading HTML metadata", async () => {
-    const index = { module: "module:app:latest", environment: "Development", repositories: [repositoryUrl] };
+    const index = { type: "application", module: "module:app:latest", environment: "Development", repositories: [repositoryUrl] };
     const fixtures = [
         [() => new Response(null, { status: 404 }), /Cannot load application index: HTTP 404/],
         [() => new Response(null, { status: 503 }), /Cannot load application index: HTTP 503/],
         [() => Promise.reject(new Error("network")), /Cannot fetch application index/],
         [() => new Response("{"), /Invalid JSON in application index/],
-        [() => Response.json([]), /Invalid application index/],
+        [() => Response.json([]), /type 'application'/],
         [() => Response.json({ ...index, graph: {} }), /Invalid application index/],
+        ...[undefined, null, 1, "Application", "repository", "framework"].map(type =>
+            [() => Response.json({ ...index, type }), /type 'application'/]),
         ...[
             [{ module: undefined }, /module reference/i], [{ module: "module:app:^1" }, /Invalid version requirement/],
             [{ module: "module:APP:latest" }, /module reference/i], [{ environment: " " }, /environment/],
@@ -238,9 +240,49 @@ test("invalid application indexes fail before repository discovery without readi
     }
 });
 
+test("both Bootstraps exclude repositories with missing or incompatible document types", async t => {
+    // Keep valid repositories usable even when a higher-priority catalog advertises the same modules with the wrong type.
+    const invalidUrl = "https://invalid.test/index.json";
+    const valid = application();
+    const warn = t.mock.method(console, "warn", () => {});
+    let invalid;
+    t.mock.method(globalThis, "fetch", async url => Response.json(url === invalidUrl ? invalid : valid.get(repositoryUrl)));
+    for (const type of [undefined, null, 1, "Repository", "module", "framework"]) {
+        invalid = { ...valid.get(repositoryUrl), type };
+        if (type === undefined) delete invalid.type;
+        const docs = new Map([...valid, [invalidUrl, invalid]]);
+        const repositories = [invalidUrl, repositoryUrl];
+        const host = await start(docs, { repositories });
+        assert.deepEqual(host.errors, []);
+        assert.ok(host.warnings.includes(`Repository unavailable: ${invalidUrl}`));
+        assert.ok(host.delegated.startsWith(new URL("xshell/", repositoryUrl).href));
+
+        const framework = await loadRepositories(repositories, origin);
+        assert.equal(framework.failedRepositories, 1);
+        assert.equal(framework.resolveVersion("module:app:latest").repositoryPosition, 1);
+        assert.match(warn.mock.calls.at(-1).arguments[1].message, /type 'repository'/);
+    }
+});
+
+test("the selected framework validates document types for its own index and ordinary modules", async () => {
+    for (const [id, version] of [["xshell", "0.9.0"], ["app", "1.0.0"]]) {
+        for (const type of [undefined, null, 1, "Module", "repository", "framework"]) {
+            const docs = application();
+            const url = manifestHref(id, version);
+            const index = docs.get(url);
+            if (type === undefined) delete index.type;
+            else index.type = type;
+            const result = await start(docs);
+            assert.match(result.errors[0]?.message ?? "", /type 'module'/);
+            assert.ok(result.phases.indexOf(result.delegated) < result.phases.indexOf(url));
+            assert.equal(result.worker.registration, undefined);
+        }
+    }
+});
+
 test("static indexes can omit params and xshell and use each supported version selector", async () => {
     for (const selector of ["latest", "1.0.0", "^1.0.0", "~1.0.0"]) {
-        const applicationResponse = () => Response.json({ module: "module:app:" + selector, environment: "Production", repositories: [repositoryUrl] });
+        const applicationResponse = () => Response.json({ type: "application", module: "module:app:" + selector, environment: "Production", repositories: [repositoryUrl] });
         const result = await start(application({ params: { authored: true } }), { basePath: "", applicationResponse });
         assert.deepEqual(result.errors, []);
         assert.deepEqual(plain(result.config.app.params), {});
@@ -332,7 +374,7 @@ test("the host rejects invalid framework startup before admitting a Profile", as
     for (const [options, expected] of [
         [{ bootstrapError: new TypeError("HTTP 404") }, /Cannot import the selected XShell Bootstrap.*bootstrap\/index.js/],
         [{ bootstrapError: new SyntaxError("Invalid module") }, /Cannot import the selected XShell Bootstrap/],
-        [{ bootstrapVersion: 6 }, /Incompatible XShell Bootstrap/],
+        [{ bootstrapVersion: 7 }, /Incompatible XShell Bootstrap/],
         [{ missingStart: true }, /Incompatible XShell Bootstrap/]
     ]) {
         const failed = await start(application(), options);
@@ -347,6 +389,12 @@ test("the host rejects invalid framework startup before admitting a Profile", as
     const failed = await start(unpublished);
     assert.match(failed.errors[0].message, /does not advertise published Bootstrap/);
     assert.deepEqual(failed.phases, [origin + "/app/index.json", repositoryUrl]);
+
+    const withFrameworkDependency = application();
+    withFrameworkDependency.get(repositoryUrl).modules.xshell.versions["0.9.0"].dependencies.extra = "module:extra:latest";
+    const rejected = await start(withFrameworkDependency);
+    assert.match(rejected.errors[0].message, /framework must precede its application modules/);
+    assert.deepEqual(rejected.phases, [origin + "/app/index.json", repositoryUrl]);
 });
 
 test("an installed module cannot supply a missing framework dependency of the root", async () => {
@@ -418,19 +466,25 @@ test("framework Bootstrap checks advertised paths and inventory digests before w
     }
 });
 
-test("the framework derives the ZIP hash from the catalog and rejects authored ZIP publication", async () => {
+test("the framework derives the ZIP hash and size from the catalog and rejects authored ZIP metadata", async () => {
     for (const id of ["app", "xshell"]) {
         const docs = application();
         const version = id === "xshell" ? "0.9.0" : "1.0.0";
         const selected = docs.get(repositoryUrl).modules[id].versions[version];
-        selected.files.find(file => file.path === "/module.zip").hash = rawHash(manifestIntegrity);
+        const zip = selected.files.find(file => file.path === "/module.zip");
+        zip.hash = rawHash(manifestIntegrity);
+        zip.size = 1234;
         const { config, errors } = await start(docs);
         assert.deepEqual(errors, []);
         const effective = id === "xshell" ? config.xshell : config.modules.app;
         assert.equal(effective.assets.hash, rawHash(manifestIntegrity));
+        assert.equal(effective.assets.size, 1234);
         const manifest = docs.get(manifestHref(id, version));
-        const definition = manifest;
-        (definition.package ??= { publish: [] }).publish.push("/module.zip");
+        (manifest.assets ??= {}).size = 456;
+        const authoredSize = await start(docs);
+        assert.match(authoredSize.errors[0]?.message, /Module index must not define assets\.size/);
+        delete manifest.assets.size;
+        (manifest.package ??= { publish: [] }).publish.push("/module.zip");
         const rejected = await start(docs);
         assert.match(rejected.errors[0]?.message, /Published artifacts do not match the module index declaration/);
         assert.equal(rejected.worker.registration, undefined);
@@ -459,7 +513,7 @@ test("the framework Bootstrap has only the final runtime import", async () => {
     assert.doesNotMatch(source, /^\s*import\b(?!\s*\()/m);
     assert.doesNotMatch(source, /^\s*export\s+(?:\*[^\n]*|\{[^}]*\})\s+from\b/m);
     assert.deepEqual(source.match(/\bimport\s*\([^)]*\)/g), ["import(xshellUrl)"]);
-    assert.equal((await import(frameworkPath.href)).bootstrapVersion, 7);
+    assert.equal((await import(frameworkPath.href)).bootstrapVersion, 8);
 });
 
 const standardEngines = {renderEngine: "x", stateEngine: "proxy"};
@@ -621,10 +675,10 @@ test("repository priority wins when an earlier repository satisfies a requested 
     const state = {};
     modulesPage.controller({ state, config: first.config, modules: { registry: [] } }).load();
     assert.deepEqual(plain(state.repositories), [
-        { id: unavailable, position: 0, url: unavailable, label: unavailable, description: "", tags: [] },
-        { id: "primary", position: 1, url: repositoryUrl, label: "Primary modules", description: "Preferred repository.", tags: metadata.tags },
-        { id: fallbackUrl, position: 2, url: fallbackUrl, label: fallbackUrl, description: "Alternate repository.", tags: [] },
-        { id: "primary", position: 3, url: repositoryUrl, label: "Primary modules", description: "Preferred repository.", tags: metadata.tags }
+        { id: unavailable, position: 0, url: unavailable, label: unavailable, description: "", tags: [], size: null },
+        { id: "primary", position: 1, url: repositoryUrl, label: "Primary modules", description: "Preferred repository.", tags: metadata.tags, size: null },
+        { id: fallbackUrl, position: 2, url: fallbackUrl, label: fallbackUrl, description: "Alternate repository.", tags: [], size: null },
+        { id: "primary", position: 3, url: repositoryUrl, label: "Primary modules", description: "Preferred repository.", tags: metadata.tags, size: null }
     ]);
 
     const later = await start(docs, { repositories, root: "module:app:2.0.0" });
@@ -662,7 +716,7 @@ test("malformed catalog entries do not hide valid modules in the same repository
         legacy: { url: "legacy/index.json" }, missing: {}
     });
     const invalidRepository = "https://invalid.test/index.json";
-    docs.set(invalidRepository, { modules: [] });
+    docs.set(invalidRepository, { type: "repository", modules: [] });
     const repositories = [invalidRepository, repositoryUrl];
     const { config, errors, warnings } = await start(docs, { repositories });
     assert.deepEqual(errors, []);
@@ -722,10 +776,10 @@ test("bootstrap composes user entries in selection order with exact versions and
     for (const id of ["xshell", "common", "required", "beta", "indirect", "alpha", "app"]) {
         const version = id === "xshell" ? "0.9.0" : "1.0.0";
         const manifest = docs.get(manifestHref(id, version));
-        manifest.xshell ??= {};
-        manifest.xshell.services ??= {};
-        manifest.xshell.services.temp ??= {};
-        manifest.xshell.services.temp.options = { providers: { custom: {
+        const configuration = id === "xshell" ? manifest : (manifest.xshell ??= {});
+        configuration.services ??= {};
+        configuration.services.temp ??= {};
+        configuration.services.temp.options = { providers: { custom: {
             implementation: "esm:custom-temp-provider", options: {order: [id], owner: id}
         } } };
     }
@@ -965,7 +1019,7 @@ test("production uses indexed hashes and sends the generated application-relativ
 
 test("application contributions cannot redefine the selected framework or generated infrastructure", async () => {
     const attempts = [
-        [{ app: {} }, /xshell\.app/], [{ modules: {} }, /xshell\.modules/], [{ label: "host" }, /xshell\.label/],
+        [{ app: {} }, /xshell\.app/], [{ modules: {} }, /xshell\.modules/], [{ label: "host" }, /xshell\.label/], [{ type: "module" }, /xshell\.type/],
         [{ version: "2.0.0" }, /xshell\.version/], [{ hash: "host" }, /xshell\.hash/], [{ files: [] }, /xshell\.files/],
         [{ repositoryId: "host" }, /xshell\.repositoryId/], [{ configUrl: "/other/index.json" }, /xshell\.configUrl/],
         [{ assets: { url: "https://override.test/other.zip" } }, /xshell\.assets\.url/], [{ assets: null }, /xshell\.assets must be an object/],
@@ -995,7 +1049,7 @@ test("application contributions extend root and Profile-selected configuration u
     const applicationXShell = {
         resolver: { esm: { "host-temp": { src: "/host/temp.js", loader: "esm-js" } } },
         services: { temp: { options: { providers: {
-            extra: { options: { order: ["application"], label: "true", cleared: null, "literal.key": 50 } },
+            extra: { options: { order: ["application"], label: "true", cleared: null, "literal.key": 50, type: "custom" } },
             published: { implementation: "/providers/temp-http.js", options: { url: "/api/temp" } }
         } } } }
     };
@@ -1005,9 +1059,12 @@ test("application contributions extend root and Profile-selected configuration u
     assert.equal(config.xshell.resolver.esm["host-temp"].src, "/host/temp.js");
     const providers = config.xshell.services.temp.options.providers;
     assert.deepEqual(plain(providers.extra.options), {
-        order: ["optional", "root", "application"], keep: true, label: "true", cleared: null, "literal.key": 50
+        order: ["optional", "root", "application"], keep: true, label: "true", cleared: null, "literal.key": 50, type: "custom"
     });
     assert.deepEqual(plain(providers.published), { implementation: "/providers/temp-http.js", options: { url: "/api/temp" } });
+    for (const record of [config.app, ...config.app.repositories, config.xshell, ...Object.values(config.modules)]) {
+        assert.equal(Object.hasOwn(record, "type"), false);
+    }
 });
 
 test("startup requires an integrity-aware controlling worker before importing the runtime", async () => {
@@ -1051,7 +1108,8 @@ test("bootstrap rejects conflicting module index identities and legacy wrappers"
     for (const [invalid, error] of [
         [{ id: undefined }, /identity or version/], [{ id: "another" }, /identity or version/],
         [{ modules: {} }, /root-level definition/], [{ app: {} }, /root-level definition/],
-        [{ xshell: { label: "Override" } }, /framework-owned metadata/]
+        [{ xshell: { label: "Override" } }, /framework-owned metadata/],
+        ...["resolver", "services", "ui", "serviceWorker"].map(key => [{ [key]: {} }, new RegExp(`root-level ${key}`)])
     ]) {
         const docs = application();
         Object.assign(docs.get(url), invalid);
@@ -1059,6 +1117,53 @@ test("bootstrap rejects conflicting module index identities and legacy wrappers"
         assert.match(result.errors[0]?.message, error);
         assert.equal(result.worker.registration, undefined);
     }
+});
+
+test("the selected framework index rejects obsolete layout, mismatched identities, and authored physical assets", async () => {
+    const url = manifestHref("xshell", "0.9.0");
+    const cases = [
+        [{ xshell: {} }, /Move the framework configuration to the root and repack/],
+        [{ id: "another" }, /identity or version/],
+        [{ version: "0.9.1" }, /identity or version/],
+        ...["url", "path", "hash", "integrity"].map(key => [{ assets: { [key]: "physical" } }, new RegExp(`must not define assets\.${key}`)])
+    ];
+    for (const [invalid, diagnostic] of cases) {
+        const docs = application();
+        Object.assign(docs.get(url), invalid);
+        const result = await start(docs);
+        assert.match(result.errors[0]?.message ?? "", diagnostic);
+        assert.equal(result.worker.registration, undefined);
+        assert.equal(result.imported, undefined);
+    }
+});
+
+test("flattened framework settings retain normalized URLs, literal values, and the selected runtime", async () => {
+    const rootConfiguration = { resolver: { esm: { xshell: { src: "/unselected.js" } } }, services: { temp: { options: { enabled: false } } } };
+    const docs = application({ xshell: rootConfiguration });
+    const frameworkUrl = manifestHref("xshell", "0.9.0");
+    const descriptor = docs.get(frameworkUrl);
+    const frameworkAssets = "/_assets/xshell/0.9.0.dev";
+    descriptor.label = "/Framework title";
+    descriptor.services.temp.options.fixture = {
+        moduleRoot: "/providers/temp-http.js", declaringFolder: "./plugins/entry.js",
+        application: "app:/api/temp", physical: "url:./info.json", literal: "literal:app:/leave-this"
+    };
+    descriptor.resolver.esm["test:{name}"] = { src: "/handlers/{name}.js?example=%7Btext%7D", loader: "esm-js" };
+    const { config, errors, imported } = await start(docs, { applicationXShell: { services: { temp: { options: { enabled: true, host: "./host.js" } } } } });
+
+    assert.deepEqual(errors, []);
+    assert.equal(config.xshell.label, "/Framework title");
+    assert.deepEqual(plain(config.xshell.services.temp.options.fixture), {
+        moduleRoot: frameworkAssets + "/providers/temp-http.js", declaringFolder: frameworkAssets + "/plugins/entry.js",
+        application: origin + "/app/api/temp", physical: new URL("info.json", frameworkUrl).href, literal: "app:/leave-this"
+    });
+    assert.equal(config.xshell.services.temp.options.enabled, true);
+    assert.equal(config.xshell.services.temp.options.host, "./host.js");
+    assert.equal(config.xshell.resolver.esm["test:{name}"].src, frameworkAssets + "/handlers/{name}.js?example=%7Btext%7D");
+    assert.equal(config.xshell.resolver.esm.xshell.src, frameworkAssets + "/xshell.js");
+    assert.equal(imported, origin + "/app" + frameworkAssets + "/xshell.js");
+    assert.equal(config.xshell.assets.basePath, "/_assets");
+    for (const key of ["id", "package", "xshell"]) assert.equal(Object.hasOwn(config.xshell, key), false, key);
 });
 
 test("bootstrap enforces integrity structure and keeps Development free of publication integrity", async () => {
@@ -1116,6 +1221,23 @@ test("the shared manifest loader validates selected integrity before calling Fet
     documents.set(manifestUrl, entry("app", "1.0.0", { hash: "dev" }).manifest);
     await loadModuleIndex({ ...module, hash: "dev", files: fixtureFiles(fileEntry("/index.json", null)) }, signal);
     assert.deepEqual(fetch.mock.calls[1].arguments, [manifestUrl, { signal }]);
+});
+
+test("framework inspection keeps owning metadata separate from its base configuration", async t => {
+    const descriptor = { ...readManifest("xshell"), files: [] };
+    const indexUrl = manifestHref("xshell", "0.9.0", repositoryUrl, "dev");
+    const module = { name: "xshell", version: "0.9.0", hash: "dev", indexUrl, baseUrl: new URL("./", indexUrl).href,
+        files: fixtureFiles(fileEntry("/index.json", null), fileEntry("/bootstrap/index.js", null)) };
+    t.mock.method(globalThis, "fetch", async () => Response.json(descriptor));
+
+    const definition = await loadModuleIndex(module);
+    assert.equal(definition.label, "XShell");
+    assert.equal(definition.version, "0.9.0");
+    assert.deepEqual(definition.files, []);
+    assert.equal(module.assetsUrl, module.baseUrl);
+    for (const key of ["type", "assets", "resolver", "services", "ui", "package", "xshell"]) assert.equal(Object.hasOwn(definition, key), false, key);
+    assert.equal(module.shared.resolver.esm.xshell.src, "/xshell.js");
+    assert.equal(module.shared.assets.basePath, "app:/_assets");
 });
 
 test("manifest Fetch policy follows the selected generation in mixed repositories and never retries a rejection", async () => {
@@ -1192,6 +1314,137 @@ test("mapping registration prevents startup on worker errors and reloads an unco
     assert.equal(worker.reloads, 1);
     assert.equal(worker.message, undefined);
     assert.equal(imported, undefined);
+});
+
+test("partial resolver rules retain authored precedence through all five Bootstrap layers", async () => {
+    const rule = "app-{name}";
+    const layer = (source, values = {}) => ({ resolver: { component: { [rule]: {
+        options: { [source]: true, winner: source, values: { ...values } }
+    } } } });
+    const profile = layer("profile", { retries: 3 });
+    profile.resolver.page = { "extra:/{path}.md": { cacheMode: "full", cache: false } };
+    const docs = application({
+        dependencies: { dependency: "module:dependency:latest" },
+        xshell: layer("root")
+    }, {
+        dependency: { "1.0.0": entry("dependency", "1.0.0", { xshell: layer("dependency", { retries: 5 }) }) },
+        extra: { "1.0.0": entry("extra", "1.0.0", { xshell: profile }) }
+    });
+    const framework = docs.get(manifestHref("xshell", "0.9.0"));
+    framework.resolver.component[rule] = { ...layer("framework").resolver.component[rule], cache: true };
+    const deployment = layer("application", { retries: 0, filters: [], state: {} });
+    deployment.resolver.component[rule].cache = false;
+
+    const { config, errors } = await start(docs, { applicationXShell: deployment,
+        storage: storeSelection({ modules: ["module:extra:1.0.0"] }) });
+    assert.deepEqual(errors, []);
+    const assetsPath = config.modules.app.assets.path;
+    const component = plain(config.xshell.resolver.component[rule]);
+    assert.deepEqual(component, {
+        src: assetsPath + "/components/app-{name}.js", loader: "component-js", cache: false, moduleId: "app", modulePath: assetsPath,
+        options: { framework: true, dependency: true, profile: true, root: true, application: true, winner: "application",
+            values: { retries: 0, filters: [], state: {} } }
+    });
+    const page = plain(config.xshell.resolver.page["extra:/{path}.md"]);
+    assert.deepEqual(page, {
+        src: config.modules.extra.assets.path + "/{path}.md", loader: "page-md", cache: false, cacheMode: "full",
+        moduleId: "extra", modulePath: config.modules.extra.assets.path
+    });
+    for (const entry of [component, page]) {
+        const validation = new JsonValidator().validate(entry, ConfigSchema.$defs.resolverEntry);
+        assert.equal(validation.valid, true, JSON.stringify(validation.errors));
+    }
+});
+
+test("conventional defaults fill representative resource families and leave custom rules alone", () => {
+    const assetsPath = "/_assets/sample/1.0.0.dev";
+    const custom = { src: "/custom/component.js", loader: "component-js" };
+    const config = {
+        modules: { sample: { assets: { path: assetsPath }, files: [] } },
+        xshell: { assets: { path: "/_assets/xshell/1.0.0.dev" }, files: [], resolver: { component: { custom } } }
+    };
+    const conventions = [
+        ["icon", "sample", assetsPath + "/icons/sample.svg", "icon-svg", false],
+        ["layout", "sample-layout-{name}", assetsPath + "/layouts/sample-layout-{name}.js", "component-js", false],
+        ["component", "sample-{name}", assetsPath + "/components/sample-{name}.js", "component-js", false],
+        ["page", "sample:/{path}.md", assetsPath + "/{path}.md", "page-md", false],
+        ["esm", "sample:/{path}.js", assetsPath + "/{path}.js", "esm-js", false],
+        ["style", "sample:/{path}.css", assetsPath + "/{path}.css", "style-css", false],
+        ["string", "sample:/{path}", assetsPath + "/{path}", "string-any", true],
+        ["object", "sample:/{path}", assetsPath + "/{path}", "object-json", true],
+        ["bytes", "sample:/{path}", assetsPath + "/{path}", "bytes-any", true],
+        ["dataset", "sample:{name}", assetsPath + "/datasets/{name}.json", "dataset-url", true],
+        ["schema", "sample:{name}", assetsPath + "/schemas/{name}.schema.json", "schema-json", false],
+        ["contract", "sample:{name}", assetsPath + "/contracts/{name}.json", "object-json", false, assetsPath + "/contracts"],
+        ["command", "sample:{name}", assetsPath + "/commands/{name}.js", "command-js", false, assetsPath + "/commands"],
+        ["query", "sample:{name}", assetsPath + "/queries/{name}.js", "query-js", false, assetsPath + "/queries"]
+    ];
+    const resolver = config.xshell.resolver;
+    for (const [type, pattern, , , cache] of conventions) (resolver[type] ??= {})[pattern] = { cache };
+    const frameworkPath = config.xshell.assets.path;
+    resolver.esm[frameworkPath + "/{path}.js"] = { cache: false };
+
+    fillResolverRules(config);
+    for (const [type, pattern, src, loader, cache, modulePath = assetsPath] of conventions) {
+        assert.deepEqual(plain(resolver[type][pattern]), {
+            src, loader, cache, moduleId: "sample", modulePath, ...(type === "page" ? { cacheMode: "path" } : {})
+        }, `${type}:${pattern}`);
+    }
+    assert.deepEqual(plain(resolver.esm[frameworkPath + "/{path}.js"]), {
+        src: frameworkPath + "/{path}.js", loader: "esm-js", cache: false, moduleId: "xshell", modulePath: frameworkPath
+    });
+    assert.deepEqual(plain(resolver.component.sample), {
+        src: assetsPath + "/components/sample.js", loader: "component-js", cache: true, moduleId: "sample", modulePath: assetsPath
+    });
+    assert.equal(resolver.component.custom, custom);
+    assert.deepEqual(custom, { src: "/custom/component.js", loader: "component-js" });
+});
+
+test("resolver defaults preserve explicit sources and infer ownership only for the conventional locator", () => {
+    const assetsPath = "/_assets/sample/1.0.0.dev";
+    const redirected = { src: "/custom/components/sample-{name}.js", loader: "custom-js", cache: false };
+    const component = {
+        "sample-{name}": redirected,
+        "sample:sample-{name}": { src: assetsPath + "/components/sample-{name}.js", loader: "component-js", cache: false },
+        sample: { moduleId: "declared-owner" }
+    };
+    const layout = { "sample-layout-{name}": { src: "/_assets/other/1.0.0.dev/layouts/{name}.js", moduleId: "other", modulePath: "/_assets/other/1.0.0.dev" } };
+    const config = { modules: { sample: { assets: { path: assetsPath }, files: [] } }, xshell: { resolver: { component, layout } } };
+
+    fillResolverRules(config);
+    assert.deepEqual(redirected, { src: "/custom/components/sample-{name}.js", loader: "custom-js", cache: false });
+    assert.equal(Object.hasOwn(redirected, "moduleId"), false);
+    assert.equal(Object.hasOwn(redirected, "modulePath"), false);
+    assert.deepEqual(component["sample:sample-{name}"], {
+        src: assetsPath + "/components/sample-{name}.js", loader: "component-js", cache: false, moduleId: "sample", modulePath: assetsPath
+    });
+    assert.deepEqual(component.sample, { src: assetsPath + "/components/sample.js", loader: "component-js", cache: true, moduleId: "declared-owner" });
+    assert.deepEqual(layout["sample-layout-{name}"], {
+        src: "/_assets/other/1.0.0.dev/layouts/{name}.js", loader: "component-js", cache: true, moduleId: "other", modulePath: "/_assets/other/1.0.0.dev"
+    });
+});
+
+test("conventional resolver defaults treat only own entries and properties as authored", () => {
+    const assetsPath = "/_assets/sample";
+    const inherited = { src: "/inherited.js", cache: false };
+    const component = Object.create({ sample: inherited });
+    component["sample-{name}"] = Object.create(inherited);
+    const config = { modules: { sample: { assets: { path: assetsPath }, files: [] } }, xshell: { resolver: { component } } };
+
+    fillResolverRules(config);
+    assert.equal(Object.hasOwn(component, "sample"), true);
+    assert.equal(Object.hasOwn(component["sample-{name}"], "src"), true);
+    assert.equal(component["sample-{name}"].cache, true);
+    assert.equal(component["sample-{name}"].src, assetsPath + "/components/sample-{name}.js");
+    assert.deepEqual(inherited, { src: "/inherited.js", cache: false });
+});
+
+test("invalid entries at conventional resolver keys fail before runtime initialization", async () => {
+    for (const value of [null, 1, "invalid", []]) {
+        const { errors, imported } = await start(application(), { applicationXShell: { resolver: { component: { "app-{name}": value } } } });
+        assert.match(errors[0]?.message ?? "", /Resolver rule 'component:app-\{name\}' must be an object/);
+        assert.equal(imported, undefined);
+    }
 });
 
 test("generated Markdown Page rules preserve document URLs and cache classes by path", () => {
@@ -1431,21 +1684,28 @@ test("fillResolverRules exposes framework-owned JavaScript through the ESM loade
     assert.equal(result.definition.modulePath, "/_assets/xshell");
 });
 
-test("fillResolverRules rejects duplicate global contract IDs with both declarations", () => {
-    const config = {
-        modules: {
-            x: { assets: { path: "/_assets/x" }, files: [{ path: "/_assets/x/contracts/identity.json" }] },
-            auth: { assets: { path: "/_assets/auth" }, files: [{ path: "/_assets/auth/contracts/identity.json" }] }
-        },
-        xshell: { resolver: {} }
-    };
+test("exact inventoried resolver declarations reject duplicates and authored collisions", () => {
+    for (const [type, filename] of [
+        ["contract", "contracts/identity.json"], ["schema", "schemas/identity.schema.json"],
+        ["command", "commands/identity.js"], ["query", "queries/identity.js"]
+    ]) {
+        const fixture = () => ({
+            modules: {
+                x: { assets: { path: "/_assets/x" }, files: [{ path: "/_assets/x/" + filename }] },
+                auth: { assets: { path: "/_assets/auth" }, files: [{ path: "/_assets/auth/" + filename }] }
+            },
+            xshell: { resolver: {} }
+        });
+        assert.throws(() => fillResolverRules(fixture()), error => error.message.includes(`Duplicate ${type} 'identity'`) &&
+            error.message.includes("module 'x'") && error.message.includes("/_assets/x/" + filename) &&
+            error.message.includes("module 'auth'") && error.message.includes("/_assets/auth/" + filename));
 
-    assert.throws(
-        () => fillResolverRules(config),
-        error => error.message.includes("Duplicate contract 'identity'") && error.message.includes("module 'x'") &&
-            error.message.includes("/_assets/x/contracts/identity.json") && error.message.includes("module 'auth'") &&
-            error.message.includes("/_assets/auth/contracts/identity.json")
-    );
+        const config = fixture();
+        delete config.modules.auth;
+        config.xshell.resolver[type] = { identity: { cache: false } };
+        assert.throws(() => fillResolverRules(config), new RegExp(`Duplicate ${type} 'identity' conflicts with an existing resolver entry`));
+        assert.deepEqual(config.xshell.resolver[type].identity, { cache: false });
+    }
 });
 
 test("the Bootstrap and runtime share persistence names at root, nested and escaped mounts", () => {

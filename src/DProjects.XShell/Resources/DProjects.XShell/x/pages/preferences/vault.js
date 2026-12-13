@@ -50,7 +50,7 @@ export default {
 
         <x-datafields x-if="state.status != 'uninitialized'">
 
-            <x-datafield label="Master password" class="no-padding" x-if="state.status == 'unlocked'" description="Change your master password to secure your vault.">
+            <x-datafield label="Master password" class="no-padding" x-if="state.status == 'unlocked'" description="Change your master password to unlock the vault.">
                 <x-button class="light" label="Change master password" icon="x-password" command="changePassword" x-attr:disabled="state.busy"></x-button>
             </x-datafield>
 

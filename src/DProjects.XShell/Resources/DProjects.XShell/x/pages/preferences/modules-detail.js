@@ -44,7 +44,7 @@ export default {
                     <span x-if="state.details.fileSize == 0">0 bytes</span>
                     <span x-if="state.details.fileSize == null">Unavailable</span>
                 </x-datafield>
-                <x-datafield label="Download size (ZIP)" x-if="state.details.archiveUrl">
+                <x-datafield label="Compressed file size" x-if="state.details.archiveUrl">
                     <x-file-size x-if="state.archiveSize != null && state.archiveSize > 0" x-prop:value="state.archiveSize"></x-file-size>
                     <span x-if="state.archiveSize == 0">0 bytes</span>
                     <span x-if="state.archiveSize == null" x-text="state.archiveSizeMessage"></span>

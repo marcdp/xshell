@@ -46,10 +46,10 @@ namespace DProjects.XShell.Test {
 
         // fields
         private const string ModuleDescriptor = """
-            { "id": "demo", "version": "0.9.0", "defaults": { "page": { "renderEngine": "x" } } }
+            { "type": "module", "id": "demo", "version": "0.9.0", "defaults": { "page": { "renderEngine": "x" } } }
             """;
         private const string VersionedDescriptor = """
-            { "id": "demo", "version": "0.9.0", "defaults": { "page": { "renderEngine": "x" } } }
+            { "type": "module", "id": "demo", "version": "0.9.0", "defaults": { "page": { "renderEngine": "x" } } }
             """;
 
         // methods
@@ -59,10 +59,10 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             workspace.Write("development/demo/index.jsonc", VersionedDescriptor);
             workspace.Write("development/demo/folder/index.html", "development document");
-            workspace.Write("development-other/extra/index.jsonc", """{"id": "extra", "version":"1.0.0"}""");
+            workspace.Write("development-other/extra/index.jsonc", """{"type": "module", "id": "extra", "version":"1.0.0"}""");
             workspace.Write("static/site.js", "/* served as authored */");
             workspace.Write("static/folder/index.html", "static document");
-            workspace.Write("static-other/index.json", """{"modules":{}}""");
+            workspace.Write("static-other/index.json", """{"type":"repository","modules":{}}""");
             workspace.Write("static-other/demo/index.jsonc", VersionedDescriptor);
             byte[] package = [0, 1, 128, 255];
             workspace.Write("static-other/demo/package.zip", package);
@@ -91,7 +91,7 @@ namespace DProjects.XShell.Test {
             using var script = await client.GetAsync("/gateway/repositories/static/site.js", token);
             Assert.Equal("/* served as authored */", await script.Content.ReadAsStringAsync(token));
             Assert.Null(script.Headers.CacheControl);
-            Assert.Equal("""{"modules":{}}""", await client.GetStringAsync("/gateway/repository/index.json", token));
+            Assert.Equal("""{"type":"repository","modules":{}}""", await client.GetStringAsync("/gateway/repository/index.json", token));
             Assert.Equal(VersionedDescriptor, await client.GetStringAsync("/gateway/repository/demo/index.jsonc", token));
             const string packagePath = "/gateway/repository/demo/package.zip";
             using var archive = await client.GetAsync(packagePath, token);
@@ -206,7 +206,7 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/index.jsonc", """
                 // authored configuration
-                { "id": "demo", "version": "0.9.0", "files": [{ "path": "/stale.js", "size": 1, "hash": "stale" }] }
+                { "type": "module", "id": "demo", "version": "0.9.0", "files": [{ "path": "/stale.js", "size": 1, "hash": "stale" }] }
                 """);
             workspace.Write("resources/demo/a.txt", "alpha");
             workspace.Write("resources/demo/nested/b.txt", "beta");
@@ -246,7 +246,7 @@ namespace DProjects.XShell.Test {
             // Serve an authored module contribution through the same manifest endpoint used by bootstrap.
             workspace.Write("resources/demo/index.jsonc", """
                 {
-                    "id": "demo", "version": "0.9.0",
+                    "type": "module", "id": "demo", "version": "0.9.0",
                     "xshell": {
                         "services": {
                             "areas": { "options": { "definitions": { "shop": { "routes": {
@@ -315,8 +315,14 @@ namespace DProjects.XShell.Test {
             // Verify that development XShell descriptor preserves metadata and embeds framework inventory.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/xshell/index.jsonc", """
-                { "id": "xshell", "version": "0.9.0",
+                { "type": "module", "id": "xshell", "version": "0.9.0",
                     "label": "XShell", "description": "Core runtime.", "tags": ["framework", "runtime"], "icon": "x-xshell",
+                    "package": { "publish": ["/bootstrap.js"] },
+                    "assets": { "basePath": "app:/_assets" },
+                    "resolver": { "esm": { "xshell": { "src": "/xshell.js" } } },
+                    "services": { "temp": { "implementation": "/services/temp.js" } },
+                    "ui": { "components": {} },
+                    "hash": "stale", "builtAt": "2000-01-01T00:00:00Z",
                     "files": [{ "path": "/stale.js" }]
                 }
                 """);
@@ -324,11 +330,20 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/xshell/sw.js", "worker");
             workspace.Write("resources/xshell/contracts/runtime.json", "{ \"label\": \"Runtime\" }");
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_repositories/xshell/index.json");
+            var response = await SendAsync(workspace.PathFor("resources"), "/_repositories/xshell/0.9.0.dev/index.json");
 
             using var descriptor = JsonDocument.Parse(response.Text);
             var framework = descriptor.RootElement;
             // Keep authored metadata alongside the regenerated file inventory.
+            Assert.Equal(StatusCodes.Status200OK, response.StatusCode);
+            Assert.False(framework.TryGetProperty("xshell", out _));
+            Assert.False(framework.TryGetProperty("hash", out _));
+            Assert.False(framework.TryGetProperty("builtAt", out _));
+            Assert.Equal("app:/_assets", framework.GetProperty("assets").GetProperty("basePath").GetString());
+            Assert.Equal("/xshell.js", framework.GetProperty("resolver").GetProperty("esm").GetProperty("xshell").GetProperty("src").GetString());
+            Assert.Equal("/services/temp.js", framework.GetProperty("services").GetProperty("temp").GetProperty("implementation").GetString());
+            Assert.Equal(JsonValueKind.Object, framework.GetProperty("ui").GetProperty("components").ValueKind);
+            Assert.Equal("/bootstrap.js", framework.GetProperty("package").GetProperty("publish")[0].GetString());
             Assert.Equal("XShell", framework.GetProperty("label").GetString());
             Assert.Equal("Core runtime.", framework.GetProperty("description").GetString());
             Assert.Equal(["framework", "runtime"], framework.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()));
@@ -371,7 +386,7 @@ namespace DProjects.XShell.Test {
             // Verify that development nested XShell JavaScript bypasses module compilation.
             using var workspace = new TemporaryDirectory();
             const string source = "export const framework = true;";
-            workspace.Write("resources/DProjects.XShell/xshell/index.jsonc", "{ \"xshell\": {} }");
+            workspace.Write("resources/DProjects.XShell/xshell/index.jsonc", "{ \"type\": \"module\", \"xshell\": {} }");
             workspace.Write("resources/DProjects.XShell/xshell/bootstrap.js", source);
 
             var response = await SendAsync(workspace.PathFor("resources"),
@@ -396,7 +411,7 @@ namespace DProjects.XShell.Test {
         public async Task DevelopmentModuleDescriptor_RequiresExactlyOneLocalDefinition() {
             // Verify that development module descriptor requires exactly one local definition.
             using var workspace = new TemporaryDirectory();
-            workspace.Write("resources/demo/index.jsonc", "{ \"modules\": { \"a\": {}, \"b\": {} } }");
+            workspace.Write("resources/demo/index.jsonc", "{ \"type\": \"module\", \"modules\": { \"a\": {}, \"b\": {} } }");
 
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 SendAsync(workspace.PathFor("resources"), "/_repositories/demo/index.json"));
@@ -407,7 +422,7 @@ namespace DProjects.XShell.Test {
         public async Task DevelopmentHtmlSfc_IsCompiledAtJavaScriptPathWithoutAuthoredDefaults() {
             // Verify that development HTML SFC is compiled at JavaScript path without authored defaults.
             using var workspace = new TemporaryDirectory();
-            workspace.Write("resources/demo/index.jsonc", """{ "id": "demo", "version": "0.9.0" }""");
+            workspace.Write("resources/demo/index.jsonc", """{ "type": "module", "id": "demo", "version": "0.9.0" }""");
             workspace.Write("resources/demo/pages/page.html", "<template><p>Hello</p></template>");
 
             var response = await SendAsync(workspace.PathFor("resources"), "/_repositories/demo/pages/page.js");
@@ -620,8 +635,8 @@ namespace DProjects.XShell.Test {
             Assert.Equal(0, response.NextCalls);
         }
         [Theory]
-        [InlineData("demo", "{ \"id\": \"demo\", \"version\": \"0.9.0\", \"dependencies\": { \"xshell\": \"module:xshell:*\" } }")]
-        [InlineData("xshell", "{ \"id\": \"xshell\", \"version\": \"0.9.0\" }")]
+        [InlineData("demo", "{ \"type\": \"module\", \"id\": \"demo\", \"version\": \"0.9.0\", \"dependencies\": { \"xshell\": \"module:xshell:*\" } }")]
+        [InlineData("xshell", "{ \"type\": \"module\", \"id\": \"xshell\", \"version\": \"0.9.0\" }")]
         public async Task DevelopmentRepositoryIndex_GetAndHeadIncludeGeneration(string moduleId, string manifest) {
             // Verify that development repository index GET and HEAD include generation.
             using var workspace = new TemporaryDirectory();
@@ -657,7 +672,7 @@ namespace DProjects.XShell.Test {
         public async Task DevelopmentManifest_RejectsAuthoredPhysicalAssets(string moduleId) {
             // Reject physical artifact overrides before generating the Development manifest.
             using var workspace = new TemporaryDirectory();
-            const string definition = """{ "version": "0.9.0", "assets": { "url": "url:./", "integrity": "stale" } }""";
+            const string definition = """{ "type": "module", "version": "0.9.0", "assets": { "url": "url:./", "integrity": "stale" } }""";
             var source = $$"""{ "id": "{{moduleId}}", {{definition[1..^1]}} }""";
             workspace.Write($"resources/{moduleId}/index.jsonc", source);
 
@@ -745,10 +760,10 @@ namespace DProjects.XShell.Test {
         public async Task DevelopmentRepositoryIndex_ReflectsManifestVersionChanges() {
             // Verify that development repository index reflects manifest version changes.
             using var workspace = new TemporaryDirectory();
-            workspace.Write("resources/demo/index.jsonc", "{ \"id\": \"demo\", \"version\": \"0.9.0\" }");
+            workspace.Write("resources/demo/index.jsonc", "{ \"type\": \"module\", \"id\": \"demo\", \"version\": \"0.9.0\" }");
             var root = workspace.PathFor("resources");
             var first = await SendAsync(root, "/_repositories/index.json");
-            workspace.Write("resources/demo/index.jsonc", "{ \"id\": \"demo\", \"version\": \"1.0.0\" }");
+            workspace.Write("resources/demo/index.jsonc", "{ \"type\": \"module\", \"id\": \"demo\", \"version\": \"1.0.0\" }");
             var second = await SendAsync(root, "/_repositories/index.json");
 
             Assert.Contains("0.9.0", first.Text);
@@ -760,13 +775,13 @@ namespace DProjects.XShell.Test {
         public async Task DevelopmentRepositoryIndex_GetAndHeadReflectCurrentModules() {
             // Verify that development repository index GET and HEAD reflect current modules.
             using var workspace = new TemporaryDirectory();
-            workspace.Write("resources/x-demo/index.jsonc", "{ \"id\": \"x-demo\", \"version\": \"1.2.3\" }");
-            workspace.Write("resources/xshell/index.jsonc", "{ \"id\": \"xshell\", \"version\": \"0.9.0\" }");
+            workspace.Write("resources/x-demo/index.jsonc", "{ \"type\": \"module\", \"id\": \"x-demo\", \"version\": \"1.2.3\" }");
+            workspace.Write("resources/xshell/index.jsonc", "{ \"type\": \"module\", \"id\": \"xshell\", \"version\": \"0.9.0\" }");
             var root = workspace.PathFor("resources");
 
             var get = await SendAsync(root, "/_repositories/index.json");
             var head = await SendAsync(root, "/_repositories/index.json", HttpMethods.Head);
-            workspace.Write("resources/x-filesystem/index.jsonc", "{ \"id\": \"x-filesystem\", \"version\": \"2.1.0\" }");
+            workspace.Write("resources/x-filesystem/index.jsonc", "{ \"type\": \"module\", \"id\": \"x-filesystem\", \"version\": \"2.1.0\" }");
             var updated = await SendAsync(root, "/_repositories/index.json");
             Directory.Delete(workspace.PathFor("resources/x-filesystem"), recursive: true);
             var removed = await SendAsync(root, "/_repositories/index.json");
@@ -801,7 +816,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/demo/index.jsonc", VersionedDescriptor);
             const string authored = """
                 {
-                    "id": "xshell-dev", "label": "Development", "description": "Local modules.",
+                    "type": "repository", "id": "xshell-dev", "label": "Development", "description": "Local modules.",
                     "author": "XShell Team", "website": "https://example.test", "icon": "x-module", "tags": ["local", "development"]
                 }
                 """;
@@ -829,6 +844,7 @@ namespace DProjects.XShell.Test {
 
                 // Check the generated selections alongside all authored metadata.
                 using var index = JsonDocument.Parse(response.Text);
+                Assert.Equal("repository", index.RootElement.GetProperty("type").GetString());
                 Assert.Equal("xshell-dev", index.RootElement.GetProperty("id").GetString());
                 Assert.Equal("Development", index.RootElement.GetProperty("label").GetString());
                 Assert.Equal("Local modules.", index.RootElement.GetProperty("description").GetString());
@@ -842,7 +858,7 @@ namespace DProjects.XShell.Test {
             }
 
             // Read fresh metadata and rediscover the module after the source changes.
-            const string updatedMetadata = """{ "label": "Updated" }""";
+            const string updatedMetadata = """{ "type": "repository", "label": "Updated" }""";
             workspace.Write("resources/index.json", updatedMetadata);
             workspace.Write("resources/demo/index.jsonc", VersionedDescriptor.Replace("0.9.0", "1.0.0"));
             var updated = await SendAsync(root, "/_repositories/index.json");
@@ -864,7 +880,7 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/index.jsonc", VersionedDescriptor);
             var root = workspace.PathFor("resources");
-            workspace.Write("resources/index.json", JsonSerializer.Serialize(new { tags = new[] { "local", tag } }));
+            workspace.Write("resources/index.json", JsonSerializer.Serialize(new { type = "repository", tags = new[] { "local", tag } }));
 
             var response = await SendAsync(root, "/_repositories/index.json");
 
@@ -915,7 +931,7 @@ namespace DProjects.XShell.Test {
             // Verify that versioned resources use physical files and existing compilation stages.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/index.jsonc", """
-                { "id": "demo", "version": "0.9.0", "package": { "publish": ["/pages/page.js"] },
+                { "type": "module", "id": "demo", "version": "0.9.0", "package": { "publish": ["/pages/page.js"] },
                     "defaults": { "page": { "renderEngine": "x" } } }
                 """);
             workspace.Write("resources/demo/pages/page.html",
@@ -934,6 +950,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal(200, descriptor.StatusCode);
             using var parsed = JsonDocument.Parse(descriptor.Text);
             var owner = parsed.RootElement;
+            Assert.Equal("module", owner.GetProperty("type").GetString());
             Assert.Equal("/pages/page.js", owner.GetProperty("package").GetProperty("publish")[0].GetString());
             Assert.False(owner.TryGetProperty("assets", out _));
             var files = owner.GetProperty("files");
@@ -969,7 +986,7 @@ namespace DProjects.XShell.Test {
             // Apply the authored publication contract at direct, versioned, and catalog entry points.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/index.jsonc", """
-                { "id": "demo", "version": "0.9.0", "package": { "publish": ["/../file.txt"] } }
+                { "type": "module", "id": "demo", "version": "0.9.0", "package": { "publish": ["/../file.txt"] } }
                 """);
             var root = workspace.PathFor("resources");
             if (path == "/_repositories/demo/index.json") {
@@ -985,7 +1002,7 @@ namespace DProjects.XShell.Test {
             // Verify that versioned framework scripts and HEAD use physical files.
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/xshell/index.jsonc", """
-                { "id": "xshell", "version": "0.9.0", "package": { "publish": ["/bootstrap.js"] }  }
+                { "type": "module", "id": "xshell", "version": "0.9.0", "package": { "publish": ["/bootstrap.js"] }  }
                 """);
             workspace.Write("resources/xshell/bootstrap.js", "bootstrap");
             workspace.Write("resources/xshell/sw.js", "worker");

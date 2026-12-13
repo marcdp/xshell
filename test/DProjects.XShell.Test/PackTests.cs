@@ -86,6 +86,10 @@ namespace DProjects.XShell.Test {
             Assert.Equal(authoredPage, File.ReadAllBytes(Path.Combine(source, "pages", "page.html")));
             var files = ReadZipFiles(Path.Combine(package, "module.zip"));
             Assert.Contains("index.json", files.Keys);
+            using var canonical = JsonDocument.Parse(files["index.json"]);
+            using var catalog = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(output, "index.json")));
+            Assert.Equal("module", canonical.RootElement.GetProperty("type").GetString());
+            Assert.Equal("repository", catalog.RootElement.GetProperty("type").GetString());
             Assert.DoesNotContain("index.jsonc", files.Keys);
             Assert.Contains("pages/page.js", files.Keys);
             Assert.DoesNotContain("pages/page.html", files.Keys);
@@ -93,6 +97,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal("value", Encoding.UTF8.GetString(files["data/value.txt"]));
             using var descriptor = JsonDocument.Parse(File.ReadAllText(Path.Combine(package, "index.json")));
             var module = descriptor.RootElement;
+            Assert.Equal("module", module.GetProperty("type").GetString());
             Assert.Equal(ModuleVersion, module.GetProperty("version").GetString());
             Assert.Equal("Tiny module", module.GetProperty("label").GetString());
             Assert.False(module.TryGetProperty("defaults", out _));
@@ -133,7 +138,7 @@ namespace DProjects.XShell.Test {
             var sourceIndex = Path.Combine(source, "index.json");
             const string authored = """
                 {
-                    "id": "test", "label": "Test", "description": "Original modules.", "author": "Author",
+                    "type": "repository", "id": "test", "label": "Test", "description": "Original modules.", "author": "Author",
                     "website": "https://example.test", "icon": "x-module", "tags": ["ui", "framework"]
                 }
                 """;
@@ -147,7 +152,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal(authored, File.ReadAllText(sourceIndex));
 
             // A standalone module preserves the destination and treats a nested index as a resource.
-            File.WriteAllText(Path.Combine(Path.GetDirectoryName(extra)!, "index.json"), """{ "label": "Parent metadata" }""");
+            File.WriteAllText(Path.Combine(Path.GetDirectoryName(extra)!, "index.json"), """{ "type": "repository", "label": "Parent metadata" }""");
             Directory.CreateDirectory(Path.Combine(extra, "data"));
             File.WriteAllText(Path.Combine(extra, "data", "index.json"), """{ "label": "Module resource" }""");
             await ExecutePackAsync(extra, output);
@@ -170,11 +175,11 @@ namespace DProjects.XShell.Test {
             Assert.Single(Directory.GetDirectories(Path.Combine(output, ModuleId)));
 
             // An authored partial index replaces the complete metadata and retains unrelated package selections.
-            File.WriteAllText(sourceIndex, """{ "label": "Updated" }""");
+            File.WriteAllText(sourceIndex, """{ "type": "repository", "label": "Updated" }""");
             await ExecutePackAsync(source, output);
             Assert.Equal(("Updated", ""), (ReadCatalog().GetProperty("label").GetString(), ReadCatalog().GetProperty("description").GetString()));
             Assert.Empty(ReadCatalog().GetProperty("tags").EnumerateArray());
-            File.WriteAllText(sourceIndex, "{}");
+            File.WriteAllText(sourceIndex, """{"type":"repository"}""");
             await ExecutePackAsync(source, output);
             var cleared = ReadCatalog();
             Assert.All(Metadata(cleared), property => Assert.Equal(property.Name == "tags" ? "[]" : "\"\"", property.Value));
@@ -187,7 +192,7 @@ namespace DProjects.XShell.Test {
             }
             static (string Name, string Value)[] Metadata(JsonElement catalog) {
                 // Compare metadata independently of the Development and Production module entries.
-                return catalog.EnumerateObject().Where(property => property.Name != "modules")
+                return catalog.EnumerateObject().Where(property => property.Name is not ("type" or "modules"))
                     .Select(property => (property.Name, property.Value.GetRawText())).ToArray();
             }
         }
@@ -206,7 +211,7 @@ namespace DProjects.XShell.Test {
             var archive = File.ReadAllBytes(Path.Combine(generation, "module.zip"));
 
             File.WriteAllText(Path.Combine(module, "data", "value.txt"), "replacement content");
-            File.WriteAllText(Path.Combine(source, "index.json"), """{ "modules": {} }""");
+            File.WriteAllText(Path.Combine(source, "index.json"), """{ "type": "repository", "modules": {} }""");
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutePackAsync(source, output));
 
             Assert.Contains("Authored repository index", exception.Message);
@@ -215,6 +220,26 @@ namespace DProjects.XShell.Test {
             Assert.Equal(generation, Assert.Single(Directory.GetDirectories(Path.Combine(output, ModuleId))));
             Assert.Equal(manifest, File.ReadAllBytes(Path.Combine(generation, "index.json")));
             Assert.Equal(archive, File.ReadAllBytes(Path.Combine(generation, "module.zip")));
+        }
+        [Theory]
+        [InlineData("{}", "root-level type 'module' or 'repository'")]
+        [InlineData("""{"type":null,"id":"sample","version":"1.0.0"}""", "root-level type 'module' or 'repository'")]
+        [InlineData("""{"type":1,"id":"sample","version":"1.0.0"}""", "root-level type 'module' or 'repository'")]
+        [InlineData("""{"type":"Module","id":"sample","version":"1.0.0"}""", "root-level type 'module' or 'repository'")]
+        [InlineData("""{"type":"framework","id":"xshell","version":"1.0.0"}""", "root-level type 'module' or 'repository'")]
+        [InlineData("""{"type":"application","module":"module:sample:latest","environment":"Production","repositories":["/repo/index.json"]}""", "cannot be used as a Pack source")]
+        [InlineData("""{"type":"module","modules":{}}""", "cannot define top-level modules")]
+        public async Task Pack_ValidatesDeclaredRootDocumentType(string json, string message) {
+            // Classify the root before treating its contents as a module or inspecting its children.
+            using var workspace = new TemporaryDirectory();
+            var source = workspace.PathFor("source");
+            CreateModuleSource(Path.Combine(source, ModuleId));
+            File.WriteAllText(Path.Combine(source, "index.json"), json);
+            var output = workspace.PathFor("repository");
+
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutePackAsync(source, output));
+            Assert.Contains(message, exception.Message);
+            Assert.False(File.Exists(Path.Combine(output, "index.json")));
         }
         [Fact]
         public async Task Repository_RejectsDuplicateAuthoredIdentitiesBeforePublishing() {
@@ -241,8 +266,9 @@ namespace DProjects.XShell.Test {
             var output = workspace.PathFor("dist");
             if (withMetadata) {
                 File.WriteAllText(Path.Combine(source, "index.jsonc"), $$"""
-                    { "id": "xshell", "version": "{{XShellVersion}}", "label": "XShell", "description": "Core runtime.",
-                        "tags": ["framework", "runtime"], "icon": "x-xshell", "xshell": { "assets": { "basePath": "app:/_assets" } }  }
+                    { "type": "module", "id": "xshell", "version": "{{XShellVersion}}", "label": "XShell", "description": "Core runtime.",
+                        "tags": ["framework", "runtime"], "icon": "x-xshell", "assets": { "basePath": "app:/_assets" },
+                        "resolver": { "esm": { "xshell": { "src": "/xshell.js" } } }, "services": {}, "ui": {} }
                     """);
             }
 
@@ -255,14 +281,20 @@ namespace DProjects.XShell.Test {
             Assert.Equal("runtime", Encoding.UTF8.GetString(files["assets/runtime.txt"]));
             using var descriptor = JsonDocument.Parse(File.ReadAllText(Path.Combine(package, "index.json")));
             var xshell = descriptor.RootElement;
-            Assert.Equal("app:/_assets", xshell.GetProperty("xshell").GetProperty("assets").GetProperty("basePath").GetString());
-            Assert.False(xshell.GetProperty("xshell").GetProperty("assets").TryGetProperty("url", out _));
-            Assert.False(xshell.GetProperty("xshell").GetProperty("assets").TryGetProperty("integrity", out _));
+            Assert.Matches("^[0-9a-f]{64}$", xshell.GetProperty("hash").GetString()!);
+            Assert.True(xshell.GetProperty("builtAt").TryGetDateTimeOffset(out _));
             AssertInventoryMatchesFiles(ReadInventory(xshell.GetProperty("files")), files);
 
             // Verify the published and archived descriptors preserve the authored metadata.
             using var archivedDescriptor = JsonDocument.Parse(files["index.json"]);
+            Assert.Equal("", archivedDescriptor.RootElement.GetProperty("hash").GetString());
+            Assert.False(archivedDescriptor.RootElement.TryGetProperty("builtAt", out _));
             foreach (var framework in new[] { xshell, archivedDescriptor.RootElement }) {
+                Assert.False(framework.TryGetProperty("xshell", out _));
+                Assert.Equal("app:/_assets", framework.GetProperty("assets").GetProperty("basePath").GetString());
+                Assert.Equal("/xshell.js", framework.GetProperty("resolver").GetProperty("esm").GetProperty("xshell").GetProperty("src").GetString());
+                Assert.Equal("{}", framework.GetProperty("services").GetRawText());
+                Assert.Equal("{}", framework.GetProperty("ui").GetRawText());
                 if (withMetadata) {
                     Assert.Equal("XShell", framework.GetProperty("label").GetString());
                     Assert.Equal("Core runtime.", framework.GetProperty("description").GetString());
@@ -305,7 +337,7 @@ namespace DProjects.XShell.Test {
             var source = workspace.PathFor("source");
             Directory.CreateDirectory(source);
             File.WriteAllText(Path.Combine(source, "index.json"), $$"""
-                { "id": "{{ModuleId}}", "version": "{{ModuleVersion}}" }
+                { "type": "module", "id": "{{ModuleId}}", "version": "{{ModuleVersion}}" }
                 """);
 
             var package = await PackAsync(source, workspace.PathFor("dist"));
@@ -322,6 +354,21 @@ namespace DProjects.XShell.Test {
             var package = await PackAsync(source, workspace.PathFor("dist"));
 
             Assert.True(File.Exists(Path.Combine(package, "index.json")));
+        }
+        [Fact]
+        public async Task Pack_RejectsAnObsoleteNestedFrameworkIndexBeforePublishing() {
+            // Reject the former framework shape with a migration diagnostic and leave the destination untouched.
+            using var workspace = new TemporaryDirectory();
+            var source = CreateXShellSource(workspace.PathFor("source/xshell"));
+            File.WriteAllText(Path.Combine(source, "index.jsonc"), $$"""
+                { "type": "module", "id": "xshell", "version": "{{XShellVersion}}", "xshell": { "assets": { "basePath": "app:/_assets" } } }
+                """);
+            var output = workspace.PathFor("dist");
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => PackAsync(source, output));
+
+            Assert.Contains("Move the framework configuration to the root and repack", error.Message);
+            Assert.False(Directory.Exists(output));
         }
         [Fact]
         public async Task FrameworkShapedManifestOutsideXShell_IsRejectedAsModule() {
@@ -354,7 +401,7 @@ namespace DProjects.XShell.Test {
             var source = workspace.PathFor("source");
             Directory.CreateDirectory(source);
             File.WriteAllText(Path.Combine(source, fileName), $$"""
-                { "id": "{{ModuleId}}", "version": "{{ModuleVersion}}" }
+                { "type": "module", "id": "{{ModuleId}}", "version": "{{ModuleVersion}}" }
                 """);
 
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutePackAsync(source, workspace.PathFor("repository")));
@@ -385,7 +432,7 @@ namespace DProjects.XShell.Test {
 
             // declare dependencies in composition order, with ordinary descriptor fields out of canonical order
             const string definition = """
-                { "version": "1.2.3", "dependencies": { "z-base": "module:z-base:^1.0.0", "a-override": "module:a-override:latest" }, "label": "Sample" }
+                { "type": "module", "version": "1.2.3", "dependencies": { "z-base": "module:z-base:^1.0.0", "a-override": "module:a-override:latest" }, "label": "Sample" }
                 """;
             var content = $$"""{ "id": "{{id}}", {{definition.Trim()[1..^1]}} }""";
             File.WriteAllText(sourcePath, content);
@@ -526,7 +573,7 @@ namespace DProjects.XShell.Test {
                 ("index.jsonc", $$"""
                     {
                         // authored module metadata
-                        "id": "{{moduleId}}", "version": "{{ModuleVersion}}",
+                        "type": "module", "id": "{{moduleId}}", "version": "{{ModuleVersion}}",
                                 "label": "Tiny module",
                                 "tags": ["sample", "packaging"],
                     }
@@ -545,7 +592,8 @@ namespace DProjects.XShell.Test {
             // Construct the XShell source for use by the fixture.
             Directory.CreateDirectory(Path.Combine(path, "assets"));
             File.WriteAllText(Path.Combine(path, "index.jsonc"), $$"""
-                { "id": "xshell", "version": "{{XShellVersion}}", "xshell": { "assets": { "basePath": "app:/_assets" } }  }
+                { "type": "module", "id": "xshell", "version": "{{XShellVersion}}", "assets": { "basePath": "app:/_assets" },
+                    "resolver": { "esm": { "xshell": { "src": "/xshell.js" } } }, "services": {}, "ui": {} }
                 """);
             File.WriteAllText(Path.Combine(path, "assets", "runtime.txt"), "runtime");
             return path;

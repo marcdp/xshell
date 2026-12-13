@@ -216,8 +216,8 @@ namespace DProjects.XShell.Test {
                     Directory.CreateDirectory(source);
                     var descriptor = Path.Combine(source, "index.json");
                     var manifest = id == "xshell"
-                        ? $$"""{ "id": "xshell", "version": "{{version}}", "package": { "publish": ["/bootstrap/index.js"] }  }"""
-                        : $$"""{ "id": "app", "version": "{{version}}", "dependencies": { "xshell": "module:xshell:0.9.0" } }""";
+                        ? $$"""{ "type": "module", "id": "xshell", "version": "{{version}}", "package": { "publish": ["/bootstrap/index.js"] }  }"""
+                        : $$"""{ "type": "module", "id": "app", "version": "{{version}}", "dependencies": { "xshell": "module:xshell:0.9.0" } }""";
                     if (id == "xshell") {
                         Directory.CreateDirectory(Path.Combine(source, "bootstrap"));
                         File.Copy(Path.Combine(GetBootstrapPath(), "..", "xshell", "bootstrap", "index.js"), Path.Combine(source, "bootstrap", "index.js"));
@@ -311,7 +311,7 @@ namespace DProjects.XShell.Test {
                 // Give each repository a complete catalog and derive manifest routes from its entries.
                 File.Copy(Path.Combine(GetBootstrapPath(), "index.js"), Path.Combine(directory, "bootstrap.js"));
                 var indexes = new Dictionary<string, object> {
-                    ["/first/index.json"] = new { modules = new Dictionary<string, object> {
+                    ["/first/index.json"] = new { type = "repository", modules = new Dictionary<string, object> {
                         ["app"] = new { versions = new Dictionary<string, object> {
                             ["1.0.0"] = new { baseUrl = "app/1.0.0.dev/", files = new[] { new { path = "/index.json", size = (long?)null, hash = (string?)null } },
                                 dependencies = new Dictionary<string, string> { ["xshell"] = xshellReference } }
@@ -320,7 +320,7 @@ namespace DProjects.XShell.Test {
                     } }
                 };
                 if (secondVersions != null) {
-                    indexes["/second/index.json"] = new { modules = new { xshell = new { versions = JsonSerializer.Deserialize<JsonElement>(secondVersions) } } };
+                    indexes["/second/index.json"] = new { type = "repository", modules = new { xshell = new { versions = JsonSerializer.Deserialize<JsonElement>(secondVersions) } } };
                 }
                 var options = new AppMiddleware.Options { Module = "module:app:1.0.0", Repositories = indexes.Keys.ToArray() };
                 File.WriteAllBytes(Path.Combine(directory, "index.json"), BootstrapFilesBuilder.BuildApplicationIndex(options, "Development", new()));
@@ -348,7 +348,7 @@ namespace DProjects.XShell.Test {
                                 return { ok: resource !== undefined, json: async () => resource };
                             },
                             async importBootstrap(url) {
-                                return { bootstrapVersion: 7, start({ graph }) {
+                                return { bootstrapVersion: 8, start({ graph }) {
                                     if (url !== new URL("bootstrap/index.js", graph.framework.baseUrl).href) throw new Error("Unexpected Bootstrap URL: " + url);
                                     modules = graph.order;
                                 } };

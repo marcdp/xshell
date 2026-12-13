@@ -29,6 +29,8 @@ This section records significant XShell design decisions, their context, and imp
 - [ADR-0020: Unified module indexes](0020-unified-module-indexes.md) records the descriptor and exclusive configuration ownership.
 - [ADR-0021: Application-root startup configuration](0021-application-root-startup-configuration.md) records the application index and Bootstrap version 6.
 - [ADR-0022: Structured application configuration](0022-structured-application-configuration.md) records structured handler and application contributions.
+- [ADR-0023: Flattened framework index](0023-flattened-framework-index.md) records root-level framework configuration.
+- [ADR-0024: Explicit index document types](0024-explicit-index-document-types.md) records the required physical document discriminator.
 
 ## Conventions
 

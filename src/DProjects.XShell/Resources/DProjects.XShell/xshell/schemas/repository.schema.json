@@ -18,7 +18,9 @@
   "$defs": {
     "repositoryMetadata": {
       "type": "object",
+      "required": ["type"],
       "properties": {
+        "type": { "const": "repository" },
         "id": { "type": "string", "description": "Advertised repository identifier." },
         "label": { "type": "string", "description": "Human-readable repository label." },
         "description": { "type": "string", "description": "Summary of the repository and its contents." },

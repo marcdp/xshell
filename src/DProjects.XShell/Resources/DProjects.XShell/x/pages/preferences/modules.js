@@ -16,7 +16,6 @@ export default {
         .message {color: var(--x-color-text-gray); }
     `,
     template: `
-        <p x-if="state.profileLabel">Managing modules for <strong x-text="state.profileLabel"></strong></p>
         <p x-if="state.safeMode" role="status">Safe mode loads only the application and its required modules. You can remove saved selections here.</p>
         <p x-if="state.operationMessage" role="status" x-text="state.operationMessage"></p>
         <p x-if="state.operationError" role="alert" x-text="state.operationError"></p>
@@ -26,7 +25,8 @@ export default {
                     <x-listview-head>
                         <x-listview-column label="Repository" width="12em"></x-listview-column>
                         <x-listview-column label="Details" ></x-listview-column>
-                        <x-listview-column label="Tags" width="10em"></x-listview-column>
+                        <x-listview-column label="Tags" width="12em"></x-listview-column>
+                        <x-listview-column label="Size" width="6em" style="text-align:right"></x-listview-column>
                         <x-listview-column label="" width="5em"></x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
@@ -37,9 +37,12 @@ export default {
                             x-attr:label="repository.id"
                         >
                             <span x-text="repository.label"></span>
-                            <div x-if="repository.tags.length > 0">
+                            <div>
                                 <x-chip x-for="tag in repository.tags" x-attr:label="tag"></x-chip>
                             </div>
+                            <span style="text-align:right">
+                                <x-file-size x-if="repository.size != null" x-prop:value="repository.size"></x-file-size>
+                            </span>
                             <x-anchor class="plain" x-attr:href="repository.url" target="_blank" style="text-align:right"
                                 tooltip="Open repository index in a new tab" x-on:keydown.enter="keepIndexActivation" x-on:dblclick="keepIndexActivation">
                                 <x-icon icon="x-open-in-new"></x-icon>
@@ -57,7 +60,8 @@ export default {
                         <x-listview-column label="Version" width="4em"></x-listview-column>
                         <x-listview-column label="Repository" width="7em"></x-listview-column>
                         <x-listview-column label="Label" ></x-listview-column>
-                        <x-listview-column label="Source" width="10em"></x-listview-column>
+                        <x-listview-column label="Source" width="12em"></x-listview-column>
+                        <x-listview-column label="Size" width="6em" style="text-align:right"></x-listview-column>
                         <x-listview-column label="" width="5em"></x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
@@ -78,6 +82,9 @@ export default {
                             <span>
                                 <x-chip x-for="status in module.statuses" x-attr:label="status"></x-chip>
                             </span>
+                            <span style="text-align:right">
+                                <x-file-size x-if="module.size != null" x-prop:value="module.size"></x-file-size>
+                            </span>
                             <span style="text-align:right; gap:1em;">
                                 <x-button class="round light small" x-if="module.removable" x-attr:tooltip="module.required ? 'Remove explicit selection' : 'Uninstall module'"                                    icon="x-close" x-attr:data-id="module.id" x-attr:disabled="state.busy" x-on:click="uninstall"></x-button>
                                 <x-anchor class="plain" x-if="module.configUrl" x-attr:href="module.configUrl" target="_blank" tooltip="Open module manifest in a new tab">
@@ -92,13 +99,18 @@ export default {
             <x-datafield label="Available modules" x-attr:class="(state.availableModules.length ? 'no-padding' : '')">
                 <x-listview x-if="state.availableModules.length > 0" view="details" x-on:activate="openDetails">
                     <x-listview-head>
-                        <x-listview-column label="Module" width="12em"></x-listview-column>
-                        <x-listview-column label="Listed by"></x-listview-column>
-                        <x-listview-column label="" width="10em" style="text-align:right"></x-listview-column>
+                        <x-listview-column label="Module" width="16em"></x-listview-column>
+                        <x-listview-column label="Repository"></x-listview-column>
+                        <x-listview-column label="Size" width="6em" style="text-align:right"></x-listview-column>
+                        <x-listview-column label="" width="5em" style="text-align:right"></x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
                         <x-listview-item x-for="module in state.availableModules" x-attr:key="module.id" x-attr:label="module.id" x-prop:value="module" icon="x-module">
                             <span x-text="module.repository"></span>
+                            <span style="text-align:right">
+                                <x-file-size x-if="module.size != null" x-prop:value="module.size"></x-file-size>
+                                <span x-else>—</span>
+                            </span>
                             <span style="text-align:right; gap:1em;">
                                 <x-button class="round light small" tooltip="Install module" x-attr:data-id="module.id" x-attr:disabled="state.busy" x-on:click="install" x-if="!state.safeMode" icon="x-add"></x-button>
                                 <x-anchor class="plain" x-attr:href="module.url" target="_blank" tooltip="Open repository index in a new tab" style="text-align:right"><x-icon icon="x-open-in-new"></x-icon></x-anchor>
@@ -114,7 +126,6 @@ export default {
     `,
 
     state: {
-        profileLabel: "",
         repositories: [],
         modules: [],
         availableModules: [],
@@ -130,17 +141,11 @@ export default {
         let catalog;
 
         return {
-            refreshProfile() {
-                state.profileLabel = profiles?.current.label ?? "";
-            },
             load() {
-                // Keep the active profile label current without changing the selection target.
-                this.refreshProfile();
-                if (events && bus) events.on(bus, "profiles:changed", "refreshProfile");
                 // Load configured repositories in their precedence order.
                 const repositories = config.app.repositories || [];
                 state.repositories = repositories.map(({ id, url, label, description, tags }, position) => ({
-                    id, position, url, label: label || url, description: description ?? "", tags: tags ?? []
+                    id, position, url, label: label || url, description: description ?? "", tags: tags ?? [], size: null
                 }));
 
                 // Show the active composition immediately while the available list loads.
@@ -161,7 +166,7 @@ export default {
                         if (!records.has(id)) records.set(id, { id, label: id, active: false });
                     }
                 }
-                state.modules = [...records.values()].map(({ id, version, label, icon, tags = [], configUrl, active = true }) => {
+                state.modules = [...records.values()].map(({ id, version, label, icon, tags = [], configUrl, files, active = true }) => {
                     const selectedVersion = selected.get(id);
                     const explicit = selectedVersion !== undefined;
                     const requiredByApplication = required.has(id);
@@ -173,10 +178,19 @@ export default {
                     if (explicit) statuses.push("User selected");
                     if (active && !isFramework && !isRoot && !requiredByApplication && !explicit) statuses.push("Dependency of user modules");
                     if (state.safeMode) statuses.push(active ? "Active" : "Inactive");
+                    // Prefer the selected ZIP size and fall back to the complete resource inventory.
+                    const definition = isFramework ? framework : config.modules?.[id];
+                    const size = active ? definition?.assets?.size ?? this.sumFileSizes(files ?? definition?.files) : null;
                     return { id, version, selectedVersion, label, statuses, active, tags, required: requiredByApplication,
-                        removable: explicit, icon: icon || "x-module", configUrl,
-                        repository: (id === "xshell" ? framework : config.modules?.[id])?.repositoryId ?? "" };
+                        removable: explicit, icon: icon || "x-module", configUrl, size, repository: definition?.repositoryId ?? "" };
                 }).sort((a, b) => a.id.localeCompare(b.id));
+            },
+
+            sumFileSizes(files) {
+                // Only report an uncompressed total when every resource size is known.
+                if (!Array.isArray(files) || !files.every(file => Number.isSafeInteger(file?.size) && file.size >= 0)) return null;
+                const size = files.reduce((total, file) => total + file.size, 0);
+                return Number.isSafeInteger(size) ? size : null;
             },
 
             async refreshSafeModeSelections() {
@@ -286,11 +300,12 @@ export default {
                 // Apply the catalog and saved selections together, regardless of which finishes first.
                 try {
                     const [result] = await Promise.all([
-                        modules.getAvailableModules({ signal: discovery.signal }),
+                        modules.getAvailableModules({ includeSizes: true, signal: discovery.signal }),
                         state.safeMode ? this.refreshSafeModeSelections() : undefined
                     ]);
                     if (discovery.signal.aborted) return;
                     catalog = result;
+                    state.repositories = state.repositories.map(repository => ({ ...repository, size: result.repositorySizes?.[repository.position] ?? null }));
                     this.showAvailableModules();
                 } catch (error) {
                     if (!discovery.signal.aborted) state.availableModulesMessage = error.message;

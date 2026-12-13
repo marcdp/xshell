@@ -8,7 +8,7 @@ export const frameworkScript = readFileSync(frameworkPath, "utf8").replace(/^exp
 
 // Evaluate the selected framework's internals without starting an application.
 const framework = vm.compileFunction(frameworkScript +
-    "\nreturn { createModuleSelection, loadRepositories, loadModuleIndex, extendModuleGraph, composeConfiguration, fillModuleDefaults };"
+    "\nreturn { createModuleSelection, loadRepositories, loadModuleIndex, extendModuleGraph, splitModuleIndex, composeConfiguration, fillModuleDefaults, isConfigurationObject };"
 )();
 export const { createModuleSelection, loadRepositories, loadModuleIndex, extendModuleGraph, fillModuleDefaults } = framework;
 
@@ -23,7 +23,7 @@ const resolverRules = frameworkScript.slice(
     frameworkScript.indexOf("config = fillXShell(config);")
 ).trim();
 
-export const fillResolverRules = vm.runInNewContext("(" + resolverRules + ")");
+export const fillResolverRules = vm.runInNewContext("(" + resolverRules + ")", { isConfigurationObject: framework.isConfigurationObject });
 
 export function composeModuleIndexes(modules, app, applicationXShell) {
     const selected = new Map(modules.map(module => [module.name, module]));
@@ -36,7 +36,7 @@ export function composeModuleIndexes(modules, app, applicationXShell) {
     }
     visit(app);
     return framework.composeConfiguration(order.map(module => {
-        const { id, xshell: shared = {}, package: publication, ...definition } = module.manifest;
+        const { definition, shared } = framework.splitModuleIndex({ id: module.name, ...module.manifest }, module.indexUrl);
         if (module.assetsPath !== undefined) {
             definition.assets = { ...definition.assets, path: module.assetsPath };
             if (module.assetsUrl !== undefined) definition.assets.url = module.assetsUrl;

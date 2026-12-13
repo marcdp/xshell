@@ -345,10 +345,17 @@ test("the checked-in demo starts with its repository and API mounts", async () =
             const definition = await response.json();
             assert.equal(definition.id, id);
             assert.equal(definition.version, "0.9.0");
+            if (id === "xshell") {
+                assert.equal(Object.hasOwn(definition, "xshell"), false);
+                assert.equal(definition.assets.basePath, "app:/_assets");
+                assert.equal(definition.resolver.esm.xshell.src, "/xshell.js");
+                assert.equal(definition.services.temp.implementation, "/services/temp.js");
+            } else assert.ok(definition.xshell.services);
             assert.deepEqual(Object.entries(entry.dependencies), Object.entries(definition.dependencies ?? {}));
             assert.equal((await fetch(new URL(entry.baseUrl + "manifest.json", catalogUrl))).status, 404);
         }
         assert.deepEqual(metadata, {
+            type: "repository",
             id: "xshell",
             label: "XShell",
             description: "XShell framework and modules.",
@@ -358,6 +365,7 @@ test("the checked-in demo starts with its repository and API mounts", async () =
             tags: ["framework"]
         });
         const startup = await (await fetch(url + "/index.json")).json();
+        assert.equal(startup.type, "application");
         assert.deepEqual(startup.repositories, ["/_repositories/xshell/index.json"]);
         assert.equal(startup.xshell.services.temp.options.providers.default.options.url, "/api/temp");
         assert.equal((await fetch(url + "/api/temp/missing.txt")).status, 404);
@@ -417,7 +425,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
     writeFileSync(join(uploadsPath, "folder", "literal%20name.txt"), "literal percent");
     const repositoryDirectory = join(directory, "published-repository");
     mkdirSync(repositoryDirectory);
-    writeFileSync(join(repositoryDirectory, "index.json"), '{"modules":{}}');
+    writeFileSync(join(repositoryDirectory, "index.json"), '{"type":"repository","modules":{}}');
     const verifier = createHash("sha256").update("test-bootstrap-privacy").digest("base64");
     const signatureVerifier = createHash("sha256").update("test-signature-bootstrap-privacy").digest("base64");
     const config = writeConfig("private-host.jsonc", {
@@ -507,7 +515,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         const catalog = await (await fetch(resources + "/index.json")).json();
         assert.ok(catalog.modules["x-demo"]);
         const published = await fetch(base + "/published/index.json");
-        assert.equal(await published.text(), '{"modules":{}}');
+        assert.equal(await published.text(), '{"type":"repository","modules":{}}');
         assert.equal(published.headers.get("cache-control"), null);
         assert.equal((await fetch(resources + "/x-demo/0.9.0.dev/index.json")).status, 200);
         assert.equal((await fetch(resources + "/private-host.jsonc")).status, 404);
@@ -621,7 +629,7 @@ test("standalone servers serve only their configured capabilities", async () => 
         ["empty", {}, "/", 404, ""],
         ["static", { middlewares: [{ handler: staticFilesHandler, path: "/", options: { directory: "./standalone" } }] }, "/welcome.txt", 200, "static only"],
         ["repository", { middlewares: [{ handler: dynamicResourcesHandler, path: "/repository", options: { directory: "./standalone" } }] },
-            "/repository/index.json", 200, { id: "", label: "", description: "", author: "", website: "", icon: "", tags: [], modules: {} }],
+            "/repository/index.json", 200, { type: "repository", id: "", label: "", description: "", author: "", website: "", icon: "", tags: [], modules: {} }],
         ["filesystem", { endpoints: [{ handler: filesystemHandler, path: "/filesystems/documents", options: { filesystemUrl: "mem:" } }] },
             "/filesystems/documents/", 200, ""]
     ]) {

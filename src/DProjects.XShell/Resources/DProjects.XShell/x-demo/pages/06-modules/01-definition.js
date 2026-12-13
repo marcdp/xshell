@@ -11,15 +11,17 @@ export default {
         <h2>Minimal definition</h2>
         <p>The root of a Module index contains its owning definition.</p>
         <x-code language="json" x-pre>{
+    "type": "module",
     "id": "my-module",
     "label": "My Module",
     "version": "1.0.0"
 }</x-code>
-        <p>The <code>id</code> is the Module identifier. The label is intended for display, while the version identifies the declared Module version.</p>
+        <p>The <code>type</code> identifies the index contract. The <code>id</code> and <code>version</code> identify the Module release, and the label is used for display.</p>
 
         <h2>The cookbook definition</h2>
         <p>This application defines <code>x-demo</code> locally without declaring engine defaults.</p>
         <x-code language="json" x-pre>{
+    "type": "module",
     "id": "x-demo",
     "label": "XShell Cookbook",
     "version": "0.9.0"

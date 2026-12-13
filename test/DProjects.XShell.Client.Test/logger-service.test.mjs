@@ -23,7 +23,7 @@ import { fillModuleDefaults, fillResolverRules, loadRepositories, composeModuleI
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL("xshell/index.jsonc", resources), "utf8").replace(/^\s*\/\/[^\r\n]*/gm, ""));
-const {logger: registration} = manifest.xshell.services;
+const {logger: registration} = manifest.services;
 const levels = ["trace", "debug", "info", "warn", "error"];
 const appBaseUrl = "https://example.test/app/";
 const omitted = Symbol("omitted selection");
@@ -44,9 +44,9 @@ function composeLogger(selection = omitted, providers = {}, overrides = {}, othe
     const module = (name, xshell, dependencies = {}) => {
         const assetsPath = `/_assets/${name}/1.dev`;
         return {name, assetsPath, dependencies, indexUrl: appBaseUrl + name + "/index.json",
-            manifest: {modules: name === "xshell" ? {} : {[name]: {files: []}}, xshell}};
+            manifest: {files: [], ...(name === "xshell" ? xshell : {xshell})}};
     };
-    const framework = module("xshell", {resolver: manifest.xshell.resolver, services: {logger: registration}});
+    const framework = module("xshell", {resolver: manifest.resolver, services: {logger: registration}});
     const first = module("first", serviceConfig(contributedSelection, providers));
     const second = module("second", serviceConfig(omitted, otherProviders));
     const app = module("app", serviceConfig(selection, overrides), {first: "1", second: "1"});
@@ -332,8 +332,8 @@ test("x-logs providers are selected, configured or disabled by the application",
     assert.deepEqual(discovered.dependencies, module.dependencies);
     const contributions = [
         {name: "x", assetsPath: "/_assets/x/1.dev", manifest: {modules: {x: {files: []}}}},
-        {name: "xshell", assetsPath: "/_assets/xshell/1.dev", manifest: {xshell: {resolver: manifest.xshell.resolver,
-            services: {logger: registration, menus: manifest.xshell.services.menus}}}},
+        {name: "xshell", assetsPath: "/_assets/xshell/1.dev", manifest: {resolver: manifest.resolver,
+            services: {logger: registration, menus: manifest.services.menus}}},
         {...discovered, assetsPath, assetsUrl: new URL(".", discovered.indexUrl).href, manifest: loggerManifest}
     ];
     const defaults = {maxEntries: 10000, retentionDays: 7};

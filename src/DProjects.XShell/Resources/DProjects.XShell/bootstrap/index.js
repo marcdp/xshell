@@ -101,10 +101,13 @@ async function loadApplicationIndex(appBaseUrl) {
 
     // Validate startup input types before using any part of the index.
     const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
-    if (isObject(application) && Object.hasOwn(application, "client")) {
+    if (!isObject(application) || application.type !== "application") {
+        throw new Error(`Application index must declare root-level type 'application': ${indexUrl.href}`);
+    }
+    if (Object.hasOwn(application, "client")) {
         throw new Error("Application index client has been removed. Use a structured xshell contribution.");
     }
-    if (!isObject(application) || Object.keys(application).some(key => !["module", "environment", "repositories", "params", "xshell"].includes(key))) {
+    if (Object.keys(application).some(key => !["type", "module", "environment", "repositories", "params", "xshell"].includes(key))) {
         throw new Error("Invalid application index. Expected module, environment and repositories, with optional params and xshell.");
     }
     const { module, environment, repositories, params = {}, xshell = {} } = application;
@@ -254,6 +257,9 @@ async function loadRepositories(repositoryUrls) {
     const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
     const results = await Promise.allSettled(repositoryUrls.map(async url => {
         const repositoryIndex = await fetchIndex(url);
+        if (!isRecord(repositoryIndex) || repositoryIndex.type !== "repository") {
+            throw new Error(`Repository index must declare root-level type 'repository': ${url}`);
+        }
         if (!isRecord(repositoryIndex?.modules)) throw new Error(`Invalid repository index: ${url}`);
 
         // A malformed module entry should leave the other catalog entries usable.
@@ -389,8 +395,8 @@ async function main() {
             if (development) throw new Error(`Development generation in Production: ${development.name}@${development.version}`);
         }
         const bootstrap = await loadPublishedModule(graph.framework, "/bootstrap/index.js");
-        if (bootstrap.bootstrapVersion !== 7 || typeof bootstrap.start !== "function") {
-            throw new Error(`Incompatible XShell Bootstrap: ${graph.framework.baseUrl}. Expected bootstrapVersion 7 and a start function.`);
+        if (bootstrap.bootstrapVersion !== 8 || typeof bootstrap.start !== "function") {
+            throw new Error(`Incompatible XShell Bootstrap: ${graph.framework.baseUrl}. Expected bootstrapVersion 8 and a start function.`);
         }
         timings.record("framework bootstrap imported");
         await bootstrap.start({ appBasePath, appBaseUrl, environment, params, applicationXShell: xshell, repositories, graph, resolveVersion, timings });

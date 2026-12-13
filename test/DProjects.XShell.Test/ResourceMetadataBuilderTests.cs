@@ -253,8 +253,8 @@ namespace DProjects.XShell.Test {
         public async Task QueryResources_AppearInFrameworkAndModuleInventories() {
             // Verify that query resources appear in framework and module inventories.
             using var files = new TemporaryDirectory();
-            files.Write("xshell/index.jsonc", """{ "id": "xshell", "version": "1.0.0"  }""");
-            files.Write("sample/index.jsonc", """{ "id": "sample", "version": "1.0.0" }""");
+            files.Write("xshell/index.jsonc", """{ "type": "module", "id": "xshell", "version": "1.0.0"  }""");
+            files.Write("sample/index.jsonc", """{ "type": "module", "id": "sample", "version": "1.0.0" }""");
             // The authored module is statically inspected, including when evaluating it would throw.
             const string source = """
                 throw new Error("Do not evaluate");

@@ -1,7 +1,7 @@
 import test from "node:test";
 import { chromiumOnly, runInChromium } from "./helpers/chromium.mjs";
 
-async function verifyRepositoryInspection() {
+async function verifyModulesPreferences() {
     const load = path => import("/resources/" + path);
     const [
         { createPageClassFromJsDefinition }, { createComponentClassFromJsDefinition },
@@ -32,10 +32,13 @@ async function verifyRepositoryInspection() {
     const catalog = Promise.withResolvers(), requests = [], reads = [];
     const defaults = { component: { renderEngine: "x-client", stateEngine: "proxy" }, page: { renderEngine: "x-client", stateEngine: "proxy" } };
     const services = {
-        config: { app: { id: "x", repositories }, xshell: {}, modules: { x: { version: "1.0.0", defaults } } },
+        config: { app: { id: "x", repositories }, xshell: { assets: { size: 1024 } }, modules: { x: { version: "1.0.0", defaults } } },
         logger: console, bus: Object.assign(new EventTarget(), { emit() {} }),
         modules: {
-            registry: [], getAvailableModules: async () => ({ modules: [] }),
+            registry: [], getAvailableModules: async () => ({ repositorySizes: [2048, null], modules: [
+                { id: "addon", repository: "shared", url: repositories[0].url, size: 512 },
+                { id: "unknown", repository: "shared", url: repositories[0].url, size: null }
+            ] }),
             getRepository(position) { reads.push(position); return catalog.promise; },
             getRepositoryModule(id, options) {
                 reads.push([id, options.repositoryPosition]);
@@ -56,7 +59,7 @@ async function verifyRepositoryInspection() {
     } };
     const context = (name, file) =>
         ({ resourceName: name, resourcePath: path + file, resourceDefinition: { moduleId: "x", modulePath: path }, appBasePath: "", services });
-    for (const name of ["x-listview", "x-listview-head", "x-listview-column", "x-listview-body", "x-listview-item", "x-anchor"]) {
+    for (const name of ["x-listview", "x-listview-head", "x-listview-column", "x-listview-body", "x-listview-item", "x-anchor", "x-file-size"]) {
         const file = "/components/" + name + ".js";
         const { default: definition } = await load("x" + file);
         await createComponentClassFromJsDefinition(path + file, context(name, file), { ...definition, meta: { id: name } });
@@ -77,8 +80,27 @@ async function verifyRepositoryInspection() {
     const enter = element => element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, composed: true }));
     const external = row => until(() => row.querySelector("x-anchor")?.shadowRoot?.querySelector("a[target='_blank']"), "Missing external index link");
 
-    // Test actual row activation and isolation of the embedded external links.
+    // The repository and module lists display known byte counts and preserve columns for missing data.
     const preferences = await mount("modules");
+    if (new URLSearchParams(location.search).has("sizes")) {
+        const repositoryList = await until(() => preferences.querySelector('x-datafield[label="Repositories"]'), "Repositories did not render");
+        const installed = await until(() => preferences.querySelector('x-datafield[label="Installed modules"]'), "Installed modules did not render");
+        const available = await until(() => preferences.querySelector('x-datafield[label="Available modules"]'), "Available modules did not render");
+        const formattedSize = (list, id) => list.querySelector(`x-listview-item[label="${id}"] x-file-size`)?.shadowRoot?.textContent.trim();
+        await until(() => repositoryList.querySelector('x-listview-column[label="Size"]'), "Repositories is missing the Size column");
+        await until(() => installed.querySelector('x-listview-column[label="Size"]'), "Installed modules is missing the Size column");
+        await until(() => available.querySelector('x-listview-column[label="Size"]'), "Available modules is missing the Size column");
+        await until(() => formattedSize(repositoryList, "shared") === "2.00 KB", "Repository total did not render");
+        const repositoryRows = repositoryList.querySelectorAll("x-listview-item");
+        check(repositoryRows[0].children[2].querySelector("x-file-size"), "Repository Size is misaligned when Tags is empty");
+        check(repositoryRows[1].children[2].textContent.trim() === "—", "Unknown repository size did not render a dash");
+        await until(() => formattedSize(installed, "xshell") === "1.00 KB", "Installed ZIP size did not render");
+        await until(() => formattedSize(available, "addon") === "512 bytes", "Available module size did not render");
+        check(available.querySelector('x-listview-item[label="unknown"]')?.textContent.includes("—"), "Unknown size did not render a dash");
+        return;
+    }
+
+    // Test actual row activation and isolation of the embedded external links.
     const row = await until(() => preferences.querySelector("x-listview-item")?.value === 0 && preferences.querySelector("x-listview-item"),
         "Repository zero did not render as a ListView value");
     const link = await external(row);
@@ -128,5 +150,9 @@ async function verifyRepositoryInspection() {
 }
 
 test("Modules Preferences renders repository inspection and isolates external links from Stack activation", chromiumOnly, async () => {
-    await runInChromium(verifyRepositoryInspection, [""]);
+    await runInChromium(verifyModulesPreferences, [""]);
+});
+
+test("Modules Preferences renders the Size columns in repository and module lists", chromiumOnly, async () => {
+    await runInChromium(verifyModulesPreferences, ["sizes"]);
 });

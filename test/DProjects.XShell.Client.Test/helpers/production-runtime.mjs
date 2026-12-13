@@ -140,6 +140,8 @@ async function verifyRepository() {
     // Read every advertised package with the same ZIP parser and extractor used by the Service Worker.
     const catalogPath = join(repository, "index.json");
     const catalog = await readJson(catalogPath);
+    assert.equal(catalog.type, "repository");
+    assert.equal(developmentCatalog.type, "repository");
     const { modules: productionModules, ...metadata } = catalog;
     const { modules: developmentModules, ...developmentMetadata } = developmentCatalog;
     assert.deepEqual(metadata, developmentMetadata);
@@ -182,6 +184,7 @@ async function verifyRepository() {
         assert.deepEqual(physicalFile(entry, "/index.json"), fileMetadata("/index.json", indexBytes));
         const manifest = JSON.parse(indexBytes);
         const owner = manifest;
+        assert.equal(owner.type, "module");
         assert.equal(owner.id, id);
         const published = new Set(owner.package?.publish ?? []);
         assert.deepEqual(entry.files.map(file => file.path), ["/index.json", "/module.zip", ...published].sort());
@@ -199,13 +202,24 @@ async function verifyRepository() {
         assert.equal(owner.assets?.url, undefined);
         assert.equal(owner.assets?.integrity, undefined);
         assert.equal(owner.assets?.hash, undefined);
-        if (id === "xshell") assert.equal(owner.xshell.assets.basePath, "app:/_assets");
-        else assert.equal(owner.assets, undefined);
+        if (id === "xshell") {
+            assert.equal(owner.assets.basePath, "app:/_assets");
+            assert.equal(Object.hasOwn(owner, "xshell"), false);
+            assert.equal(owner.resolver.esm.xshell.src, "/xshell.js");
+            assert.equal(owner.services.temp.implementation, "/services/temp.js");
+            assert.ok(owner.ui.components);
+            assert.ok(owner.builtAt);
+        } else assert.equal(owner.assets, undefined);
         assert.deepEqual(physicalFile(entry, "/module.zip"), fileMetadata("/module.zip", archive));
         assert.deepEqual(Object.entries(owner.dependencies ?? {}), dependencies);
         const worker = createZipWorker({archive});
         assert.equal((await worker.register()).type, "registered");
         if (id === "xshell") {
+            const response = await worker.request("index.json");
+            assert.equal(response.status, 200);
+            const canonical = await response.json();
+            const { builtAt, ...publishedFramework } = owner;
+            assert.deepEqual(canonical, { ...publishedFramework, hash: "" });
             // Require the published entry and its canonical ZIP copy alongside the runtime's Profile support.
             assert.ok(published.has("/bootstrap/index.js"));
             assert.ok(owner.files.some(file => file.path === "/bootstrap/index.js"));
@@ -571,7 +585,11 @@ async function effectiveConfig(page) {
         functionDeclaration: "function () { return this; }", returnByValue: true
     });
     assert.equal(result.exceptionDetails, undefined);
-    return result.result.value;
+    const config = result.result.value;
+    for (const record of [config.app, ...config.app.repositories, config.xshell, ...Object.values(config.modules)]) {
+        assert.equal(Object.hasOwn(record, "type"), false);
+    }
+    return config;
 }
 
 async function verifyVault(page, xshellUrl, exercisePreferences = false) {
@@ -1687,6 +1705,39 @@ async function verifyTempProviders(page, xshellUrl, mounts) {
     }
 }
 
+async function verifyResolverDefaults(page, address, config) {
+    // Verify that the application contribution retains its authored values and receives the conventional fields.
+    const componentPath = config.modules.x.assets.path;
+    assert.deepEqual(config.xshell.resolver.component["x:x-{name}"], {
+        src: componentPath + "/components/x-{name}.js", loader: "component-js", cache: false, moduleId: "x", modulePath: componentPath
+    });
+    const objectPath = config.modules["x-demo"].assets.path;
+    assert.deepEqual(config.xshell.resolver.object["x-demo:/{path}"], {
+        src: objectPath + "/{path}", loader: "object-json", cache: true, moduleId: "x-demo", modulePath: objectPath
+    });
+
+    // Confirm repeat requests reuse the authored cached result, while the default path rule still reloads it.
+    const xshellUrl = address + config.xshell.assets.path + "/xshell.js";
+    const prototype = await page.send("Runtime.evaluate", {
+        expression:`import(${JSON.stringify(xshellUrl)}).then(module => module.default.prototype)`, awaitPromise:true
+    });
+    const {objects} = await page.send("Runtime.queryObjects", {prototypeObjectId:prototype.result.objectId});
+    const result = await page.send("Runtime.callFunctionOn", {
+        objectId:objects.objectId, awaitPromise:true, returnByValue:true, functionDeclaration:`async function () {
+            const loader = this.find(instance => instance._servicesInitialized)._services.resolve("loader");
+            const resources = ["object:x-demo:/datasets/statuses.json", ${JSON.stringify("object:" + objectPath + "/datasets/statuses.json")}];
+            const names = [];
+            for (const resource of resources) {
+                names.push((await loader.load(resource)).tables[0].name, (await loader.load(resource)).tables[0].name);
+            }
+            return { names, attempts: resources.map(resource => loader.registry.filter(entry =>
+                entry.resource === resource && entry.status === "loaded").length) };
+        }`
+    });
+    assert.equal(result.exceptionDetails, undefined, result.exceptionDetails?.exception?.description);
+    assert.deepEqual(result.result.value, {names:["statuses", "statuses", "statuses", "statuses"], attempts:[1, 2]});
+}
+
 async function runHostedCookbook({packed = false} = {}) {
     // Serve live or packed assets with the native host, bootstrap and mapping registry.
     const configPath = join(workspace, "development.json"), prefix = "/apps/dev";
@@ -1705,7 +1756,8 @@ async function runHostedCookbook({packed = false} = {}) {
     }
     const chartApp = {handler:"DProjects.XShell.Middlewares.AppMiddleware",
         options:{module:`module:x-demo:${expected.get("x-demo").Version}`, repositories,
-            params:{integration:"hosted + JSON"}, xshell:{services:{logger:{options:{provider:"console"}}}},
+            params:{integration:"hosted + JSON"}, xshell:{services:{logger:{options:{provider:"console"}}},
+                resolver:{component:{"x:x-{name}":{cache:false}}, object:{"x-demo:/{path}":{cache:true}}}},
             contentSecurityPolicy:"default-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
                 "connect-src 'self' " + productionOrigin + "; object-src 'none'; base-uri 'self'; frame-src 'self' blob:"}};
     await writeFile(configPath, JSON.stringify({
@@ -1749,6 +1801,7 @@ async function runHostedCookbook({packed = false} = {}) {
             assert.equal(config.app.repositories[0].url, address + "/repository/index.json");
             assert.ok(page.events.some(event => event.method === "Network.responseReceived" && event.params.response.url === address + "/index.json"));
             assertPhysicalBootstrap(page, config);
+            if (tempScenario || filesystemScenario) await verifyResolverDefaults(page, address, config);
             if (tempScenario) {
                 if (packed) assert.ok(config.xshell.assets.hash);
                 else assert.match(config.xshell.assets.path, /\.dev$/);
@@ -2589,7 +2642,7 @@ async function verifyModuleIndexIntegrity(packages) {
     const optionalBase = "/repository/" + optional.entry.baseUrl;
     const optionalUrl = optionalBase + "index.json";
     const alternatePath = join(repository, optionalId, "index.json");
-    const writeAlternate = integrity => writeFile(alternatePath, JSON.stringify({ modules: { [optionalId]: { versions: {
+    const writeAlternate = integrity => writeFile(alternatePath, JSON.stringify({ type: "repository", modules: { [optionalId]: { versions: {
         [optional.version]: { ...optional.entry, baseUrl: optionalBase, files: optional.entry.files.map(file => file.path === "/index.json" ? { ...file, hash: rawHash(integrity) } : file) }
     } } } }));
     const indexPath = join(workspace, "prefix", "index.json"), index = await readFile(indexPath, "utf8");
@@ -2895,7 +2948,7 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
         assert.equal(config.app.basePath, prefix);
         assert.equal(config.app.params.integration, "packed + static");
         assert.ok(countDownloads(base + "/index.json"));
-        const { modules, ...repositoryMetadata } = developmentCatalog;
+        const { type, modules, ...repositoryMetadata } = developmentCatalog;
         assert.deepEqual(config.app.repositories, [{ ...repositoryMetadata, url: packageOrigin + "/repository/index.json" }]);
         assert.equal(config.xshell.services.temp.options.providers.default.options.url, prefix + "/temp");
         assert.equal(config.xshell.services.areas.options.default, "cookbook");

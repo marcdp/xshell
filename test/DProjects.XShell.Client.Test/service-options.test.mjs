@@ -62,7 +62,7 @@ test("the Cookbook composition validates every repository-authored configured se
         const module = { name: id, assetsPath: `/_assets/${id}/audit`, indexUrl: `${appBaseUrl}${id}/index.json`,
             dependencies: manifest.dependencies ?? {} };
         modules.push({ ...module, manifest: normalizeConfiguration(manifest, module, appBaseUrl) });
-        for (const service of Object.values(manifest.xshell?.services ?? {})) {
+        for (const service of Object.values((id === "xshell" ? manifest : manifest.xshell)?.services ?? {})) {
             if (service.implementation) authored.add(module.assetsPath + service.implementation);
         }
     }

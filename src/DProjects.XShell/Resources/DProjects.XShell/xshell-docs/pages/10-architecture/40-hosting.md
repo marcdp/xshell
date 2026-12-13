@@ -57,7 +57,7 @@ framework Bootstrap, which admits the Profile, composes effective configuration,
 ## Static production hosting
 
 For the repository-owned physical asset contract, regenerate legacy packages into a fresh destination and publish them at a new repository URL.
-Deploy the stable host and framework Bootstrap together with compatibility version 7. Deploy the host worker alongside the stable entry.
+Deploy the stable host and framework Bootstrap together with compatibility version 8. Deploy the host worker alongside the stable entry.
 See [repository migration](50-packaging.md#migrating-an-existing-repository) and [mapping persistence](110-service-worker.md#mapping-persistence).
 
 From the repository root, build the local production repository and copy the existing host assets.
@@ -72,6 +72,7 @@ without a trailing slash. Use an empty base path for an origin-root app. Author 
 
 ```json
 {
+  "type": "application",
   "module": "module:x-demo:latest",
   "environment": "Production",
   "repositories": ["./repository/index.json"]

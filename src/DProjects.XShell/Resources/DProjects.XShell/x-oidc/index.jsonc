@@ -1,4 +1,6 @@
 {
+    // module
+    "type": "module",
     "id": "x-oidc",
     "label": "OpenID Connect",
     "description": "Create XShell Identities using a configured OpenID Connect authority.",

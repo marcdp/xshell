@@ -28,7 +28,7 @@ export default {
         </x-datafields>
 
         <x-datafields x-if="!state.error">
-            <x-datafield x-for="group in state.groups" x-attr:key="group.scope" x-attr:label="group.label">
+            <x-datafield x-for="group in state.groups" x-attr:key="group.scope" x-attr:label="group.label" class="no-padding">
                 <x-listview x-if="group.rows.length" view="details">
                     <x-listview-head>
                         <x-listview-column label="Shortcut" width="10em"></x-listview-column>
@@ -53,7 +53,7 @@ export default {
                         </x-listview-item>
                     </x-listview-body>
                 </x-listview>
-                <p x-else role="status">No matching shortcuts.</p>
+                <x-empty class="plain" x-else role="status">No matching shortcuts.</x-empty>
             </x-datafield>
         </x-datafields>
     `,

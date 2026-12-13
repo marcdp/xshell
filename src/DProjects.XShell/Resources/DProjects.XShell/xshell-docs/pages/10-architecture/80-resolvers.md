@@ -75,6 +75,31 @@ required shape, so `has()` can succeed for a name whose file is missing. Loader 
 Bootstrap generates rules once per canonical module definition. Inventory entries can also carry optional `file.resource` descriptions so
 consumers can display a title, label, description, or icon before loading the resource.
 
+## Conventional rule defaults
+
+Module and application configuration can supply individual properties of a conventional rule. After merging the authored layers, Bootstrap fills
+omitted properties from the convention. This application index contribution enables the Loader cache for module-qualified `x-demo` Objects and
+inherits the generation-qualified `src`, the `object-json` loader, and the module ownership fields:
+
+```json
+{
+    "xshell": {
+        "resolver": {
+            "object": {
+                "x-demo:/{path}": { "cache": true }
+            }
+        }
+    }
+}
+```
+
+Explicit properties such as `cacheMode`, `loader`, and `src` keep their authored values. The effective configuration validator still rejects
+invalid values such as `src: null`. Bootstrap supplies omitted `moduleId` and `modulePath` only when the effective source uses the conventional
+locator and every explicit ownership field agrees with the convention. An explicitly redirected rule keeps any ownership it declares.
+
+This completion also applies to the qualified contract, schema, Command, and Query conventions. Exact declarations from the owning file inventory
+reject duplicate or conflicting authored entries. The selected framework runtime entry retains its own protection.
+
 ## Resolver patterns and placeholders
 
 A custom rule may use this nested shape:

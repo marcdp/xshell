@@ -1,5 +1,6 @@
 {
     // module
+    "type": "module",
     "id": "x-chart",
     "label": "x-chart",
     "description": "Composable DataSet charts rendered with native SVG.",

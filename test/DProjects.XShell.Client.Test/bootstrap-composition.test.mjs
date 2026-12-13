@@ -8,53 +8,33 @@ const plain = value => JSON.parse(JSON.stringify(value));
 
 test("manifest arrays merge by ID in bootstrap precedence order", () => {
     // Supply normalized manifests in a different order from their merge precedence.
-    const framework = {
-        name: "xshell", manifest: {
-            xshell: {
-                resolver: { esm: { xshell: { src: "/xshell.js" } } },
-                services: {
-                    filesystems: { options: { editors: {
-                        text: { page: "/text.js", label: "Open", extensions: ["txt"] }
-                    } } },
-                    stores: { options: { providers: {
-                        mem: { implementation: "/providers/store-mem.js" }
-                    } } }
-                }
-            ,
-            menu: {
+    const framework = { name: "xshell", manifest: {
+        resolver: { esm: { xshell: { src: "/xshell.js" } } },
+        services: {
+            filesystems: { options: { editors: { text: { page: "/text.js", label: "Open", extensions: ["txt"] } } } },
+            stores: { options: { providers: { mem: { implementation: "/providers/store-mem.js" } } } },
+            menus: { options: {
                 items: [{ id: "open", obsolete: true }, "separator", { id: "save" }, { label: "Help" }, { id: "" }, { id: 1 }],
                 other: [{ id: "open", label: "Other" }]
             } }
         }
-    };
-    const dependency = {
-        name: "dep", manifest: {
-            xshell: { services: {
-                filesystems: { options: { editors: {
-                    archive: { page: "/archive.js", label: "Open", extensions: ["zip"] }
-                } } },
-                stores: { options: { providers: {
-                    remote: { implementation: "/providers/store-remote.js", options: { endpoint: "https://example.test/api" } }
-                } } }
-            },
-            menu: { items: [{ id: "save", label: "Dependency" }, { id: "open", label: "Dependency", obsolete: true }] } }
-        }
-    };
-    const app = {
-        name: "app", dependencies: { dep: "1.0.0" }, manifest: {
-            xshell: { menu: {
-                items: ["separator", { id: "rename", label: "First" }, { id: "open", label: "Root" }, { label: "Help" },
-                    { id: "rename", label: "Last" }, { id: "" }, { id: 1 }],
-                rootOnly: [{ id: "new", label: "First" }, null, { id: "new", label: "Last" }]
-            } }
-        }
-    };
+    } };
+    const dependency = { name: "dep", manifest: { xshell: { services: {
+        filesystems: { options: { editors: { archive: { page: "/archive.js", label: "Open", extensions: ["zip"] } } } },
+        stores: { options: { providers: { remote: { implementation: "/providers/store-remote.js", options: { endpoint: "https://example.test/api" } } } } },
+        menus: { options: { items: [{ id: "save", label: "Dependency" }, { id: "open", label: "Dependency", obsolete: true }] } }
+    } } } };
+    const app = { name: "app", dependencies: { dep: "1.0.0" }, manifest: { xshell: { services: { menus: { options: {
+        items: ["separator", { id: "rename", label: "First" }, { id: "open", label: "Root" }, { label: "Help" },
+            { id: "rename", label: "Last" }, { id: "" }, { id: 1 }],
+        rootOnly: [{ id: "new", label: "First" }, null, { id: "new", label: "Last" }]
+    } } } } } };
     const modules = [app, dependency, framework];
     const original = structuredClone(modules);
 
     // Exercise the active bootstrap's scoped merge and verify the source manifests remain independent.
     const config = composeModuleIndexes(modules, app);
-    assert.deepEqual(plain(config.xshell.menu), {
+    assert.deepEqual(plain(config.xshell.services.menus.options), {
         items: [{ id: "open", obsolete: true, label: "Root" }, "separator", { id: "save", label: "Dependency" }, { label: "Help" }, { id: "" }, { id: 1 },
             "separator", { id: "rename", label: "Last" }, { label: "Help" }, { id: "" }, { id: 1 }],
         other: [{ id: "open", label: "Other" }],
@@ -68,9 +48,9 @@ test("manifest arrays merge by ID in bootstrap precedence order", () => {
         mem: { implementation: "/providers/store-mem.js" },
         remote: { implementation: "/providers/store-remote.js", options: { endpoint: "https://example.test/api" } }
     });
-    config.xshell.menu.items[0].label = "Changed";
-    config.xshell.menu.other[0].label = "Changed";
-    config.xshell.menu.items.pop();
+    config.xshell.services.menus.options.items[0].label = "Changed";
+    config.xshell.services.menus.options.other[0].label = "Changed";
+    config.xshell.services.menus.options.items.pop();
     assert.deepEqual(modules, original);
 });
 
@@ -85,8 +65,7 @@ test("bootstrap preserves selected framework metadata without merging module con
 
     // Verify the icon exists in the core UI module used by diagnostics.
     assert.match(readFileSync(new URL(`x/icons/${metadata.icon}.svg`, resources), "utf8"), /<svg\b/);
-    framework.manifest = { ...normalizeConfiguration(authored, framework), configUrl: framework.indexUrl,
-        assets: { path: framework.assetsPath, url: framework.assetsUrl } };
+    framework.manifest = normalizeConfiguration(authored, framework);
     const config = composeModuleIndexes([app, dependency, framework], app);
     for (const [key, value] of Object.entries(metadata)) assert.deepEqual(config.xshell[key], value);
     assert.equal(config.xshell.configUrl, framework.indexUrl);
@@ -102,14 +81,13 @@ test("bootstrap preserves selected framework metadata without merging module con
     assert.equal(normalized.label, authored.label);
     assert.equal(normalized.description, authored.description);
     for (const key of Object.keys(metadata)) delete authored[key];
-    framework.manifest = { ...normalizeConfiguration(authored, framework), configUrl: framework.indexUrl,
-        assets: { path: framework.assetsPath, url: framework.assetsUrl } };
+    framework.manifest = normalizeConfiguration(authored, framework);
     const legacy = composeModuleIndexes([framework, dependency, app], app);
     for (const key of Object.keys(metadata)) assert.equal(Object.hasOwn(legacy.xshell, key), false, key);
 });
 
 test("manifests merge normalized Area route targets in ordinary configuration order", () => {
-    const framework = { name: "xshell", manifest: { xshell: { resolver: { esm: { xshell: { src: "/xshell.js" } } } } } };
+    const framework = { name: "xshell", manifest: { resolver: { esm: { xshell: { src: "/xshell.js" } } } } };
     const customers = { name: "customers", assetsPath: "/_assets/customers/1.0.0.dev" };
     const app = { name: "app", assetsPath: "/_assets/app/1.0.0.dev", dependencies: { customers: "1.0.0" } };
     for (const [module, routes] of [
@@ -208,10 +186,10 @@ test("inventory paths normalize while generated resource metadata remains verbat
 });
 
 test("application contributions merge objects, preserve JSON values, and add service options", () => {
-    const framework = { name: "xshell", manifest: { xshell: {
+    const framework = { name: "xshell", manifest: {
         resolver: { esm: { xshell: { src: "/xshell.js" } } },
         services: { commands: { contract: "commands", implementation: "/commands.js" } }
-    } } };
+    } };
     const app = { name: "shop", manifest: { xshell: { services: {
         navigation: { options: { mode: "path", keep: true, clear: "old" } },
         areas: { options: { definitions: { shop: { routes: { "/old": "/_assets/shop/1.0.0.dev/pages/old.js" } } } } }
@@ -232,7 +210,7 @@ test("application contributions merge objects, preserve JSON values, and add ser
 });
 
 test("the deployment may extend Identity Provider options while module registrations retain ownership", () => {
-    const framework = { name: "xshell", manifest: { xshell: { resolver: { esm: { xshell: { src: "/xshell.js" } } } } } };
+    const framework = { name: "xshell", manifest: { resolver: { esm: { xshell: { src: "/xshell.js" } } } } };
     const app = { name: "shop", manifest: { xshell: { services: { identities: { options: { providers: {
         local: { implementation: "/module-provider.js", options: { keep: true } }
     } } } } } } };
@@ -251,7 +229,7 @@ test("the deployment may extend Identity Provider options while module registrat
 });
 
 test("manifest merging recursively applies value precedence inside matching array elements", () => {
-    const framework = { name: "xshell", manifest: { xshell: { resolver: { esm: { xshell: { src: "/xshell.js" } } } } } };
+    const framework = { name: "xshell", manifest: { resolver: { esm: { xshell: { src: "/xshell.js" } } } } };
     const base = { name: "base", manifest: { xshell: { options: {
         items: [{ id: "settings", label: "Settings", details: { keep: true, override: "old", cleared: [1] },
             children: [{ id: "about", label: "About", flags: ["old"] }, { label: "Caption" }] }, ["untagged"]],
@@ -278,7 +256,7 @@ test("manifest merging recursively applies value precedence inside matching arra
 });
 
 test("application menu items merge by ID and append entries in declaration order", () => {
-    const framework = { name: "xshell", manifest: { xshell: { resolver: { esm: { xshell: { src: "/xshell.js" } } } } } };
+    const framework = { name: "xshell", manifest: { resolver: { esm: { xshell: { src: "/xshell.js" } } } } };
     const app = { name: "shop", manifest: { xshell: { services: { menus: { options: { definitions: {
         global: { scope: "global", label: "Before", items: [{ id: "original", label: "Original", icon: "home" }, { label: "Before" }] }
     } } } } } } };

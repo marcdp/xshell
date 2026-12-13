@@ -36,9 +36,10 @@ xshell pack ./resources ./repository
 xshell pack ./resources ./repository --keep-generations
 ```
 
-When the source is a module directory with an owning `index.json` or `index.jsonc`, Pack builds that module. For a repository source, Pack checks its immediate children
-for module indexes and skips directories without one, such as `bootstrap`. Pack rejects ambiguous or invalid module indexes, duplicate module IDs, and empty
-sources. The framework index uses the reserved `xshell` identifier and source directory.
+Pack uses the declared root `type` to classify the source. An owning `index.json` or `index.jsonc` with `type: "module"` selects one module.
+A strict `index.json` with `type: "repository"`, or a source root without an index, selects a repository. Pack checks its immediate children
+for owning module indexes and skips directories without one, such as `bootstrap`. Pack rejects application indexes, incompatible types,
+competing filenames, invalid definitions, duplicate module IDs, and empty sources. The framework uses the reserved `xshell` identifier and source directory.
 
 The root reserves `/index.json` for the automatic module index and `/module.zip` for the automatic Production archive. The authored name
 `/index.jsonc` and the obsolete names `/manifest.json` and `/manifest.jsonc` are also reserved. `package.publish` cannot declare any of these names
@@ -128,12 +129,12 @@ for the same authored source. Use `--keep-generations` to keep the earlier gener
 
 ## Source repository metadata
 
-The optional `index.json` in the source repository root contains the strings `id`, `label`, `description`, `author`, `website`, and `icon`,
+The optional `index.json` in the source repository root requires `type: "repository"` and accepts the strings `id`, `label`, `description`, `author`, `website`, and `icon`,
 and the ordered `tags` array. Use strict JSON with unique properties and unique lowercase tag identifiers such as `ui` or `file-management`.
 The authored file permits only metadata fields. Development middleware and Pack generate the `modules` dictionary from module manifests.
 
 Development reads that file on each catalog request and uses empty defaults for any omitted field. When Pack publishes a repository with an
-authored index, it replaces the destination's complete metadata. Omitted strings become `""`, omitted tags become `[]`, and `{}` clears all fields.
+authored index, it replaces the destination's complete metadata. Omitted strings become `""`, omitted tags become `[]`, and `{"type":"repository"}` clears all descriptive fields.
 Invalid authored metadata stops Pack before publication.
 
 When the source repository has no authored index, Pack preserves the destination metadata. Publishing an individual module also preserves
@@ -143,7 +144,7 @@ starts with empty metadata.
 ## Production index documents
 
 The [repository index schema](../50-specifications/index.md#repository-index-schemas) describes the shared Development and Production format.
-The root `index.json` maps module IDs to `versions` objects. Each version entry contains exactly `baseUrl`, `dependencies`, and `files`.
+The root `index.json` declares `type: "repository"` and maps module IDs to `versions` objects. Each version entry contains exactly `baseUrl`, `dependencies`, and `files`.
 For example, a Production framework entry can look like this:
 
 ```json
@@ -227,8 +228,13 @@ through that mapping may fail. Cached ZIPs may still serve requests, but continu
 
 ### Migrating an existing repository
 
-Move each module's owning fields to the root and add its explicit `id`. Rename the source file to `index.json` or `index.jsonc` and keep shared
-framework configuration under `xshell`. Rebuild all required versions into a fresh repository and deploy it alongside the matching host and framework
+Add the required `type` to each authored index. For older nested framework indexes, also move the former inner `xshell` members to the descriptor root.
+Repack all required versions into a fresh Production repository and preserve existing immutable generations for existing deployments. Adding the
+discriminator changes the canonical module index bytes, which produces a new generation hash with the existing algorithm. Deploy the matching host
+and framework Bootstraps at compatibility version 8. Server-hosted applications receive their typed index automatically. Static applications must update theirs.
+
+For migrations from older descriptor contracts, move each module's owning fields to the root and add its explicit `id`. Rename the source file to `index.json` or `index.jsonc` and keep shared
+ordinary module contributions under `xshell`. Rebuild all required versions into a fresh repository and deploy it alongside the matching host and framework
 Bootstrap. See [Hosting](40-hosting.md#static-production-hosting) for the current version and application startup files.
 The canonical rename and new bytes produce new generation identities using the same hashing algorithm. Published legacy generations
 stay immutable. Repository catalogs advertising `/manifest.json` require regeneration.
@@ -269,7 +275,8 @@ endpoints, including Temp uploads and hosted filesystems.
 ## Authoring rules that remain valid
 
 Modules and the framework may be authored as `index.json` or `index.jsonc`. The host or Pack supplies the generated `files`, `hash`,
-`builtAt`, `configUrl`, and `assets.path` fields as applicable. Physical module indexes disallow `assets.url`, `assets.integrity`, and `assets.hash`. Bootstrap
-generates the effective `assets.url` and Production `assets.hash` from repository discovery. The owning module index carries its inventory at the root, including for XShell.
+`builtAt`, `configUrl`, and `assets.path` fields as applicable. Physical module indexes disallow `assets.url`, `assets.integrity`, `assets.hash`, and
+`assets.size`. Bootstrap generates the effective `assets.url` and the Production ZIP's `assets.hash` and `assets.size` from the repository inventory.
+The owning module index carries its inventory at the root, including for XShell.
 
 See [Bootstrap](10-bootstrap.md), [Hosting](40-hosting.md), [Modules](30-modules.md), and [Service Worker](110-service-worker.md).

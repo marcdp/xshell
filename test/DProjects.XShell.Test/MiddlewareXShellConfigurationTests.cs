@@ -243,7 +243,9 @@ namespace DProjects.XShell.Test {
         [InlineData("app", "{}")]
         [InlineData("xshell", "{}")]
         [InlineData("files", "[]")]
+        [InlineData("type", "\"private-marker\"")]
         [InlineData("assets", """{"basePath":"/private-marker"}""")]
+        [InlineData("assets", """{"size":123}""")]
         [InlineData("resolver", """{"esm":{"xshell":{"src":"/private-marker"}}}""")]
         [InlineData("serviceWorker", """{"mappings":[]}""")]
         public void Compose_RejectsGeneratedConfigurationForHandlersAndApplications(string key, string json) {

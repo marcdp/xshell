@@ -1,6 +1,7 @@
 {
 
     // module
+    "type": "module",
     "id": "xshell",
     "label": "XShell",
     "description": "Core application framework and runtime.",
@@ -11,230 +12,227 @@
         "publish": ["/bootstrap/index.js"]
     },
 
-    // xshell
-    "xshell": {
-        "assets": {
-            "basePath": "app:/_assets"
+    // framework configuration
+    "assets": {
+        "basePath": "app:/_assets"
+    },
+
+    // resolver
+    "resolver": {
+        "component": {
+            "x-page": {"src": "/x-page.js", "loader": "component-js", "cache": true}
         },
-        
-        // resolver
-        "resolver": {
-            "component": {
-                "x-page": {"src": "/x-page.js", "loader": "component-js", "cache": true}
-            },
-            "dataset": {
-                "static:{definition}": {"src": "static:{definition}", "loader": "dataset-static"},
-                "url:{definition}":    {"src": "{definition}", "loader": "dataset-url"}
-            },
-            "http": {
-                "{url}": {"src": "http:{url}","loader": "response-http", "cache": false}
-            },
-            "https": {
-                "{url}": {"src": "https:{url}","loader": "response-http", "cache": false}
-            },
-            "esm": {
-                "xshell": {"src": "/xshell.js", "loader": "esm-js", "cache": true}
-            },
-            "render-engine": {
-                "{name}": {"src": "/render-engines/{name}.js","loader": "esm-js", "cache": true}
-            },
-            "state-engine": {
-                "{name}": {"src": "/state-engines/{name}.js","loader": "esm-js", "cache": true}
+        "dataset": {
+            "static:{definition}": {"src": "static:{definition}", "loader": "dataset-static"},
+            "url:{definition}":    {"src": "{definition}", "loader": "dataset-url"}
+        },
+        "http": {
+            "{url}": {"src": "http:{url}","loader": "response-http", "cache": false}
+        },
+        "https": {
+            "{url}": {"src": "https:{url}","loader": "response-http", "cache": false}
+        },
+        "esm": {
+            "xshell": {"src": "/xshell.js", "loader": "esm-js", "cache": true}
+        },
+        "render-engine": {
+            "{name}": {"src": "/render-engines/{name}.js","loader": "esm-js", "cache": true}
+        },
+        "state-engine": {
+            "{name}": {"src": "/state-engines/{name}.js","loader": "esm-js", "cache": true}
+        }
+    },
+
+    // services
+    "services": {
+        "areas": {
+            "contract": "areas",
+            "implementation": "/services/areas.js",
+            "lifetime": "singleton",
+            "options": {
+                "default": "main",
+                "definitions": {}
             }
         },
-
-        // services
-        "services": {
-            "areas": {
-                "contract": "areas",
-                "implementation": "/services/areas.js",
-                "lifetime": "singleton",
-                "options": {
-                    "default": "main",
-                    "definitions": {}
-                }
-            },
-            "commands": {
-                "contract": "commands",
-                "implementation": "/services/commands.js",
-                "lifetime": "singleton"
-            },
-            "queries": {
-                "contract": "queries",
-                "implementation": "/services/queries.js",
-                "lifetime": "singleton"
-            },
-            "dialog": {
-                "contract": "dialog",
-                "implementation": "/services/dialog.js",
-                "lifetime": "singleton",
-                "options": {
-                    "confirm": null,
-                    "message": null,
-                    "prompt": null,
-                    "picker": null
-                }
-            },
-            "events": {
-                "contract": "events",
-                "implementation": "/services/events.js",
-                "lifetime": "transient"
-            },
-            "i18n": {
-                "contract": "i18n",
-                "implementation": "/services/i18n.js",
-                "options": {
-                    "lang": "en",
-                    "langs": [
-                        { "id": "en", "label": "English" },
-                        { "id": "es", "label": "Spanish" },
-                        { "id": "fr", "label": "French" },
-                        { "id": "de", "label": "German" }
-                    ],
-                    "datetime": {
-                        "options": {
-                            "year": "numeric",
-                            "month": "2-digit",
-                            "day": "2-digit",
-                            "hour": "2-digit",
-                            "minute": "2-digit",
-                            "second": "2-digit"
-                        },
-                        "formats": {
-                            "time": {
-                                "timeStyle": "short"
-                            },
-                            "date": {
-                                "dateStyle": "short"
-                            },
-                            "datetime": {
-                                "timeStyle": "short",
-                                "dateStyle": "short"
-                            }
-                        }
+        "commands": {
+            "contract": "commands",
+            "implementation": "/services/commands.js",
+            "lifetime": "singleton"
+        },
+        "queries": {
+            "contract": "queries",
+            "implementation": "/services/queries.js",
+            "lifetime": "singleton"
+        },
+        "dialog": {
+            "contract": "dialog",
+            "implementation": "/services/dialog.js",
+            "lifetime": "singleton",
+            "options": {
+                "confirm": null,
+                "message": null,
+                "prompt": null,
+                "picker": null
+            }
+        },
+        "events": {
+            "contract": "events",
+            "implementation": "/services/events.js",
+            "lifetime": "transient"
+        },
+        "i18n": {
+            "contract": "i18n",
+            "implementation": "/services/i18n.js",
+            "options": {
+                "lang": "en",
+                "langs": [
+                    { "id": "en", "label": "English" },
+                    { "id": "es", "label": "Spanish" },
+                    { "id": "fr", "label": "French" },
+                    { "id": "de", "label": "German" }
+                ],
+                "datetime": {
+                    "options": {
+                        "year": "numeric",
+                        "month": "2-digit",
+                        "day": "2-digit",
+                        "hour": "2-digit",
+                        "minute": "2-digit",
+                        "second": "2-digit"
                     },
-                    "strings": {}
+                    "formats": {
+                        "time": {
+                            "timeStyle": "short"
+                        },
+                        "date": {
+                            "dateStyle": "short"
+                        },
+                        "datetime": {
+                            "timeStyle": "short",
+                            "dateStyle": "short"
+                        }
+                    }
                 },
-                "lifetime": "singleton"
+                "strings": {}
             },
-            "identities": {
-                "contract": "identities",
-                "implementation": "/services/identities/identities.js",
-                "lifetime": "singleton"
-            },
-            "jsonValidator": {
-                "contract": "json-validator",
-                "implementation": "/services/json-validator.js",
-                "lifetime": "singleton"
-            },
-            "logger": {
-                "contract": "logger",
-                "implementation": "/services/logger.js",
-                "lifetime": "singleton",
-                "options": {
-                    "provider": null,
-                    "providers": {}
-                }
-            },
-            "menus": {
-                "contract": "menus",
-                "implementation": "/services/menus.js",
-                "lifetime": "singleton",
-                "options": {
-                    "definitions": {}
-                }
-            },
-            "modules": {
-                "contract": "modules",
-                "implementation": "/services/modules.js",
-                "lifetime": "singleton"
-            },
-            "navigation": {
-                "contract": "navigation",
-                "implementation": "/services/navigation.js",
-                "lifetime": "singleton",
-                "options": {
-                    "mode": "path",
-                    "globalPrefix": "literal:/global"
-                }
-            },
-            "profiles": {
-                "contract": "profiles",
-                "implementation": "/services/profiles/profiles.js",
-                "lifetime": "singleton"
-            },
-            "preferences": {
-                "contract": "preferences",
-                "implementation": "/services/preferences/preferences.js",
-                "lifetime": "singleton",
-                "options": {
-                    "page": null
-                }
-            },
-            "vault": {
-                "contract": "vault",
-                "implementation": "/services/vault/vault.js",
-                "lifetime": "singleton",
-                "options": {
-                    "pageUnlock": null,
-                    "pageManager": null
-                }
-            },
-            "authenticatedFetch": {
-                "contract": "authenticated-fetch",
-                "implementation": "/services/authenticated-fetch.js",
-                "lifetime": "singleton"
-            },
-            "search": {
-                "contract": "search",
-                "implementation": "/services/search.js",
-                "lifetime": "singleton",
-                "options": {
-                    "providers": {}
-                }
-            },
-            "shortcuts": {
-                "contract": "shortcuts",
-                "implementation": "/services/shortcuts/shortcuts.js",
-                "lifetime": "singleton"
-            },
-            "tasks":{
-                "contract": "tasks",
-                "implementation": "/services/tasks.js",
-                "lifetime": "singleton"
-            },
-            "timer": {
-                "contract": "timer",
-                "implementation": "/services/timer.js",
-                "lifetime": "transient"
-            },
-            "temp": {
-                "contract": "temp",
-                "implementation": "/services/temp.js",
-                "lifetime": "singleton",
-                "options": {
-                    "default": "default",
-                    "providers": {}
-                }
+            "lifetime": "singleton"
+        },
+        "identities": {
+            "contract": "identities",
+            "implementation": "/services/identities/identities.js",
+            "lifetime": "singleton"
+        },
+        "jsonValidator": {
+            "contract": "json-validator",
+            "implementation": "/services/json-validator.js",
+            "lifetime": "singleton"
+        },
+        "logger": {
+            "contract": "logger",
+            "implementation": "/services/logger.js",
+            "lifetime": "singleton",
+            "options": {
+                "provider": null,
+                "providers": {}
             }
         },
-
-        // ui
-        "ui": {
-            "components": {
-                "lazy": "",
-                "error": "",
-                "markdown": ""
-            },
-            "layouts": {
-                "default": null,
-                "dialog": null,
-                "dock": null,
-                "main": null,
-                "stack": null,
-                "embed": null
+        "menus": {
+            "contract": "menus",
+            "implementation": "/services/menus.js",
+            "lifetime": "singleton",
+            "options": {
+                "definitions": {}
             }
-        }       
+        },
+        "modules": {
+            "contract": "modules",
+            "implementation": "/services/modules.js",
+            "lifetime": "singleton"
+        },
+        "navigation": {
+            "contract": "navigation",
+            "implementation": "/services/navigation.js",
+            "lifetime": "singleton",
+            "options": {
+                "mode": "path",
+                "globalPrefix": "literal:/global"
+            }
+        },
+        "profiles": {
+            "contract": "profiles",
+            "implementation": "/services/profiles/profiles.js",
+            "lifetime": "singleton"
+        },
+        "preferences": {
+            "contract": "preferences",
+            "implementation": "/services/preferences/preferences.js",
+            "lifetime": "singleton",
+            "options": {
+                "page": null
+            }
+        },
+        "vault": {
+            "contract": "vault",
+            "implementation": "/services/vault/vault.js",
+            "lifetime": "singleton",
+            "options": {
+                "pageUnlock": null,
+                "pageManager": null
+            }
+        },
+        "authenticatedFetch": {
+            "contract": "authenticated-fetch",
+            "implementation": "/services/authenticated-fetch.js",
+            "lifetime": "singleton"
+        },
+        "search": {
+            "contract": "search",
+            "implementation": "/services/search.js",
+            "lifetime": "singleton",
+            "options": {
+                "providers": {}
+            }
+        },
+        "shortcuts": {
+            "contract": "shortcuts",
+            "implementation": "/services/shortcuts/shortcuts.js",
+            "lifetime": "singleton"
+        },
+        "tasks":{
+            "contract": "tasks",
+            "implementation": "/services/tasks.js",
+            "lifetime": "singleton"
+        },
+        "timer": {
+            "contract": "timer",
+            "implementation": "/services/timer.js",
+            "lifetime": "transient"
+        },
+        "temp": {
+            "contract": "temp",
+            "implementation": "/services/temp.js",
+            "lifetime": "singleton",
+            "options": {
+                "default": "default",
+                "providers": {}
+            }
+        }
+    },
 
+    // ui
+    "ui": {
+        "components": {
+            "lazy": "",
+            "error": "",
+            "markdown": ""
+        },
+        "layouts": {
+            "default": null,
+            "dialog": null,
+            "dock": null,
+            "main": null,
+            "stack": null,
+            "embed": null
+        }
     }
 }

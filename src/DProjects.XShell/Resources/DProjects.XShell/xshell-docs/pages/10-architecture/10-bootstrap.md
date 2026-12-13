@@ -13,6 +13,7 @@ before loading any repository. This works from deep navigation routes and with a
 The [application index](../50-specifications/application.md#application-indexjson) supplies the root module, environment, ordered repository index URLs,
 string parameters, and a structured `xshell` contribution. Relative repository URLs resolve against the application mount. Generation `baseUrl` values
 resolve against their own repository index. A missing or invalid application index stops startup.
+The host requires `type: "application"` on the application index and `type: "repository"` on each catalog before resolving dependencies.
 
 ## Startup sequence
 
@@ -36,13 +37,15 @@ repository can satisfy the request. The framework Bootstrap owns startup notices
 ## Host-to-framework handoff
 
 The host requires the selected framework's catalog entry to advertise `/bootstrap/index.js` in `files[]`. It loads that file relative to
-the generation's `baseUrl` and requires `bootstrapVersion = 7` and an async `start(context)` function. A missing artifact, failed load, or
+the generation's `baseUrl` and requires `bootstrapVersion = 8` and an async `start(context)` function. A missing artifact, failed load, or
 incompatible interface stops startup.
 
 The context is `{ appBasePath, appBaseUrl, environment, params, applicationXShell, repositories, graph, resolveVersion, timings }`.
 `applicationXShell` carries the application index's `xshell` object without URL normalization. `repositories` contains ordered repository metadata, `graph` contains the pinned dependency-first
 root graph, and the synchronous `resolveVersion(reference)` uses the initial catalog snapshot. The framework admits the Profile, extends the pinned
 graph, and reads all selected module indexes, including its own. Module inspection after startup opens fresh catalogs.
+The framework validates `type: "module"` after physical module index verification and requires `type: "repository"` on freshly opened catalogs.
+Both Bootstraps use these discriminators to validate documents and exclude them from effective configuration.
 
 The versioned Bootstrap is self-contained. Its only JavaScript import loads the XShell runtime after Service Worker mapping registration.
 Development imports the physical Bootstrap directly. Production converts the catalog's hexadecimal file hash to SRI and supplies it to a native `modulepreload` link and waits for
@@ -75,6 +78,7 @@ repository metadata. This example shows the same catalog shape used by Developme
 
 ```json
 {
+  "type": "repository",
   "id": "xshell",
   "label": "XShell",
   "tags": ["framework"],
@@ -133,6 +137,7 @@ For each selected generation, bootstrap adds effective metadata:
 - `configUrl`: the absolute selected module index URL;
 - `assets.url`: the physical directory from `baseUrl` in Development or the repository-advertised ZIP URL in Production;
 - `assets.hash`: the Production ZIP's lowercase hexadecimal SHA-256 from the selected repository file entry;
+- `assets.size`: the Production ZIP's size in bytes from the same file entry;
 - `assets.path`: `/_assets/<id>/<version>.dev` in Development or `/_assets/<id>/<version>.<hash>` otherwise; and
 - `files`: inventory paths normalized into that generation-qualified virtual namespace.
 
@@ -142,7 +147,8 @@ module index must carry the same hash. The framework checks the advertised paths
 and the owning `package.publish` declaration. The repository is authoritative for the ZIP location and hash. Development
 generations advertise a directory with no ZIP. Each individually published Production file must match its canonical inventory size and hash.
 
-Bootstrap separates each owning definition from its shared `xshell` contribution and excludes the index identity and packaging instructions from effective configuration.
+Bootstrap separates the framework's root-level configuration from its owning metadata. Ordinary module indexes separate their owning definitions
+from their optional `xshell` contributions. Bootstrap excludes index identity and packaging instructions from effective configuration.
 It then recursively [normalizes module index values](../50-specifications/module.md#configuration-url-expressions).
 `app:` resolves below the application base URL, `url:` resolves against the selected module index URL, `/` starts at the owning generation's virtual
 root, and `./` or `../` resolve from the declaring logical path within that root. Absolute URLs and ordinary strings retain their values.
@@ -160,7 +166,7 @@ Merge behavior is deterministic:
 | Scalar or other value | The later value replaces the earlier value. |
 
 The dependency graph produces the ordered module index list and the root's transitive dependency IDs. Configuration merging consumes that order.
-The framework comes first, followed by the root's dependencies, the user selections and their dependencies, then the root. Bootstrap visits
+The normalized framework base comes first, followed by contributions from the root's dependencies, the user selections and their dependencies, then the root. Bootstrap visits
 independent user entries in saved selection order. Each dependency precedes its dependents and each selected generation contributes once.
 The framework-first order requires a framework generation without indexed module dependencies. An installed module cannot depend on the
 application root, since the root must contribute last. The framework's own
@@ -182,8 +188,8 @@ acknowledgement from the controlling worker. Bootstrap requires `mappingVersion:
 A newly installed worker that does not yet control the page causes a reload. Reload after activation if an earlier worker is still controlling the tab.
 
 Bootstrap merges the application index's `xshell` as the final authored layer before generating resolver rules and worker mappings. It
-preserves the selected framework runtime entry, the fixed virtual assets namespace, and repository-derived metadata. Inventoried exact resolver
-entries retain their collision checks, and authored rules can still supply defaults and additional entries.
+preserves the selected framework runtime entry, the fixed virtual assets namespace, and repository-derived metadata. Conventional resolver rules
+fill omitted properties after authored composition. Exact inventory-derived declarations retain their ownership and collision checks.
 
 Finally, bootstrap resolves the runtime URL from the selected framework's `resolver.esm.xshell.src`, dynamically imports it, recursively freezes the
 effective configuration, and calls:

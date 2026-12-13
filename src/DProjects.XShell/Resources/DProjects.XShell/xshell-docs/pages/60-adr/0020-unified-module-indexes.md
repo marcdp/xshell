@@ -6,6 +6,10 @@ Implemented. Supersedes the module descriptor filename and owning structure desc
 
 [ADR-0021](0021-application-root-startup-configuration.md) supersedes Bootstrap compatibility version 5.
 
+[ADR-0023](0023-flattened-framework-index.md) records the framework's root-level configuration and retains common descriptor ownership.
+
+[ADR-0024](0024-explicit-index-document-types.md) requires physical index discriminators and sets the current Bootstrap compatibility version.
+
 ## Decision
 
 Each module, including the framework, owns an index with an explicit root-level `id` and all of its definition fields. Sources use

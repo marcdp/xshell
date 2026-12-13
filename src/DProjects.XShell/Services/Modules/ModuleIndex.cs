@@ -20,7 +20,7 @@ namespace DProjects.XShell.Services.Modules {
             // Check that a manifest version matches the supported version syntax.
             return version != null && VersionPattern.IsMatch(version);
         }
-        internal static string? FindIndex(string directory, bool allowRepositoryMetadata = false) {
+        internal static string? FindIndex(string directory) {
             // Locate the authored descriptor and reject competing module index files.
             var json = Path.Combine(directory, ModuleIndexFileNames.Json);
             var jsonc = Path.Combine(directory, ModuleIndexFileNames.Jsonc);
@@ -33,18 +33,6 @@ namespace DProjects.XShell.Services.Modules {
                     throw new InvalidOperationException($"Legacy module descriptor in '{directory}'. Migrate to index.json or index.jsonc with a root-level id.");
                 }
                 return null;
-            }
-            if (allowRepositoryMetadata) {
-                // Metadata-only repository roots can share the filename but have no module version or owning fields.
-                var root = PhysicalPaths.ResolveLinks(new DirectoryInfo(directory));
-                if (!PhysicalPaths.IsStrictlyInside(PhysicalPaths.ResolveLinks(new FileInfo(json)), root)) {
-                    throw new InvalidOperationException($"Index '{json}' must be a file within its source directory.");
-                }
-                using var document = JsonDocument.Parse(File.ReadAllText(json));
-                var index = document.RootElement;
-                if (index.ValueKind == JsonValueKind.Object && !index.TryGetProperty("version", out _) &&
-                    (index.TryGetProperty("modules", out _) || index.EnumerateObject()
-                        .All(property => property.Name is "id" or "label" or "description" or "author" or "website" or "icon" or "tags"))) return null;
             }
             return json;
         }
@@ -61,11 +49,12 @@ namespace DProjects.XShell.Services.Modules {
             try {
                 using var document = JsonDocument.Parse(await File.ReadAllTextAsync(indexPath, cancellationToken), new JsonDocumentOptions {
                     CommentHandling = Path.GetExtension(indexPath).Equals(".jsonc", StringComparison.OrdinalIgnoreCase) ? JsonCommentHandling.Skip : JsonCommentHandling.Disallow,
-                    AllowTrailingCommas = Path.GetExtension(indexPath).Equals(".jsonc", StringComparison.OrdinalIgnoreCase)
+                    AllowTrailingCommas = Path.GetExtension(indexPath).Equals(".jsonc", StringComparison.OrdinalIgnoreCase),
+                    AllowDuplicateProperties = false
                 });
                 return document.RootElement.Clone();
             } catch (JsonException exception) {
-                throw new InvalidOperationException($"Module index '{indexPath}' contains invalid JSON.", exception);
+                throw new InvalidOperationException($"Index '{indexPath}' contains invalid JSON.", exception);
             }
         }
         internal static IndexInfo ReadIndex(JsonElement root, string indexPath, bool requireMatchingDirectoryName = true) {
@@ -84,7 +73,10 @@ namespace DProjects.XShell.Services.Modules {
             return new IndexInfo(module, definition["version"]!.GetValue<string>(), dependencies, PackagePublication.Read(definition, indexPath));
         }
         internal static string ValidateDefinition(JsonObject root, string indexPath) {
-            // Keep the owning definition and shared XShell configuration separate.
+            // Distinguish the framework base configuration from ordinary module contributions by the descriptor identity.
+            if (root["type"] is not JsonValue type || !type.TryGetValue<string>(out var value) || value != "module") {
+                throw new InvalidOperationException($"Module index '{indexPath}' must declare root-level type 'module'. Migrate the source index and regenerate published packages.");
+            }
             if (root.ContainsKey("modules") || root.ContainsKey("app")) {
                 throw new InvalidOperationException($"Module index '{indexPath}' cannot define top-level modules or app. Migrate to a root-level owning definition.");
             }
@@ -97,29 +89,40 @@ namespace DProjects.XShell.Services.Modules {
             if (root.ContainsKey("configUrl") || root.ContainsKey("repositoryId")) {
                 throw new InvalidOperationException($"Module index '{indexPath}' cannot define repository-derived configuration.");
             }
-            if (root.ContainsKey("xshell") && root["xshell"] is not JsonObject) {
-                throw new InvalidOperationException($"Module index '{indexPath}' xshell contribution must be an object.");
+            var isFramework = id == "xshell";
+            if (isFramework) {
+                if (root.ContainsKey("xshell")) {
+                    throw new InvalidOperationException($"Framework index '{indexPath}' cannot contain an inner xshell property. Move the framework configuration to the root and repack.");
+                }
+            } else {
+                var misplaced = root.FirstOrDefault(item => item.Key is "resolver" or "services" or "ui" or "serviceWorker").Key;
+                if (misplaced != null) {
+                    throw new InvalidOperationException($"Module index '{indexPath}' cannot define root-level {misplaced}. Use the xshell contribution object.");
+                }
+                if (root.TryGetPropertyValue("xshell", out var contribution)) {
+                    if (contribution is not JsonObject shared) throw new InvalidOperationException($"Module index '{indexPath}' xshell contribution must be an object.");
+                    if (shared.Any(item => item.Key is "type" or "id" or "version" or "label" or "description" or "copyright" or "icon" or "tags" or
+                        "dependencies" or "requires" or "defaults" or "params" or "package" or "files" or "hash" or "builtAt" or "configUrl" or
+                        "repositoryId" or "modules" or "app")) {
+                        throw new InvalidOperationException($"Module index '{indexPath}' xshell contribution cannot define framework-owned metadata.");
+                    }
+                    ValidateAssets(shared, allowBasePath: false);
+                }
             }
-            if (root["xshell"] is JsonObject shared && shared.Any(item => item.Key is
-                "id" or "version" or "label" or "description" or "copyright" or "icon" or "tags" or "dependencies" or "requires" or "defaults" or
-                "params" or "package" or "files" or "hash" or "builtAt" or "configUrl" or "repositoryId" or "modules" or "app")) {
-                throw new InvalidOperationException($"Module index '{indexPath}' xshell contribution cannot define framework-owned metadata.");
-            }
-            ValidateAssets(root);
-            if (root["xshell"] is JsonObject framework) ValidateAssets(framework, shared: true);
+            ValidateAssets(root, allowBasePath: isFramework);
             return id;
 
-            void ValidateAssets(JsonObject definition, bool shared = false) {
+            void ValidateAssets(JsonObject definition, bool allowBasePath) {
                 // Physical metadata belongs to the repository and the virtual base belongs to the framework.
                 foreach (var key in new[] { "assetsUrl", "assetsPath", "assetsBasePath" }) {
                     if (definition.ContainsKey(key)) throw new InvalidOperationException($"Module index '{indexPath}' uses obsolete {key}.");
                 }
                 if (!definition.ContainsKey("assets")) return;
                 if (definition["assets"] is not JsonObject assets) throw new InvalidOperationException($"Module index '{indexPath}' assets must be an object.");
-                foreach (var key in new[] { "url", "hash", "integrity", "path" }) {
+                foreach (var key in new[] { "url", "hash", "size", "integrity", "path" }) {
                     if (assets.ContainsKey(key)) throw new InvalidOperationException($"Module index '{indexPath}' cannot define assets.{key}; it is repository-derived or generated.");
                 }
-                if (assets.ContainsKey("basePath") && !(shared && id == "xshell")) {
+                if (assets.ContainsKey("basePath") && !allowBasePath) {
                     throw new InvalidOperationException($"Module index '{indexPath}' cannot define assets.basePath outside the framework configuration.");
                 }
             }

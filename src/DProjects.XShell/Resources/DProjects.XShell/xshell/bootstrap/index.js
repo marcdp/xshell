@@ -1,5 +1,5 @@
 // The host and the framework negotiate this interface before Profile admission.
-export const bootstrapVersion = 7;
+export const bootstrapVersion = 8;
 
 function showBootstrapError(error, safeMode, rolledBack, appBasePath) {
     const render = () => {
@@ -217,6 +217,25 @@ function readRepositoryMetadata(url, repositoryIndex) {
     return repository;
 }
 
+function readRepositorySize(catalog, position) {
+    // Sum every advertised generation's physical files only when the catalog has a complete inventory.
+    if (!catalog || catalog.modules.size !== Object.keys(catalog.repositoryIndex.modules).length) return null;
+    let total = 0;
+    try {
+        for (const [id, versions] of catalog.modules) {
+            for (const [version, entry] of Object.entries(versions)) {
+                const generation = readGeneration(id, version, entry, catalog.url, position);
+                if (generation.hash === "dev") return null;
+                for (const file of generation.files.values()) total += file.size;
+            }
+        }
+    } catch {
+        // A malformed generation makes the repository total unknown.
+        return null;
+    }
+    return Number.isSafeInteger(total) ? total : null;
+}
+
 async function loadRepositories(repositoryUrls, baseUrl, { repositoryPosition, signal } = {}) {
     // Read each distinct catalog once while retaining every configured position.
     const requests = new Map(), repositoriesByPosition = new Map();
@@ -233,6 +252,9 @@ async function loadRepositories(repositoryUrls, baseUrl, { repositoryPosition, s
     const results = await Promise.allSettled(positions.map(async position => {
         const url = normalizeRepositoryUrl(repositoryUrls[position], baseUrl);
         const repositoryIndex = await fetchIndex(url);
+        if (!isRecord(repositoryIndex) || repositoryIndex.type !== "repository") {
+            throw new Error(`Repository index must declare root-level type 'repository': ${url}`);
+        }
         if (!isRecord(repositoryIndex?.modules)) throw new Error(`Invalid repository index: ${url}`);
 
         // A malformed module entry should leave the other catalog entries usable.
@@ -702,18 +724,49 @@ function createModuleSelection({ app, modules }, profileId) {
             return Object.freeze(snapshot.pending ?? snapshot.modules);
         },
 
-        async getAvailableModules({ signal } = {}) {
+        async getAvailableModules({ includeSizes, signal } = {}) {
             // Return one entry per available module from the first catalog advertising it.
             const { repositoriesByPosition, failedRepositories } = await loadRepositories(repositoryUrls, baseUrl, { signal });
-            const available = new Map();
+            const available = new Map(), directories = [];
             for (const [position, { url, modules: catalogModules }] of repositoriesByPosition) {
-                for (const id of catalogModules.keys()) {
+                for (const [id, versions] of catalogModules) {
                     if (id === "xshell" || id === rootId || Object.hasOwn(modules, id) || available.has(id)) continue;
-                    available.set(id, { id, url, repository: repositories[position].id });
+                    const entry = { id, url, repository: repositories[position].id };
+                    available.set(id, entry);
+                    if (!includeSizes) continue;
+
+                    // The catalog already has the ZIP size. Directory sizes need the owning resource inventory.
+                    entry.size = null;
+                    const version = selectVersion(versions, "latest");
+                    if (!version) continue;
+                    try {
+                        const generation = readGeneration(id, version, versions[version], url, position);
+                        if (generation.hash === "dev") directories.push({ entry, generation });
+                        else entry.size = generation.files.get("/module.zip").size;
+                    } catch {
+                        // Keep a broken listing visible with an unknown size.
+                    }
                 }
             }
+
+            // Limit parallel index reads because development servers generate their inventories on demand.
+            const batchSize = 4;
+            for (let start = 0; start < directories.length; start += batchSize) {
+                await Promise.all(directories.slice(start, start + batchSize).map(async ({ entry, generation }) => {
+                    try {
+                        const { files } = await loadModuleIndex(generation, signal);
+                        const size = files.reduce((total, file) => total + file.size, 0);
+                        if (Number.isSafeInteger(size)) entry.size = size;
+                    } catch {
+                        // An unavailable inventory only affects its own listing.
+                        signal?.throwIfAborted();
+                    }
+                }));
+            }
+            signal?.throwIfAborted();
+            const repositorySizes = includeSizes ? repositoryUrls.map((_, position) => readRepositorySize(repositoriesByPosition.get(position), position)) : undefined;
             return { modules: [...available.values()].sort((a, b) => a.id.localeCompare(b.id)),
-                loadedRepositories: repositoriesByPosition.size, failedRepositories };
+                loadedRepositories: repositoriesByPosition.size, failedRepositories, ...(repositorySizes ? { repositorySizes } : {}) };
         },
 
         async getRepository(position, { signal } = {}) {
@@ -829,27 +882,28 @@ async function loadModuleIndex(module, signal) {
     }
     const index = JSON.parse(new TextDecoder().decode(bytes));
     const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
-    if (!isRecord(index) || Object.hasOwn(index, "modules") || Object.hasOwn(index, "app")) {
+    if (!isRecord(index) || index.type !== "module") {
+        throw new Error(`Module index must declare root-level type 'module'. Regenerate published packages from the migrated sources: ${module.indexUrl}`);
+    }
+    if (Object.hasOwn(index, "modules") || Object.hasOwn(index, "app")) {
         throw new Error(`Invalid module index; use a root-level definition without modules or app: ${module.indexUrl}`);
     }
-    const { id, xshell: shared, package: declaration, ...definition } = index;
-    if (id !== module.name || definition.version !== module.version || !stableVersionPattern.test(definition.version)) {
+    if (index.id !== module.name || index.version !== module.version || !stableVersionPattern.test(index.version)) {
         throw new Error(`Module index identity or version does not match the repository selection: ${module.indexUrl}`);
     }
-    if (module.hash !== "dev" && definition.hash !== module.hash) throw new Error(`Module index hash does not match the repository index: ${module.indexUrl}`);
-    if (Object.hasOwn(definition, "repositoryId") || Object.hasOwn(definition, "configUrl")) {
+    if (module.hash !== "dev" && index.hash !== module.hash) throw new Error(`Module index hash does not match the repository index: ${module.indexUrl}`);
+    if (Object.hasOwn(index, "repositoryId") || Object.hasOwn(index, "configUrl")) {
         throw new Error(`Module index cannot define repository-derived configuration: ${module.indexUrl}`);
     }
-    if (Object.hasOwn(index, "xshell") && !isRecord(shared)) throw new Error(`Invalid xshell contribution: ${module.indexUrl}`);
-    if (frameworkOwnedFields.some(key => Object.hasOwn(shared ?? {}, key))) {
-        throw new Error(`Module index xshell contribution cannot define framework-owned metadata: ${module.indexUrl}`);
-    }
-    for (const [config, frameworkAssets] of [[definition, false], [shared ?? {}, id === "xshell"]]) {
+    const { definition, shared } = splitModuleIndex(index, module.indexUrl);
+
+    // Check both authored asset objects before assigning repository-owned addressing.
+    for (const [config, allowBasePath] of [[definition, false], [shared, index.id === "xshell"]]) {
         const obsolete = ["assetsUrl", "assetsPath", "assetsBasePath"].find(key => Object.hasOwn(config, key));
         if (obsolete) throw new Error(`Module index uses obsolete ${obsolete}: ${module.indexUrl}`);
         if (!Object.hasOwn(config, "assets")) continue;
         if (!isRecord(config.assets)) throw new Error(`Module index assets must be an object: ${module.indexUrl}`);
-        const key = ["url", "integrity", "hash", "path", ...(frameworkAssets ? [] : ["basePath"])].find(key => Object.hasOwn(config.assets, key));
+        const key = ["url", "integrity", "hash", "size", "path", ...(allowBasePath ? [] : ["basePath"])].find(key => Object.hasOwn(config.assets, key));
         if (key) throw new Error(`Module index must not define assets.${key}: ${module.indexUrl}`);
     }
 
@@ -865,6 +919,7 @@ async function loadModuleIndex(module, signal) {
     }
 
     // Check the physical artifact declarations against the canonical inventory.
+    const declaration = index.package;
     if (Object.hasOwn(index, "package") && (!declaration || typeof declaration !== "object" ||
         Array.isArray(declaration) || Object.keys(declaration).some(key => key !== "publish"))) {
         throw new Error(`Invalid package declaration: ${module.indexUrl}`);
@@ -885,10 +940,39 @@ async function loadModuleIndex(module, signal) {
     }
     const zip = module.files.get("/module.zip");
     module.definition = definition;
-    module.shared = shared ?? {};
+    module.shared = shared;
     module.assetsUrl = zip ? resolvePublishedUrl(module.baseUrl, zip.path) : module.baseUrl;
     module.assetsHash = zip?.hash;
+    module.assetsSize = zip?.size;
     return definition;
+}
+
+function splitModuleIndex(index, indexUrl) {
+    // Separate owning metadata from the framework's base settings or an ordinary module's contribution.
+    const { type, id, xshell, package: publication, ...definition } = index;
+    const frameworkFields = ["resolver", "services", "ui", "serviceWorker"];
+    if (id === "xshell") {
+        if (Object.hasOwn(index, "xshell")) {
+            throw new Error(`Framework index cannot contain an inner xshell property. Move the framework configuration to the root and repack: ${indexUrl}`);
+        }
+        const shared = {};
+        for (const key of Object.keys(definition)) {
+            if (key !== "assets" && !frameworkFields.includes(key)) continue;
+            shared[key] = definition[key];
+            delete definition[key];
+        }
+        return { definition, shared };
+    }
+
+    // Ordinary module settings must enter shared configuration through the xshell object.
+    const misplaced = frameworkFields.find(key => Object.hasOwn(definition, key));
+    if (misplaced) throw new Error(`Module index cannot define root-level ${misplaced}. Use the xshell contribution object: ${indexUrl}`);
+    if (Object.hasOwn(index, "xshell") && !isConfigurationObject(xshell)) throw new Error(`Invalid xshell contribution: ${indexUrl}`);
+    const shared = xshell ?? {};
+    if (frameworkOwnedFields.some(key => Object.hasOwn(shared, key))) {
+        throw new Error(`Module index xshell contribution cannot define framework-owned metadata: ${indexUrl}`);
+    }
+    return { definition, shared };
 }
 
 // module graph
@@ -926,7 +1010,7 @@ function extendModuleGraph({ root, order: rootOrder }, installed, resolveVersion
 }
 
 // configuration merge
-const frameworkOwnedFields = ["id", "version", "label", "description", "copyright", "icon", "tags", "dependencies", "requires", "defaults",
+const frameworkOwnedFields = ["type", "id", "version", "label", "description", "copyright", "icon", "tags", "dependencies", "requires", "defaults",
     "params", "package", "files", "hash", "builtAt", "configUrl", "repositoryId", "modules", "app"];
 const isConfigurationObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -983,7 +1067,7 @@ function validateApplicationContribution(xshell, identityProviders) {
     for (const key of owned) {
         if (Object.hasOwn(xshell, key)) throw new Error(`Application xshell.${key} is framework-owned configuration.`);
     }
-    if (Object.hasOwn(xshell, "assets")) protect(xshell.assets, "assets", ["url", "path", "basePath", "hash", "integrity"]);
+    if (Object.hasOwn(xshell, "assets")) protect(xshell.assets, "assets", ["url", "path", "basePath", "hash", "size", "integrity"]);
     if (Object.hasOwn(xshell, "serviceWorker")) protect(xshell.serviceWorker, "serviceWorker", ["mappings"]);
     if (Object.hasOwn(xshell, "resolver")) {
         protect(xshell.resolver, "resolver", []);
@@ -1006,7 +1090,7 @@ function validateApplicationContribution(xshell, identityProviders) {
 }
 
 function composeConfiguration(order, applicationXShell = {}) {
-    // Combine the shared XShell layers while keeping each module definition owned by its own index.
+    // Combine the framework base and shared contributions while keeping each definition owned by its own index.
     const [framework] = order;
     // Identity Provider identifiers own records. A second declaration would silently change that ownership.
     const identityProviders = new Set();
@@ -1128,10 +1212,12 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
             const generation = environment?.toLowerCase() === "development" ? `${module.version}.dev` : `${module.version}.${module.hash}`;
             if (environment?.toLowerCase() !== "development" && module.hash === "dev") throw new Error(`Development generation in Production: ${module.name}@${module.version}`);
             module.assetsPath = `${assetsBasePath}/${module.name}/${generation}`;
+            // Use the same logical configuration paths for framework settings and ordinary contributions.
             module.shared = normalizeConfiguration(module.shared, module, "/index.json", ["xshell"]);
             const definition = module.definition = normalizeConfiguration(module.definition, module);
             definition.assets = { ...definition.assets, url: module.assetsUrl, path: module.assetsPath };
             if (module.assetsHash !== undefined) definition.assets.hash = module.assetsHash;
+            if (module.assetsSize !== undefined) definition.assets.size = module.assetsSize;
             if (module.hash !== "dev") definition.hash = module.hash;
             definition.configUrl = module.indexUrl;
         }
@@ -1168,6 +1254,27 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
         }
         function fillXShellResolverRules(config) {
             const resolver = config.xshell.resolver;
+            function fillResolverDefaults(type, key, defaults) {
+                // Add conventional rules as own properties and complete existing rules without replacing authored values.
+                const table = resolver[type];
+                if (!isConfigurationObject(table)) throw new Error(`Resolver table '${type}' must be an object.`);
+                if (!Object.hasOwn(table, key)) {
+                    Object.defineProperty(table, key, { value: { ...defaults }, enumerable: true, writable: true, configurable: true });
+                    return;
+                }
+                const entry = table[key];
+                if (!isConfigurationObject(entry)) throw new Error(`Resolver rule '${type}:${key}' must be an object.`);
+
+                // Infer ownership only when the conventional locator and any explicit ownership metadata agree.
+                const useDefaultOwner = ["src", "moduleId", "modulePath"].every(field =>
+                    !Object.hasOwn(entry, field) || entry[field] === defaults[field]);
+                for (const [field, value] of Object.entries(defaults)) {
+                    if (Object.hasOwn(entry, field) || (!useDefaultOwner && (field === "moduleId" || field === "modulePath"))) continue;
+                    Object.defineProperty(entry, field, { value, enumerable: true, writable: true, configurable: true });
+                }
+            }
+
+            // Inventory-backed exact declarations retain their exclusive ownership and collision checks.
             const contractDeclarations = new Map();
             resolver.contract ??= {};
             const addContractDeclarations = (ownerType, ownerId, assetsPath, files) => {
@@ -1215,10 +1322,10 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
                 for (const [type, directory, declarations] of operations) {
                     const directoryPath = `${assetsPath}/${directory}/`;
                     if (ownerType === "module") {
-                        resolver[type][`${ownerId}:{name}`] ??= {
+                        fillResolverDefaults(type, `${ownerId}:{name}`, {
                             src: `${directoryPath}{name}.js`, loader: `${type}-js`, cache: true,
                             moduleId: ownerId, modulePath: directoryPath.slice(0, -1)
-                        };
+                        });
                     }
                     for (const file of files ?? []) {
                         if (!file.path.startsWith(directoryPath) || !file.path.endsWith(".js")) continue;
@@ -1240,13 +1347,13 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
             if (config.xshell.assets?.path) {
                 const frameworkAssetsPath = config.xshell.assets.path;
                 resolver.esm ??= {};
-                resolver.esm[`${frameworkAssetsPath}/{path}.js`] ??= {
+                fillResolverDefaults("esm", `${frameworkAssetsPath}/{path}.js`, {
                     src: `${frameworkAssetsPath}/{path}.js`,
                     loader: "esm-js",
                     cache: true,
                     moduleId: "xshell",
                     modulePath: frameworkAssetsPath
-                };
+                });
                 addContractDeclarations("XShell", "xshell", frameworkAssetsPath, config.xshell.files);
                 addSchemaDeclarations("XShell", "xshell", frameworkAssetsPath, config.xshell.files);
                 addOperationDeclarations("XShell", "xshell", frameworkAssetsPath, config.xshell.files);
@@ -1256,270 +1363,270 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
                 const moduleAssetsPath = module.assets.path;
                 // icon
                 resolver.icon ??= {};
-                resolver.icon[moduleId] ??= {
+                fillResolverDefaults("icon", moduleId, {
                     src: `${moduleAssetsPath}/icons/${moduleId}.svg`,
                     loader: "icon-svg",
                     cache: true,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.icon[`${moduleId}-{name}`] ??= {
+                });
+                fillResolverDefaults("icon", `${moduleId}-{name}`, {
                     src: `${moduleAssetsPath}/icons/${moduleId}-{name}.svg`,
                     loader: "icon-svg",
                     cache: true,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.icon[`${moduleId}:${moduleId}-{name}`] ??= {
+                });
+                fillResolverDefaults("icon", `${moduleId}:${moduleId}-{name}`, {
                     src: `${moduleAssetsPath}/icons/${moduleId}-{name}.svg`,
                     loader: "icon-svg",
                     cache: true,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
+                });
 
                 // layout
                 resolver.layout ??= {};
-                resolver.layout[`${moduleId}-layout-{name}`] ??= {
+                fillResolverDefaults("layout", `${moduleId}-layout-{name}`, {
                     src: `${moduleAssetsPath}/layouts/${moduleId}-layout-{name}.js`,
                     loader: "component-js",
                     cache: true,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.layout[`${moduleId}:${moduleId}-layout-{name}`] ??= {
+                });
+                fillResolverDefaults("layout", `${moduleId}:${moduleId}-layout-{name}`, {
                     src: `${moduleAssetsPath}/layouts/${moduleId}-layout-{name}.js`,
                     loader: "component-js",
                     cache: true,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
+                });
 
                 // component
                 resolver.component ??= {};
-                resolver.component[`${moduleId}-{name}`] ??= {
+                fillResolverDefaults("component", `${moduleId}-{name}`, {
                     src: `${moduleAssetsPath}/components/${moduleId}-{name}.js`,
                     loader: "component-js",
                     cache: true,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.component[`${moduleId}`] ??= {
+                });
+                fillResolverDefaults("component", `${moduleId}`, {
                     src: `${moduleAssetsPath}/components/${moduleId}.js`,
                     loader: "component-js",
                     cache: true,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.component[`${moduleId}:${moduleId}-{name}`] ??= {
+                });
+                fillResolverDefaults("component", `${moduleId}:${moduleId}-{name}`, {
                     src: `${moduleAssetsPath}/components/${moduleId}-{name}.js`,
                     loader: "component-js",
                     cache: true,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
+                });
 
                 // page
                 resolver.page ??= {};
-                resolver.page[`${moduleAssetsPath}/{path}.js`] ??= {
+                fillResolverDefaults("page", `${moduleAssetsPath}/{path}.js`, {
                     src: `${moduleAssetsPath}/{path}.js`,
                     loader: "page-js",
                     cache: true,
                     cacheMode: "path",
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.page[`${moduleId}:/{path}.js`] ??= {
+                });
+                fillResolverDefaults("page", `${moduleId}:/{path}.js`, {
                     src: `${moduleAssetsPath}/{path}.js`,
                     loader: "page-js",
                     cache: true,
                     cacheMode: "path",
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.page[`${moduleAssetsPath}/{path}.html`] ??= {
+                });
+                fillResolverDefaults("page", `${moduleAssetsPath}/{path}.html`, {
                     src: `${moduleAssetsPath}/{path}.js`,
                     loader: "page-js",
                     cache: true,
                     cacheMode: "path",
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.page[`${moduleId}:/{path}.html`] ??= {
+                });
+                fillResolverDefaults("page", `${moduleId}:/{path}.html`, {
                     src: `${moduleAssetsPath}/{path}.js`,
                     loader: "page-js",
                     cache: true,
                     cacheMode: "path",
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.page[`${moduleAssetsPath}/{path}.md`] ??= {
+                });
+                fillResolverDefaults("page", `${moduleAssetsPath}/{path}.md`, {
                     src: `${moduleAssetsPath}/{path}.md`,
                     loader: "page-md",
                     cache: true,
                     cacheMode: "path",
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.page[`${moduleId}:/{path}.md`] ??= {
+                });
+                fillResolverDefaults("page", `${moduleId}:/{path}.md`, {
                     src: `${moduleAssetsPath}/{path}.md`,
                     loader: "page-md",
                     cache: true,
                     cacheMode: "path",
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
+                });
 
                 // ES module
                 resolver.esm ??= {};
-                resolver.esm[`${moduleId}-{name}`] ??= {
+                fillResolverDefaults("esm", `${moduleId}-{name}`, {
                     src: `${moduleAssetsPath}/${moduleId}-{name}.js`,
                     loader: "esm-js",
                     cache: true,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.esm[`${moduleId}:${moduleId}-{name}`] ??= {
+                });
+                fillResolverDefaults("esm", `${moduleId}:${moduleId}-{name}`, {
                     src: `${moduleAssetsPath}/${moduleId}-{name}.js`,
                     loader: "esm-js",
                     cache: true,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.esm[`${moduleAssetsPath}/{path}.js`] ??= {
+                });
+                fillResolverDefaults("esm", `${moduleAssetsPath}/{path}.js`, {
                     src: `${moduleAssetsPath}/{path}.js`,
                     loader: "esm-js",
                     cache: true,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.esm[`${moduleId}:/{path}.js`] ??= {
+                });
+                fillResolverDefaults("esm", `${moduleId}:/{path}.js`, {
                     src: `${moduleAssetsPath}/{path}.js`,
                     loader: "esm-js",
                     cache: true,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
+                });
 
                 // style
                 resolver.style ??= {};
-                resolver.style[`${moduleAssetsPath}/{path}.css`] ??= {
+                fillResolverDefaults("style", `${moduleAssetsPath}/{path}.css`, {
                     src: `${moduleAssetsPath}/{path}.css`,
                     loader: "style-css",
                     cache: true,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.style[`${moduleId}:/{path}.css`] ??= {
+                });
+                fillResolverDefaults("style", `${moduleId}:/{path}.css`, {
                     src: `${moduleAssetsPath}/{path}.css`,
                     loader: "style-css",
                     cache: true,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
+                });
 
                 // string
                 resolver.string ??= {};
-                resolver.string[`${moduleAssetsPath}/{path}`] ??= {
+                fillResolverDefaults("string", `${moduleAssetsPath}/{path}`, {
                     src: `${moduleAssetsPath}/{path}`,
                     loader: "string-any",
                     cache: false,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.string[`${moduleId}:/{path}`] ??= {
+                });
+                fillResolverDefaults("string", `${moduleId}:/{path}`, {
                     src: `${moduleAssetsPath}/{path}`,
                     loader: "string-any",
                     cache: false,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
+                });
 
                 // object
                 resolver.object ??= {};
-                resolver.object[`${moduleAssetsPath}/{path}`] ??= {
+                fillResolverDefaults("object", `${moduleAssetsPath}/{path}`, {
                     src: `${moduleAssetsPath}/{path}`,
                     loader: "object-json",
                     cache: false,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.object[`${moduleId}:/{path}`] ??= {
+                });
+                fillResolverDefaults("object", `${moduleId}:/{path}`, {
                     src: `${moduleAssetsPath}/{path}`,
                     loader: "object-json",
                     cache: false,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
+                });
 
                 // bytes
                 resolver.bytes ??= {};
-                resolver.bytes[`${moduleAssetsPath}/{path}`] ??= {
+                fillResolverDefaults("bytes", `${moduleAssetsPath}/{path}`, {
                     src: `${moduleAssetsPath}/{path}`,
                     loader: "bytes-any",
                     cache: false,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.bytes[`${moduleId}:/{path}`] ??= {
+                });
+                fillResolverDefaults("bytes", `${moduleId}:/{path}`, {
                     src: `${moduleAssetsPath}/{path}`,
                     loader: "bytes-any",
                     cache: false,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
+                });
 
                 // datasets
                 resolver.dataset ??= {};
-                resolver.dataset[`${moduleAssetsPath}/{path}`] ??= {
+                fillResolverDefaults("dataset", `${moduleAssetsPath}/{path}`, {
                     src: `${moduleAssetsPath}/{path}`,
                     loader: "dataset-url",
                     cache: false,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.dataset[`${moduleId}:{name}`] ??= {
+                });
+                fillResolverDefaults("dataset", `${moduleId}:{name}`, {
                     src: `${moduleAssetsPath}/datasets/{name}.json`,
                     loader: "dataset-url",
                     cache: false,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.dataset[`${moduleId}:/{path}`] ??= {
+                });
+                fillResolverDefaults("dataset", `${moduleId}:/{path}`, {
                     src: `${moduleAssetsPath}/{path}`,
                     loader: "dataset-url",
                     cache: false,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
+                });
 
                 // schemas
                 resolver.schema ??= {};
-                resolver.schema[`${moduleId}:{name}`] ??= {
+                fillResolverDefaults("schema", `${moduleId}:{name}`, {
                     src: `${moduleAssetsPath}/schemas/{name}.schema.json`,
                     loader: "schema-json",
                     cache: true,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
-                resolver.schema[`${moduleId}:/{path}`] ??= {
+                });
+                fillResolverDefaults("schema", `${moduleId}:/{path}`, {
                     src: `${moduleAssetsPath}/{path}`,
                     loader: "schema-json",
                     cache: true,
                     moduleId,
                     modulePath: moduleAssetsPath
-                };
+                });
                 addSchemaDeclarations("module", moduleId, moduleAssetsPath, module.files);
 
                 // contracts
                 const moduleAssetsPathContracts = moduleAssetsPath + "/contracts";
-                resolver.contract[`${moduleId}:{name}`] ??= {
+                fillResolverDefaults("contract", `${moduleId}:{name}`, {
                     src: `${moduleAssetsPathContracts}/{name}.json`,
                     loader: "object-json",
                     cache: true,
                     moduleId,
                     modulePath: moduleAssetsPathContracts
-                };
+                });
                 addContractDeclarations("module", moduleId, moduleAssetsPath, module.files);
 
                 addOperationDeclarations("module", moduleId, moduleAssetsPath, module.files);

@@ -24,12 +24,13 @@ root dependency graph and loads the advertised framework script. The framework B
 and loads the module indexes, then merges the application index's structured `xshell` contribution. The owning `package.publish` metadata selects physical files for the repository catalog. Bootstrap strips it from effective configuration before normalization. The module index
 inventory still describes canonical module resources.
 
-## Authored module indexes and indexes
+## Authored module indexes
 
-Module indexes are normally authored as `index.jsonc`. The selected root uses the same contract as every module.
+Module indexes are normally authored as `index.jsonc`. The selected application root uses the ordinary module contract.
 
 ```jsonc
 {
+    "type": "module",
     "id": "orders",
     "label": "Orders",
     "version": "1.0.0",
@@ -53,9 +54,10 @@ JSON response from either an authored `index.json` or `index.jsonc` file.
 
 ## Framework descriptor metadata
 
-The module index can declare four optional fields under `xshell`. `label` and `description` are display strings, and `icon` is an icon resource
-identifier. `tags` is an ordered array of unique lowercase kebab-case identifiers using the same rules as module tags. Older framework descriptors
-can omit any of these fields. Development serving and framework packaging preserve the fields alongside the generated inventory.
+The [framework index](../50-specifications/module.md#framework-index) declares its base configuration and metadata directly at the root.
+`label` and `description` are display strings, `icon` is an icon resource identifier, and `tags` is an ordered array of unique lowercase kebab-case
+identifiers. These fields are optional. Development and Pack preserve them alongside the generated inventory, and Bootstrap projects them into
+effective `config.xshell`. The framework index rejects an inner `xshell` property.
 
 ## Effective application metadata
 
@@ -102,6 +104,7 @@ A selected module becomes a complete effective `config.modules.<id>` definition.
 | `configUrl` | Absolute URL of the selected module index document. |
 | `assets.url` | Repository-derived absolute directory or ZIP URL. |
 | `assets.hash` | Repository-derived hexadecimal SHA-256 of the physical ZIP. Omitted in Development. |
+| `assets.size` | Repository-derived size of the physical ZIP in bytes. Omitted for directory assets. |
 | `assets.path` | Application-root-relative generation-qualified virtual asset path. |
 
 For example:
@@ -188,7 +191,7 @@ The application index's string-valued `params` object replaces the root module's
 
 ## Application contributions
 
-The application index and module indexes use the same `xshell` vocabulary. Set structured XShell settings in the application handler's
+The application index and ordinary module indexes use the same `xshell` contribution vocabulary. Set structured XShell settings in the application handler's
 `options.xshell` for [server hosting](40-hosting.md#server-command) or in the static application index's `xshell` object.
 
 ```json
@@ -220,7 +223,8 @@ values at the same location cause a configuration error. Authored application se
 ## Generated framework and resolver configuration
 
 After authored composition, Bootstrap fills the fixed `xshell.assets.basePath` and generates resolver rules for selected module generations.
-File inventories supply exact contract, schema, Command, and Query entries with collision checks. Generic generated rules fill missing entries.
+File inventories supply exact contract, schema, Command, and Query entries with collision checks. [Conventional resolver rules](80-resolvers.md#conventional-rule-defaults)
+fill omitted properties while preserving explicit values and the selected framework runtime entry.
 
 ### Module engine defaults
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { fillResolverRules } from "./helpers/module-index-composition.mjs";
 
 import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with { type: "json" };
 import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/vendor/json-schema/4.1.1/json-schema.js";
@@ -62,6 +63,22 @@ test("resolver schema requires src and rejects the former url field", () => {
 
     assert.equal(valid.valid, true, JSON.stringify(valid.errors));
     assert.equal(invalid.valid, false);
+});
+
+test("conventional defaults leave invalid explicit values for schema validation", () => {
+    for (const explicit of [
+        { src: null }, { loader: null }, { cache: 0 }, { cacheMode: "invalid" }, { options: [] }
+    ]) {
+        const config = effectiveConfig();
+        config.modules.test = { assets: { path: "/_assets/test/1.0.0.dev" }, files: [] };
+        config.xshell.resolver.page = { "test:/{path}.js": { ...explicit } };
+        fillResolverRules(config);
+
+        const rule = config.xshell.resolver.page["test:/{path}.js"];
+        for (const [key, value] of Object.entries(explicit)) assert.deepEqual(rule[key], value);
+        const validation = validator.validate(rule);
+        assert.equal(validation.valid, false, JSON.stringify(explicit));
+    }
 });
 
 test("effective configuration treats Vault options like other service options", () => {

@@ -13,16 +13,16 @@ const productionFile = path => ({ path, size: 13, hash: "a".repeat(64) });
 const manifest = { baseUrl: "x/0.9.0.dev/", dependencies: {}, files: [developmentFile("/index.json")] };
 const production = { ...manifest, baseUrl: `x/0.9.0.${"a".repeat(64)}/`,
     files: [productionFile("/index.json"), productionFile("/module.zip"), productionFile("/scripts/start here.js")] };
-const catalog = (entry = manifest, version = "0.9.0") => ({ modules: { x: { versions: { [version]: entry } } } });
+const catalog = (entry = manifest, version = "0.9.0") => ({ type: "repository", modules: { x: { versions: { [version]: entry } } } });
 
 test("repository schema accepts minimal catalogs, complete metadata and empty catalogs", () => {
     // Validate catalog forms shared by Development and Production.
     for (const index of [
         catalog(),
-        { modules: {} },
-        { id: "", label: "", description: "", author: "", website: "", icon: "", tags: [], modules: {} },
+        { type: "repository", modules: {} },
+        { type: "repository", id: "", label: "", description: "", author: "", website: "", icon: "", tags: [], modules: {} },
         {
-            id: "official", label: "XShell Official", description: "Official XShell modules",
+            type: "repository", id: "official", label: "XShell Official", description: "Official XShell modules",
             author: "XShell Team", website: "https://example.test", icon: "x-module", tags: ["framework", "file-management"],
             modules: { xshell: { versions: { "0.9.0": { ...manifest, baseUrl: "xshell/0.9.0.dev/" } } },
                 "x-tools": { versions: { "1.0.0": { ...production, baseUrl: `https://packages.example.test/x-tools/1.0.0.${"a".repeat(64)}/` } } } }
@@ -36,11 +36,12 @@ test("repository schema accepts minimal catalogs, complete metadata and empty ca
 test("repository schema rejects malformed catalogs, legacy entries and tags", () => {
     // Check both fixed fields and Module IDs in the catalog map.
     for (const index of [
-        {}, { modules: [] }, { modules: {}, id: 1 }, { modules: {}, extra: true },
-        { modules: { X: { versions: {} } } }, { modules: { x: "x/index.json" } },
-        { modules: { x: {} } }, { modules: { x: { url: "x/index.json" } } },
-        { modules: { x: { versions: [] } } }, { modules: { x: { versions: {}, latest: "0.9.0" } } },
-        ...["ui", [1], ["UI"], ["file management"], ["ui", "ui"]].map(tags => ({ modules: {}, tags }))
+        {}, { modules: {} }, { type: "repository", modules: [] }, { type: "repository", modules: {}, id: 1 }, { type: "repository", modules: {}, extra: true },
+        ...[null, 1, "Repository", "application", "framework"].map(type => ({ type, modules: {} })),
+        { type: "repository", modules: { X: { versions: {} } } }, { type: "repository", modules: { x: "x/index.json" } },
+        { type: "repository", modules: { x: {} } }, { type: "repository", modules: { x: { url: "x/index.json" } } },
+        { type: "repository", modules: { x: { versions: [] } } }, { type: "repository", modules: { x: { versions: {}, latest: "0.9.0" } } },
+        ...["ui", [1], ["UI"], ["file management"], ["ui", "ui"]].map(tags => ({ type: "repository", modules: {}, tags }))
     ]) {
         assert.equal(repositoryValidator.validate(index).valid, false, JSON.stringify(index));
     }
@@ -57,7 +58,7 @@ test("repository schema accepts Development and Production generations and full 
             dependencies: { xshell: "module:xshell:1.0.0", "x-tools": "module:x-tools:^1.0.0", "x-data": "module:x-data:~1.0.0" }
         }),
         catalog({ ...manifest, dependencies: { xshell: "module:xshell:*", "x-tools": "module:x-tools:^1" } }),
-        { modules: { x: { versions: { "1.0.0-rc.1": manifest, "1.0.0+build.001": manifest, "1.0.0-01a.0+build": manifest } } } }
+        { type: "repository", modules: { x: { versions: { "1.0.0-rc.1": manifest, "1.0.0+build.001": manifest, "1.0.0-01a.0+build": manifest } } } }
     ]) {
         const result = repositoryValidator.validate(index);
         assert.equal(result.valid, true, JSON.stringify(result.errors));

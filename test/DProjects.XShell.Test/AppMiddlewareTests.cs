@@ -40,6 +40,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"module":"module:x-demo:0.9.0","repositories":[" "]}""", "options.repositories")]
         [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["file:///sensitive/index.json"]}""", "options.repositories[0]")]
         [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"xshell":{"app":{"environment":"sensitive"}}}""", "framework-owned")]
+        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"xshell":{"type":"sensitive"}}""", "framework-owned")]
         [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"xshell":{"services":[{"constructor":"sensitive"}]}}""", "safe")]
         public async Task UseXShell_RejectsInvalidApplicationOptionsWithoutEchoingValues(string json, string error) {
             // Verify that UseXShell rejects invalid application options without echoing values.
@@ -90,6 +91,7 @@ namespace DProjects.XShell.Test {
             await app.StartAsync(token);
             using var client = app.GetTestClient();
             using var index = JsonDocument.Parse(await client.GetByteArrayAsync("/index.json", token));
+            Assert.Equal("application", index.RootElement.GetProperty("type").GetString());
 
             Assert.True(JsonElement.DeepEquals(expected, index.RootElement.GetProperty("xshell").GetProperty("services")));
             Assert.False(index.RootElement.TryGetProperty("client", out _));

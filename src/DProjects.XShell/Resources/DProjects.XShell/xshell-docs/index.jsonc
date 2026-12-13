@@ -1,6 +1,7 @@
 {
 
     // module
+    "type": "module",
     "id": "xshell-docs",
     "label": "XShell docs",
     "version": "0.9.0",

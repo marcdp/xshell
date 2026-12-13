@@ -237,9 +237,25 @@ function loadPage(t, repositories, fetchIndex) {
 test("Modules Preferences lists only uninstalled modules in alphabetical order using repository precedence", async t => {
     // Hold back the first response so completion order differs from configured precedence.
     const pending = Promise.withResolvers();
-    const {state, fetch, completed} = loadPage(t, [first, second], async url => url === first.url ? pending.promise : Response.json({modules: {
-        beta: developmentModule("beta"), shared: developmentModule("duplicate")
-    }}));
+    const hash = "a".repeat(64), alphaIndex = "https://example.test/modules/alpha/1.0.0.dev/index.json";
+    const sharedIndex = "https://example.test/first/shared/1.0.0.dev/index.json";
+    const packed = (id, version, zipSize, files = []) => ({ baseUrl: `${id}/${version}.${hash}/`, dependencies: {}, files: [
+        { path: "/index.json", size: 16, hash }, { path: "/module.zip", size: zipSize, hash }, ...files
+    ] });
+    const {state, fetch, completed} = loadPage(t, [first, second], async url => {
+        if (url === first.url) return pending.promise;
+        if (url === alphaIndex) return Response.json({ id: "alpha", version: "1.0.0", files: [
+            { path: "/index.html", size: 31, hash }, { path: "/icon.png", size: 450, hash }
+        ] });
+        if (url === second.url) return Response.json({ modules: {
+            beta: { versions: {
+                "1.0.0": packed("beta", "1.0.0", 256),
+                "0.9.0": packed("beta", "0.9.0", 100, [{ path: "/preview.png", size: 64, hash }])
+            } },
+            shared: { versions: { "1.0.0": packed("shared", "1.0.0", 32) } }
+        } });
+        return new Response(null, { status: 404 });
+    });
     assert.deepEqual(state.repositories.map(repo => [repo.id, repo.label, repo.tags]), [
         [first.id, first.label, first.tags], [second.id, second.url, []]
     ]);
@@ -254,12 +270,14 @@ test("Modules Preferences lists only uninstalled modules in alphabetical order u
     await completed;
 
     assert.deepEqual(state.availableModules, [
-        {id: "alpha", repository: first.id, url: first.url},
-        {id: "beta", repository: second.id, url: second.url},
-        {id: "shared", repository: first.id, url: first.url}
+        {id: "alpha", repository: first.id, url: first.url, size: 481},
+        {id: "beta", repository: second.id, url: second.url, size: 256},
+        {id: "shared", repository: first.id, url: first.url, size: null}
     ]);
     assert.equal(state.availableModulesMessage, "");
-    assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [first.url, second.url]);
+    assert.deepEqual(state.repositories.map(repo => [repo.position, repo.size]), [[0, null], [1, 500]]);
+    assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [first.url, second.url, sharedIndex, alphaIndex]);
+    assert.ok(fetch.mock.calls.every(call => call.arguments[1].signal === fetch.mock.calls[0].arguments[1].signal));
 });
 
 test("Modules Preferences keeps successful catalog results when other indexes fail", async t => {
@@ -273,12 +291,13 @@ test("Modules Preferences keeps successful catalog results when other indexes fa
         () => Response.json({modules: {available: developmentModule("available")}})
     ];
     const repositories = responses.map((_, index) => ({id: `repo-${index}`, url: `https://example.test/${index}/index.json`}));
-    const {state, completed} = loadPage(t, repositories, url => responses[repositories.findIndex(repo => repo.url === url)]());
+    const {state, completed} = loadPage(t, repositories, url => responses[repositories.findIndex(repo => repo.url === url)]?.() ?? new Response(null, { status: 404 }));
     await completed;
 
     assert.equal(state.repositories.length, responses.length);
+    assert.ok(state.repositories.every(repo => repo.size === null));
     assert.equal(state.modules.length, 3);
-    assert.deepEqual(state.availableModules, [{id: "available", repository: "repo-5", url: repositories[5].url}]);
+    assert.deepEqual(state.availableModules, [{id: "available", repository: "repo-5", url: repositories[5].url, size: null}]);
     assert.match(state.availableModulesMessage, /some repository indexes could not be loaded/i);
 });
 
@@ -291,10 +310,11 @@ test("Modules Preferences distinguishes an empty list from unavailable catalogs"
         assert.equal(fetch.mock.callCount(), 0);
     });
 
-    await t.test("only installed modules are advertised", async t => {
-        const {state, completed} = loadPage(t, [first], async () => Response.json({modules: {x: developmentModule("x")}}));
+    await t.test("only installed modules are advertised and an empty catalog has zero bytes", async t => {
+        const {state, completed} = loadPage(t, [first, second], async url => Response.json({modules: url === first.url ? {x: developmentModule("x")} : {}}));
         await completed;
         assert.deepEqual(state.availableModules, []);
+        assert.deepEqual(state.repositories.map(repo => repo.size), [null, 0]);
         assert.match(state.availableModulesMessage, /no available modules/i);
     });
 
@@ -367,12 +387,14 @@ test("Modules Preferences follows active profile metadata without changing the m
 
 test("Modules Preferences uses registry rows during normal startup", () => {
     const state = structuredClone(ModulesPage.state);
-    const config = { app: { id: "app" }, xshell: {} };
-    const modules = { registry: [{ id: "app" }, { id: "addon", version: "1.0.0" }] };
+    const config = { app: { id: "app" }, xshell: { assets: { size: 33 }, files: [{ size: 78 }] }, modules: { empty: { files: [] } } };
+    const modules = { registry: [
+        { id: "app", files: [{ size: 10 }, { size: 50 }] }, { id: "addon", version: "1.0.0", files: [{ size: null }] }, { id: "empty" }
+    ] };
     const controller = ModulesPage.controller({ state, config, modules });
     controller.showInstalledModules(["module:addon:1.0.0", "module:missing:1.0.0"]);
-    assert.deepEqual(state.modules.map(({ id, removable }) => [id, removable]), [
-        ["addon", true], ["app", false], ["xshell", false]
+    assert.deepEqual(state.modules.map(({ id, removable, size }) => [id, removable, size]), [
+        ["addon", true, null], ["app", false, 60], ["empty", false, 0], ["xshell", false, 33]
     ]);
 });
 

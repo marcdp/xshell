@@ -90,7 +90,7 @@ test("Filesystems validates declarative filter descriptors", () => {
 
 test("a module contributes filesystem provider presentation metadata and its own implementation path", async () => {
     // Keep literal display metadata and resolve the implementation relative to its declaring module.
-    const framework = normalizeModule("xshell", "/framework", {xshell: {resolver: {esm: {xshell: {src: "/index.js"}}}}});
+    const framework = normalizeModule("xshell", "/framework", {resolver: {esm: {xshell: {src: "/index.js"}}}});
     const filesystem = normalizeModule("x-filesystem", filesystemAssets, manifest);
     const descriptor = {label: "literal:/ Shared filesystem", icon: "contributor-storage",
         description: "literal:/ Shared workspace", implementation: "/filesystem-provider.mjs"};
@@ -126,7 +126,7 @@ test("a module contributes filesystem provider presentation metadata and its own
 
 test("a module contributes a filter using its own implementation path and receives AES plaintext", async () => {
     // Run the active bootstrap normalization and merge before opening a real editor session.
-    const framework = normalizeModule("xshell", "/framework", {xshell: {resolver: {esm: {xshell: {src: "/index.js"}}}}});
+    const framework = normalizeModule("xshell", "/framework", {resolver: {esm: {xshell: {src: "/index.js"}}}});
     const filesystem = normalizeModule("x-filesystem", filesystemAssets, manifest);
     const contributor = normalizeModule("contributor", "/test/DProjects.XShell.Client.Test/fixtures", {
         modules: {contributor: {}}, xshell: {services: {filesystems: {options: {filters: {
@@ -169,7 +169,7 @@ test("XVault detects initialized vaults with the format handlers and leaves ordi
 test("text editor applies the XVault module contribution after AES and commits context only after persistence", async () => {
     // Compose the real manifest and exercise the normal text Page with both filters.
     const authored = JSON5.parse(readFileSync(new URL(`.${vaultAssets}/index.jsonc`, repository), "utf8"));
-    const framework = normalizeModule("xshell", "/framework", {xshell: {resolver: {esm: {xshell: {src: "/index.js"}}}}});
+    const framework = normalizeModule("xshell", "/framework", {resolver: {esm: {xshell: {src: "/index.js"}}}});
     const filesystem = normalizeModule("x-filesystem", filesystemAssets, manifest);
     const vaultModule = normalizeModule("x-vault", vaultAssets, authored, authored.dependencies);
     const {options} = composeModuleIndexes([framework, filesystem, vaultModule], vaultModule).xshell.services.filesystems;

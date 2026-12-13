@@ -123,7 +123,8 @@
         "basePath": {"type": "string", "pattern": "^/", "description": "Normalized application-relative root of the virtual asset namespace. (e.g. /_assets)"},
         "path": {"type": "string", "pattern": "^/", "description": "Application-root-relative generation-qualified virtual path for XShell assets."},
         "url": {"type": "string", "format": "uri", "description": "Fully qualified absolute physical URL of the directory or package containing XShell assets."},
-        "hash": {"$ref": "./module.schema.json#/$defs/moduleAssets/properties/hash"}
+        "hash": {"$ref": "./module.schema.json#/$defs/moduleAssets/properties/hash"},
+        "size": {"$ref": "./module.schema.json#/$defs/moduleAssets/properties/size"}
       },
       "additionalProperties": false,
       "description": "Effective XShell asset addressing."

@@ -18,12 +18,13 @@ Do not use “application,” “root module,” `config.app`, resolved definiti
 
 ## Authoring identity and dependencies
 
-Each module owns the definition at the root of its index, including its identity, metadata, defaults and dependencies. The optional
-`xshell` object contributes shared framework configuration in dependency-first order. Bootstrap assigns each definition once and rejects
-top-level `modules` and `app` fields.
+Each module owns the definition at the root of its index and declares `type: "module"`, including the framework. Ordinary module indexes use the optional
+`xshell` object for shared configuration. The framework defines its base configuration directly at the root. Bootstrap assigns each ordinary
+definition once and rejects top-level `modules` and `app` fields.
 
 ```jsonc
 {
+    "type": "module",
     "id": "orders",
     "version": "1.2.3",
     "dependencies": { "xshell": "module:xshell:latest" },
@@ -43,9 +44,9 @@ composition under `xshell.services.areas.options`.
 Catalog version entries advertise the generation directory in `baseUrl` and the module index and other individually published paths in the physical
 `files[]` inventory. The versioned framework Bootstrap owns module index loading and checks the selected version and generation against the owning definition.
 
-For every selected generation, bootstrap validates that the module index contains the expected `modules.<id>` object and matching version. It then
-normalizes the complete module index and merges it into the effective configuration. A module index can therefore contribute its own module definition and
-additional sections such as `xshell` configuration.
+For every selected generation, Bootstrap validates the module index's type and checks its `id` and version against the catalog selection. It normalizes the
+owning definition and the separate contribution from each ordinary module. Framework metadata and root-level base configuration populate
+effective `config.xshell`. The document type stays in the physical index.
 
 The effective module definition includes generated location and inventory metadata:
 

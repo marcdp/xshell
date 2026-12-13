@@ -5,6 +5,10 @@
 Implemented. Supersedes the flattened `client` contribution and version 6 startup handoff in
 [ADR-0021](0021-application-root-startup-configuration.md).
 
+[ADR-0023](0023-flattened-framework-index.md) distinguishes framework base settings from ordinary module and application contributions.
+
+[ADR-0024](0024-explicit-index-document-types.md) requires physical index discriminators and supersedes the Bootstrap compatibility version recorded here.
+
 ## Decision
 
 Application and module indexes use structured `xshell` objects to contribute to effective `config.xshell`. The server's

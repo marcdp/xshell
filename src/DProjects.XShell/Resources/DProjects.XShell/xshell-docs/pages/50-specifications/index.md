@@ -1,8 +1,12 @@
 # Specifications
 
+Each XShell index requires a case-sensitive root-level `type` that agrees with its location and intended use. The application mount uses
+`application`, repository catalogs and authored repository metadata use `repository`, and owning definitions use `module`, including the framework
+with ID `xshell`. Readers still validate the document structure. Effective runtime configuration excludes these discriminators.
+
 Each module has one owning index with a root-level `id` and `version`. Author it as strict `index.json` or JSONC `index.jsonc`. Development
 and Production expose the module's strict `index.json` beneath its generation directory. Repository and module indexes are separate documents.
-The selected root uses the same module contract. The mount-level [application index](application.md#application-indexjson) provides startup inputs.
+The selected application root uses the ordinary module contract. The framework index defines its base configuration directly alongside its metadata. The mount-level [application index](application.md#application-indexjson) provides startup inputs.
 See [Module configuration](module.md) for the generation-level contract.
 
 ## Repository index schemas
@@ -11,11 +15,11 @@ The root reserves `/index.json` for the automatic module index and `/module.zip`
 `/index.jsonc` and the obsolete names `/manifest.json` and `/manifest.jsonc` are also reserved. `package.publish` cannot declare any of these names
 or use them as a root directory prefix, regardless of case. Nested paths such as `/data/index.json` and `/data/manifest.jsonc` are ordinary resources.
 
-The optional source repository's root `index.json` accepts the string properties `id`, `label`, `description`, `author`, `website`, and `icon`,
+The optional source repository's root `index.json` requires `type: "repository"` and accepts the string properties `id`, `label`, `description`, `author`, `website`, and `icon`,
 plus an ordered `tags` array of unique lowercase kebab-case identifiers. Pack and Development use the shared server-side validation in
 `RepositoryIndexBuilder` for this authored metadata. The validator rejects generated fields such as `modules`.
 
-Development and Production generate their catalogs using the same metadata vocabulary. The generated format is described by
+Development and Production generate their catalogs with `type: "repository"` using the same metadata vocabulary. The generated format is described by
 `xshell/schemas/repository.schema.json`.
 The generated `modules` map has a `versions` map for each Module and the framework. Each entry requires `baseUrl`, `dependencies`, and
 `files`. The directory URL is relative to the catalog or absolute HTTP(S) and ends with `<version>.<hash>/` for Production or

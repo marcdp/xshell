@@ -35,7 +35,7 @@ namespace DProjects.XShell.Services {
         internal static byte[] BuildApplicationIndex(AppMiddleware.Options options, string environment, JsonObject xshell) {
             // Serialize only the browser-facing startup inputs.
             return JsonSerializer.SerializeToUtf8Bytes(new {
-                module = options.Module, environment, repositories = options.Repositories, @params = options.Params, xshell
+                type = "application", module = options.Module, environment, repositories = options.Repositories, @params = options.Params, xshell
             }, JsonOptions);
         }
 

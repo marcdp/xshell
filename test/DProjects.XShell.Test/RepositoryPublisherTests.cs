@@ -81,7 +81,7 @@ namespace DProjects.XShell.Test {
             var generation = Path.Combine(staging, "demo", "1.0.0." + hash);
             Directory.CreateDirectory(Path.Combine(generation, "scripts", "helpers"));
             var definition = new { version = "1.0.0", hash, package = new { publish = new[] { "/scripts/site.js", "/scripts/helpers/utility.js" } } };
-            File.WriteAllText(Path.Combine(generation, "index.json"), JsonSerializer.Serialize(new { id = "demo", definition.version, definition.hash, definition.package }));
+            File.WriteAllText(Path.Combine(generation, "index.json"), JsonSerializer.Serialize(new { type = "module", id = "demo", definition.version, definition.hash, definition.package }));
             var partial = Path.Combine(generation, "scripts", unexpected ? "unknown.js" : "site.js");
             File.WriteAllText(partial, "partial");
 
@@ -302,7 +302,7 @@ namespace DProjects.XShell.Test {
                 // Preserve the catalog when no authored metadata can replace the invalid tags.
                 var repository = Directory.CreateDirectory(Path.Combine(workspace.FullName, "repository")).FullName;
                 var catalogPath = Path.Combine(repository, "index.json");
-                var original = $$"""{ "label": "Existing", "tags": {{tags}}, "modules": {} }""";
+                var original = $$"""{ "type": "repository", "label": "Existing", "tags": {{tags}}, "modules": {} }""";
                 File.WriteAllText(catalogPath, original);
                 var publisher = new RepositoryPublisher();
                 var token = TestContext.Current.CancellationToken;
@@ -693,11 +693,11 @@ namespace DProjects.XShell.Test {
             var source = Path.Combine(workspace, $"source-{Guid.NewGuid():N}", id);
             Directory.CreateDirectory(source);
             var descriptor = Path.Combine(source, "index.json");
-            object configuration = new { id, version, label };
+            object configuration = new { type = "module", id, version, label };
             if (publish) {
                 Directory.CreateDirectory(Path.Combine(source, "nested"));
                 File.WriteAllText(Path.Combine(source, "nested", "file.txt"), "canonical");
-                configuration = new { id, version, label, package = new { publish = new[] { "/nested/file.txt" } } };
+                configuration = new { type = "module", id, version, label, package = new { publish = new[] { "/nested/file.txt" } } };
             }
             File.WriteAllText(descriptor, JsonSerializer.Serialize(configuration));
             var token = TestContext.Current.CancellationToken;

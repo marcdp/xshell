@@ -7,6 +7,8 @@ Implemented. Supersedes the HTML startup contract in [ADR-0006](0006-repository-
 
 [ADR-0022](0022-structured-application-configuration.md) supersedes the flattened contribution and Bootstrap version described here.
 
+[ADR-0024](0024-explicit-index-document-types.md) requires physical index discriminators and sets the current Bootstrap compatibility version.
+
 ## Context
 
 The stable host previously extracted startup inputs from XShell-specific HTML metadata. Parameters required a query-string round trip and typed

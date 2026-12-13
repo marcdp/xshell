@@ -1,5 +1,8 @@
+using System.Text.Json;
+
 using DProjects.Commands;
 using DProjects.Commands.Attributes;
+using DProjects.XShell.Services;
 using DProjects.XShell.Services.Modules;
 using DProjects.XShell.Services.Packaging;
 
@@ -32,9 +35,9 @@ namespace DProjects.XShell.Commands {
                 throw new InvalidOperationException("Source and output directories must not contain one another.");
             }
 
-            // A module index at the source root identifies an individual module.
+            // Classify the owning source index before discovering modules or opening the destination.
             cancellationToken.ThrowIfCancellationRequested();
-            var moduleIndexPath = ModuleIndex.FindIndex(sourcePath, allowRepositoryMetadata: true);
+            var moduleIndexPath = await FindModuleSourceAsync(sourcePath, cancellationToken);
             var metadata = moduleIndexPath == null ? await RepositoryIndexBuilder.ReadAuthoredMetadataAsync(sourcePath, cancellationToken) : null;
 
             // Pass the source location so publication can protect it before recovering staging.
@@ -56,6 +59,24 @@ namespace DProjects.XShell.Commands {
         }
 
         // methods private
+        private static async Task<string?> FindModuleSourceAsync(string sourcePath, CancellationToken cancellationToken) {
+            // Read only the source root discriminator and defer structure validation to the owning reader.
+            if (ModuleIndex.FindIndex(sourcePath) is not string path) return null;
+            var root = PhysicalPaths.ResolveLinks(new DirectoryInfo(sourcePath));
+            if (!PhysicalPaths.IsStrictlyInside(PhysicalPaths.ResolveLinks(new FileInfo(path)), root)) {
+                throw new InvalidOperationException($"Index '{path}' must be a file within its source directory.");
+            }
+            var index = await ModuleIndex.ReadIndexDocumentAsync(path, cancellationToken);
+            var type = index.ValueKind == JsonValueKind.Object && index.TryGetProperty("type", out var declared) && declared.ValueKind == JsonValueKind.String
+                ? declared.GetString() : null;
+            return type switch {
+                "module" => path,
+                "repository" when Path.GetFileName(path) == ModuleIndexFileNames.Json => null,
+                "repository" => throw new InvalidOperationException($"Authored repository index '{path}' must use strict index.json."),
+                "application" => throw new InvalidOperationException($"Application index '{path}' cannot be used as a Pack source. Select a module or source repository."),
+                _ => throw new InvalidOperationException($"Pack source index '{path}' must declare root-level type 'module' or 'repository'.")
+            };
+        }
         private static async Task<SourceModule[]> FindSourceModulesAsync(string sourcePath, string? moduleIndexPath, PackageBuilder builder, CancellationToken cancellationToken) {
             // a module index in the source directory takes precedence over its immediate children
             cancellationToken.ThrowIfCancellationRequested();

@@ -1,6 +1,7 @@
 {
 
     // module
+    "type": "module",
     "id": "xshell-diagnostics",
     "label": "XShell Diagnostics",
     "version": "0.9.0",

@@ -79,19 +79,25 @@ In particular:
   files with these names remain ordinary resources;
 - identify each module by the explicit `id` at the root of its index, including XShell in its reserved `xshell` directory. Author module
   indexes as `index.json` or `index.jsonc`. Generated descriptors use strict `index.json`;
-- keep module metadata, dependencies, packaging and generated inventories at the owning index root. Module indexes reject top-level
-  `modules` and `app`. Modules may contribute shared `xshell` settings without overriding framework metadata. Bootstrap assigns each
-  owning definition independently and composes the effective `app`, `modules` and `xshell` configuration;
+- keep identity, metadata, packaging and generated inventories at the owning index root. The framework index declares its base configuration
+  directly and rejects an inner `xshell` object. Ordinary module and application indexes contribute shared configuration through their `xshell`
+  objects. Module indexes reject top-level `modules` and `app`. Bootstrap assigns each ordinary definition independently and composes the selected
+  framework settings and later contributions into the effective `app`, `modules` and `xshell` configuration;
+- require a case-sensitive root-level `type` on every XShell index. Use `application`, `repository`, or `module`. The framework uses `module`
+  with the reserved `xshell` identity. Classify by declared type and owning context, and keep the discriminator out of effective configuration.
+  Ordinary resource files named `index.json` are outside this contract;
 - treat the application-root `index.json` as the authoritative browser startup configuration. It declares the root module, environment, ordered
   repository URLs, application parameters, and a deployment-specific `xshell` contribution. The stable host derives the mount from its own script URL and resolves relative
   repositories against it, independent of HTML metadata and current SPA routes. The host resolves and verifies the selected framework Bootstrap,
   which owns module index loading and effective configuration composition;
-- use the same structured `xshell` vocabulary in application and module indexes. Native server handlers publish structured fragments. Compose
+- use the same structured `xshell` contribution vocabulary in application and ordinary module indexes. Native server handlers publish structured fragments. Compose
   independent handler settings with conflict detection, then apply explicit application settings. Bootstrap uses the generic object and array merge
   for the application index as the final authored layer. Preserve deployment resource strings and protect generated framework and repository
   metadata, the selected runtime entry point, and Identity Provider registration ownership;
 - keep the selected root module distinct from `config.app` and from the composed application;
 - keep the host-fixed effective `/_assets` namespace and `xshell.assets.basePath` semantics aligned with ADR-0001;
+- complete conventional resolver rules after authored configuration composition by filling omitted fields. Explicit authored values take precedence.
+  Preserve the selected framework runtime entry and the ownership and collision checks for exact inventory-derived declarations;
 - do not describe authored `configUrl` values as browser dependency discovery in the active repository-driven bootstrap;
 - keep module `defaults.component` and `defaults.page` separate from global `xshell.ui` infrastructure;
 - treat Areas as navigation contexts composed from module contributions, not as module instances;

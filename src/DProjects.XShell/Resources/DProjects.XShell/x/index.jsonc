@@ -1,6 +1,7 @@
 {
 
     // module
+    "type": "module",
     "id": "x",
     "label": "X module",
     "description": "Lorem ipsum",

@@ -85,7 +85,7 @@ test("optional x-logs contributions compose with Diagnostics Runtime and keep th
         return { ...entry, manifest: normalizeConfiguration(authored, entry) };
     };
     const diagnostics = module("xshell-diagnostics"), logs = module("x-logs");
-    const framework = { name: "xshell", manifest: { xshell: { resolver: { esm: { xshell: { src: "/xshell.js" } } } } } };
+    const framework = { name: "xshell", manifest: { resolver: { esm: { xshell: { src: "/xshell.js" } } } } };
     const existing = ["runtime", "errors", "bus", "tasks"];
 
     // Compose and initialize Menus and Areas for each combination of optional modules.

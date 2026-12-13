@@ -15,7 +15,7 @@ namespace DProjects.XShell.Services {
         // fields
         internal const string Key = "DProjects.XShell.XShellConfigurationContributions";
         private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
-        private static readonly string[] FrameworkFields = ["id", "version", "label", "description", "copyright", "icon", "tags", "dependencies",
+        private static readonly string[] FrameworkFields = ["type", "id", "version", "label", "description", "copyright", "icon", "tags", "dependencies",
             "requires", "defaults", "params", "package", "files", "hash", "builtAt", "configUrl", "repositoryId", "modules", "app", "xshell",
             "assetsUrl", "assetsPath", "assetsBasePath"];
         private readonly Dictionary<string, Contribution> mMembers = new(StringComparer.Ordinal);
@@ -133,7 +133,7 @@ namespace DProjects.XShell.Services {
                 if (IsUnsafeKey(key) || !IsSafeValue(value)) throw new ServerConfigurationException($"{field}: Expected JSON values with safe, unique property names.");
                 if (FrameworkFields.Contains(key)) throw new ServerConfigurationException($"{field}: '{key}' is framework-owned configuration.");
                 switch (key) {
-                    case "assets": ProtectMembers(value, field, key, ["url", "path", "basePath", "hash", "integrity"]); break;
+                    case "assets": ProtectMembers(value, field, key, ["url", "path", "basePath", "hash", "size", "integrity"]); break;
                     case "serviceWorker": ProtectMembers(value, field, key, ["mappings"]); break;
                     case "resolver":
                         ProtectMembers(value, field, key, []);

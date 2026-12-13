@@ -1,5 +1,6 @@
 {
     // Module
+    "type": "module",
     "id": "x-logs",
     "label": "x-logs",
     "version": "0.9.0",

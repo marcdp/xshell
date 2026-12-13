@@ -19,7 +19,7 @@ namespace DProjects.XShell.Test {
         public void Production_UsesDefaultsForOmittedAndNonStringDescriptiveFields() {
             // A published catalog can omit descriptive fields and tags. Preserve the strings it supplies.
             var index = RepositoryIndexBuilder.ParseProduction("""
-                { "id": 123, "label": "Existing", "description": null, "author": [], "website": false, "modules": {} }
+                { "type": "repository", "id": 123, "label": "Existing", "description": null, "author": [], "website": false, "modules": {} }
                 """);
 
             Assert.Equal(default(RepositoryMetadata) with { Label = "Existing" }, index.Metadata);
@@ -145,25 +145,28 @@ namespace DProjects.XShell.Test {
             }
         }
         [Theory]
-        [InlineData("{}", "modules")]
+        [InlineData("""{"type":"repository"}""", "modules")]
+        [InlineData("""{"modules":{}}""", "root-level type 'repository'")]
+        [InlineData("""{"type":null,"modules":{}}""", "root-level type 'repository'")]
+        [InlineData("""{"type":"application","modules":{}}""", "root-level type 'repository'")]
         [InlineData("[]", "contain an object")]
-        [InlineData("""{"modules":{"Demo":{"versions":{}}}}""", "module id")]
-        [InlineData("""{"modules":{"demo":{"url":"demo/index.json"}}}""", "Incompatible legacy repository index")]
-        [InlineData("""{"modules":{"demo":{"versions":[]}}}""", "versions")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{}}}}}""", "baseUrl")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/index.json","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dependencies":{}}}}}}""", "Incompatible legacy repository index")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"}}}}}""", "dependencies")]
-        [InlineData("""{"modules":{"demo":{"versions":{"bad":{"baseUrl":"demo/bad.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"files":[{"path":"/index.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"}]}}}}}""", "semantic version")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.bad/","dependencies":{},"files":[{"path":"/index.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"}]}}}}}""", "hexadecimal hash")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{"x":[]},"files":[{"path":"/index.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"}]}}}}}""", "invalid dependency")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{"x":"latest"},"files":[{"path":"/index.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"}]}}}}}""", "invalid dependency")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"files":[]}}}}}""", "must list /index.json")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"files":[{"path":"/index.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"},{"path":"/module.zip","size":10,"hash":"invalid"}]}}}}}""", "invalid published file metadata")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"files":[{"path":"/index.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"},{"path":"/a/%2e.txt","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"}]}}}}}""", "invalid published file metadata")]
-        [InlineData("""{"modules":{"demo":{"versions":{},"latest":"1.0.0"}}}""", "unexpected properties")]
-        [InlineData("""{"modules":{},"modules":{}}""", "invalid JSON")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{},"1.0.0":{}}}}}""", "invalid JSON")]
-        [InlineData("""{"modules":{},}""", "invalid JSON")]
+        [InlineData("""{"type":"repository","modules":{"Demo":{"versions":{}}}}""", "module id")]
+        [InlineData("""{"type":"repository","modules":{"demo":{"url":"demo/index.json"}}}""", "Incompatible legacy repository index")]
+        [InlineData("""{"type":"repository","modules":{"demo":{"versions":[]}}}""", "versions")]
+        [InlineData("""{"type":"repository","modules":{"demo":{"versions":{"1.0.0":{}}}}}""", "baseUrl")]
+        [InlineData("""{"type":"repository","modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/index.json","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dependencies":{}}}}}}""", "Incompatible legacy repository index")]
+        [InlineData("""{"type":"repository","modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"}}}}}""", "dependencies")]
+        [InlineData("""{"type":"repository","modules":{"demo":{"versions":{"bad":{"baseUrl":"demo/bad.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"files":[{"path":"/index.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"}]}}}}}""", "semantic version")]
+        [InlineData("""{"type":"repository","modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.bad/","dependencies":{},"files":[{"path":"/index.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"}]}}}}}""", "hexadecimal hash")]
+        [InlineData("""{"type":"repository","modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{"x":[]},"files":[{"path":"/index.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"}]}}}}}""", "invalid dependency")]
+        [InlineData("""{"type":"repository","modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{"x":"latest"},"files":[{"path":"/index.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"}]}}}}}""", "invalid dependency")]
+        [InlineData("""{"type":"repository","modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"files":[]}}}}}""", "must list /index.json")]
+        [InlineData("""{"type":"repository","modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"files":[{"path":"/index.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"},{"path":"/module.zip","size":10,"hash":"invalid"}]}}}}}""", "invalid published file metadata")]
+        [InlineData("""{"type":"repository","modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"files":[{"path":"/index.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"},{"path":"/a/%2e.txt","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"}]}}}}}""", "invalid published file metadata")]
+        [InlineData("""{"type":"repository","modules":{"demo":{"versions":{},"latest":"1.0.0"}}}""", "unexpected properties")]
+        [InlineData("""{"type":"repository","modules":{},"modules":{}}""", "invalid JSON")]
+        [InlineData("""{"type":"repository","modules":{"demo":{"versions":{"1.0.0":{},"1.0.0":{}}}}}""", "invalid JSON")]
+        [InlineData("""{"type":"repository","modules":{},}""", "invalid JSON")]
         [InlineData("""{/* comment */"modules":{}}""", "invalid JSON")]
         public void Production_RejectsMalformedIndexes(string json, string message) {
             // Verify that production rejects malformed indexes.
@@ -182,7 +185,7 @@ namespace DProjects.XShell.Test {
             // Verify that production rejects invalid generation hashes.
             var hash = new string(digit, length);
             var json = $$"""
-                { "modules": { "demo": { "versions": {
+                { "type":"repository","modules": { "demo": { "versions": {
                     "1.0.0": { "baseUrl": "demo/1.0.0.{{hash}}/", "dependencies": {}, "files": [{ "path": "/index.json", "size": 10, "hash": "{{FileHash}}" }, { "path": "/module.zip", "size": 10, "hash": "{{FileHash}}" }] }
                 } } } }
                 """;
@@ -201,7 +204,7 @@ namespace DProjects.XShell.Test {
         public void Production_RejectsNonCanonicalFileHashes(string hash) {
             // Verify that production rejects noncanonical module index hashes.
             var json = $$"""
-                { "modules": { "demo": { "versions": {
+                { "type":"repository","modules": { "demo": { "versions": {
                     "1.0.0": { "baseUrl": "demo/1.0.0.{{FirstHash}}/", "dependencies": {}, "files": [{ "path": "/index.json", "size": 10, "hash": "{{hash}}" }, { "path": "/module.zip", "size": 10, "hash": "{{FileHash}}" }] }
                 } } } }
                 """;
@@ -215,7 +218,7 @@ namespace DProjects.XShell.Test {
         public void Production_ReportsLegacyDescriptorPaths(string path) {
             // Report migration guidance even when a catalog also includes the current index.
             var json = $$"""
-                { "modules": { "demo": { "versions": {
+                { "type":"repository","modules": { "demo": { "versions": {
                     "1.0.0": { "baseUrl": "demo/1.0.0.{{FirstHash}}/", "dependencies": {}, "files": [
                         { "path": "/index.json", "size": 10, "hash": "{{FileHash}}" },
                         { "path": "/module.zip", "size": 10, "hash": "{{FileHash}}" },
@@ -236,7 +239,7 @@ namespace DProjects.XShell.Test {
         public void Production_RejectsGenerationDirectoriesOutsideTheExactLocalLayout(string url) {
             // Verify that production rejects generation directories outside the exact local layout.
             var json = $$"""
-                { "modules": { "demo": { "versions": {
+                { "type":"repository","modules": { "demo": { "versions": {
                     "1.0.0": { "baseUrl": {{JsonSerializer.Serialize(url)}}, "dependencies": {}, "files": [{ "path": "/index.json", "size": 10, "hash": "{{FileHash}}" }, { "path": "/module.zip", "size": 10, "hash": "{{FileHash}}" }] }
                 } } } }
                 """;

@@ -9,17 +9,15 @@ Publish `x-oidc` in the same repository catalog as other XShell modules. Add it 
 active Profile. Loading the module makes `esm:x-oidc:identity-provider` available. A deployment contributes one provider registration for
 each configured public client. Installing the module by itself leaves the list of available providers unchanged.
 
-For example, include this configuration in the application's existing manifest. Replace the example authority and client ID with the
+For example, include this configuration in the application root module's index. Replace the example authority and client ID with the
 values from your client registration.
 
 ```jsonc
 {
-    "modules": {
-        "your-app": {
-            "version": "1.0.0",
-            "dependencies": {"x-oidc": "module:x-oidc:0.9.0"}
-        }
-    },
+    "type": "module",
+    "id": "your-app",
+    "version": "1.0.0",
+    "dependencies": {"x-oidc": "module:x-oidc:0.9.0"},
     "xshell": {
         "services": {
             "identities": {

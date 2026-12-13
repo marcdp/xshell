@@ -66,8 +66,8 @@
     },
     "getAvailableModules": {
       "description": "Discovers available modules from configured repository catalogs in precedence order.",
-      "parameters": [{"name": "options", "type": "object", "description": "Optional object with an AbortSignal in signal."}],
-      "returns": {"type": "any", "description": "Promise resolving to an object containing modules sorted by ID (each with id, repository and the catalog url), and the loadedRepositories and failedRepositories counts."}
+      "parameters": [{"name": "options", "type": "object", "description": "Optional AbortSignal in signal. Set includeSizes to true to include module sizes and totals for the physical file inventories in each catalog."}],
+      "returns": {"type": "any", "description": "Promise resolving to an object containing modules sorted by ID and the loadedRepositories and failedRepositories counts. Each entry has id, repository and the catalog url. With includeSizes, entries include size and the result includes repositorySizes indexed by configured position. Sizes are bytes or null when unknown."}
     },
     "getRepository": {
       "description": "Reads the catalog at one configured repository position.",
