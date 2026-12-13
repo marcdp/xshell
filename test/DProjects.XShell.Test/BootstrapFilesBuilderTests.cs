@@ -236,7 +236,7 @@ namespace DProjects.XShell.Test {
                     .Where(path => Path.GetExtension(path) is ".json" or ".js")
                     .ToDictionary(path => "/repo/" + Path.GetRelativePath(repository, path).Replace('\\', '/'), File.ReadAllText);
                 File.Copy(Path.Combine(GetBootstrapPath(), "index.js"), Path.Combine(directory.FullName, "bootstrap.js"));
-                var options = new AppMiddleware.Options { Module = "module:app:latest", Repositories = ["/repo/index.json"] };
+                var options = new AppMiddleware.Options { Root = "module:app:latest", Repositories = ["/repo/index.json"] };
                 routes["/index.json"] = System.Text.Encoding.UTF8.GetString(BootstrapFilesBuilder.BuildApplicationIndex(options, "Production", new()));
                 File.WriteAllText(Path.Combine(directory.FullName, "routes.json"), JsonSerializer.Serialize(routes));
                 var harness = Path.Combine(directory.FullName, "harness.mjs");
@@ -322,7 +322,7 @@ namespace DProjects.XShell.Test {
                 if (secondVersions != null) {
                     indexes["/second/index.json"] = new { type = "repository", modules = new { xshell = new { versions = JsonSerializer.Deserialize<JsonElement>(secondVersions) } } };
                 }
-                var options = new AppMiddleware.Options { Module = "module:app:1.0.0", Repositories = indexes.Keys.ToArray() };
+                var options = new AppMiddleware.Options { Root = "module:app:1.0.0", Repositories = indexes.Keys.ToArray() };
                 File.WriteAllBytes(Path.Combine(directory, "index.json"), BootstrapFilesBuilder.BuildApplicationIndex(options, "Development", new()));
                 File.WriteAllText(Path.Combine(directory, "input.json"), JsonSerializer.Serialize(new { indexes }));
                 File.WriteAllText(Path.Combine(directory, "harness.mjs"), """

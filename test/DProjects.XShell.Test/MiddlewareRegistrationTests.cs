@@ -166,7 +166,7 @@ namespace DProjects.XShell.Test {
                     Declaration(typeof(ExampleMiddleware)),
                     Declaration(typeof(ExampleMiddleware)),
                     Declaration(typeof(DProjects.XShell.Middlewares.AppMiddleware),
-                        """{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"]}""")
+                        """{"root":"module:x-demo:0.9.0","repositories":["/repository/index.json"]}""")
                 ]);
                 var builder = CreateBuilder();
                 builder.Services.AddSingleton<ActivationLog>();

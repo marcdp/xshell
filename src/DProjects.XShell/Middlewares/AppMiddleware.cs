@@ -19,7 +19,7 @@ namespace DProjects.XShell.Middlewares {
 
         // inner classes
         public sealed class Options {
-            public string Module { get; init; } = "";
+            public string Root { get; init; } = "";
             public string Description { get; init; } = "";
             public string[] Repositories { get; init; } = [];
             public Dictionary<string, string> Params { get; init; } = new();
@@ -133,8 +133,8 @@ namespace DProjects.XShell.Middlewares {
         // methods private
         private static void Validate(Options options) {
             // Use fixed diagnostics that do not disclose configured values.
-            if (!ModuleReference().IsMatch(options.Module ?? "")) {
-                throw new ServerConfigurationException("AppMiddleware options.module is required and must be a module reference, for example module:x-demo:0.9.0.");
+            if (!ModuleReference().IsMatch(options.Root ?? "")) {
+                throw new ServerConfigurationException("AppMiddleware options.root is required and must be a module reference, for example module:x-demo:0.9.0.");
             }
             if (options.Repositories == null || options.Repositories.Length == 0 || options.Repositories.All(string.IsNullOrWhiteSpace)) {
                 throw new ServerConfigurationException("AppMiddleware options.repositories must list at least one repository index URL, for example /repository/index.json.");

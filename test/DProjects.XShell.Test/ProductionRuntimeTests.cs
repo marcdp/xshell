@@ -128,7 +128,7 @@ namespace DProjects.XShell.Test {
                                 .Replace("script-src 'self'", $"script-src 'self' {origin}", StringComparison.Ordinal);
                         }
                         var options = new AppMiddleware.Options {
-                            Module = $"module:{app.Module}:{app.Version}", Repositories = [repositoryUrl], ContentSecurityPolicy = csp,
+                            Root = $"module:{app.Module}:{app.Version}", Repositories = [repositoryUrl], ContentSecurityPolicy = csp,
                             Params = new Dictionary<string, string> { ["integration"] = "packed + static" }
                         };
                         var services = new JsonObject {

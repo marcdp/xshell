@@ -805,7 +805,8 @@ function createModuleSelection({ app, modules }, profileId) {
             const definition = await loadModuleIndex(module, signal);
             signal?.throwIfAborted();
             return { definition, dependencies: module.dependencies, repository, repositoryPosition: module.repositoryPosition,
-                assetsUrl: module.assetsUrl, configUrl: module.indexUrl };
+                assetsUrl: module.assetsUrl, configUrl: module.indexUrl,
+                ...(module.assetsSize === undefined ? {} : { assetsSize: module.assetsSize }) };
         },
 
         async resolveInstallation(id, { signal } = {}) {

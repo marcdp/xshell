@@ -94,7 +94,7 @@ namespace DProjects.XShell.Test {
                         "handler": "DProjects.XShell.Middlewares.AppMiddleware",
                         "path": "/demo",
                         "options": {
-                            "module": "module:x-demo:^0.9.0", "description": "Demo",
+                            "root": "module:x-demo:^0.9.0", "description": "Demo",
                             "params": { "tenant": "North", "mode": "a=b", },
                             "repositories": ["./catalog/index.json", "https://example.test/index.json"],
                             "contentSecurityPolicy": "default-src 'none'", "unhandledPrefixes": ["/external/"],
@@ -119,7 +119,7 @@ namespace DProjects.XShell.Test {
             var config = await file.LoadAsync();
 
             var app = (AppMiddleware.Options)ServerConfigurationLoader.Deserialize(config.Middlewares[0].Options, typeof(AppMiddleware.Options));
-            Assert.Equal("module:x-demo:^0.9.0", app.Module);
+            Assert.Equal("module:x-demo:^0.9.0", app.Root);
             Assert.Equal("/demo", config.Middlewares[0].Path);
             Assert.Equal("Demo", app.Description);
             Assert.Equal("North", app.Params["tenant"]);

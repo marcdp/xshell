@@ -205,6 +205,10 @@ namespace DProjects.XShell.Services {
                 property.Name.Equals("client", StringComparison.OrdinalIgnoreCase))) {
                 throw new ServerConfigurationException($"{field}.options.client has been removed. Use options.xshell with nested configuration objects.");
             }
+            if (type == typeof(Middlewares.AppMiddleware) && options.EnumerateObject().Any(property =>
+                property.Name.Equals("module", StringComparison.OrdinalIgnoreCase))) {
+                throw new ServerConfigurationException($"{field}.options.module has been renamed. Use options.root for the root module reference.");
+            }
             var parameters = constructors[0].GetParameters().Select(parameter => parameter.ParameterType).ToArray();
             if (parameters.Count(parameter => parameter == typeof(RequestDelegate)) != 1 ||
                 parameters.Count(parameter => parameter.IsAssignableFrom(typeof(RequestDelegate))) != 1) {

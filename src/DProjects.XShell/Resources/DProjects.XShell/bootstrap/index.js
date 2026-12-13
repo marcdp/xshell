@@ -107,12 +107,15 @@ async function loadApplicationIndex(appBaseUrl) {
     if (Object.hasOwn(application, "client")) {
         throw new Error("Application index client has been removed. Use a structured xshell contribution.");
     }
-    if (Object.keys(application).some(key => !["type", "module", "environment", "repositories", "params", "xshell"].includes(key))) {
-        throw new Error("Invalid application index. Expected module, environment and repositories, with optional params and xshell.");
+    if (Object.hasOwn(application, "module")) {
+        throw new Error("Application index module has been renamed. Use root for the root module reference.");
     }
-    const { module, environment, repositories, params = {}, xshell = {} } = application;
-    if (typeof module !== "string" || module !== module.trim()) throw new Error("Invalid application root module reference.");
-    const { version } = parseModuleReference(module);
+    if (Object.keys(application).some(key => !["type", "root", "environment", "repositories", "params", "xshell"].includes(key))) {
+        throw new Error("Invalid application index. Expected root, environment and repositories, with optional params and xshell.");
+    }
+    const { root, environment, repositories, params = {}, xshell = {} } = application;
+    if (typeof root !== "string" || root !== root.trim()) throw new Error("Invalid application root module reference.");
+    const { version } = parseModuleReference(root);
     matches("0.0.0", version);
     if (typeof environment !== "string" || !environment.trim()) throw new Error("Application environment must be a non-empty string.");
     if (!Array.isArray(repositories) || !repositories.length) throw new Error("Application repositories must be a non-empty array of index URLs.");
@@ -134,7 +137,7 @@ async function loadApplicationIndex(appBaseUrl) {
         }
         return url.href;
     });
-    return { module, environment, repositoryUrls, params, xshell };
+    return { root, environment, repositoryUrls, params, xshell };
 }
 
 function resolvePublishedUrl(baseUrl, path) {
@@ -382,11 +385,11 @@ async function main() {
     try {
         const appBaseUrl = new URL("./", import.meta.url).href;
         const appBasePath = new URL(appBaseUrl).pathname.replace(/\/+$/, "");
-        const { module, environment, repositoryUrls, params, xshell } = await loadApplicationIndex(appBaseUrl);
+        const { root, environment, repositoryUrls, params, xshell } = await loadApplicationIndex(appBaseUrl);
         timings.record("application index loaded");
         const { repositories, resolveVersion } = await loadRepositories(repositoryUrls);
         timings.record("repositories loaded");
-        const graph = resolveRootGraph(module, resolveVersion);
+        const graph = resolveRootGraph(root, resolveVersion);
         timings.record("modules versions loaded");
 
         // A Production application must use immutable generations throughout the root graph.

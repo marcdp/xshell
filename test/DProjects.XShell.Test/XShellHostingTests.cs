@@ -46,7 +46,7 @@ namespace DProjects.XShell.Test {
                     Handler = typeof(AppMiddleware).FullName!,
                     Path = appBasePath,
                     Options = JsonSerializer.SerializeToElement(new {
-                        module = "module:x-demo:0.9.0",
+                        root = "module:x-demo:0.9.0",
                         @params = startupParams ?? new(), xshell = xshell ?? new(),
                         repositories = repositories ?? [appBasePath + "/_repositories/xshell/index.json"],
                         unhandledPrefixes = unhandledPrefixes ?? new AppMiddleware.Options().UnhandledPrefixes
@@ -443,14 +443,14 @@ namespace DProjects.XShell.Test {
 
             // Only the browser-facing inputs and merged client contributions are serialized.
             var json = new UTF8Encoding(false, true).GetString(bytes);
-            Assert.StartsWith("{\n  \"type\": \"application\",\n  \"module\": \"module:x-demo:0.9.0\",\n", json.ReplaceLineEndings("\n"));
+            Assert.StartsWith("{\n  \"type\": \"application\",\n  \"root\": \"module:x-demo:0.9.0\",\n", json.ReplaceLineEndings("\n"));
             Assert.DoesNotContain("directory", json);
             Assert.DoesNotContain("DProjects.XShell.Test", json);
             using var document = JsonDocument.Parse(json);
             var startup = document.RootElement;
-            Assert.Equal(["type", "module", "environment", "repositories", "params", "xshell"], startup.EnumerateObject().Select(property => property.Name));
+            Assert.Equal(["type", "root", "environment", "repositories", "params", "xshell"], startup.EnumerateObject().Select(property => property.Name));
             Assert.Equal("application", startup.GetProperty("type").GetString());
-            Assert.Equal("module:x-demo:0.9.0", startup.GetProperty("module").GetString());
+            Assert.Equal("module:x-demo:0.9.0", startup.GetProperty("root").GetString());
             Assert.Equal("Development", startup.GetProperty("environment").GetString());
             Assert.Equal(repositories, startup.GetProperty("repositories").EnumerateArray().Select(repository => repository.GetString()));
             Assert.Equal("música & + \"quoted\"", startup.GetProperty("params").GetProperty("España").GetString());

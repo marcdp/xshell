@@ -36,13 +36,13 @@ test("Modules prepares and persists the highest stable version in configured pre
     const saved = useSelection(t);
     const first = "https://first.test/index.json", second = "https://second.test/index.json";
     const nodes = {
-        [first]: { modules: {
+        [first]: { type: "repository", modules: {
             addon: { versions: Object.fromEntries(["1.9.0", "1.10.0", "2.0.0-rc.1"].map(version => [version, generation("addon/" + version)])) },
             fallback: { versions: { "1.0.0-rc.1": generation("fallback/preview") } },
             orders: { versions: { "1.0.0": generation("orders/1.0.0") } },
             xshell: { versions: { "1.0.0": generation("xshell/1.0.0") } }
         } },
-        [second]: { modules: {
+        [second]: { type: "repository", modules: {
             addon: { versions: { "3.0.0": generation("addon/3.0.0") } },
             fallback: { versions: { "1.0.0": generation("fallback/1.0.0") } }
         } }
@@ -110,7 +110,7 @@ test("Modules requires fresh confirmation when the generation directory or manif
     const versions = { "1.0.0": current };
     const fetch = t.mock.method(globalThis, "fetch", async url => {
         assert.equal(url, repository.url);
-        return Response.json({ modules: { addon: { versions } } });
+        return Response.json({ type: "repository", modules: { addon: { versions } } });
     });
     const config = { app: { id: "orders", basePath: "/app", baseUrl, repositories: [repository] } };
     const modules = new Modules({ config, moduleSelection: createModuleSelection(config) });
@@ -156,10 +156,10 @@ test("Modules inspects only the requested repository descriptor and its indexed 
     const dependencies = { x: "module:x:latest" };
     const definition = { label: "Add-on", version: "1.0.0", files: [{ path: "/index.js", size: 12, hash: "a".repeat(64) }] };
     const responses = new Map([
-        [repository.url, { modules: { addon: { versions: {
+        [repository.url, { type: "repository", modules: { addon: { versions: {
             "1.0.0": generation("addon/1.0.0", dependencies), "2.0.0": generation("addon/2.0.0")
         } } } }],
-        [manifestUrl, { id: "addon", ...definition }]
+        [manifestUrl, { type: "module", id: "addon", ...definition }]
     ]);
     const fetch = t.mock.method(globalThis, "fetch", async url => {
         assert.ok(responses.has(url), `Unexpected request: ${url}`);
@@ -190,11 +190,11 @@ test("Modules reads only the selected catalog and retains its configured identit
     const modules = services.resolve("modules");
     const request = new AbortController();
     const fetch = t.mock.method(globalThis, "fetch", async url => {
-        if (url === first.url) return Response.json({ modules: {} });
+        if (url === first.url) return Response.json({ type: "repository", modules: {} });
         assert.equal(url, secondUrl);
         return Response.json({
             id: "new-advertised-id", label: "Fresh label", description: "Products", author: "Example", website: "https://example.test/",
-            icon: "x-module", tags: ["catalog", "ui"], modules: {
+            type: "repository", icon: "x-module", tags: ["catalog", "ui"], modules: {
                 xshell: { versions: { "1.0.0": generation("xshell/1.0.0") } },
                 orders: { versions: { "1.9.0": generation("../orders/1.9.0"), "1.10.0": generation("../orders/1.10.0"),
                     "2.0.0-rc.1": generation("../orders/2.0.0-rc.1") } },
@@ -238,7 +238,7 @@ test("Modules rejects unavailable and invalid catalogs and honors repository req
         () => { throw new TypeError("Network unavailable"); },
         () => new Response(null, { status: 503 }),
         () => new Response("broken JSON"),
-        () => Response.json({ modules: [] }),
+        () => Response.json({ type: "repository", modules: [] }),
         () => Response.json({ id: "missing-modules" })
     ];
     const fetch = t.mock.method(globalThis, "fetch", async (requested, { signal }) => {
@@ -265,11 +265,11 @@ test("Modules inspects the chosen repository generation without fallback and kee
     const production = { baseUrl: `addon/1.0.0.${hash}/`, dependencies: {}, files: [physicalFile("/index.json", integrity), physicalFile("/module.zip", integrity)] };
     const secondManifest = new URL(production.baseUrl + "index.json", second.url).href;
     const responses = new Map([
-        [first.url, { modules: { addon: { versions: { "2.0.0": generation("addon/2.0.0") } },
+        [first.url, { type: "repository", modules: { addon: { versions: { "2.0.0": generation("addon/2.0.0") } },
             missing: { versions: { "1.0.0": generation("missing/1.0.0") } } } }],
-        [second.url, { id: first.id, label: "Secondary now", modules: { addon: { versions: { "1.0.0": production } } } }],
-        [firstManifest, { id: "addon", version: "2.0.0", files: [] }],
-        [secondManifest, { id: "addon", version: "1.0.0", hash, files: [], label: "Alternate add-on" }]
+        [second.url, { type: "repository", id: first.id, label: "Secondary now", modules: { addon: { versions: { "1.0.0": production } } } }],
+        [firstManifest, { type: "module", id: "addon", version: "2.0.0", files: [] }],
+        [secondManifest, { type: "module", id: "addon", version: "1.0.0", hash, files: [], label: "Alternate add-on" }]
     ]);
     production.files[0].size = Buffer.byteLength(JSON.stringify(responses.get(secondManifest)));
     const fetch = t.mock.method(globalThis, "fetch", async url => {
@@ -282,6 +282,7 @@ test("Modules inspects the chosen repository generation without fallback and kee
 
     const preferred = await modules.getRepositoryModule("addon");
     assert.equal(preferred.definition.version, "2.0.0");
+    assert.equal(Object.hasOwn(preferred, "assetsSize"), false);
     assert.equal(preferred.repositoryPosition, 0);
     assert.strictEqual(preferred.repository, first);
     assert.deepEqual(paths(), [first.url, second.url, firstManifest]);
@@ -294,6 +295,7 @@ test("Modules inspects the chosen repository generation without fallback and kee
     assert.equal(alternate.repositoryPosition, 1);
     assert.deepEqual(alternate.repository, { ...second, label: "Secondary now", tags: [] });
     assert.equal(alternate.configUrl, secondManifest);
+    assert.equal(alternate.assetsSize, production.files[1].size);
     assert.deepEqual(paths(), [second.url, secondManifest]);
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments[1]), [{ signal: request.signal }, { signal: request.signal, integrity }]);
     fetch.mock.resetCalls();

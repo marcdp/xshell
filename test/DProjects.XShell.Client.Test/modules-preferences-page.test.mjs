@@ -128,21 +128,19 @@ test("activating an installed, saved or available module opens its stacked detai
 
 test("module details show effective metadata, inventoried files and the ZIP download size", async t => {
     const zip = "https://example.test/packages/orders/module.zip";
-    const fetch = t.mock.method(globalThis, "fetch", async () => new Response(null, { headers: { "content-length": "120" } }));
+    const fetch = t.mock.method(globalThis, "fetch", async () => assert.fail("Unexpected size request"));
     const state = { ...structuredClone(ModuleDetailsPage.state), id: "orders" };
     const page = {};
     const config = { app: { repositories: [first] }, modules: { orders: {
         version: "1.0.0", label: "Orders", description: "Ordering", tags: ["business"], repositoryId: first.id,
-        configUrl: "https://example.test/packages/orders/index.json", assets: { path: "/_assets/orders/1.0.0.hash", url: zip },
+        configUrl: "https://example.test/packages/orders/index.json", assets: { path: "/_assets/orders/1.0.0.hash", url: zip, size: 120 },
         dependencies: { x: "module:x:latest" }, files: [
             { path: "/_assets/orders/1.0.0.hash/pages/index.js", size: 400 },
             { path: "/_assets/orders/1.0.0.hash/empty.txt", size: 0 }
         ]
     } } };
     const controller = ModuleDetailsPage.controller({ state, page, config });
-    const archive = t.mock.method(controller, "readArchiveSize");
     await controller.readDetails();
-    await archive.mock.calls[0].result;
     assert.equal(page.label, "Orders");
     assert.equal(state.details.repositoryUrl, first.url);
     assert.equal(state.details.repositoryPosition, 0);
@@ -152,9 +150,13 @@ test("module details show effective metadata, inventoried files and the ZIP down
     assert.deepEqual(state.details.dependencies, [{ id: "x", reference: "module:x:latest" }]);
     assert.deepEqual(state.details.files, [{ path: "pages/index.js", size: 400 }, { path: "empty.txt", size: 0 }]);
     assert.equal(state.details.fileSize, 400);
-    assert.equal(state.archiveSize, 120);
-    assert.equal(fetch.mock.callCount(), 1);
-    assert.deepEqual([fetch.mock.calls[0].arguments[0], fetch.mock.calls[0].arguments[1].method], [zip, "HEAD"]);
+    assert.equal(state.details.archiveSize, 120);
+
+    delete config.modules.orders.assets.size;
+    await controller.readDetails();
+    assert.equal(state.details.archiveSize, null);
+    assert.equal(state.details.fileSize, 400);
+    assert.equal(fetch.mock.callCount(), 0);
 });
 
 test("module details use a specified repository even for an active ID and cancel on unload", async t => {
@@ -163,11 +165,13 @@ test("module details use a specified repository even for an active ID and cancel
         orders: { label: "Active orders", version: "2.0.0", repositoryId: first.id }
     } };
     const repositoryResponse = { definition: { label: "Repository orders", version: "1.0.0" },
+        assetsUrl: "https://example.test/first/orders/1.0.0/module.zip", assetsSize: 64,
         repository: { ...first, label: "Current repository" }, repositoryPosition: 0 };
     const modules = { getRepositoryModule: t.mock.fn(async () => repositoryResponse) };
     const controller = ModuleDetailsPage.controller({ state, page: {}, config, modules });
     await controller.readDetails();
     assert.equal(state.details.version, "1.0.0");
+    assert.equal(state.details.archiveSize, 64);
     assert.equal(state.details.repositoryPosition, 0);
     assert.equal(state.details.repositoryUrl, first.url);
     assert.equal(state.details.repositoryLabel, `Current repository (${first.id})`);
@@ -244,10 +248,10 @@ test("Modules Preferences lists only uninstalled modules in alphabetical order u
     ] });
     const {state, fetch, completed} = loadPage(t, [first, second], async url => {
         if (url === first.url) return pending.promise;
-        if (url === alphaIndex) return Response.json({ id: "alpha", version: "1.0.0", files: [
+        if (url === alphaIndex) return Response.json({ type: "module", id: "alpha", version: "1.0.0", files: [
             { path: "/index.html", size: 31, hash }, { path: "/icon.png", size: 450, hash }
         ] });
-        if (url === second.url) return Response.json({ modules: {
+        if (url === second.url) return Response.json({ type: "repository", modules: {
             beta: { versions: {
                 "1.0.0": packed("beta", "1.0.0", 256),
                 "0.9.0": packed("beta", "0.9.0", 100, [{ path: "/preview.png", size: 64, hash }])
@@ -263,7 +267,7 @@ test("Modules Preferences lists only uninstalled modules in alphabetical order u
     assert.match(state.availableModulesMessage, /loading/i);
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [first.url, second.url]);
 
-    pending.resolve(Response.json({id: "ignored-catalog-id", modules: {
+    pending.resolve(Response.json({type: "repository", id: "ignored-catalog-id", modules: {
         xshell: developmentModule("xshell"), x: developmentModule("x"), "x-test": developmentModule("x-test"),
         shared: developmentModule("../shared"), alpha: developmentModule("/modules/alpha")
     }}));
@@ -286,9 +290,9 @@ test("Modules Preferences keeps successful catalog results when other indexes fa
         () => { throw new TypeError("Network unavailable"); },
         () => new Response(null, {status: 503}),
         () => new Response("broken JSON"),
-        () => Response.json({modules: []}),
-        () => Response.json({modules: {invalid: {url: "javascript:void(0)"}}}),
-        () => Response.json({modules: {available: developmentModule("available")}})
+        () => Response.json({type: "repository", modules: []}),
+        () => Response.json({type: "repository", modules: {invalid: {url: "javascript:void(0)"}}}),
+        () => Response.json({type: "repository", modules: {available: developmentModule("available")}})
     ];
     const repositories = responses.map((_, index) => ({id: `repo-${index}`, url: `https://example.test/${index}/index.json`}));
     const {state, completed} = loadPage(t, repositories, url => responses[repositories.findIndex(repo => repo.url === url)]?.() ?? new Response(null, { status: 404 }));
@@ -311,7 +315,7 @@ test("Modules Preferences distinguishes an empty list from unavailable catalogs"
     });
 
     await t.test("only installed modules are advertised and an empty catalog has zero bytes", async t => {
-        const {state, completed} = loadPage(t, [first, second], async url => Response.json({modules: url === first.url ? {x: developmentModule("x")} : {}}));
+        const {state, completed} = loadPage(t, [first, second], async url => Response.json({type: "repository", modules: url === first.url ? {x: developmentModule("x")} : {}}));
         await completed;
         assert.deepEqual(state.availableModules, []);
         assert.deepEqual(state.repositories.map(repo => repo.size), [null, 0]);
@@ -331,7 +335,7 @@ test("Modules Preferences cancels discovery when the Page is unloaded", async t 
     const {state, controller, fetch, completed} = loadPage(t, [first], () => pending.promise);
     controller.unload();
     assert.equal(fetch.mock.calls[0].arguments[1].signal.aborted, true);
-    pending.resolve(Response.json({modules: {available: developmentModule("available")}}));
+    pending.resolve(Response.json({type: "repository", modules: {available: developmentModule("available")}}));
     await completed;
     assert.deepEqual(state.availableModules, []);
 });

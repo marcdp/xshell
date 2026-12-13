@@ -42,6 +42,10 @@ async function verifyModulesPreferences() {
             getRepository(position) { reads.push(position); return catalog.promise; },
             getRepositoryModule(id, options) {
                 reads.push([id, options.repositoryPosition]);
+                if (id === "packed" || id === "unknown") return {
+                    definition: { version: "2.0.0", files: [{ path: "/index.js", size: 1024 }] },
+                    assetsUrl: origin + "/packages/" + id + "/module.zip", assetsSize: id === "packed" ? 512 : undefined
+                };
                 return { definition: { label: "Catalog X", version: "2.0.0" }, repository: repositories[0], repositoryPosition: 0 };
             }
         },
@@ -67,7 +71,7 @@ async function verifyModulesPreferences() {
     const mount = async (name, query = "") => {
         const file = "/pages/preferences/" + name + ".js", src = path + file + query;
         const { default: definition } = await load("x" + file);
-        const Page = await createPageClassFromJsDefinition(src, context(name, file), definition);
+        const Page = await createPageClassFromJsDefinition(src, context(name, file), { ...definition });
         const page = new Page({ src, bus: services.bus, navigation: services.navigation });
         const host = Object.assign(document.createElement("x-page"), { page });
         host.setAttribute("src", src);
@@ -79,6 +83,19 @@ async function verifyModulesPreferences() {
     const dblclick = element => element.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, composed: true }));
     const enter = element => element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, composed: true }));
     const external = row => until(() => row.querySelector("x-anchor")?.shadowRoot?.querySelector("a[target='_blank']"), "Missing external index link");
+
+    // Render compressed and uncompressed sizes from the inspection result.
+    if (new URLSearchParams(location.search).has("detail-sizes")) {
+        const detail = await mount("modules-detail", "?id=packed&catalog=true");
+        const size = (host, label) => host.querySelector('x-datafield[label="' + label + '"]');
+        await until(() => size(detail, "Compressed file size")?.querySelector("x-file-size")?.shadowRoot?.textContent.trim() === "512 bytes",
+            "Compressed size did not render");
+        await until(() => size(detail, "Uncompressed file size")?.querySelector("x-file-size")?.shadowRoot?.textContent.trim() === "1.00 KB",
+            "Uncompressed size did not render");
+        const unknown = await mount("modules-detail", "?id=unknown&catalog=true");
+        await until(() => size(unknown, "Compressed file size")?.textContent.trim() === "Unavailable", "Missing compressed size did not render");
+        return;
+    }
 
     // The repository and module lists display known byte counts and preserve columns for missing data.
     const preferences = await mount("modules");
@@ -155,4 +172,8 @@ test("Modules Preferences renders repository inspection and isolates external li
 
 test("Modules Preferences renders the Size columns in repository and module lists", chromiumOnly, async () => {
     await runInChromium(verifyModulesPreferences, ["sizes"]);
+});
+
+test("Module Details renders inspected ZIP and resource sizes", chromiumOnly, async () => {
+    await runInChromium(verifyModulesPreferences, ["detail-sizes"]);
 });

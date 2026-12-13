@@ -1755,7 +1755,7 @@ async function runHostedCookbook({packed = false} = {}) {
         repositories.push(productionOrigin + "/repository/index.json");
     }
     const chartApp = {handler:"DProjects.XShell.Middlewares.AppMiddleware",
-        options:{module:`module:x-demo:${expected.get("x-demo").Version}`, repositories,
+        options:{root:`module:x-demo:${expected.get("x-demo").Version}`, repositories,
             params:{integration:"hosted + JSON"}, xshell:{services:{logger:{options:{provider:"console"}}},
                 resolver:{component:{"x:x-{name}":{cache:false}}, object:{"x-demo:/{path}":{cache:true}}}},
             contentSecurityPolicy:"default-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +

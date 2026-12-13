@@ -21,7 +21,7 @@ var configuration = new ServerConfiguration {
             Handler = "DProjects.XShell.Middlewares.AppMiddleware",
             Path = "/prefix",
             Options = System.Text.Json.JsonSerializer.SerializeToElement(new {
-                module = "module:x-demo:latest", repositories = new[] { "/repository/index.json" }
+                root = "module:x-demo:latest", repositories = new[] { "/repository/index.json" }
             })
         }
     ]
@@ -73,7 +73,7 @@ without a trailing slash. Use an empty base path for an origin-root app. Author 
 ```json
 {
   "type": "application",
-  "module": "module:x-demo:latest",
+  "root": "module:x-demo:latest",
   "environment": "Production",
   "repositories": ["./repository/index.json"]
 }
@@ -220,7 +220,7 @@ See [server authentication and access policies](../30-subsystems/65-server-authe
             "handler": "DProjects.XShell.Middlewares.AppMiddleware",
             "path": "/prefix",
             "options": {
-                "module": "module:x-demo:0.9.0",
+                "root": "module:x-demo:0.9.0",
                 "repositories": ["/repository/index.json"],
                 "params": { "tenant": "acme" },
                 "xshell": { "services": { "navigation": { "options": { "mode": "hash" } } } }
@@ -234,7 +234,7 @@ See [server authentication and access policies](../30-subsystems/65-server-authe
 
 | Option | Meaning |
 | --- | --- |
-| `module` | Required root module reference. |
+| `root` | Required root module reference. |
 | `repositories` | Required ordered repository index URLs. Supports application-relative, origin-relative, and absolute HTTP(S) URLs. |
 | `description` | Optional HTML description, empty by default. |
 | `params` | String map of application parameters, empty by default. |
@@ -251,7 +251,7 @@ Convert each former dotted path into successive object members. Update custom pu
 fragment. Deploy compatible Bootstrap 7 scripts together. The server generates the index automatically and static deployments provide it directly.
 Repository and module index contracts and the Service Worker mapping protocol are unchanged.
 
-To migrate the former server file, move `app.module`, `app.description`, and `app.params` into the application handler’s options. Move the former
+To migrate the former server file, move `app.module` to `options.root` and move `app.description` and `app.params` into the application handler’s options. Move the former
 `app.sources` list to `options.repositories`.
 Use the declaration’s `path` for the former `app.basePath`. Convert root-level `overrides` into a structured object under `options.xshell`. Move
 `server.contentSecurityPolicy` and `server.unhandledPrefixes` into the handler’s options. The strict loader rejects the old fields.

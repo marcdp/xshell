@@ -571,7 +571,7 @@ namespace DProjects.XShell.Test {
             // Configure the application fallback used by the endpoint precedence cases.
             return new() {
                 Handler = typeof(AppMiddleware).FullName!,
-                Options = JsonSerializer.SerializeToElement(new { module = "module:x-demo:0.9.0", repositories = new[] { "/repository/index.json" } })
+                Options = JsonSerializer.SerializeToElement(new { root = "module:x-demo:0.9.0", repositories = new[] { "/repository/index.json" } })
             };
         }
         private static ServerConfiguration.AuthOptions Auth() {

@@ -8,7 +8,7 @@ The application mount's `index.json` is the authoritative browser startup docume
 ```json
 {
   "type": "application",
-  "module": "module:shop:latest",
+  "root": "module:shop:latest",
   "environment": "Development",
   "repositories": ["/_repositories/xshell/index.json"],
   "params": { "tenant": "acme" },
@@ -19,11 +19,14 @@ The application mount's `index.json` is the authoritative browser startup docume
 | Property | Contract |
 | --- | --- |
 | `type` | Required case-sensitive string `application`. Identifies the physical startup document. |
-| `module` | Required root module reference. Supports an exact stable version, `latest`, a full caret requirement, or a full tilde requirement. |
+| `root` | Required root module reference. Supports an exact stable version, `latest`, a full caret requirement, or a full tilde requirement. |
 | `environment` | Required nonempty hosting environment string. |
 | `repositories` | Required nonempty ordered array of credential-free HTTP(S) index URLs ending in `index.json`. |
 | `params` | Optional object with string values and authored keys. Defaults to `{}`. |
 | `xshell` | Optional structured deployment contribution to `config.xshell` with native JSON values. Defaults to `{}`. |
+
+Rename the former `module` property to `root` in static indexes and `options.module` to `options.root` in server configuration.
+Both readers reject the obsolete property.
 
 The stable script derives the mount from its own module URL. Relative repository references resolve against that mount across all SPA routes.
 Repository-relative generation locations resolve against their repository index URLs. The application index declares what to start, repository

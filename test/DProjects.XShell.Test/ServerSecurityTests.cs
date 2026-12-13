@@ -351,7 +351,7 @@ namespace DProjects.XShell.Test {
             builder.AddXShell(new ServerConfiguration {
                 Middlewares = [new() {
                     Path = "/app", Handler = typeof(AppMiddleware).FullName!, Authorization = "host-only",
-                    Options = JsonSerializer.SerializeToElement(new { module = "module:x-demo:latest", repositories = new[] { "/repository/index.json" } })
+                    Options = JsonSerializer.SerializeToElement(new { root = "module:x-demo:latest", repositories = new[] { "/repository/index.json" } })
                 }]
             });
             await using var app = builder.Build();
@@ -376,7 +376,7 @@ namespace DProjects.XShell.Test {
                 await File.WriteAllTextAsync(path, """
                     {
                         "auth": {"authentication": {"schemes":{"key":{"handler":"DProjects.XShell.Services.Auth.Authentication.ApiKeyAuthentication","options":{"credentials":{"writer":{"secretHash":"HASH"}}}}}}},
-                        "middlewares":[{"handler":"DProjects.XShell.Middlewares.AppMiddleware","options":{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"]}}]
+                        "middlewares":[{"handler":"DProjects.XShell.Middlewares.AppMiddleware","options":{"root":"module:x-demo:0.9.0","repositories":["/repository/index.json"]}}]
                     }
                     """.Replace("HASH", hash, StringComparison.Ordinal), cancellation);
                 var (config, configuration) = await ServerConfigurationLoader.LoadAsync(path, cancellation);
@@ -390,7 +390,7 @@ namespace DProjects.XShell.Test {
                 var bootstrap = await client.GetStringAsync("/", cancellation);
                 var startup = await client.GetStringAsync("/index.json", cancellation);
                 using var index = JsonDocument.Parse(startup);
-                Assert.Equal("module:x-demo:0.9.0", index.RootElement.GetProperty("module").GetString());
+                Assert.Equal("module:x-demo:0.9.0", index.RootElement.GetProperty("root").GetString());
                 foreach (var document in new[] { bootstrap, startup }) {
                     Assert.DoesNotContain(hash, document);
                     Assert.DoesNotContain("secretHash", document);

@@ -90,7 +90,7 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
     const xshell = applicationXShell ?? { services: { temp: { options: { providers: {
         default: { implementation: "/providers/temp-http.js", options: { url: basePath + "/api/temp" } }
     } } } } };
-    const applicationIndex = { type: "application", module: root, environment, repositories, params, xshell };
+    const applicationIndex = { type: "application", root, environment, repositories, params, xshell };
     let config, imported, delegated, errorPage, notice;
     const phases = [];
     const listeners = [];
@@ -207,7 +207,7 @@ test("the Bootstrap URL anchors the application index and all repository URL for
 });
 
 test("invalid application indexes fail before repository discovery without reading HTML metadata", async () => {
-    const index = { type: "application", module: "module:app:latest", environment: "Development", repositories: [repositoryUrl] };
+    const index = { type: "application", root: "module:app:latest", environment: "Development", repositories: [repositoryUrl] };
     const fixtures = [
         [() => new Response(null, { status: 404 }), /Cannot load application index: HTTP 404/],
         [() => new Response(null, { status: 503 }), /Cannot load application index: HTTP 503/],
@@ -218,8 +218,10 @@ test("invalid application indexes fail before repository discovery without readi
         ...[undefined, null, 1, "Application", "repository", "framework"].map(type =>
             [() => Response.json({ ...index, type }), /type 'application'/]),
         ...[
-            [{ module: undefined }, /module reference/i], [{ module: "module:app:^1" }, /Invalid version requirement/],
-            [{ module: "module:APP:latest" }, /module reference/i], [{ environment: " " }, /environment/],
+            [{ root: undefined, module: index.root }, /module has been renamed. Use root/],
+            [{ module: null }, /module has been renamed. Use root/],
+            [{ root: undefined }, /module reference/i], [{ root: "module:app:^1" }, /Invalid version requirement/],
+            [{ root: "module:APP:latest" }, /module reference/i], [{ environment: " " }, /environment/],
             [{ repositories: undefined }, /repositories/], [{ repositories: [] }, /repositories/], [{ repositories: "repo" }, /repositories/],
             [{ repositories: [repositoryUrl, "file:///repo/index.json"] }, /repositories\[1\]/],
             [{ repositories: ["https://user:pass@repo.test/index.json"] }, /credentials/],
@@ -282,7 +284,7 @@ test("the selected framework validates document types for its own index and ordi
 
 test("static indexes can omit params and xshell and use each supported version selector", async () => {
     for (const selector of ["latest", "1.0.0", "^1.0.0", "~1.0.0"]) {
-        const applicationResponse = () => Response.json({ type: "application", module: "module:app:" + selector, environment: "Production", repositories: [repositoryUrl] });
+        const applicationResponse = () => Response.json({ type: "application", root: "module:app:" + selector, environment: "Production", repositories: [repositoryUrl] });
         const result = await start(application({ params: { authored: true } }), { basePath: "", applicationResponse });
         assert.deepEqual(result.errors, []);
         assert.deepEqual(plain(result.config.app.params), {});

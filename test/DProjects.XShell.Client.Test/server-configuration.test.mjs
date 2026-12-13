@@ -162,7 +162,7 @@ test("named Temp endpoints publish independent providers, capabilities, and Open
                 expirationTime: "00:02:00"}}
         ],
         middlewares: [{handler: webHandler, path: "/", options: {
-            module: "module:x-demo:0.9.0", repositories: ["/repository/index.json"], xshell: {services: {temp: {options: {default: "large"}}}}
+            root: "module:x-demo:0.9.0", repositories: ["/repository/index.json"], xshell: {services: {temp: {options: {default: "large"}}}}
         }}]
     });
     const {child, url} = await startServer(config);
@@ -473,7 +473,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         }, {
             handler: webHandler, path: "/demo",
             options: {
-                module: "module:x-demo:0.9.0", repositories: ["/demo/_repositories/xshell/index.json"],
+                root: "module:x-demo:0.9.0", repositories: ["/demo/_repositories/xshell/index.json"],
                 description: "Hosted demo", params: { tenant: "north" }, contentSecurityPolicy: "default-src 'self'",
                 unhandledPrefixes: ["/private-api", "/_", "/api"], xshell: { services: { navigation: { options: { mode: "hash" } } } }
             }
@@ -496,7 +496,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         const response = await fetch(base + "/index.json");
         assert.match(response.headers.get("content-type"), /^application\/json/);
         const startup = await response.json();
-        assert.equal(startup.module, "module:x-demo:0.9.0");
+        assert.equal(startup.root, "module:x-demo:0.9.0");
         assert.equal(startup.environment, "Development");
         assert.deepEqual(startup.params, { tenant: "north" });
         assert.deepEqual(startup.repositories, ["/demo/_repositories/xshell/index.json"]);
@@ -592,7 +592,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.equal(await (await fetch(uploads + "/synced/literal%2520name.txt")).text(), "literal percent");
         assert.equal((await fetch(uploads + "/snapshot", { method: "DELETE" })).status, 200);
         assert.equal((await fetch(uploads + "/folder", { method: "DELETE" })).status, 200);
-        assert.equal(JSON.parse(readFileSync(config, "utf8")).middlewares.at(-1).options.module, "module:x-demo:0.9.0");
+        assert.equal(JSON.parse(readFileSync(config, "utf8")).middlewares.at(-1).options.root, "module:x-demo:0.9.0");
         assert.equal((await fetch(filesystemUrl + "/written.txt")).status, 404);
     } finally {
         await stopServer(child);
@@ -603,7 +603,7 @@ test("server preserves explicit repositories and starts without a local reposito
     const config = writeConfig("production.jsonc", {
         middlewares: [{
             handler: webHandler, path: "/",
-            options: { module: "module:x-demo:0.9.0", repositories: ["/repository/index.json", "https://example.test/other/index.json"] }
+            options: { root: "module:x-demo:0.9.0", repositories: ["/repository/index.json", "https://example.test/other/index.json"] }
         }]
     });
     const { child, url } = await startServer(config);
@@ -695,7 +695,7 @@ test("an explicit override cannot hide conflicting Temp publications", () => {
         })),
         middlewares: [{
             handler: webHandler, path: "/",
-            options: { module: "module:x-demo:0.9.0", repositories: ["/repository/index.json"], xshell: { services: { temp: { options: { providers: { default: { options: { url: "/override" } } } } } } } }
+            options: { root: "module:x-demo:0.9.0", repositories: ["/repository/index.json"], xshell: { services: { temp: { options: { providers: { default: { options: { url: "/override" } } } } } } } }
         }]
     });
     const result = command(["--config", config]);

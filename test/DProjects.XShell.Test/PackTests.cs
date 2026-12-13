@@ -227,7 +227,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"type":1,"id":"sample","version":"1.0.0"}""", "root-level type 'module' or 'repository'")]
         [InlineData("""{"type":"Module","id":"sample","version":"1.0.0"}""", "root-level type 'module' or 'repository'")]
         [InlineData("""{"type":"framework","id":"xshell","version":"1.0.0"}""", "root-level type 'module' or 'repository'")]
-        [InlineData("""{"type":"application","module":"module:sample:latest","environment":"Production","repositories":["/repo/index.json"]}""", "cannot be used as a Pack source")]
+        [InlineData("""{"type":"application","root":"module:sample:latest","environment":"Production","repositories":["/repo/index.json"]}""", "cannot be used as a Pack source")]
         [InlineData("""{"type":"module","modules":{}}""", "cannot define top-level modules")]
         public async Task Pack_ValidatesDeclaredRootDocumentType(string json, string message) {
             // Classify the root before treating its contents as a module or inspecting its children.

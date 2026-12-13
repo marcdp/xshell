@@ -86,7 +86,7 @@ In particular:
 - require a case-sensitive root-level `type` on every XShell index. Use `application`, `repository`, or `module`. The framework uses `module`
   with the reserved `xshell` identity. Classify by declared type and owning context, and keep the discriminator out of effective configuration.
   Ordinary resource files named `index.json` are outside this contract;
-- treat the application-root `index.json` as the authoritative browser startup configuration. It declares the root module, environment, ordered
+- treat the application-root `index.json` as the authoritative browser startup configuration. It declares `root` (the root module reference), environment, ordered
   repository URLs, application parameters, and a deployment-specific `xshell` contribution. The stable host derives the mount from its own script URL and resolves relative
   repositories against it, independent of HTML metadata and current SPA routes. The host resolves and verifies the selected framework Bootstrap,
   which owns module index loading and effective configuration composition;

@@ -33,15 +33,15 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain("sensitive", exception.Message);
         }
         [Theory]
-        [InlineData("""{"repositories":["/repository/index.json"]}""", "options.module")]
-        [InlineData("""{"module":"sensitive","repositories":["/repository/index.json"]}""", "options.module")]
-        [InlineData("""{"module":"module:x-demo:0.9.0"}""", "options.repositories")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":[]}""", "options.repositories")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":[" "]}""", "options.repositories")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["file:///sensitive/index.json"]}""", "options.repositories[0]")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"xshell":{"app":{"environment":"sensitive"}}}""", "framework-owned")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"xshell":{"type":"sensitive"}}""", "framework-owned")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"xshell":{"services":[{"constructor":"sensitive"}]}}""", "safe")]
+        [InlineData("""{"repositories":["/repository/index.json"]}""", "options.root")]
+        [InlineData("""{"root":"sensitive","repositories":["/repository/index.json"]}""", "options.root")]
+        [InlineData("""{"root":"module:x-demo:0.9.0"}""", "options.repositories")]
+        [InlineData("""{"root":"module:x-demo:0.9.0","repositories":[]}""", "options.repositories")]
+        [InlineData("""{"root":"module:x-demo:0.9.0","repositories":[" "]}""", "options.repositories")]
+        [InlineData("""{"root":"module:x-demo:0.9.0","repositories":["file:///sensitive/index.json"]}""", "options.repositories[0]")]
+        [InlineData("""{"root":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"xshell":{"app":{"environment":"sensitive"}}}""", "framework-owned")]
+        [InlineData("""{"root":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"xshell":{"type":"sensitive"}}""", "framework-owned")]
+        [InlineData("""{"root":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"xshell":{"services":[{"constructor":"sensitive"}]}}""", "safe")]
         public async Task UseXShell_RejectsInvalidApplicationOptionsWithoutEchoingValues(string json, string error) {
             // Verify that UseXShell rejects invalid application options without echoing values.
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
@@ -59,6 +59,21 @@ namespace DProjects.XShell.Test {
 
             Assert.StartsWith("middlewares[1]:", exception.Message);
             Assert.Contains(error, exception.Message);
+            Assert.DoesNotContain("sensitive", exception.Message);
+        }
+        [Theory]
+        [InlineData("""{"module":"sensitive","repositories":["/repository/index.json"]}""")]
+        [InlineData("""{"Module":null,"root":"module:x-demo:latest","repositories":["/repository/index.json"]}""")]
+        public void AddXShell_RejectsTheOldModuleOptionWithMigrationGuidance(string options) {
+            // Reject the obsolete property even if a valid root is also configured.
+            var builder = WebApplication.CreateBuilder();
+            var exception = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration {
+                Middlewares = [new() {
+                    Handler = typeof(AppMiddleware).FullName!,
+                    Options = JsonSerializer.Deserialize<JsonElement>(options)
+                }]
+            }));
+            Assert.Contains("options.module has been renamed. Use options.root", exception.Message);
             Assert.DoesNotContain("sensitive", exception.Message);
         }
         [Fact]
@@ -158,10 +173,10 @@ namespace DProjects.XShell.Test {
             Assert.Contains("src=\"/gateway/portal/index.js\"", portal);
             using var adminIndex = JsonDocument.Parse(await client.GetByteArrayAsync("/gateway/apps/admin/index.json", token));
             using var portalIndex = JsonDocument.Parse(await client.GetByteArrayAsync("/gateway/portal/index.json", token));
-            Assert.Equal("module:x-admin:1.0.0", adminIndex.RootElement.GetProperty("module").GetString());
+            Assert.Equal("module:x-admin:1.0.0", adminIndex.RootElement.GetProperty("root").GetString());
             Assert.Equal("/repositories/admin/index.json", adminIndex.RootElement.GetProperty("repositories")[0].GetString());
             Assert.Equal("hash", adminIndex.RootElement.GetProperty("xshell").GetProperty("services").GetProperty("navigation").GetProperty("options").GetProperty("mode").GetString());
-            Assert.Equal("module:x-portal:1.0.0", portalIndex.RootElement.GetProperty("module").GetString());
+            Assert.Equal("module:x-portal:1.0.0", portalIndex.RootElement.GetProperty("root").GetString());
             Assert.Equal("/repositories/portal/index.json", portalIndex.RootElement.GetProperty("repositories")[0].GetString());
             Assert.Equal("history", portalIndex.RootElement.GetProperty("xshell").GetProperty("services").GetProperty("navigation").GetProperty("options").GetProperty("mode").GetString());
             using var outside = await client.GetAsync("/gateway/apps/admin-other", token);
@@ -192,7 +207,7 @@ namespace DProjects.XShell.Test {
             return new() {
                 Handler = typeof(AppMiddleware).FullName!,
                 Path = path,
-                Options = JsonSerializer.SerializeToElement(new { module, repositories = new[] { repositoryUrl }, xshell })
+                Options = JsonSerializer.SerializeToElement(new { root = module, repositories = new[] { repositoryUrl }, xshell })
             };
         }
     }

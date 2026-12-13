@@ -83,7 +83,7 @@
         {"name": "id", "type": "string", "required": true, "description": "Module ID."},
         {"name": "options", "type": "object", "description": "Optional exact stable version (defaults to latest), AbortSignal in signal, and zero-based repositoryPosition to restrict the lookup without fallback."}
       ],
-      "returns": {"type": "any", "description": "Promise resolving to an object with definition, dependencies, repository, repositoryPosition, assetsUrl and configUrl."}
+      "returns": {"type": "any", "description": "Promise resolving to an object with definition, dependencies, repository, repositoryPosition, assetsUrl and configUrl. For ZIP packages, assetsSize is the size in bytes from the selected repository generation."}
     },
     "resolveInstallation": {
       "description": "Selects the highest stable version from the first configured repository that can supply the module.",

@@ -45,9 +45,9 @@ export default {
                     <span x-if="state.details.fileSize == null">Unavailable</span>
                 </x-datafield>
                 <x-datafield label="Compressed file size" x-if="state.details.archiveUrl">
-                    <x-file-size x-if="state.archiveSize != null && state.archiveSize > 0" x-prop:value="state.archiveSize"></x-file-size>
-                    <span x-if="state.archiveSize == 0">0 bytes</span>
-                    <span x-if="state.archiveSize == null" x-text="state.archiveSizeMessage"></span>
+                    <x-file-size x-if="state.details.archiveSize != null && state.details.archiveSize > 0" x-prop:value="state.details.archiveSize"></x-file-size>
+                    <span x-if="state.details.archiveSize == 0">0 bytes</span>
+                    <span x-if="state.details.archiveSize == null">Unavailable</span>
                 </x-datafield>
                 <x-datafield x-if="state.details.copyright" label="Copyright">{{ state.details.copyright }}</x-datafield>
                 <x-datafield x-if="state.details.builtAt" label="Built at">{{ state.details.builtAt }}</x-datafield>
@@ -76,16 +76,14 @@ export default {
     state: {
         loading: true,
         error: "",
-        details: null,
-        archiveSize: null,
-        archiveSizeMessage: "Checking size…"
+        details: null
     },
 
     controller({ state, page, config, modules }) {
         const request = new AbortController();
         return {
             load() {
-                // Render a loading state while the repository or archive is queried.
+                // Render a loading state while the module details are resolved.
                 void this.readDetails();
             },
 
@@ -101,7 +99,7 @@ export default {
                     const detail = useEffectiveDefinition ? this.activeDetails(active)
                         : await modules.getRepositoryModule(id, { version: state.version || undefined, repositoryPosition, signal: request.signal });
                     if (request.signal.aborted) return;
-                    const { definition, repository, assetsUrl, configUrl, dependencies } = detail;
+                    const { definition, repository, assetsUrl, assetsSize, configUrl, dependencies } = detail;
                     const inventory = Array.isArray(definition.files) ? definition.files : null;
                     const prefix = definition.assets?.path ? definition.assets.path + "/" : "/";
 
@@ -120,13 +118,12 @@ export default {
                         description: definition.description, tags: definition.tags ?? [], copyright: definition.copyright,
                         builtAt: definition.builtAt, hash: definition.hash, packageType: archiveUrl ? "ZIP archive" : assetsUrl ? "Directory" : "Unavailable",
                         requires: definition.requires ?? [], repositoryLabel, repositoryUrl: repository?.url,
-                        repositoryPosition: detail.repositoryPosition ?? null, configUrl, archiveUrl,
+                        repositoryPosition: detail.repositoryPosition ?? null, configUrl, archiveUrl, archiveSize: assetsSize ?? null,
                         files, fileCount: inventory === null ? "Unavailable" : String(files.length), fileSize,
                         dependencyLabel: useEffectiveDefinition ? "Effective definition dependencies" : "Repository index dependencies",
                         dependencies: Object.entries(dependencies ?? {}).map(([id, reference]) => ({ id, reference }))
                     };
                     page.label = state.details.label;
-                    if (archiveUrl) void this.readArchiveSize(archiveUrl);
                 } catch (error) {
                     if (!request.signal.aborted) state.error = error.message;
                 } finally {
@@ -140,25 +137,11 @@ export default {
                 const [position, match] = matches[0] ?? [];
                 const repository = match && matches.every(([, entry]) => entry.url === match.url) ? match : { id: definition.repositoryId };
                 return { definition, repository, repositoryPosition: matches.length === 1 ? position : null, configUrl: definition.configUrl,
-                    assetsUrl: definition.assets?.url, dependencies: definition.dependencies };
-            },
-
-            async readArchiveSize(url) {
-                // Request archive metadata without transferring the ZIP.
-                try {
-                    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5000)]);
-                    const response = await fetch(url, { method: "HEAD", signal });
-                    const length = response.headers.get("content-length");
-                    if (request.signal.aborted) return;
-                    if (response.ok && /^\d+$/.test(length ?? "") && Number.isSafeInteger(Number(length))) state.archiveSize = Number(length);
-                } catch {
-                    // Some repositories do not expose archive size metadata to the browser.
-                }
-                if (!request.signal.aborted) state.archiveSizeMessage = "Unavailable";
+                    assetsUrl: definition.assets?.url, assetsSize: definition.assets?.size, dependencies: definition.dependencies };
             },
 
             unload() {
-                // Discard descriptor and archive lookups when the stacked Page closes.
+                // Cancel module inspection when the stacked Page closes.
                 request.abort();
             }
         };
