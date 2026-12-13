@@ -204,17 +204,50 @@ function toIntegrity(hash) {
     return "sha256-" + btoa(String.fromCharCode(...hash.match(/../g).map(byte => parseInt(byte, 16))));
 }
 
+function isRepositoryWorkerSource(source, artifact, repositoryUrl) {
+    // Keep the executable at its conventional path under the catalog and reject ambiguous path encodings.
+    const catalog = new URL(repositoryUrl);
+    return !catalog.username && !catalog.password && catalog.pathname.endsWith("/index.json") && !/[?#]/.test(catalog.href) &&
+        !/%(?![\da-f]{2})|%(?:0[\da-f]|1[\da-f]|25|2e|2f|5c|7f)/i.test(source.pathname) &&
+        new URL(artifact, catalog).href === source.href;
+}
+
+function serviceWorkerRegistrationUrl(appBaseUrl, source, digest) {
+    // Carry the physical artifact identity in the installed registration URL.
+    const registration = new URL("sw.js", appBaseUrl);
+    registration.searchParams.set("src", source);
+    if (digest !== null) registration.searchParams.set("hash", digest);
+    return registration;
+}
+
+function matchesServiceWorkerScript(scriptURL, expected, repositories) {
+    // An exact canonical match also covers mutable Development workers.
+    if (scriptURL === expected.href) return true;
+    const digest = expected.searchParams.get("hash");
+    if (!scriptURL || digest === null) return false;
+
+    // For immutable workers, require the same delegator, canonical parameters and an authorized Production artifact.
+    const src = URL.parse(scriptURL)?.searchParams.get("src");
+    const source = src && URL.parse(src);
+    if (!source || source.href !== src || source.protocol !== "https:" ||
+        serviceWorkerRegistrationUrl(expected, src, digest).href !== scriptURL) return false;
+    const match = /\/(xshell\/([^/]+)\/bootstrap\/sw\.js)$/.exec(source.pathname);
+    if (!match) return false;
+    const [, artifact, generation] = match;
+    const separator = generation.lastIndexOf(".");
+    return separator > 0 && stableVersionPattern.test(generation.slice(0, separator)) &&
+        generationHashPattern.test(generation.slice(separator + 1)) &&
+        repositories.some(repository => isRepositoryWorkerSource(source, artifact, repository.url));
+}
+
 async function prepareServiceWorker(framework, repositoryUrl, appBaseUrl) {
     // Pin the executable to the selected catalog's conventional framework location.
     const path = "/bootstrap/sw.js", development = framework.hash === "dev";
     const file = framework.files.get(path);
     if (!file) throw new Error(`XShell framework does not advertise the published Service Worker '${path}': ${framework.baseUrl}`);
-    const catalog = new URL(repositoryUrl);
     const source = new URL(resolvePublishedUrl(framework.baseUrl, path));
-    const expected = new URL(`xshell/${framework.version}.${framework.hash}${path}`, catalog);
     const local = /^(?:localhost|.+\.localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i.test(source.hostname);
-    if (!catalog.pathname.endsWith("/index.json") || /[?#]/.test(catalog.href) || source.href !== expected.href ||
-        /%(?![\da-f]{2})|%(?:0[\da-f]|1[\da-f]|25|2e|2f|5c|7f)/i.test(source.pathname) ||
+    if (!isRepositoryWorkerSource(source, `xshell/${framework.version}.${framework.hash}${path}`, repositoryUrl) ||
         !(source.protocol === "https:" || development && local && source.protocol === "http:")) {
         throw new Error(`XShell Service Worker must be published under its selected executable repository (HTTPS required for Production): ${source.href}`);
     }
@@ -235,11 +268,7 @@ async function prepareServiceWorker(framework, repositoryUrl, appBaseUrl) {
         throw new Error(`Cannot verify published XShell Service Worker: ${source.href} (${error.message})`, { cause: error });
     }
 
-    // Carry the physical artifact identity in the installed registration URL.
-    const registration = new URL("sw.js", appBaseUrl);
-    registration.searchParams.set("src", source.href);
-    if (!development) registration.searchParams.set("hash", file.hash);
-    return registration.href;
+    return serviceWorkerRegistrationUrl(appBaseUrl, source.href, file.hash);
 }
 
 function readRepositoryMetadata(url, repositoryIndex) {
@@ -1699,45 +1728,62 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
             }));
             // Reuse a matching controller and leave in-flight replacements to the browser.
             const framework = graph.framework;
-            const scriptURL = await prepareServiceWorker(framework, repositories[framework.repositoryPosition].url, appBaseUrl);
+            const expected = await prepareServiceWorker(framework, repositories[framework.repositoryPosition].url, appBaseUrl);
             const workers = navigator.serviceWorker;
-            const updateRequired = () => {
+            const compatible = worker => matchesServiceWorkerScript(worker?.scriptURL, expected, repositories);
+            const updateRequired = (message = "An XShell Service Worker update is required. Close all tabs for this application, then reopen it.", cause) => {
                 // Keep a pending Profile selection intact while the browser waits for other clients.
-                const error = new Error("An XShell Service Worker update is required. Close all tabs for this application, then reopen it.");
+                const error = new Error(message, { cause });
                 error.name = "ServiceWorkerUpdateRequiredError";
                 return error;
             };
-            await navigator.locks.request(`xshell-service-worker:${appBaseUrl}`, async () => {
-                if (workers.controller?.scriptURL === scriptURL) return;
+            let registration = await navigator.locks.request(`xshell-service-worker:${appBaseUrl}`, async () => {
                 const current = await workers.getRegistration(appBaseUrl);
-                const registration = current?.scope === appBaseUrl ? current : null;
-                const pending = registration?.installing ?? registration?.waiting;
-                if (pending && pending.scriptURL !== scriptURL) throw updateRequired();
-                if (!pending && registration?.active?.scriptURL !== scriptURL) {
-                    await workers.register(scriptURL, { scope: appBaseUrl, type: "classic", updateViaCache: "none" });
+                const scoped = current?.scope === appBaseUrl ? current : null;
+                const active = scoped?.active;
+                const pending = scoped?.installing ?? scoped?.waiting;
+
+                // Recheck mutable imports on normal startup while the matching active worker stays available.
+                if (compatible(active)) {
+                    if (framework.hash === "dev" && !pending && active.state === "activated") {
+                        try {
+                            await scoped.update();
+                        } catch (error) {
+                            console.warn("bootstrap: XShell Development Service Worker update check failed. Continuing with the active worker.", error);
+                        }
+                    }
+                    return scoped;
+                }
+                if (pending || active?.state === "activating") {
+                    if (!compatible(pending)) throw updateRequired();
+                    return scoped;
+                }
+                try {
+                    return await workers.register(expected.href, { scope: appBaseUrl, type: "classic", updateViaCache: "none" });
+                } catch (error) {
+                    throw updateRequired(`Cannot install the selected XShell Service Worker: ${error.message}`, error);
                 }
             });
-            if (workers.controller && workers.controller.scriptURL !== scriptURL) throw updateRequired();
 
             // Bound first installation separately from the durable mapping acknowledgment.
             if (!workers.controller) {
-                const ready = await new Promise((resolve, reject) => {
-                    const timeout = setTimeout(() => reject(new Error("The XShell Service Worker did not activate in time.")), 15000);
-                    workers.ready.then(registration => { clearTimeout(timeout); resolve(registration); });
+                registration = await new Promise((resolve, reject) => {
+                    const timeout = setTimeout(() => reject(updateRequired("The XShell Service Worker did not activate in time.")), 15000);
+                    workers.ready.then(ready => { clearTimeout(timeout); resolve(ready); });
                 });
-                if (ready.active?.scriptURL !== scriptURL) throw updateRequired();
             }
+            if (registration.scope !== appBaseUrl || !compatible(registration.active)) throw updateRequired();
             const workerReloadKey = "xshellServiceWorkerReload";
             const worker = workers.controller;
             if (!worker) {
                 // Allow one intermediate reload per mount while waiting for the worker to take control.
-                if (history.state?.[workerReloadKey] === appBasePath) throw new Error("The Service Worker did not control the application after reload.");
+                if (history.state?.[workerReloadKey] === appBasePath) throw updateRequired("The Service Worker did not control the application after reload.");
                 history.replaceState({ ...history.state, [workerReloadKey]: appBasePath }, "");
                 console.log("bootstrap: page is not controlled ... forcing reload");
                 location.reload();
                 return false;
             }
-            if (worker.scriptURL !== scriptURL) throw updateRequired();
+            if (worker !== registration.active) throw updateRequired();
             if (history.state?.[workerReloadKey] === appBasePath) {
                 const { [workerReloadKey]: ignored, ...state } = history.state;
                 history.replaceState(state, "");
@@ -1749,9 +1795,9 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
                 channel.port1.onmessage = event => {
                     clearTimeout(timeoutId);
                     channel.port1.close();
-                    // An older worker can still control this tab until the update activates.
+                    // Require the worker to acknowledge the durable write using the expected protocol.
                     if (event.data?.mappingVersion !== 2) {
-                        reject(new Error("The active Service Worker uses an incompatible mapping protocol. Reload the application after the worker updates."));
+                        reject(updateRequired("The active Service Worker uses an incompatible mapping protocol. Reload the application after the worker updates."));
                     } else if (event.data.type === "registered") {
                         resolve();
                     } else if (event.data.type === "error") {
@@ -1762,7 +1808,7 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
                     }
                 };
                 const timeoutId = setTimeout(() => {
-                    reject(new Error("Service Worker did not reply in time"));
+                    reject(updateRequired("Service Worker did not reply in time"));
                     channel.port1.close();
                 }, 5000);
                 worker.postMessage({ type: "registerMappings", mappingVersion: 2, payload: { rules: config.xshell.serviceWorker.mappings } }, [channel.port2]);

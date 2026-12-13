@@ -188,8 +188,10 @@ After filling resolver rules, bootstrap generates one `xshell.serviceWorker.mapp
 ZIP entries pair the physical `dst` URL with the ZIP's hexadecimal SHA-256 `hash` from the selected repository inventory. Directory entries omit `hash`.
 Bootstrap preflights the worker advertised by the framework already pinned in the root graph. It verifies the published Production worker with
 Fetch integrity and checks the response length, then registers `<app.basePath>/sw.js?src=…&hash=…`. Development uses only `src`.
-Bootstrap compares the controlling worker's installed script URL to that selection, sends `registerMappings`, and waits up to five seconds for
-the durable `mappingVersion: 2` acknowledgement before importing the runtime. First installation allows one reload if the page remains uncontrolled.
+Bootstrap checks the controlling worker's installed registration and scope. Production can reuse an authorized worker whose declared artifact
+digest matches the selection. Development requires an exact registration URL and explicitly checks for mutable script updates on reuse.
+Bootstrap sends `registerMappings` and waits up to five seconds for the durable `mappingVersion: 2` acknowledgement before importing the runtime.
+First installation allows one reload if the page remains uncontrolled.
 An incompatible active worker blocks startup until the browser activates the replacement. See [Service Worker](110-service-worker.md#installation-and-updates).
 
 Bootstrap merges the application index's `xshell` as the final authored layer before generating resolver rules and worker mappings. It

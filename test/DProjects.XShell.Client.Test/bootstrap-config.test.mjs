@@ -85,7 +85,7 @@ function application(root = {}, modules = {}) {
 async function start(documents, { repositories = [repositoryUrl], root = "module:app:latest", basePath = "/app", environment = "Development",
     controller = true, reply = { type: "registered", mappingVersion: 2 }, storage = new Map(), history = { state: null }, unavailable = false,
     href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {}, fetchFailure, applicationXShell, bootstrapError, bootstrapVersion = 9, missingStart = false, preserveManifestSize = false,
-    workerResponse, existingRegistration,
+    workerResponse, existingRegistration, updateFailure, registrationFailure, separateController = false,
     params = { mode: "host", theme: "dark" }, applicationResponse } = {}) {
     const calls = [], requests = [], errors = [], warnings = [], worker = { reloads: 0 };
     const applicationUrl = origin + basePath + "/index.json";
@@ -96,7 +96,23 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
     let config, imported, delegated, errorPage, notice;
     const phases = [];
     const listeners = [];
-    const active = {};
+    const appScope = origin + basePath + "/";
+    const createActive = scriptURL => ({ scriptURL, state: "activated", postMessage(message, [respond]) {
+        worker.message = plain(message);
+        if (reply) queueMicrotask(() => respond(reply));
+    } });
+    const previousController = typeof controller === "string" ? createActive(controller) : null;
+    const update = async () => {
+        worker.updates = (worker.updates ?? 0) + 1;
+        if (updateFailure) throw updateFailure;
+    };
+    let registration;
+    if (existingRegistration || previousController) {
+        registration = { scope: appScope, active: previousController, update, ...existingRegistration };
+        if (registration.active?.scriptURL === previousController?.scriptURL && previousController && !separateController) {
+            registration.active = Object.assign(previousController, registration.active);
+        }
+    }
     function element(tag) {
         return { tag, relList: { supports: () => true }, children: [], append(...children) { this.children.push(...children); },
             setAttribute() {}, addEventListener() {}, remove() {} };
@@ -148,14 +164,18 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
                 arrayBuffer: async () => manifestBytes(value) };
         },
         navigator: { locks: { async request(_, operation) { return operation(); } }, serviceWorker: {
-            get controller() { return controller && (active.scriptURL || typeof controller === "string") ? { scriptURL: typeof controller === "string" ? controller : active.scriptURL, postMessage(message, [respond]) {
-                worker.message = plain(message);
-                if (reply) queueMicrotask(() => respond(reply));
-            } } : null; }, ready: Promise.resolve({ active }),
-            async getRegistration() { return existingRegistration; },
+            get controller() { return previousController ?? (controller ? registration?.active ?? null : null); },
+            get ready() { return Promise.resolve(registration); },
+            async getRegistration() { return registration; },
             async register(url, options) {
                 worker.registration = [url, plain(options)];
-                active.scriptURL = url;
+                if (registrationFailure) throw registrationFailure;
+                if (registration?.scope === options.scope && registration.active) {
+                    registration.waiting = { scriptURL: url, state: "installed" };
+                } else {
+                    registration = { scope: options.scope, active: createActive(url), update };
+                }
+                return registration;
             }
         } },
         location: { href, reload() { worker.reloads++; } },
@@ -578,16 +598,109 @@ test("the installed registration determines worker identity and an in-flight rep
     assert.equal(matching.worker.message.mappingVersion, 2);
 
     const previous = origin + "/app/sw.js";
-    const waiting = await start(docs, { controller: previous, existingRegistration: { scope, waiting: { scriptURL } } });
+    const selection = { modules: [], pending: [] };
+    const storage = storeSelection(selection);
+    const waiting = await start(docs, { storage, controller: previous, existingRegistration: { scope, waiting: { scriptURL } } });
     assert.match(waiting.errors[0]?.message, /Service Worker update is required/);
     assert.equal(waiting.worker.registration, undefined);
     assert.equal(waiting.worker.message, undefined);
     assert.equal(waiting.worker.reloads, 0);
+    assert.deepEqual(JSON.parse(storage.get(selectionKey)), selection);
 
     const changed = await start(docs, { controller: previous, existingRegistration: { scope, active: { scriptURL: previous } } });
     assert.deepEqual(changed.worker.registration, first.worker.registration);
     assert.match(changed.errors[0]?.message, /Service Worker update is required/);
     assert.equal(changed.imported, undefined);
+
+    const failed = await start(docs, { storage, controller: previous, registrationFailure: new TypeError("Script evaluation failed") });
+    assert.match(failed.errors[0]?.message, /Cannot install the selected XShell Service Worker: Script evaluation failed/);
+    assert.equal(failed.worker.reloads, 0);
+    assert.deepEqual(JSON.parse(storage.get(selectionKey)), selection);
+});
+
+test("startup checks an idle Development worker for updates and keeps the compatible controller on failure", async () => {
+    const selected = framework();
+    selected.hash = "dev";
+    const docs = application({}, { xshell: { "0.9.0": selected } });
+    const first = await start(docs);
+    const [scriptURL, { scope }] = first.worker.registration;
+    assert.equal(first.worker.updates, undefined);
+
+    for (const updateFailure of [undefined, new TypeError("Unavailable repository")]) {
+        const result = await start(docs, { controller: scriptURL, updateFailure });
+        assert.deepEqual(result.errors, []);
+        assert.equal(result.worker.updates, 1);
+        assert.equal(result.worker.registration, undefined);
+        assert.equal(result.worker.message.mappingVersion, 2);
+        if (updateFailure) assert.match(result.warnings[0], /Development Service Worker update check failed/);
+    }
+    for (const phase of ["installing", "waiting"]) {
+        const pending = { scriptURL, state: phase === "installing" ? "installing" : "installed" };
+        const result = await start(docs, { controller: scriptURL, existingRegistration: { scope, [phase]: pending } });
+        assert.deepEqual(result.errors, []);
+        assert.equal(result.worker.registration, undefined);
+        assert.equal(result.worker.updates, undefined);
+    }
+    const relocated = new URL(scriptURL);
+    relocated.searchParams.set("src", relocated.searchParams.get("src").replace("0.9.0.dev", "0.8.0.dev"));
+    const different = await start(docs, { controller: relocated.href });
+    assert.match(different.errors[0]?.message, /Service Worker update is required/);
+    assert.deepEqual(different.worker.registration, first.worker.registration);
+    assert.equal(different.worker.updates, undefined);
+});
+
+test("an immutable worker can serve a new generation only with a canonical authorized registration and matching digest", async () => {
+    const docs = application();
+    const archive = "https://archive.test/packages/index.json";
+    docs.set(archive, { type: "repository", modules: {} });
+    const first = await start(docs);
+    const [scriptURL, { scope }] = first.worker.registration;
+    const previous = new URL(scriptURL);
+    const artifact = `xshell/0.8.0.${generationHash("xshell", "0.8.0")}/bootstrap/sw.js`;
+    previous.searchParams.set("src", new URL(artifact, archive).href);
+    const options = { repositories: [repositoryUrl, archive], controller: previous.href };
+    const reused = await start(docs, options);
+    assert.deepEqual(reused.errors, []);
+    assert.equal(reused.worker.registration, undefined);
+    assert.equal(reused.worker.updates, undefined);
+    assert.equal(reused.worker.message.mappingVersion, 2);
+    assert.ok(reused.requests.some(({url, options}) => url === new URL(scriptURL).searchParams.get("src") && options.integrity));
+
+    const src = previous.searchParams.get("src");
+    const changeSource = source => {
+        const candidate = new URL(previous);
+        candidate.searchParams.set("src", source);
+        return candidate.href;
+    };
+    for (const overrides of [
+        { repositories: [repositoryUrl] },
+        { controller: previous.href.replace("/app/sw.js", "/other/sw.js") },
+        { controller: previous.href + "&hash=" + previous.searchParams.get("hash") },
+        { controller: previous.href + "&extra=1" },
+        { controller: previous.href + "#" },
+        { controller: previous.href.slice(0, -64) + "f".repeat(64) },
+        { controller: changeSource(src.replace("https:", "http:")) },
+        { controller: changeSource(src.replace("archive.test", "archive.test.evil.test")) },
+        { controller: changeSource(src.replace("/packages/", "/packages-copy/")) },
+        { controller: changeSource(src.replace("/packages/", "/packages/%2e/")) },
+        { controller: changeSource(src.replace("0.8.0", "00.8.0")) },
+        { controller: changeSource(src.replace(generationHash("xshell", "0.8.0"), "dev")) },
+        { existingRegistration: { scope: origin + "/", active: { scriptURL: previous.href } } },
+        { existingRegistration: { scope, active: { scriptURL: previous.href, state: "activated" } }, separateController: true }
+    ]) {
+        const result = await start(docs, { ...options, ...overrides });
+        assert.match(result.errors[0]?.message, /Service Worker update is required/);
+        assert.equal(result.worker.message, undefined);
+        assert.equal(result.imported, undefined);
+    }
+
+    const selection = { modules: [], pending: [] };
+    const storage = storeSelection(selection);
+    const incompatible = await start(docs, { ...options, storage, reply: { type: "registered", mappingVersion: 1 } });
+    assert.match(incompatible.errors[0]?.message, /incompatible mapping protocol/);
+    assert.equal(incompatible.imported, undefined);
+    assert.equal(incompatible.worker.reloads, 0);
+    assert.deepEqual(JSON.parse(storage.get(selectionKey)), selection);
 });
 
 const standardEngines = {renderEngine: "x", stateEngine: "proxy"};

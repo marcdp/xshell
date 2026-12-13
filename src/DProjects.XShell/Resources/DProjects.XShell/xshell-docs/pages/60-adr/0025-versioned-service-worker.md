@@ -19,10 +19,16 @@ imports it. Production executable paths require HTTPS. Trust the repository oper
 Worker CSP restricts executable origins. Fetch preflight and classic execution are separate requests, and browser-managed updates can run
 independently of page startup.
 
-The installed registration URL identifies the generation directory, source URL and declared Production artifact digest.
-Bootstrap verifies the controller identity and mapping protocol 2 acknowledgement before importing the runtime. Replacements use the browser's
-waiting lifecycle and first activation claims clients. On restart the browser loads the installed classic scripts and the framework reopens
-the same scope-specific mapping store and verified ZIP cache.
+The framework generation identifies a build, and the worker digest identifies one physical artifact. Bootstrap checks the controller's scope
+and canonical application registration. It may reuse a Production worker from a different generation when its installed executable URL
+remains authorized by a current repository and its declared digest matches the selected, preflighted worker artifact. The digest is deployment
+identity information. The trusted, immutable repository supplies the bytes for classic execution. Bootstrap requires a durable mapping
+protocol 2 acknowledgement before importing the runtime.
+
+A Development worker must have the exact expected registration URL. When reusing an idle matching registration, Bootstrap calls its native
+`update()` with the registration's `updateViaCache: "none"` policy. A failed check is reported and the compatible controller can keep serving.
+Replacements use the browser's waiting lifecycle and first activation claims clients. Worker updates leave pending Profile selections intact.
+On restart the browser loads the installed classic scripts and the framework reopens the same scope-specific mapping store and verified ZIP cache.
 
 ## Consequences
 

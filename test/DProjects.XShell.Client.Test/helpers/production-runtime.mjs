@@ -2697,22 +2697,44 @@ async function verifyWorkerLifecycle(packages, firefox) {
         await writeFile(file, original);
     }
 
-    let updated;
+    let equivalent, updated;
     try {
         await browse("lifecycle", base, async page => {
             await waitForPage(page, home);
             await checkController(page, framework.entry);
 
-            // Publish a second worker while keeping the first generation readable for existing tabs.
+            // Repack the framework with unchanged worker bytes, then change the worker in a third generation.
             const nextSource = join(workspace, "worker-update", "xshell");
             await cp(join(resources, "xshell"), nextSource, {recursive:true});
-            await writeFile(join(nextSource, "bootstrap", "sw.js"), Buffer.concat([original, Buffer.from("\n// Updated worker fixture.\n")]));
-            await pack(nextSource, "--keep-generations");
-            updated = (await readJson(catalogPath)).modules.xshell.versions[framework.version];
-            assert.notEqual(updated.baseUrl, framework.entry.baseUrl);
-            for (const artifact of ["bootstrap/index.js", "bootstrap/sw.js"]) {
-                publishedResources.set("/repository/" + updated.baseUrl + artifact, join(repository, updated.baseUrl, artifact));
+            const publishFramework = async () => {
+                await pack(nextSource, "--keep-generations");
+                const entry = (await readJson(catalogPath)).modules.xshell.versions[framework.version];
+                for (const artifact of ["bootstrap/index.js", "bootstrap/sw.js"]) {
+                    publishedResources.set("/repository/" + entry.baseUrl + artifact, join(repository, entry.baseUrl, artifact));
+                }
+                return entry;
+            };
+            const bootstrap = join(nextSource, "bootstrap", "index.js");
+            await writeFile(bootstrap, (await readFile(bootstrap, "utf8")) + "\n// Repacked framework fixture.\n");
+            equivalent = await publishFramework();
+            assert.notEqual(equivalent.baseUrl, framework.entry.baseUrl);
+            assert.equal(physicalFile(equivalent, "/bootstrap/sw.js").hash, physicalFile(framework.entry, "/bootstrap/sw.js").hash);
+            const since = requests.length;
+            const reused = await page.createPage(base);
+            try {
+                await waitForPage(reused, home);
+                await checkController(reused, framework.entry);
+                assert.equal(await reused.evaluate("navigator.serviceWorker.ready.then(r => Boolean(r.installing || r.waiting))"), false);
+                assert.equal(await reused.evaluate(`fetch(${JSON.stringify(runtimeUrl(equivalent))}).then(response => response.status)`), 200);
+                assert.ok(requests.slice(since).some(request => request.url === app + "/repository/" + equivalent.baseUrl + "bootstrap/sw.js"));
+            } finally {
+                await reused.close();
             }
+
+            await writeFile(join(nextSource, "bootstrap", "sw.js"), Buffer.concat([original, Buffer.from("\n// Updated worker fixture.\n")]));
+            updated = await publishFramework();
+            assert.notEqual(updated.baseUrl, equivalent.baseUrl);
+            assert.notEqual(physicalFile(updated, "/bootstrap/sw.js").hash, physicalFile(equivalent, "/bootstrap/sw.js").hash);
 
             const next = await page.createPage(base);
             const competing = await page.createPage(base);
@@ -2741,7 +2763,7 @@ async function verifyWorkerLifecycle(packages, firefox) {
         // Restart the browser on an inert page within the scope, then exercise the restored old and new mappings.
         await browse("lifecycle", base + "worker-fixture", async page => {
             await checkController(page, updated);
-            for (const version of [framework.entry, updated]) {
+            for (const version of [framework.entry, equivalent, updated]) {
                 assert.equal(await page.evaluate(`fetch(${JSON.stringify(runtimeUrl(version))}).then(response => response.status)`), 200);
             }
         });
@@ -2749,27 +2771,79 @@ async function verifyWorkerLifecycle(packages, firefox) {
         await writeFile(catalogPath, catalog);
     }
 
-    // Let the browser update a mutable import while retaining the same Development registration URL.
-    const developmentRoute = `/repository/xshell/${framework.version}.dev/bootstrap/sw.js`;
-    const developmentFile = join(workspace, "development-sw.js");
-    const developmentScript = new URL("sw.js", base);
-    developmentScript.search = new URLSearchParams({ src: app + developmentRoute });
-    await writeFile(developmentFile, original);
-    publishedResources.set(developmentRoute, developmentFile);
+    // Install an authorized historical URL that declares the right digest but runs an incompatible protocol.
+    const historical = { ...framework.entry, baseUrl: `xshell/${framework.version}.${"a".repeat(64)}/` };
+    const historicalRoute = "/repository/" + historical.baseUrl + "bootstrap/sw.js";
+    const historicalFile = join(workspace, "historical-sw.js");
+    const incompatible = original.toString().replace("const MAPPING_VERSION = 2;", "const MAPPING_VERSION = 1;");
+    assert.notEqual(incompatible, original.toString());
+    await writeFile(historicalFile, incompatible);
+    publishedResources.set(historicalRoute, historicalFile);
     try {
-        await browse("development", base + "worker-fixture", async page => {
-            await page.evaluate(`navigator.serviceWorker.register(${JSON.stringify(developmentScript.href)},
+        await browse("protocol", base + "worker-fixture", async page => {
+            await waitFor(page, 'document.title === "Worker fixture"', "The worker fixture did not load");
+            await page.evaluate(`navigator.serviceWorker.register(${JSON.stringify(scriptUrl(historical))},
                 {scope:${JSON.stringify(base)}, type:"classic", updateViaCache:"none"}).then(() => true)`);
+            await checkController(page, historical);
+            await page.navigate(base);
+            await waitFor(page, 'document.querySelector("main pre")?.textContent.includes("incompatible mapping protocol")',
+                "The installed worker acknowledged mappings with an incompatible protocol");
+            assert.equal(await page.evaluate("!!document.querySelector('x-page')"), false);
+        });
+    } finally {
+        publishedResources.delete(historicalRoute);
+    }
+
+    // Serve a Development framework alongside the packed application and its ordinary dependencies.
+    const development = developmentCatalog.modules.xshell.versions[framework.version];
+    const developmentRoute = "/repository/" + development.baseUrl;
+    const developmentFolder = join(workspace, "development-framework");
+    await cp(join(resources, "xshell"), developmentFolder, {recursive:true});
+    const developmentIndex = await readJson(framework.moduleIndexPath);
+    await writeFile(join(developmentFolder, "index.json"), JSON.stringify(developmentIndex));
+    const files = ["/index.json", ...developmentIndex.files.map(file => file.path)];
+    for (const path of files) {
+        publishedResources.set(developmentRoute + path.slice(1).split("/").map(encodeURIComponent).join("/"), join(developmentFolder, path));
+    }
+    const developmentScript = new URL("sw.js", base);
+    developmentScript.searchParams.set("src", app + developmentRoute + "bootstrap/sw.js");
+    const applicationPath = join(workspace, site.name, "index.json");
+    const application = await readFile(applicationPath);
+    const mixedCatalog = JSON.parse(catalog);
+    mixedCatalog.modules.xshell.versions[framework.version] = development;
+    try {
+        await writeFile(catalogPath, JSON.stringify(mixedCatalog));
+        await writeFile(applicationPath, JSON.stringify({ ...JSON.parse(application), environment: "Development" }));
+        await browse("development", base, async page => {
+            await waitForPage(page, home);
             await assertWorker(page, developmentScript.href);
-            await writeFile(developmentFile, Buffer.concat([original, Buffer.from("\n// Mutable development update.\n")]));
-            await page.evaluate("navigator.serviceWorker.ready.then(registration => registration.update()).then(() => true)");
+
+            // Start the normal application entry on an already-open document so navigation cannot supply the update check.
+            await page.navigate(base + "worker-fixture");
+            await waitFor(page, 'document.title === "Worker fixture"', "The Development worker fixture did not load");
+            await assertWorker(page, developmentScript.href);
+            await page.evaluate(`(() => {
+                history.replaceState(null, "", ${JSON.stringify(base)});
+                globalThis.workerUpdates = [];
+                const update = ServiceWorkerRegistration.prototype.update;
+                ServiceWorkerRegistration.prototype.update = function() {
+                    workerUpdates.push([this.active.scriptURL, this.updateViaCache]);
+                    return update.call(this);
+                };
+            })()`);
+            await writeFile(join(developmentFolder, "bootstrap", "sw.js"), Buffer.concat([original, Buffer.from("\n// Mutable development update.\n")]));
+            await page.evaluate(`import(${JSON.stringify(base + "index.js")}).then(() => true)`);
+            await waitForPage(page, home);
+            assert.deepEqual(await page.evaluate("workerUpdates"), [[developmentScript.href, "none"]]);
             await waitFor(page, `navigator.serviceWorker.ready.then(registration => registration.waiting?.scriptURL === ${JSON.stringify(developmentScript.href)})`,
                 "The browser did not detect the edited Development worker");
         });
     } finally {
-        publishedResources.delete(developmentRoute);
+        for (const path of publishedResources.keys()) if (path.startsWith(developmentRoute)) publishedResources.delete(path);
+        await writeFile(applicationPath, application);
+        await writeFile(catalogPath, catalog);
     }
-    console.log(`Verified ${firefox ? "Firefox" : "Chromium"} worker integrity, waiting, concurrent clients, restart and Development updates`);
+    console.log(`Verified ${firefox ? "Firefox" : "Chromium"} worker integrity, digest reuse, protocol compatibility, waiting, restart and Development updates`);
 }
 
 async function assertWorker(page, scriptUrl) {

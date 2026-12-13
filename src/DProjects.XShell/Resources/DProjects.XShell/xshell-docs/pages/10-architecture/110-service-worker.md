@@ -15,14 +15,27 @@ Development omits the `hash` parameter. The application worker authorizes the ca
 repository index locations, then synchronously calls `importScripts()`. Production executable repositories require HTTPS and must serve those
 URLs directly under the selected catalog's directory. The worker response's CSP restricts script sources to the configured origins.
 
-Fetch preflight and classic worker execution are separate requests. Browser-managed updates can run without a page preflight.
-Keep Production executable URLs immutable and serve them directly from trusted endpoints without redirects. The installed script URL identifies
-the generation, artifact URL, and declared physical digest. Communication compatibility is checked separately through mapping protocol 2.
+Fetch preflight and classic worker execution are separate requests. Preflight verifies the currently selected Production response. The installed
+registration's declared digest identifies the expected artifact. The bytes loaded by the classic import depend on trusted repositories
+serving immutable content directly, without redirects. Browser-managed updates can run without a page preflight.
+
+The generation directory identifies the framework build. The worker's physical digest identifies its executable artifact independently of that
+generation. Bootstrap can reuse an active Production worker from an earlier generation when it controls the application scope through the
+canonical `sw.js` registration, its installed source is a conventional Production worker URL under a currently configured trusted repository,
+and its declared worker digest matches the preflighted artifact. Bootstrap verifies communication compatibility separately by requiring the
+mapping protocol 2 acknowledgement of the durable mapping write before loading the runtime. A different digest or an unauthorized identity
+requires replacement. A protocol mismatch blocks startup.
 
 The browser keeps replacement workers waiting while the previous worker controls clients. An existing tab can continue loading its own
 generation's assets. A new tab that selects a different generation displays an update-required diagnostic while an incompatible worker controls
 it. Close all tabs at the mount and reopen the application to let the waiting replacement activate. First activation claims clients and
-Bootstrap allows one reload if the first page remains uncontrolled. Development edits are picked up by the normal browser update lifecycle.
+Bootstrap allows one reload if the first page remains uncontrolled. A worker update that blocks startup leaves the pending Profile selection intact.
+
+Bootstrap requires an exact installed registration URL for a Development worker. On reuse it explicitly calls the native registration's
+`update()` once the active worker has finished activating and there is no installing or waiting replacement. The registration checks the
+mutable import with `updateViaCache: "none"`, even when the import URL is unchanged. If the check fails, Bootstrap logs a diagnostic and can
+continue with the compatible controller. The browser continues to manage waiting and activation. The selected framework generation determines
+this update policy in every application environment.
 
 On restart, the installed application script revalidates the installed source URL and imports the browser's stored classic script resource.
 The framework then restores mappings from IndexedDB and verifies cached ZIPs as needed. An active page and the current application index
