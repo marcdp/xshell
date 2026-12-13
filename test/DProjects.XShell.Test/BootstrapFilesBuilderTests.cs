@@ -67,11 +67,11 @@ namespace DProjects.XShell.Test {
             // Verify that the bootstrap files builder code emits only explicit temp override.
             var generated = BuildIndex(new AppMiddleware.Options());
             var explicitValue = BuildIndex(new AppMiddleware.Options {
-                Client = new Dictionary<string, JsonElement> { ["services.temp.options.url"] = JsonSerializer.SerializeToElement("/explicit-temp") }
+                Client = new Dictionary<string, JsonElement> { ["services.temp.options.providers.default.options.url"] = JsonSerializer.SerializeToElement("/explicit-temp") }
             });
 
-            Assert.Empty(GetOverrideValues(generated, "services.temp.options.url"));
-            Assert.Equal([JsonSerializer.Serialize("/explicit-temp")], GetOverrideValues(explicitValue, "services.temp.options.url"));
+            Assert.Empty(GetOverrideValues(generated, "services.temp.options.providers.default.options.url"));
+            Assert.Equal([JsonSerializer.Serialize("/explicit-temp")], GetOverrideValues(explicitValue, "services.temp.options.providers.default.options.url"));
         }
         [Fact]
         public void Build_EmitsMultipleOverridesWithHtmlEncodedPathsAndValues() {

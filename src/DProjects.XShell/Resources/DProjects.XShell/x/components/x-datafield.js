@@ -723,7 +723,8 @@ export default {
                 <div x-if="state.files.length">
                     <ul x-for="file in state.files" x-key="id">
                         <li>
-                            <x-anchor class="plain" x-attr:href="file.url" target="_blank"><x-icon icon="x-file"></x-icon>{{ file.name }}</x-anchor>
+                            <x-anchor x-if="file.url" class="plain" x-attr:href="file.url" target="_blank"><x-icon icon="x-file"></x-icon>{{ file.name }}</x-anchor>
+                            <span x-else><x-icon icon="x-file"></x-icon>{{ file.name }}</span>
                             <span x-if="file.size"> ({{ file.sizeFormatted }})</span>
                             <x-button x-on:click="fileRemove" x-attr:data-file="file.id" x-attr:disabled="state.disabled || state.readonly" icon="x-close" class="anchor"></x-button>
                         </li>                    
@@ -980,6 +981,7 @@ export default {
         let revealedPasswordToggle;
         let passwordClassObserver;
         let domainRevision = 0;
+        let filesRevision = 0;
         let composingPicker = false;
         const pickerPage = () => host.shadowRoot?.querySelector(".input-dropdown > x-page");
         const initializeDefault = (finalize = false) => {
@@ -1024,22 +1026,6 @@ export default {
                     : state.hasSelection && String(option.value) === String(state.value);
             }
             state.selectedOptions = selectedOptions;
-            if (typeof state.type == "string" && state.type.startsWith("file")) {
-                const files = [];
-                const values = (Array.isArray(state.value) ? state.value : [state.value || ""]);
-                for(const val of values) {
-                    if (val.startsWith("temp:")) {
-                        // e.g: temp:/folder/filename.txt?size=123
-                        let name = val.substring(5); // remove "temp:" prefix
-                        if (name.indexOf("?")!=-1) name = name.substring(0, name.indexOf("?"));
-                        const filename = decodeURI(name.substring(name.lastIndexOf("/") + 1)); // extract filename from path
-                        const fileurl = temp.getAbsoluteUrl(val);
-                        const filesize = parseInt(new URL(fileurl).searchParams.get("size")) || 0;
-                        files.push({id: val, name: filename, url: fileurl, size: filesize, sizeFormatted: formatFileSize(filesize)});
-                    }
-                }
-                state.files = files;
-            }
         };
         return {
             async load() {
@@ -1105,8 +1091,10 @@ export default {
                         }
                     }
                     updateTemplateState();
+                    if (prop === "value" || prop === "type") this.refreshFiles();
                 });
                 updateTemplateState();
+                this.refreshFiles();
                 if (state.domain != null) this.refreshDomain();
             },
 
@@ -1144,7 +1132,34 @@ export default {
 
             unload() {
                 ++domainRevision;
+                ++filesRevision;
                 if (state.pickerStarted) this.closePicker({dispose: true});
+            },
+
+            async refreshFiles() {
+                // Show each reference immediately, then add links only for the current selection.
+                const revision = ++filesRevision;
+                const value = state.value;
+                const type = state.type;
+                const files = [];
+                if (typeof type === "string" && type.startsWith("file")) {
+                    for (const id of Array.isArray(value) ? value : [value]) {
+                        if (typeof id !== "string" || !id.startsWith("temp:/")) continue;
+                        try {
+                            const reference = new URL(id);
+                            const name = decodeURIComponent(reference.pathname.split("/").at(-1));
+                            const size = parseInt(reference.searchParams.get("size")) || 0;
+                            files.push({id, name, size, sizeFormatted: formatFileSize(size)});
+                        } catch { }
+                    }
+                }
+                state.files = files;
+                if (!files.length) return;
+                const resolved = await Promise.all(files.map(async file => {
+                    try { return {...file, url: await temp.getAbsoluteUrl(file.id)}; }
+                    catch { return file; }
+                }));
+                if (revision === filesRevision && state.type === type && state.value === value) state.files = resolved;
             },
 
             stateChange({changes}) {

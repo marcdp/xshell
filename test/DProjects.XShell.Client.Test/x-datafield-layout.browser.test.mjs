@@ -35,7 +35,7 @@ async function verifyDatafield() {
                 uploads.push({file, progress, resolve, reference});
                 return promise;
             },
-            getAbsoluteUrl(reference) { return location.origin + "/temp/" + reference.slice(6); }
+            async getAbsoluteUrl(reference) { return location.origin + "/temp/" + reference.slice(6); }
         },
         loader: {async load(resource) {
             if (resource === "state-engine:proxy") return proxy;

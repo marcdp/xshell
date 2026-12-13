@@ -39,8 +39,8 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["file:///sensitive/index.json"]}""", "options.repositories[0]")]
         [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"client":{"app.environment":"sensitive"}}""", "options.client")]
         [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"client":{"app.params.mode":"sensitive"}}""", "options.client")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"client":{"services.temp.options.url":{"constructor":"sensitive"}}}""", "options.client")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"client":{"services.temp.options":{},"services.temp.options.url":"/other"}}""", "overlaps")]
+        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"client":{"services.temp.options.providers.default.options.url":{"constructor":"sensitive"}}}""", "options.client")]
+        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"client":{"services.temp.options":{},"services.temp.options.providers.default.options.url":"/other"}}""", "overlaps")]
         public async Task UseXShell_RejectsInvalidApplicationOptionsWithoutEchoingValues(string json, string error) {
             // Verify that UseXShell rejects invalid application options without echoing values.
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });

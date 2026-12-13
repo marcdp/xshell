@@ -1,6 +1,7 @@
 # Temporary Files
 
-The `temp` service uploads files to the ASP.NET Core Temp endpoint and returns logical temporary identifiers.
+The `temp` service uploads files through named storage providers and returns logical temporary references. The built-in HTTP provider uses
+the ASP.NET Core Temp endpoint.
 
 `temp` is framework-owned XShell infrastructure. The framework default configuration registers it through the standard service architecture:
 
@@ -11,7 +12,8 @@ The `temp` service uploads files to the ASP.NET Core Temp endpoint and returns l
         "implementation": "/services/temp.js",
         "lifetime": "singleton",
         "options": {
-            "url": null
+            "default": "default",
+            "providers": {}
         }
     }
 }
@@ -26,14 +28,50 @@ its constructor dependencies through the normal service proxy and is validated a
 
 ```js
 controller({ temp }) {
-    // use temp.upload(...) or temp.getAbsoluteUrl(...)
+    // Await temp.upload(...) or temp.getAbsoluteUrl(...).
 }
 ```
 
-Applications can replace the implementation through `xshell.services.temp.implementation`; the replacement uses the same merge, loading,
-dependency-injection, singleton, and contract-validation behavior as every configured service. The default implementation receives its endpoint
-from `xshell.services.temp.options.url`. The framework default `null` means that no endpoint is configured and permits applications without
-temporary storage to start. In that case, uploads report an error for each requested file and `getAbsoluteUrl()` throws.
+Applications can replace the service implementation through `xshell.services.temp.implementation` using ordinary service configuration.
+With the framework service, an empty provider registry permits startup without temporary storage. Uploads then return an error for each file,
+and URL resolution rejects.
+
+## Providers
+
+Each registration in `xshell.services.temp.options.providers` declares an implementation and its private options. HTTP registrations can be
+published by named [Temp endpoints](../10-architecture/40-hosting.md#temporary-storage) or configured directly. For example, the effective
+service options can contain these registrations.
+
+```jsonc
+{
+    "default": "default",
+    "providers": {
+        "default": { "implementation": "/providers/temp-http.js", "options": { "url": "/api/temp" } },
+        "large": {
+            "implementation": "/providers/temp-http.js",
+            "options": { "url": "/api/temp-large", "preferredPartSize": 8388608 }
+        }
+    }
+}
+```
+
+Provider names are case-sensitive and use 1–128 ASCII letters, digits, underscores, or hyphens. The names `__proto__`, `prototype`, and `constructor`
+are reserved. A nonempty registry must contain the configured default. Choose a provider per upload with the optional `provider` argument.
+An unknown provider produces an error for each requested file.
+
+Temp resolves implementations through the ESM Resolver and Loader. The built-in reference resolves against the selected framework assets.
+Custom implementations can use module-relative asset references in an authored manifest or an `esm:` locator registered with the Resolver.
+They default-export a class with a static `optionsSchema`, a constructor receiving the service dependencies and validated options,
+and asynchronous `upload(file, onProgress)` and `getAbsoluteUrl(reference)` methods. The provider returns an unqualified logical reference.
+
+A provider loads and constructs on its first upload or URL lookup. Registrations have independent instances even when they share an implementation.
+Concurrent callers share the pending construction for that registration. A failed load or construction allows a later call to retry.
+
+The HTTP provider discovers server capabilities on its first upload. Startup, construction, and URL resolution perform no capabilities request.
+Concurrent uploads share the request. Successful responses are cached per provider for one minute, refreshed before the next validation after
+expiration, and discarded on failed discovery so a later upload can retry. Before initialization the provider checks the file size and part count
+and caps its preferred part size at the advertised limit. The initialization response determines the actual part size and count.
+The HTTP provider's `preferredPartSize` defaults to 4 MiB. Its endpoint URL can be HTTP(S), application-relative, or origin-relative.
 
 ## Browser API
 
@@ -43,21 +81,28 @@ const results = await temp.upload(file, progress => {
 });
 const resource = results[0];
 if (!resource.startsWith("error: ")) {
-    const downloadUrl = temp.getAbsoluteUrl(resource);
+    const downloadUrl = await temp.getAbsoluteUrl(resource);
 }
+
+const largeResults = await temp.upload(files, onProgress, { provider: "large" });
 ```
 
-`upload(files, onProgress)` accepts a File or an iterable file collection such as an array or FileList. It resolves to an array in input order,
-including single uploads. Files upload concurrently and each file sends its parts sequentially. Successful entries contain unchanged server
-response text. Individual failures become `"error: " + message`.
+`upload(files, onProgress, options?)` accepts a File or an iterable file collection such as an array or FileList. It resolves to an array in input
+order. Files upload concurrently and the HTTP provider sends each file's parts sequentially. Temp appends `provider=<name>` to every successful
+reference. Individual failures become `"error: " + message`.
 
 Progress receives `{ name, loaded, total, percent }` independently for each file. `loaded` counts cumulative file bytes without counting a
 retried part twice, `total` is the original file size, and `percent` reaches 100 only after successful consolidation. Empty files report
-`{ name, loaded: 0, total: 0, percent: 100 }` after completion. The public Temp service contract, registration, and client configuration are unchanged.
+`{ name, loaded: 0, total: 0, percent: 100 }` after completion.
 
-`getAbsoluteUrl(resource)` replaces the leading `temp:/` with the configured Temp endpoint and preserves the path and query.
-[TempEndpoint](../10-architecture/40-hosting.md#temporary-storage) publishes its mount as `services.temp.options.url`. An explicit host override
-can replace the published URL after contributions compose.
+`await temp.getAbsoluteUrl(resource)` resolves the originating provider and removes the routing query parameter. It preserves the escaped filename
+and the rest of the query. A legacy unqualified reference always routes to the provider named `default`, even if new uploads use another provider.
+Renaming or removing a provider can invalidate its previously issued references.
+
+When migrating from the single `services.temp.options.url` option, place the URL in `services.temp.options.providers.default.options.url` and set
+that registration's implementation to `/providers/temp-http.js`. An unnamed server Temp endpoint publishes the `default` registration automatically.
+Keep existing two-argument uploads and update callers and replacement implementations to use asynchronous URL resolution.
+HTTP providers require a server version that offers `GET /capabilities`.
 
 ## HTTP contract
 
@@ -66,12 +111,17 @@ at the Temp mount followed by `/openapi.json`. Paths below are relative to that 
 
 | Method and path | Request | Success |
 | --- | --- | --- |
+| `GET /capabilities` | Native service authorization | **200** with the upload protocol version and configured limits |
 | `POST /uploads` | JSON with `filename`, `size` in bytes, and the preferred `partSize` in bytes | **201** with JSON `{ id, partSize, partCount, expiration }` |
 | `GET /uploads` | Capability header | **200** with JSON `{ filename, size, partSize, partCount, acceptedParts, acceptedBytes, expiration, state }` |
 | `PUT /uploads/parts/{number}` | Capability header and raw `application/octet-stream` bytes | **204** once the part has been committed |
 | `POST /uploads/complete` | Capability header | **201** with the logical `temp:/` URI as `text/plain` |
 | `DELETE /uploads` | Capability header | **204** after removing the pending session |
 | `GET /{id}/{filename}` | Finalized file GUID and escaped filename | **200** with the file |
+
+`GET /capabilities` does not require an upload ID. It inherits the endpoint policy and returns `Cache-Control: no-store`. The response contains
+`protocolVersion` (`"2.0.0"`), `fileSizeLimit` and `partSizeLimit` in bytes, `expirationTime` in seconds, and `maxParts`. Host authentication policies
+and proxies may impose stricter limits.
 
 The server chooses the smaller of the client's proposed part size and the configured maximum. The negotiated size stays fixed for the session
 across restarts and configuration changes. All parts except the final one must have exactly the negotiated length. The final part contains the
@@ -95,12 +145,12 @@ Invalid input or a missing, malformed, or repeated ID returns **400**. Unknown, 
 unsupported request media types return **415**, and unavailable storage or exhausted admission limits return **503**. Unsupported methods may
 return **405**. The host policy can challenge or forbid access to any operation, including the OpenAPI document.
 
-The default client requests 4 MiB parts. It uses up to three attempts for parts and completion on transient transport or HTTP failures. When a
+The HTTP provider uses up to three attempts for parts and completion on transient transport or HTTP failures. When a
 part response is ambiguous, it checks status for acceptance before resending. Initialization runs once because a lost response may have already
 created a session. If a known session fails, the client attempts cancellation and preserves the original error. An abandoned session expires
 automatically. Applications cannot pause or resume a default-client upload across reloads. Direct HTTP clients can recover with a saved capability.
 
-Completion returns the same URI format as before, with an independent file GUID, no JSON wrapper and no Location header.
+HTTP completion returns a plain-text URI with an independent file GUID. The client adds provider qualification after receiving it.
 
 ```text
 temp:/<guid-N>/<escaped-file-name>?size=<bytes>&type=<extension-mime-type>&hash=<lowercase-sha256>&expiration=<unix-seconds>
@@ -117,7 +167,7 @@ rejects links. It streams the file with content length and extension-based conte
 | --- | --- |
 | `directory` | Required physical storage directory |
 | `expirationTime` | One hour |
-| `fileSizeLimit` | `104857600` bytes (100 MiB) |
+| `fileSizeLimit` | `1073741824` bytes (1 GiB) |
 | `partSizeLimit` | `4194304` bytes (4 MiB) |
 
 One host manages the storage root. Pending sessions live in `.uploads/<upload-id>/` with an atomic `manifest.json` and numbered part files.

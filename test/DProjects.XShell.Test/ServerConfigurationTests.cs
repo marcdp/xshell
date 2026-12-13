@@ -98,7 +98,7 @@ namespace DProjects.XShell.Test {
                             "params": { "tenant": "North", "mode": "a=b", },
                             "repositories": ["./catalog/index.json", "https://example.test/index.json"],
                             "contentSecurityPolicy": "default-src 'none'", "unhandledPrefixes": ["/external/"],
-                            "client": { "services.navigation.options.mode": "hash", "services.temp.options.url": "/custom-uploads" }
+                            "client": { "services.navigation.options.mode": "hash", "services.temp.options.providers.default.options.url": "/custom-uploads" }
                         }
                     }],
                     "endpoints": [{
@@ -136,7 +136,7 @@ namespace DProjects.XShell.Test {
             Assert.False(filesystemOptions.AllowIfNotModifiedHeader);
             Assert.True(filesystemOptions.AllowDefaultDocument);
             Assert.Equal("hash", app.Client["services.navigation.options.mode"].GetString());
-            Assert.Equal("/custom-uploads", app.Client["services.temp.options.url"].GetString());
+            Assert.Equal("/custom-uploads", app.Client["services.temp.options.providers.default.options.url"].GetString());
         }
         [Fact]
         public async Task LoadAsync_AllowsAnEmptyServerConfiguration() {
@@ -189,7 +189,7 @@ namespace DProjects.XShell.Test {
         }
         [Theory]
         [InlineData("""{"app":{"module":"sensitive"}}""", "$.app")]
-        [InlineData("""{"overrides":{"services.temp.options.url":"sensitive"}}""", "$.overrides")]
+        [InlineData("""{"overrides":{"services.temp.options.providers.default.options.url":"sensitive"}}""", "$.overrides")]
         [InlineData("""{"server":{"contentSecurityPolicy":"sensitive"}}""", "$.server.contentSecurityPolicy")]
         [InlineData("""{"server":{"unhandledPrefixes":["/sensitive"]}}""", "$.server.unhandledPrefixes")]
         [InlineData("{", "Invalid JSONC")]

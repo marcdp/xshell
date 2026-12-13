@@ -1574,26 +1574,51 @@ async function verifyConnectionPreferences(page) {
     await waitFor(page, `!${password} && !${mode}`, "Cancel did not close the editor");
 }
 
-async function verifyDevelopmentTemp(page, xshellUrl) {
-    // Resolve the registered default Service from the live Cookbook and exercise the real HTTP transport.
+async function verifyTempProviders(page, xshellUrl, mounts) {
+    // Track HTTP discovery separately from the provider module load.
+    const requestPaths = () => page.events.filter(event => event.method === "Network.requestWillBeSent")
+        .map(event => ({path: new URL(event.params.request.url).pathname, method: event.params.request.method}));
+    const discoveries = () => requestPaths().filter(({path}) => path.endsWith("/capabilities"));
+    const providerImports = () => requestPaths().filter(({path}) => path.endsWith("/providers/temp-http.js"));
+    assert.deepEqual(discoveries(), []);
+    assert.deepEqual(providerImports(), []);
     const prototype = await page.send("Runtime.evaluate", {
         expression:`import(${JSON.stringify(xshellUrl)}).then(module => module.default.prototype)`, awaitPromise:true
     });
     const {objects} = await page.send("Runtime.queryObjects", {prototypeObjectId:prototype.result.objectId});
-    const offset = page.events.length;
-    const result = await page.send("Runtime.callFunctionOn", {
-        objectId:objects.objectId, awaitPromise:true, returnByValue:true,
-        functionDeclaration:`async function () {
+    const call = async functionDeclaration => {
+        const result = await page.send("Runtime.callFunctionOn", {
+            objectId: objects.objectId, awaitPromise: true, returnByValue: true, functionDeclaration
+        });
+        assert.equal(result.exceptionDetails, undefined, result.exceptionDetails?.exception?.description);
+        return result.result.value;
+    };
+
+    // Resolve both providers, including a reference saved before provider qualification.
+    const links = await call(`async function () {
+        const temp = this.find(instance => instance._servicesInitialized)._services.resolve("temp");
+        return await Promise.all(["temp:/legacy/file.txt?size=3", "temp:/other/file.txt?size=3&provider=large"].map(reference =>
+            temp.getAbsoluteUrl(reference).then(url => new URL(url).pathname)));
+    }`);
+    assert.deepEqual(links, [mounts.default + "/legacy/file.txt", mounts.large + "/other/file.txt"]);
+    assert.equal(providerImports().length, 1);
+    assert.deepEqual(discoveries(), []);
+
+    const downloads = await call(`async function () {
             const temp = this.find(instance => instance._servicesInitialized)._services.resolve("temp");
             const bytes = Uint8Array.from({length: 131075}, (_, index) => index % 251);
-            const inputs = [
-                new File([bytes], "multipart.bin"), new File(["Cookbook"], "small.txt"), new File([], "empty.txt")
-            ];
+            const first = [new File([bytes], "multipart.bin"), new File([], "empty.txt")];
+            const second = [new File(["Cookbook"], "small.txt")];
             const progress = [];
-            const results = await temp.upload(inputs, event => progress.push(event));
-            const downloads = await Promise.all(results.map(async (reference, index) => {
+            const report = event => progress.push(event);
+            const results = [...await temp.upload(first, report), ...await temp.upload(second, report, {provider:"large"})];
+            await temp.upload(new File([], "cache-default.txt"));
+            await temp.upload(new File([], "cache-large.txt"), undefined, {provider:"large"});
+            const inputs = [...first, ...second];
+            return await Promise.all(results.map(async (reference, index) => {
                 if (!reference.startsWith("temp:/")) throw new Error(reference);
-                const url = new URL(temp.getAbsoluteUrl(reference));
+                const provider = new URL(reference).searchParams.get("provider");
+                const url = new URL(await temp.getAbsoluteUrl(reference));
                 const response = await fetch(url);
                 const received = new Uint8Array(await response.arrayBuffer());
                 const expected = new Uint8Array(await inputs[index].arrayBuffer());
@@ -1601,26 +1626,32 @@ async function verifyDevelopmentTemp(page, xshellUrl) {
                 const hash = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
                 const events = progress.filter(event => event.name === inputs[index].name);
                 return {status: response.status, size: received.byteLength, hash: hash === url.searchParams.get("hash"),
+                    provider, routed: !url.searchParams.has("provider"), path: url.pathname.split("/").slice(0, -2).join("/"),
                     bytes: received.every((byte, position) => byte === expected[position]),
                     progress: events.at(-1), completions: events.filter(event => event.percent === 100).length};
             }));
-            return downloads;
-        }`
-    });
-    assert.equal(result.exceptionDetails, undefined, result.exceptionDetails?.exception?.description);
-    assert.deepEqual(result.result.value, [["multipart.bin", 131075], ["small.txt", 8], ["empty.txt", 0]].map(([name, size]) => ({
-        status: 200, size, hash: true, bytes: true, progress: {name, loaded: size, total: size, percent: 100}, completions: 1
-    })));
-    const parts = page.events.slice(offset).filter(({method, params}) =>
-        method === "Network.requestWillBeSent" && params.request.method === "PUT" && params.request.url.includes("/temp/uploads/parts/"));
-    assert.deepEqual(parts.map(({params}) => Number(new URL(params.request.url).pathname.split("/").at(-1))).sort(), [1, 1, 2, 3]);
+        }`);
+    assert.deepEqual(downloads, [["multipart.bin", 131075, "default"], ["empty.txt", 0, "default"], ["small.txt", 8, "large"]]
+        .map(([name, size, provider]) => ({
+            status: 200, size, hash: true, bytes: true, provider, routed: true, path: mounts[provider],
+            progress: {name, loaded: size, total: size, percent: 100}, completions: 1
+        })));
+    assert.deepEqual(discoveries().map(({path}) => path), [mounts.default + "/capabilities", mounts.large + "/capabilities"]);
+    for (const [name, parts] of [["default", [1, 2, 3]], ["large", [1, 2]]]) {
+        const traffic = requestPaths().filter(({path}) => path.startsWith(mounts[name] + "/"));
+        assert.deepEqual(traffic[0], {path: mounts[name] + "/capabilities", method: "GET"});
+        assert.equal(traffic[1].path, mounts[name] + "/uploads");
+        assert.deepEqual(traffic.filter(({method}) => method === "PUT").map(({path}) => Number(path.split("/").at(-1))), parts);
+    }
 }
 
-async function runDevelopment() {
-    // Serve live sources using DevRepositoryMiddleware, the real bootstrap and mapping registry.
+async function runHostedCookbook({packed = false} = {}) {
+    // Serve live or packed assets with the native host, bootstrap and mapping registry.
     const configPath = join(workspace, "development.json"), prefix = "/apps/dev";
     const filesystemMount = "/api/filesystems/documents";
     const filesystemScenario = scenario === "development-filesystem";
+    const tempScenario = scenario === "development-temp" || scenario === "production-temp";
+    const tempMounts = {default: "/temp", large: "/temp-large"};
     const mixed = scenario === "manifest-integrity";
     const directory = mixed ? join(workspace, "development-resources") : resources;
     const repositories = ["/repository/index.json"];
@@ -1635,15 +1666,18 @@ async function runDevelopment() {
             contentSecurityPolicy:"default-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
                 "connect-src 'self' " + productionOrigin + "; object-src 'none'; base-uri 'self'; frame-src 'self' blob:"}};
     await writeFile(configPath, JSON.stringify({
-        server:{environment:"Development"},
+        server:{environment:packed ? "Production" : "Development"},
         endpoints:[
-            {path:"/temp", handler:"DProjects.XShell.Endpoints.TempEndpoint", options:{directory:"./temp",
-                ...(scenario === "development-temp" ? {partSizeLimit:65536} : {})}},
+            {path:tempMounts.default, handler:"DProjects.XShell.Endpoints.TempEndpoint", options:{directory:"./temp",
+                ...(tempScenario ? {fileSizeLimit:16 * 1024 * 1024, partSizeLimit:65536} : {})}},
+            ...(tempScenario ? [{path:tempMounts.large, handler:"DProjects.XShell.Endpoints.TempEndpoint",
+                options:{name:"large", directory:"./temp-large", fileSizeLimit:80, partSizeLimit:5}}] : []),
             ...(filesystemScenario ? [{path:filesystemMount, handler:"DProjects.XShell.Endpoints.FilesystemEndpoint", openApi:true,
                 options:{filesystemUrl:"mem:", mode:"readWrite"}}] : [])
         ],
         middlewares:[
-            {path:"/repository", handler:"DProjects.XShell.Middlewares.DevRepositoryMiddleware", options:{directory}},
+            {path:"/repository", handler:packed ? "DProjects.XShell.Middlewares.StaticFilesMiddleware" : "DProjects.XShell.Middlewares.DevRepositoryMiddleware",
+                options:{directory:packed ? repository : directory}},
             ...(scenario === "charts" ? [{path:prefix, ...chartApp}] : []),
             {path:"/", ...chartApp}
         ]
@@ -1666,17 +1700,18 @@ async function runDevelopment() {
             await page.send("Page.navigate", {url:address + "/"});
             await waitForPage(page, home);
             const config = await effectiveConfig(page);
-            assert.equal(config.app.environment, "Development");
+            assert.equal(config.app.environment, packed ? "Production" : "Development");
+            if (tempScenario) {
+                if (packed) assert.ok(config.xshell.assets.integrity);
+                else assert.match(config.xshell.assets.path, /\.dev$/);
+                await verifyTempProviders(page, address + config.xshell.assets.path + "/xshell.js", tempMounts);
+                assertBrowserHealthy(page);
+                console.log(packed ? "Verified named Temp providers in the packed Cookbook" : "Verified named Temp providers in the development Cookbook");
+                return;
+            }
             assert.match(config.xshell.assets.path, /\.dev$/);
             assert.equal(config.xshell.assets.integrity, undefined);
             assert.equal(config.modules["x-demo"].assets.integrity, undefined);
-
-            if (scenario === "development-temp") {
-                await verifyDevelopmentTemp(page, address + config.xshell.assets.path + "/xshell.js");
-                assertBrowserHealthy(page);
-                console.log("Verified the development Cookbook against the Temp endpoint");
-                return;
-            }
 
             if (filesystemScenario) {
                 // Exercise the HTTP provider loaded through the development bootstrap against the native filesystem endpoint.
@@ -2682,7 +2717,7 @@ async function runSite(packages, name, prefix) {
         assert.equal(config.app.params.integration, "packed + static");
         const { modules, ...repositoryMetadata } = developmentCatalog;
         assert.deepEqual(config.app.repositories, [{ ...repositoryMetadata, url: packageOrigin + "/repository/index.json" }]);
-        assert.equal(config.xshell.services.temp.options.url, prefix + "/temp");
+        assert.equal(config.xshell.services.temp.options.providers.default.options.url, prefix + "/temp");
         assert.equal(config.xshell.services.areas.options.default, "cookbook");
         assert.ok(config.xshell.services.menus.options.definitions.cookbook);
         assert.equal(config.xshell.assets.basePath, "/_assets");
@@ -2830,7 +2865,7 @@ try {
     const [ready] = await once(input, "line");
     input.close();
     assert.equal(ready, "ready");
-    if (scenario === "development-filesystem" || scenario === "development-temp") await runDevelopment();
+    if (scenario === "development-filesystem" || scenario === "development-temp") await runHostedCookbook();
     else await runPackedScenarios();
 } finally {
     for (const server of [appServer, repoServer]) {
@@ -2848,15 +2883,17 @@ async function runPackedScenarios() {
     assert.deepEqual(await pack(resources), first);
     assert.deepEqual(await snapshot(files), original);
     console.log(`Verified ${packages.size} bundled archives and unchanged repack`);
-    if (scenario === "zip-integrity") {
+    if (scenario === "production-temp") {
+        await runHostedCookbook({packed: true});
+    } else if (scenario === "zip-integrity") {
         await verifyZipIntegrity(packages);
     } else if (scenario === "manifest-integrity") {
         await verifyManifestIntegrity(packages);
-        await runDevelopment();
+        await runHostedCookbook();
     } else if (scenario === "charts") {
         await verifyPackedCharts(packages, "root", "");
         await verifyPackedCharts(packages, "prefix", "/apps/demo");
-        await runDevelopment();
+        await runHostedCookbook();
         console.log("Verified packed Cookbook charts");
     } else if (scenario === "identity-preferences") {
         await verifyPackedIdentityPreferences(packages);
@@ -2871,7 +2908,7 @@ async function runPackedScenarios() {
         await runSite(packages, "prefix", "/apps/demo");
         await runSite(packages, "cross", "");
         await runSite(packages, "root", "");
-        await runDevelopment();
+        await runHostedCookbook();
         console.log("Verified production browser scenarios");
     }
 }

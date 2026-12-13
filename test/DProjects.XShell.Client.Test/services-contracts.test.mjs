@@ -8,6 +8,7 @@ import AuthenticatedFetch from "../../src/DProjects.XShell/Resources/DProjects.X
 import ToastContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/contracts/toast.json" with { type: "json" };
 import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with { type: "json" };
 import Temp from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/temp.js";
+import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import Toast from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/toast.js";
 import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/contracts.js";
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
@@ -802,18 +803,22 @@ test("the framework Temp service loads lazily, validates its contract, and remai
     const implementation = "/_assets/xshell/0.9.0.dev/temp.js";
     const contractItem = { ...createContractItem("temp"), moduleId: "xshell", contract: TempContract };
     const { config, loads, services } = createServices(
-        { temp: { contract: "temp", implementation, options: { url: "https://example.test/temp" } } },
+        { temp: { contract: "temp", implementation, options: { default: "default", providers: {
+            default: {implementation: "/providers/temp-http.js", options: {url: "https://example.test/temp"}}
+        } } } },
         { [`esm:${implementation}`]: Temp },
         { temp: contractItem },
         { moduleId: "xshell", frameworkFiles: [{ path: implementation, size: 321 }] }
     );
 
     services.register("config", config);
+    services.register("jsonValidator", new JsonValidator());
     await services.init();
     assert.deepEqual(loads, [`esm:${implementation}`]);
     assert.equal(services.getServiceInfo("temp").state, "");
 
     const temp = services.resolve("temp");
+    assert.deepEqual(loads, [`esm:${implementation}`]);
 
     assert.strictEqual(services.resolve("temp"), temp);
     assert.ok(temp instanceof Temp);
@@ -842,8 +847,8 @@ test("an alternative configured Temp implementation replaces the framework defau
             type: "object",
             additionalProperties: false
         };
-        upload() { return Promise.resolve([]); }
-        getAbsoluteUrl(url) { return `alternative:${url}`; }
+        async upload() { return []; }
+        async getAbsoluteUrl(url) { return `alternative:${url}`; }
     }
     const implementation = "/_assets/app/services/temp.js";
     const { services } = createServices(
@@ -855,14 +860,14 @@ test("an alternative configured Temp implementation replaces the framework defau
     await services.init();
 
     assert.ok(services.resolve("temp") instanceof AlternativeTemp);
-    assert.equal(services.resolve("temp").getAbsoluteUrl("temp:/file.txt"), "alternative:temp:/file.txt");
+    assert.equal(await services.resolve("temp").getAbsoluteUrl("temp:/file.txt"), "alternative:temp:/file.txt");
 });
 
 test("the framework manifest registers Temp as a configured singleton", () => {
     const source = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/manifest.jsonc", import.meta.url), "utf8");
     const { xshell } = JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
     assert.deepEqual(xshell.services.temp, {
-        contract: "temp", implementation: "/services/temp.js", lifetime: "singleton", options: { url: null }
+        contract: "temp", implementation: "/services/temp.js", lifetime: "singleton", options: { default: "default", providers: {} }
     });
 });
 
@@ -1292,13 +1297,14 @@ test("toast contract is structurally valid and its implementation exposes every 
     }
 });
 
-test("Temp contract is valid and describes the existing public methods", async () => {
+test("Temp contract is valid and describes provider selection and asynchronous URL resolution", async () => {
     await validateContract("temp.json", TempContract);
-    const temp = new Temp({}, { url: "https://example.test/temp" });
+    const temp = new Temp({jsonValidator: new JsonValidator()}, {default: "default", providers: {}});
 
     assert.deepEqual(Object.keys(TempContract.methods), ["upload", "getAbsoluteUrl"]);
-    assert.deepEqual(TempContract.methods.upload.parameters.map(parameter => parameter.name), ["files", "onProgress"]);
+    assert.deepEqual(TempContract.methods.upload.parameters.map(parameter => parameter.name), ["files", "onProgress", "options"]);
     assert.equal(TempContract.methods.upload.parameters[1].required, false);
+    assert.equal(TempContract.methods.upload.parameters[2].required, false);
     assert.match(TempContract.methods.upload.parameters[1].description, /name, loaded, total, percent/);
     assert.equal(TempContract.methods.upload.returns.type, "array");
     assert.match(TempContract.methods.upload.returns.description, /error: /);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
@@ -122,7 +122,7 @@ test("the server schema places boolean OpenAPI exposure on endpoint declarations
     assert.match(rejected.stderr, /\$\.server\.openApi/);
 });
 
-test("the server schema validates the Temp part-size limit and the host rejects impossible limits", () => {
+test("the server schema validates Temp names and limits and the host rejects impossible limits", () => {
     const validator = new Validator(ServerSchema, "2020-12");
     const settings = { handler: "DProjects.XShell.Endpoints.TempEndpoint", path: "/temp" };
     const config = partSizeLimit => ({ endpoints: [{ ...settings, options: {
@@ -130,11 +130,95 @@ test("the server schema validates the Temp part-size limit and the host rejects 
     } }] });
     for (const limit of [undefined, 1, 100, 4194304, 2147483647]) assert.equal(validator.validate(config(limit)).valid, true);
     for (const limit of [0, -1, 1.5, 2147483648, "4194304", null]) assert.equal(validator.validate(config(limit)).valid, false);
+    for (const name of ["large", "Images_1"]) {
+        const named = config(undefined);
+        named.endpoints[0].options.name = name;
+        assert.equal(validator.validate(named).valid, true);
+    }
+    for (const name of [null, "", "with.dot", "large\n", "__proto__", "prototype", "constructor"]) {
+        const named = config(undefined);
+        named.endpoints[0].options.name = name;
+        assert.equal(validator.validate(named).valid, false);
+    }
+    const invalidName = config(1);
+    invalidName.endpoints[0].options.name = "with.dot";
+    const invalid = command(["--config", writeConfig("invalid-temp-name.json", invalidName)]);
+    assert.equal(invalid.status, 126, invalid.error ?? invalid.stderr);
+    assert.match(invalid.stderr, /endpoints\[0\]\.GetClientConfiguration/);
+    assert.equal(ServerSchema.$defs.tempEndpoint.properties.fileSizeLimit.default, 1024 ** 3);
     const impossible = config(1);
     impossible.endpoints[0].options.fileSizeLimit = 10001;
     const rejected = command(["--config", writeConfig("invalid-temp-limits.json", impossible)]);
     assert.equal(rejected.status, 126, rejected.error ?? rejected.stderr);
     assert.match(rejected.stderr, /Endpoint initialization failed/);
+});
+
+test("named Temp endpoints publish independent providers, capabilities, and OpenAPI documents", async () => {
+    const handler = "DProjects.XShell.Endpoints.TempEndpoint";
+    const config = writeConfig("named-temp.json", {
+        endpoints: [
+            {handler, path: "/small", openApi: true, options: {name: "default", directory: "./small", fileSizeLimit: 12, partSizeLimit: 3}},
+            {handler, path: "/large", openApi: true, options: {name: "large", directory: "./large", fileSizeLimit: 60, partSizeLimit: 8,
+                expirationTime: "00:02:00"}}
+        ],
+        middlewares: [{handler: webHandler, path: "/", options: {
+            module: "module:x-demo:0.9.0", repositories: ["/repository/index.json"], client: {"services.temp.options.default": "large"}
+        }}]
+    });
+    const {child, url} = await startServer(config);
+    try {
+        const html = await (await fetch(url + "/")).text();
+        assert.match(html, /xshell:services\.temp\.options\.default" content="&quot;large&quot;"/);
+        for (const [name, path, fileSizeLimit, partSizeLimit, expirationTime] of [
+            ["default", "/small", 12, 3, 3600], ["large", "/large", 60, 8, 120]
+        ]) {
+            assert.ok(html.includes('name="xshell:services.temp.options.providers.' + name + '.implementation" content="&quot;/providers/temp-http.js&quot;"'));
+            assert.ok(html.includes('name="xshell:services.temp.options.providers.' + name + '.options.url" content="&quot;' + path + '&quot;"'));
+            const response = await fetch(url + path + "/capabilities");
+            assert.equal(response.status, 200);
+            assert.equal(response.headers.get("cache-control"), "no-store");
+            assert.deepEqual(await response.json(), {protocolVersion: "2.0.0", fileSizeLimit, partSizeLimit, expirationTime, maxParts: 10000});
+            const document = await (await fetch(url + path + "/openapi.json")).json();
+            assert.deepEqual(document.servers, [{url: path}]);
+            assert.ok(document.paths["/capabilities"].get.responses["200"].content["application/json"].schema);
+        }
+        assert.doesNotMatch(html, /fileSizeLimit|partSizeLimit|maxParts|expirationTime/);
+        assert.equal((await initializeUpload(url + "/small", "too-large.txt", 13)).status, 413);
+        const uploaded = await uploadTemp(url + "/large", "large.txt", "a longer file");
+        assert.equal(uploaded.status, 201);
+        const reference = new URL(await uploaded.text());
+        assert.equal(reference.searchParams.get("provider"), null);
+        assert.equal((await fetch(url + "/small" + reference.pathname)).status, 404);
+        assert.equal(await (await fetch(url + "/large" + reference.pathname)).text(), "a longer file");
+    } finally {
+        await stopServer(child);
+    }
+});
+
+test("Temp rejects linked storage aliases before initializing either endpoint", t => {
+    const handler = "DProjects.XShell.Endpoints.TempEndpoint";
+    for (const existing of [true, false]) {
+        const storage = join(directory, existing ? "temp-existing-root" : "temp-future-root");
+        const alias = storage + "-alias";
+        if (existing) mkdirSync(storage);
+        try {
+            symlinkSync(storage, alias, process.platform === "win32" ? "junction" : "dir");
+        } catch (error) {
+            if (!["EACCES", "ENOTSUP", "EPERM"].includes(error.code)) throw error;
+            return t.skip("Creating directory links requires privileges on this host");
+        }
+        try {
+            const config = writeConfig("temp-alias-" + existing + ".json", {endpoints: [
+                {handler, path: "/first", options: {name: "first", directory: storage}},
+                {handler, path: "/second", options: {name: "second", directory: alias}}
+            ]});
+            const rejected = command(["--config", config]);
+            assert.equal(rejected.status, 126, rejected.error ?? rejected.stderr);
+            assert.match(rejected.stderr, /Temp endpoint storage directories must be separate and non-overlapping/);
+        } finally {
+            unlinkSync(alias);
+        }
+    }
 });
 
 test("the server schema validates the Me endpoint claim allowlist", () => {
@@ -267,11 +351,11 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         });
         const html = await (await fetch(url + "/")).text();
         assert.match(html, /name="xshell:app.repository" content="\/_repositories\/xshell\/index.json"/);
-        assert.match(html, /name="xshell:services.temp.options.url" content="&quot;\/api\/temp&quot;"/);
+        assert.match(html, /name="xshell:services.temp.options.providers.default.options.url" content="&quot;\/api\/temp&quot;"/);
         assert.equal((await fetch(url + "/api/temp/missing.txt")).status, 404);
         const document = await (await fetch(url + "/api/temp/openapi.json")).json();
         assert.deepEqual(document.servers, [{ url: "/api/temp" }]);
-        assert.deepEqual(Object.keys(document.paths).sort(), ["/uploads", "/uploads/complete", "/uploads/parts/{number}", "/{id}/{filename}"]);
+        assert.deepEqual(Object.keys(document.paths).sort(), ["/capabilities", "/uploads", "/uploads/complete", "/uploads/parts/{number}", "/{id}/{filename}"]);
         for (const path of ["/api/auth/me", "/api/auth/basic/me", "/api/auth/signature/me"]) {
             for (const suffix of ["", "/openapi.json"]) {
                 const denied = await fetch(url + path + suffix);
@@ -397,8 +481,8 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.ok(html.includes('http-equiv="Content-Security-Policy" content="default-src &#39;self&#39;"'));
         assert.match(html, /name="xshell:app.repository" content="\/demo\/_repositories\/xshell\/index.json"/);
         assert.match(html, /name="xshell:services.navigation.options.mode" content="&quot;hash&quot;"/);
-        assert.match(html, /name="xshell:services.temp.options.url" content="&quot;\/demo\/api\/temp&quot;"/);
-        assert.equal(html.match(/name="xshell:services.temp.options.url"/g).length, 1);
+        assert.match(html, /name="xshell:services.temp.options.providers.default.options.url" content="&quot;\/demo\/api\/temp&quot;"/);
+        assert.equal(html.match(/name="xshell:services.temp.options.providers.default.options.url"/g).length, 1);
         assert.equal(await (await fetch(base + "/cookbook/route")).text(), html);
         const document = await (await fetch(base + "/api/temp/openapi.json")).json();
         assert.deepEqual(document.servers, [{ url: "/demo/api/temp" }]);
@@ -509,7 +593,7 @@ test("server preserves explicit repositories and starts without a local reposito
         assert.match(html, /name="xshell:app.environment" content="Production"/);
         assert.match(html, /name="xshell:app.repository" content="\/repository\/index.json"/);
         assert.match(html, /name="xshell:app.repository" content="https:\/\/example.test\/other\/index.json"/);
-        assert.doesNotMatch(html, /xshell:services.temp.options.url/);
+        assert.doesNotMatch(html, /xshell:services.temp.options.providers.default.options.url/);
         assert.equal((await fetch(url + "/api/temp", { method: "POST" })).status, 404);
         assert.equal((await fetch(url + "/api/filesystems/missing.txt")).status, 404);
         assert.equal((await fetch(url + "/_repositories/xshell/xshell/xshell.js")).status, 404);
@@ -592,12 +676,12 @@ test("an explicit override cannot hide conflicting Temp publications", () => {
         })),
         middlewares: [{
             handler: webHandler, path: "/",
-            options: { module: "module:x-demo:0.9.0", repositories: ["/repository/index.json"], client: { "services.temp.options.url": "/override" } }
+            options: { module: "module:x-demo:0.9.0", repositories: ["/repository/index.json"], client: { "services.temp.options.providers.default.options.url": "/override" } }
         }]
     });
     const result = command(["--config", config]);
     assert.equal(result.status, 126, result.error ?? result.stderr);
-    assert.match(result.stderr, /endpoints\[1\].GetClientConfiguration: Conflicting contribution at 'services.temp.options.url' from endpoints\[0\]/);
+    assert.match(result.stderr, /endpoints\[1\].GetClientConfiguration: Conflicting contribution at 'services.temp.options.providers.default.options.url' from endpoints\[0\]/);
     assert.doesNotMatch(result.stdout + result.stderr, /private-storage-marker|Now listening on:/);
 });
 

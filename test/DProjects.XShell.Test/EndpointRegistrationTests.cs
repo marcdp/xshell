@@ -48,7 +48,7 @@ namespace DProjects.XShell.Test {
 
             public static Dictionary<string, object?> GetClientConfiguration(string path) {
                 // Publish the fixture's client options so the test can inspect the resulting snapshot.
-                return new() { ["services.temp.options.url"] = path };
+                return new() { ["services.temp.options.providers.default.options.url"] = path };
             }
             public Task InvokeAsync(HttpContext context) {
                 // Return an empty fixture response after middleware activation.
@@ -93,7 +93,7 @@ namespace DProjects.XShell.Test {
                 var bootstrap = await client.GetStringAsync("/friendly/route", Cancellation);
                 Assert.Contains("name=\"xshell:services.probe.options.one\" content=\"&quot;/first&quot;\"", bootstrap);
                 Assert.Contains("name=\"xshell:services.probe.options.two\" content=\"&quot;/second&quot;\"", bootstrap);
-                Assert.Contains("name=\"xshell:services.temp.options.url\" content=\"&quot;/legacy&quot;\"", bootstrap);
+                Assert.Contains("name=\"xshell:services.temp.options.providers.default.options.url\" content=\"&quot;/legacy&quot;\"", bootstrap);
 
                 using var legacy = await client.GetAsync("/legacy", Cancellation);
                 Assert.Equal(HttpStatusCode.NoContent, legacy.StatusCode);
@@ -293,7 +293,7 @@ namespace DProjects.XShell.Test {
                 Middlewares = [new() { Path = "/legacy", Handler = typeof(PublishingMiddleware).AssemblyQualifiedName! }]
             }));
 
-            Assert.Contains("endpoints[0].GetClientConfiguration: Conflicting contribution at 'services.temp.options.url' from middlewares[0]", exception.Message);
+            Assert.Contains("endpoints[0].GetClientConfiguration: Conflicting contribution at 'services.temp.options.providers.default.options.url' from middlewares[0]", exception.Message);
         }
         [Fact]
         public async Task ProtectedTempRejectsPublicAliasesOfItsStorage() {
@@ -334,6 +334,21 @@ namespace DProjects.XShell.Test {
                 await app.StartAsync(Cancellation);
                 using var client = app.GetTestClient();
                 client.BaseAddress = new Uri("https://localhost");
+
+                // Secure capability discovery with the endpoint policy and keep it independent of upload sessions.
+                const string capabilitiesPath = "/demo/uploads/capabilities";
+                using var anonymousCapabilities = await Request(client, HttpMethod.Get, capabilitiesPath);
+                using var forbiddenCapabilities = await Request(client, HttpMethod.Get, capabilitiesPath, "reader-key");
+                using var capabilitiesResponse = await Request(client, HttpMethod.Get, capabilitiesPath, "writer-key");
+                Assert.Equal(HttpStatusCode.Unauthorized, anonymousCapabilities.StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, forbiddenCapabilities.StatusCode);
+                Assert.Equal(HttpStatusCode.OK, capabilitiesResponse.StatusCode);
+                AssertPrivate(anonymousCapabilities);
+                AssertPrivate(forbiddenCapabilities);
+                AssertPrivate(capabilitiesResponse);
+                using var capabilities = JsonDocument.Parse(await capabilitiesResponse.Content.ReadAsStringAsync(Cancellation));
+                Assert.Equal("2.0.0", capabilities.RootElement.GetProperty("protocolVersion").GetString());
+                Assert.Equal(1L << 30, capabilities.RootElement.GetProperty("fileSizeLimit").GetInt64());
 
                 // Native authorization challenges anonymous uploads and forbids a key without the required role.
                 const string uploads = "/demo/uploads/uploads";
@@ -398,7 +413,7 @@ namespace DProjects.XShell.Test {
                 Assert.Equal("Temporary Files API", info.GetProperty("title").GetString());
                 Assert.Contains("Upload temporary files", info.GetProperty("description").GetString());
                 Assert.Equal("2.0.0", info.GetProperty("version").GetString());
-                Assert.Equal(4, paths.EnumerateObject().Count());
+                Assert.Equal(5, paths.EnumerateObject().Count());
                 Assert.False(paths.TryGetProperty("/", out _));
                 var sessionPath = paths.GetProperty("/uploads");
                 var post = sessionPath.GetProperty("post");
@@ -407,6 +422,15 @@ namespace DProjects.XShell.Test {
                 var put = paths.GetProperty("/uploads/parts/{number}").GetProperty("put");
                 var complete = paths.GetProperty("/uploads/complete").GetProperty("post");
                 var get = paths.GetProperty("/{id}/{filename}").GetProperty("get");
+                var discovery = paths.GetProperty("/capabilities").GetProperty("get");
+                Assert.False(discovery.TryGetProperty("parameters", out _));
+                var discoverySchema = discovery.GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema");
+                if (discoverySchema.TryGetProperty("$ref", out var schemaReference)) {
+                    var schemaName = schemaReference.GetString()!.Split('/').Last();
+                    discoverySchema = root.GetProperty("components").GetProperty("schemas").GetProperty(schemaName);
+                }
+                Assert.Equal(["expirationTime", "fileSizeLimit", "maxParts", "partSizeLimit", "protocolVersion"],
+                    discoverySchema.GetProperty("properties").EnumerateObject().Select(property => property.Name).Order());
                 var body = post.GetProperty("requestBody");
                 Assert.True(body.GetProperty("required").GetBoolean());
                 Assert.True(body.GetProperty("content").GetProperty("application/json").TryGetProperty("schema", out _));
@@ -433,7 +457,7 @@ namespace DProjects.XShell.Test {
                     Assert.Equal("header", header.GetProperty("in").GetString());
                     Assert.True(header.GetProperty("required").GetBoolean());
                 }
-                foreach (var operation in new[] { get, post, status, cancel, put, complete }) {
+                foreach (var operation in new[] { discovery, get, post, status, cancel, put, complete }) {
                     Assert.True(Assert.Single(operation.GetProperty("security").EnumerateArray()).TryGetProperty("key", out _));
                 }
                 var scheme = root.GetProperty("components").GetProperty("securitySchemes").GetProperty("key");
@@ -455,6 +479,70 @@ namespace DProjects.XShell.Test {
                 Assert.True(publicComponents.GetProperty("schemas").TryGetProperty(reference.Split('/')[^1], out _));
             } finally {
                 directory.Delete(recursive: true);
+            }
+        }
+        [Theory]
+        [InlineData("same")]
+        [InlineData("nested")]
+        [InlineData("linked")]
+        public async Task TempEndpointsRejectOverlappingStorageWithoutAuthorizationOrConfigurationContext(string overlap) {
+            // Validate physical roots before either endpoint starts cleanup or creates private upload storage.
+            var workspace = Directory.CreateTempSubdirectory("xshell-temp-isolation-");
+            try {
+                var first = workspace.CreateSubdirectory("first").FullName;
+                var second = overlap == "nested" ? Path.Combine(first, "nested") : first;
+                if (overlap == "linked") {
+                    second = Path.Combine(workspace.FullName, "alias");
+                    try {
+                        Directory.CreateSymbolicLink(second, first);
+                    } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or PlatformNotSupportedException) {
+                        Assert.Skip("Directory symbolic links are unavailable.");
+                    }
+                }
+                var builder = CreateBuilder();
+                builder.AddXShell(new ServerConfiguration {
+                    Endpoints = [
+                        Endpoint<TempEndpoint>("/first", new { name = "first", directory = first }),
+                        Endpoint<TempEndpoint>("/second", new { name = "second", directory = second })
+                    ]
+                });
+                await using var app = builder.Build();
+                Assert.Contains("non-overlapping", Assert.Throws<ServerConfigurationException>(app.UseXShell).Message);
+                Assert.False(Directory.Exists(Path.Combine(first, ".uploads")));
+            } finally {
+                workspace.Delete(recursive: true);
+            }
+        }
+        [Fact]
+        public async Task TempRejectsIdenticalPublicationNamesAndPublicSessionMounts() {
+            // Reject identical publications and public access to private upload data on an unprotected host.
+            var workspace = Directory.CreateTempSubdirectory("xshell-temp-publication-");
+            try {
+                var first = Path.Combine(workspace.FullName, "first");
+                var second = Path.Combine(workspace.FullName, "second");
+                var duplicates = CreateBuilder();
+                duplicates.AddXShell(new ServerConfiguration {
+                    Endpoints = [Endpoint<TempEndpoint>("/temp", new { directory = first }), Endpoint<TempEndpoint>("/temp", new { directory = second })]
+                });
+                await using var duplicateApp = duplicates.Build();
+                Assert.Contains("Duplicate Temp provider publication name", Assert.Throws<ServerConfigurationException>(duplicateApp.UseXShell).Message);
+
+                foreach (var provider in new[] { "static", "file", "os" }) {
+                    var exposed = CreateBuilder();
+                    var temp = Endpoint<TempEndpoint>("/temp", new { directory = first });
+                    var filesystemUrl = provider == "os" ? "os:" : new Uri(workspace.FullName).AbsoluteUri;
+                    exposed.AddXShell(new ServerConfiguration {
+                        Endpoints = provider == "static" ? [temp] : [temp, Endpoint<FilesystemEndpoint>("/public", new { filesystemUrl })],
+                        Middlewares = provider != "static" ? [] : [new() {
+                            Path = "/public", Handler = typeof(StaticFilesMiddleware).FullName!,
+                            Options = JsonSerializer.SerializeToElement(new { directory = workspace.FullName })
+                        }]
+                    });
+                    await using var exposedApp = exposed.Build();
+                    Assert.Contains("private Temp upload storage", Assert.Throws<ServerConfigurationException>(exposedApp.UseXShell).Message);
+                }
+            } finally {
+                workspace.Delete(recursive: true);
             }
         }
 

@@ -54,7 +54,7 @@ The generated HTML uses these current interfaces:
 <meta name="xshell:app.params" content="tenant=acme">
 <meta name="xshell:app.environment" content="Development">
 <meta name="xshell:app.repository" content="/prefix/_repositories/xshell/index.json">
-<meta name="xshell:services.temp.options.url" content="&quot;/prefix/api/temp&quot;">
+<meta name="xshell:services.temp.options.providers.default.options.url" content="&quot;/prefix/api/temp&quot;">
 <script type="module" src="/prefix/index.js"></script>
 ```
 
@@ -84,7 +84,7 @@ Replace `{repositories}` with the repository index URL metadata below and `{clie
 
 ```html
 <meta name="xshell:app.repository" content="/repository/index.json">
-<meta name="xshell:services.temp.options.url" content="&quot;/api/temp&quot;">
+<meta name="xshell:services.temp.options.providers.default.options.url" content="&quot;/api/temp&quot;">
 ```
 
 Set `{contentSecurityPolicy}` to the host default.
@@ -403,14 +403,20 @@ are followed during file operations.
 ## Temporary storage
 
 Temporary storage is optional. Declare Temp under `endpoints` with its mount and authorization policy. For an application hosted at `/demo`,
-configure the full HTTP endpoint. Temp publishes that mount as `services.temp.options.url`.
+configure the full HTTP endpoint. Each endpoint publishes its own named HTTP provider registration.
 
 ```jsonc
 "endpoints": [
     {
         "handler": "DProjects.XShell.Endpoints.TempEndpoint",
         "path": "/demo/api/temp",
-        "options": { "directory": "./temp" }
+        "options": { "name": "default", "directory": "./temp" }
+    },
+    {
+        "handler": "DProjects.XShell.Endpoints.TempEndpoint",
+        "path": "/demo/api/temp-large",
+        "openApi": true,
+        "options": { "name": "large", "directory": "./temp-large", "fileSizeLimit": 5368709120 }
     }
 ]
 ```
@@ -418,24 +424,30 @@ configure the full HTTP endpoint. Temp publishes that mount as `services.temp.op
 `options.directory` is a required writable physical directory. Relative directories resolve against the configuration file's directory through the
 DI-provided `ServerConfigurationContext.DirectoryPath`. Programmatic hosting uses the host content root as the fallback.
 `path` controls the HTTP mount independently of the application handler’s mount. `expirationTime` defaults to `"01:00:00"` and must be positive
-and at most 3,650 days. `fileSizeLimit` defaults to 100 MiB and `partSizeLimit` to 4 MiB. Both must be positive. The maximum file size must
+and at most 3,650 days. `fileSizeLimit` defaults to 1 GiB and `partSizeLimit` to 4 MiB. Both must be positive. The maximum file size must
 fit within 10,000 parts at the configured part limit. The part limit can exceed the file limit.
 
 Temp applies native request-size metadata before request bodies are read. Initialization accepts up to 8 KiB of JSON. The binary request ceiling
 uses the greater of `partSizeLimit` and the size negotiated by any pending session recovered at startup. It adds 4 KiB or one sixty-fourth of
 that size, whichever is greater, for HTTP/1.1 chunk framing. The endpoint enforces the exact decoded part length while streaming.
-Status, completion, and cancellation are bodyless.
+Discovery, status, completion, and cancellation are bodyless.
 The default 4 MiB parts fit within the 8 MiB maximum for HTTP Message Signature authentication. Host policies and external proxies can impose
-stricter limits.
+stricter limits. The per-endpoint `GET /capabilities` response reports configured limits and the protocol version, using the same native
+authorization policy as other Temp routes.
 
 Serve production Temp traffic over HTTPS. For cross-origin use, configure CORS to permit the application's origin, the upload methods, and the
 `Content-Type` and `X-Upload-Id` request headers. Clients use the upload ID as a sensitive session capability. Exclude that header and initialization
 responses from HTTP and proxy logs.
 
 An empty or root mount publishes `/`, relative to the origin. A root-mounted Temp can take precedence over XShell's bootstrap and SPA fallback.
-Each Temp registration publishes its endpoint. Registrations that publish different endpoints conflict at startup.
-An explicit `services.temp.options.url` override can replace the published endpoint.
-The Temp storage tree must be separate from the private server configuration file. See [Temporary Files](../30-subsystems/50-temp.md).
+`options.name` defaults to `default`. Publication names must be unique. For a provider named `large`, the endpoint publishes
+`services.temp.options.providers.large.implementation` and `services.temp.options.providers.large.options.url`. Explicit app overrides can replace
+those settings or set `services.temp.options.default` to change the default upload provider.
+
+Temp endpoints require separate, non-overlapping physical roots, including aliases through symbolic links. Keep each root separate from the
+private server configuration and keep its `.uploads` directory outside published filesystem and static resource trees, including storage
+reachable through links or composite providers. See
+[Temporary Files](../30-subsystems/50-temp.md) for client migration and provider configuration.
 
 ## Middleware client configuration
 

@@ -213,7 +213,8 @@
                 "implementation": "/services/temp.js",
                 "lifetime": "singleton",
                 "options": {
-                    "url": null
+                    "default": "default",
+                    "providers": {}
                 }
             }
         },

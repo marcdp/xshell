@@ -255,7 +255,7 @@ export default {
                 </x-datafields>
             </x-details>
         
-            <x-details label="Arguments" x-attr:open="state.phase == 'arguments'">
+            <x-details label="Arguments" x-attr:open="state.phase == 'arguments'" class="datafield">
                 <x-datafield x-if="state.type == 'query' && state.ready && !state.schema" type="textarea" label="JSON arguments" spellcheck="false"
                     x-model="state.jsonArgs" x-attr:disabled="state.phase != 'arguments'"></x-datafield>
                 <x-schema x-else ref="arguments" x-prop:schema="state.schema" x-model="state.args" x-attr:disabled="state.phase != 'arguments'"></x-schema>

@@ -77,7 +77,8 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
     const metadata = {
         "xshell:app.module": root, "xshell:app.basePath": basePath,
         "xshell:app.environment": environment, "xshell:app.params": "mode=host&theme=dark",
-        "xshell:services.temp.options.url": JSON.stringify(basePath + "/api/temp"), ...overrides
+        "xshell:services.temp.options.providers.default.implementation": JSON.stringify("/providers/temp-http.js"),
+        "xshell:services.temp.options.providers.default.options.url": JSON.stringify(basePath + "/api/temp"), ...overrides
     };
     let config, imported, errorPage, notice;
     const listeners = [];
@@ -170,7 +171,10 @@ test("repository indexes select the root and dependencies before bootstrapping e
     const rootUrl = new URL("app/1.0.0/manifest.json", repositoryUrl).href;
     const rootManifest = docs.get(rootUrl);
     rootManifest.modules.app.configUrl = "https://unused.test/manifest.jsonc";
-    rootManifest.xshell = { services: { temp: { implementation: "/services/custom-temp.js" } } };
+    rootManifest.xshell = { services: { temp: { implementation: "/services/custom-temp.js", options: {providers: {
+        sharedHttp: {implementation: "/providers/temp-http.js"},
+        custom: {implementation: "/providers/custom.js"}
+    }} } } };
     const { config, errors, calls, imported } = await start(docs);
     assert.deepEqual(errors, []);
     assert.deepEqual(plain(config.app), {
@@ -188,7 +192,9 @@ test("repository indexes select the root and dependencies before bootstrapping e
     assert.equal(config.xshell.assets.basePath, "/_assets");
     assert.equal(config.xshell.assets.path, "/_assets/xshell/0.9.0.dev");
     assert.equal(config.xshell.services.temp.implementation, "/_assets/app/1.0.0.dev/services/custom-temp.js");
-    assert.equal(config.xshell.services.temp.options.url, "/app/api/temp");
+    assert.equal(config.xshell.services.temp.options.providers.default.options.url, "/app/api/temp");
+    assert.equal(config.xshell.services.temp.options.providers.sharedHttp.implementation, "/providers/temp-http.js");
+    assert.equal(config.xshell.services.temp.options.providers.custom.implementation, "/_assets/app/1.0.0.dev/providers/custom.js");
     assert.deepEqual(plain(config.modules.app.files), [
         { path: "/_assets/app/1.0.0.dev/pages/index.js", size: 12, hash: "page", resource: { type: "page", title: "/literal" } }
     ]);
@@ -458,7 +464,9 @@ test("bootstrap composes user entries in selection order with exact versions and
         manifest.xshell ??= {};
         manifest.xshell.services ??= {};
         manifest.xshell.services.temp ??= {};
-        manifest.xshell.services.temp.options = { url: id, order: [id], owner: id };
+        manifest.xshell.services.temp.options = { providers: { custom: {
+            implementation: "esm:custom-temp-provider", options: {order: [id], owner: id}
+        } } };
     }
     const fallbackUrl = "https://mirror.test/index.json";
     for (const [url, document] of repository({ beta: { "1.0.0": entry("beta", "1.0.0", { label: "Mirror" }) } }, fallbackUrl)) docs.set(url, document);
@@ -478,7 +486,12 @@ test("bootstrap composes user entries in selection order with exact versions and
     assert.equal(config.modules.beta.repositoryId, repositoryUrl);
     assert.deepEqual(Object.keys(config.modules), ["common", "required", "beta", "indirect", "alpha", "app"]);
     assert.deepEqual(plain(config.xshell.services.temp.options), {
-        url: "/app/api/temp", order: ["xshell", "common", "required", "beta", "indirect", "alpha", "app"], owner: "app"
+        providers: {
+            default: {implementation: "/providers/temp-http.js", options: {url: "/app/api/temp"}},
+            custom: {implementation: "esm:custom-temp-provider", options: {
+                order: ["xshell", "common", "required", "beta", "indirect", "alpha", "app"], owner: "app"
+            }}
+        }
     });
     assert.equal(calls.filter(url => url.includes("/common/") && url.endsWith("manifest.json")).length, 1);
     for (const id of ["beta", "alpha", "indirect"]) {

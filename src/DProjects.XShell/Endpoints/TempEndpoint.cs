@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using DProjects.Utils;
 using DProjects.XShell.Configuration;
 using DProjects.XShell.Services;
@@ -21,16 +22,18 @@ using Microsoft.OpenApi;
 namespace DProjects.XShell.Endpoints {
 
     // Persists temporary upload sessions and publishes completed files for download.
-    [OpenApiMetadata("Temporary Files API", "2.0.0", Description = "Upload temporary files in raw binary parts, complete them, and download the published files.")]
+    [OpenApiMetadata("Temporary Files API", TempEndpoint.ProtocolVersion, Description = "Upload temporary files in raw binary parts, complete them, and download the published files.")]
     public sealed class TempEndpoint : IEndpoint, IDisposable {
 
         // inner classes
         public sealed class Options {
+            public string Name { get; init; } = "default";
             public string Directory { get; init; } = "";
             public TimeSpan ExpirationTime { get; init; } = TimeSpan.FromHours(1);
             public long FileSizeLimit { get; init; } = 1 * 1024 * 1024 * 1024;
             public int PartSizeLimit { get; init; } = 4 * 1024 * 1024;
         }
+        private sealed record CapabilitiesResponse(string ProtocolVersion, long FileSizeLimit, int PartSizeLimit, double ExpirationTime, int MaxParts);
         private sealed record InitializeRequest {
             public required string Filename { get; init; }
             public required long Size { get; init; }
@@ -43,6 +46,8 @@ namespace DProjects.XShell.Endpoints {
         private sealed record Manifest(string Filename, string OriginalFilename, long Size, int PartSize, int PartCount, DateTimeOffset ExpiresAt, Publication? Result = null);
 
         // fields
+        private const string ProtocolVersion = "2.0.0";
+        internal const string UploadDirectoryName = ".uploads";
         private const string UploadHeader = "X-Upload-Id";
         private const string JsonType = "application/json";
         private const string BinaryType = "application/octet-stream";
@@ -54,6 +59,7 @@ namespace DProjects.XShell.Endpoints {
         private const int MaxPendingSessions = 128;
         private const int MaxSessions = 1024;
         private const int BufferSize = 65536;
+        private static readonly Regex ProviderName = new(@"\A[A-Za-z0-9_-]{1,128}\z", RegexOptions.CultureInvariant);
         private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { NumberHandling = JsonNumberHandling.Strict };
         private static readonly HashSet<string> InlineContentTypes = new(StringComparer.OrdinalIgnoreCase) {"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "text/plain", "application/pdf"};
         private readonly Options mOptions;
@@ -72,6 +78,7 @@ namespace DProjects.XShell.Endpoints {
         // ctor
         public TempEndpoint(Options options, IHostEnvironment environment, ServerConfigurationContext? configuration = null,
             IHostApplicationLifetime? lifetime = null) {
+            ValidateName(options.Name);
             mOptions = options;
             if (options.ExpirationTime <= TimeSpan.Zero || options.ExpirationTime > TimeSpan.FromDays(3650))
                 throw new ArgumentOutOfRangeException(nameof(options.ExpirationTime));
@@ -90,7 +97,7 @@ namespace DProjects.XShell.Endpoints {
             }
             using (new FileStream(Path.Combine(mStorageDirectory, Guid.NewGuid().ToString("N") + ".probe"), FileMode.CreateNew,
                 FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
-            mUploadDirectory = Path.Combine(mStorageDirectory, ".uploads");
+            mUploadDirectory = Path.Combine(mStorageDirectory, UploadDirectoryName);
             if (IsLink(new DirectoryInfo(mUploadDirectory))) throw new IOException("Temporary upload storage must be a physical directory.");
             Directory.CreateDirectory(mUploadDirectory);
 
@@ -174,10 +181,22 @@ namespace DProjects.XShell.Endpoints {
             }
         }
         public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) {
-            // Publish the configured HTTP endpoint.
-            return new() { ["services.temp.options.url"] = string.IsNullOrEmpty(path) ? "/" : path };
+            // Publish only the named HTTP provider registration and its mount.
+            ValidateName(options.Name);
+            var prefix = $"services.temp.options.providers.{options.Name}";
+            return new() {
+                [$"{prefix}.implementation"] = "/providers/temp-http.js",
+                [$"{prefix}.options.url"] = string.IsNullOrEmpty(path) ? "/" : path
+            };
         }
         public void Map(IEndpointRouteBuilder endpoints) {
+            // Advertise configured limits independently of upload sessions.
+            endpoints.MapGet("/capabilities", GetCapabilities)
+                .WithMetadata(new RequestSizeLimitAttribute(0))
+                .WithSummary("Read temporary upload capabilities")
+                .WithDescription("Return the upload protocol version and configured limits. Proxies and the service authorization policy may impose stricter limits.")
+                .Produces<CapabilitiesResponse>();
+
             // Use native routing metadata so limits apply before authentication or body reads.
             endpoints.MapPost("/uploads", InitializeAsync)
                 .WithMetadata(new RequestSizeLimitAttribute(JsonLimit))
@@ -223,6 +242,17 @@ namespace DProjects.XShell.Endpoints {
         }
 
         // methods private
+        private static void ValidateName(string name) {
+            // Require one safe segment for client configuration publication.
+            if (name == null || name is "__proto__" or "prototype" or "constructor" || !ProviderName.IsMatch(name))
+                throw new ServerConfigurationException("Expected a valid Temp provider name using letters, digits, underscores or hyphens.");
+        }
+        private Ok<CapabilitiesResponse> GetCapabilities(HttpResponse response) {
+            // Keep configuration out of intermediary caches. The HTTP provider maintains its own bounded cache.
+            response.Headers.CacheControl = "no-store";
+            return TypedResults.Ok(new CapabilitiesResponse(ProtocolVersion, mOptions.FileSizeLimit, mOptions.PartSizeLimit,
+                mOptions.ExpirationTime.TotalSeconds, MaxParts));
+        }
         private Task<IResult> InitializeAsync(HttpRequest request, CancellationToken cancellationToken) {
             // Validate a bounded JSON request before reserving storage.
             return RunAsync(request, async () => {

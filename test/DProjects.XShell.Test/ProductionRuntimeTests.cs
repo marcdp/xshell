@@ -23,9 +23,14 @@ namespace DProjects.XShell.Test {
             return RunProductionRuntimeAsync("development-filesystem");
         }
         [Fact]
-        public Task DevelopmentCookbookUsesTheDefaultTempService() {
-            // Upload and download files through the registered Temp service in the development Cookbook.
+        public Task DevelopmentCookbookUsesNamedTempProviders() {
+            // Exercise independent lazy discovery and both native Temp endpoints in the development Cookbook.
             return RunProductionRuntimeAsync("development-temp");
+        }
+        [Fact]
+        public Task PackedCookbookUsesNamedTempProviders() {
+            // Load the HTTP provider from verified packed assets and exercise both native Temp endpoints.
+            return RunProductionRuntimeAsync("production-temp");
         }
         [Fact]
         public Task PackedManifestsUseNativeFetchIntegrity() {
@@ -111,7 +116,10 @@ namespace DProjects.XShell.Test {
                         var options = new AppMiddleware.Options {
                             Module = $"module:{app.Module}:{app.Version}", Repositories = [repositoryUrl], ContentSecurityPolicy = csp,
                             Params = new Dictionary<string, string> { ["integration"] = "packed + static" },
-                            Client = new() { ["services.temp.options.url"] = JsonSerializer.SerializeToElement(basePath + "/temp") }
+                            Client = new() {
+                                ["services.temp.options.providers.default.implementation"] = JsonSerializer.SerializeToElement("/providers/temp-http.js"),
+                                ["services.temp.options.providers.default.options.url"] = JsonSerializer.SerializeToElement(basePath + "/temp")
+                            }
                         };
                         if (scenario == "filesystem-authentication") {
                             options.Client["services.filesystems.options.definitions"] =
@@ -141,7 +149,8 @@ namespace DProjects.XShell.Test {
                         "identity-preferences-firefox" => "Verified packed Firefox Identity and Vault Preferences",
                         "filesystem-authentication" => "Verified packed authenticated Filesystems",
                         "development-filesystem" => "Verified the development Cookbook against the filesystem endpoint",
-                        "development-temp" => "Verified the development Cookbook against the Temp endpoint",
+                        "development-temp" => "Verified named Temp providers in the development Cookbook",
+                        "production-temp" => "Verified named Temp providers in the packed Cookbook",
                         "profiles" => "Verified concurrent packed profile compositions",
                         _ => "Verified production browser scenarios"
                     }, output);

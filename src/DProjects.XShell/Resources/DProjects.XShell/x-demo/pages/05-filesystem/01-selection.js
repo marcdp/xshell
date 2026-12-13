@@ -36,7 +36,7 @@ export default {
 
         <h2>Reading metadata</h2>
         <p>File metadata is encoded in the path and query parameters of the temporary reference.</p>
-        <x-code language="javascript" x-pre>const url = new URL(temp.getAbsoluteUrl(state.file));
+        <x-code language="javascript" x-pre>const url = new URL(await temp.getAbsoluteUrl(state.file));
 const name = decodeURIComponent(url.pathname.split("/").pop());
 const size = Number(url.searchParams.get("size"));
 const type = url.searchParams.get("type");
@@ -53,30 +53,37 @@ const expiration = Number(url.searchParams.get("expiration"));</x-code>
     },
 
     controller({state, events, temp}) {
-        const refresh = () => {
-            const reference = state.file;
-            state.metadata = null;
-            state.fileUrl = "";
-
-            if (typeof reference !== "string" || !reference.startsWith("temp:/")) return;
-
-            const url = new URL(temp.getAbsoluteUrl(reference));
-            const expiration = Number(url.searchParams.get("expiration"));
-
-            state.fileUrl = url.href;
-            state.metadata = {
-                name: decodeURIComponent(url.pathname.split("/").pop()),
-                size: Number(url.searchParams.get("size")) || 0,
-                type: url.searchParams.get("type") || "Unknown",
-                hash: url.searchParams.get("hash") || "",
-                expiration: expiration ? new Date(expiration * 1000).toISOString() : ""
-            };
-        };
-
+        let revision = 0;
         return {
             load() {
-                events.on(state, "change:file", refresh);
-                refresh();
+                // Refresh the preview whenever the file reference changes.
+                events.on(state, "change:file", () => this.refresh());
+                return this.refresh();
+            },
+            async refresh() {
+                // Clear the previous preview and ignore delayed results for earlier selections.
+                const current = ++revision;
+                const reference = state.file;
+                state.metadata = null;
+                state.fileUrl = "";
+                if (typeof reference !== "string" || !reference.startsWith("temp:/")) return;
+                try {
+                    const url = new URL(await temp.getAbsoluteUrl(reference));
+                    if (current !== revision || reference !== state.file) return;
+                    const expiration = Number(url.searchParams.get("expiration"));
+                    state.metadata = {
+                        name: decodeURIComponent(url.pathname.split("/").pop()),
+                        size: Number(url.searchParams.get("size")) || 0,
+                        type: url.searchParams.get("type") || "Unknown",
+                        hash: url.searchParams.get("hash") || "",
+                        expiration: expiration ? new Date(expiration * 1000).toISOString() : ""
+                    };
+                    state.fileUrl = url.href;
+                } catch { }
+            },
+            unload() {
+                // Invalidate any pending preview before the Page goes away.
+                ++revision;
             }
         };
     }

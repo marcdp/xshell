@@ -31,7 +31,8 @@ function createListController({ value = [], itemDefault = null } = {}) {
     };
 }
 
-function createLifecycleController({ value, defaultValue, type = "", domain, loader = {load() { throw new Error("Unexpected loader call"); }} } = {}) {
+function createLifecycleController({ value, defaultValue, type = "", domain, loader = {load() { throw new Error("Unexpected loader call"); }},
+    temp = {async getAbsoluteUrl(value) { return value; }} } = {}) {
     const listeners = new Map();
     const dispatched = [];
     const target = {
@@ -91,12 +92,32 @@ function createLifecycleController({ value, defaultValue, type = "", domain, loa
             formatText(text) { return text; },
             getMainLangs() { return []; }
         },
-        temp: { getAbsoluteUrl(value) { return value; } },
+        temp,
         dialog: {}
     });
 
     return { controller, dispatched, host, state };
 }
+
+test("A file datafield discards stale asynchronous Temp links", async () => {
+    const pending = new Map([
+        ["temp:/id/old.txt", Promise.withResolvers()],
+        ["temp:/id/new.txt?size=7&provider=large", Promise.withResolvers()]
+    ]);
+    const {controller, state} = createLifecycleController({type: "file", value: "temp:/id/old.txt",
+        temp: {async getAbsoluteUrl(reference) { return pending.get(reference).promise; }}});
+    await controller.load();
+    assert.equal(state.files[0].name, "old.txt");
+    const replacement = "temp:/id/new.txt?size=7&provider=large";
+    state.value = replacement;
+    pending.get(replacement).resolve("https://example.test/large/id/new.txt?size=7");
+    await new Promise(setImmediate);
+    pending.get("temp:/id/old.txt").resolve("https://example.test/temp/id/old.txt");
+    await new Promise(setImmediate);
+    assert.equal(state.files[0].id, replacement);
+    assert.equal(state.files[0].size, 7);
+    assert.equal(state.files[0].url, "https://example.test/large/id/new.txt?size=7");
+});
 
 test("A replaced picker domain ignores the earlier lookup and keeps the selected item", async () => {
     const pending = Promise.withResolvers();

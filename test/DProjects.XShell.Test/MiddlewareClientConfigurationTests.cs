@@ -283,8 +283,8 @@ namespace DProjects.XShell.Test {
         [InlineData("/", "/")]
         [InlineData("/uploads", "/uploads")]
         [InlineData("/demo/documents/temp", "/demo/documents/temp")]
-        public void Prepare_TempPublishesOnlyItsHttpMount(string mountPath, string expected) {
-            // Verify that prepare temp publishes only its HTTP mount.
+        public void Prepare_TempPublishesOnlyItsNamedHttpProvider(string mountPath, string expected) {
+            // Verify that Temp publishes the HTTP registration without a storage directory or capabilities.
             var contributions = new Dictionary<string, (JsonElement Value, string Source)>(StringComparer.Ordinal);
             var registrations = EndpointRegistration.Prepare([
                 new ServerConfiguration.Endpoint {
@@ -294,9 +294,10 @@ namespace DProjects.XShell.Test {
                 }
             ], contributions);
 
-            var contribution = Assert.Single(ClientConfiguration.Snapshot(contributions));
-            Assert.Equal("services.temp.options.url", contribution.Key);
-            Assert.Equal(expected, contribution.Value.GetString());
+            var snapshot = ClientConfiguration.Snapshot(contributions);
+            Assert.Equal(2, snapshot.Count);
+            Assert.Equal(expected, snapshot["services.temp.options.providers.default.options.url"].GetString());
+            Assert.Equal("/providers/temp-http.js", snapshot["services.temp.options.providers.default.implementation"].GetString());
             Assert.Single(registrations);
         }
 

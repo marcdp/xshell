@@ -5,21 +5,23 @@
   "events": {},
   "methods": {
     "upload": {
-      "description": "Uploads one or more files to temporary storage in parallel.",
+      "description": "Uploads one or more files in parallel through the selected or default Temp provider.",
       "parameters": [
         {"name":"files","type":"any","required":true,"description":"A File object or an iterable collection of File objects."},
-        { "name": "onProgress", "type": "function", "required": false, "description": "Optional callback receiving { name, loaded, total, percent } for length-computable upload progress."}
+        { "name": "onProgress", "type": "function", "required": false, "description": "Optional callback receiving { name, loaded, total, percent } for length-computable upload progress."},
+        { "name": "options", "type": "object", "required": false, "description": "Optional provider selection for this upload.",
+          "schema": { "type": "object", "properties": { "provider": { "type": "string" } }, "additionalProperties": false } }
       ],
       "returns": {
         "type": "array",
-        "description": "A Promise resolving to one string result per input file, in input order. Success values are server response text; failures are prefixed with \"error: \".",
+        "description": "A Promise resolving to one string result per input file, in input order. Success values are provider-qualified temporary references. Failures are prefixed with \"error: \".",
         "schema": {"type":"array","items":{"type":"string"}}
       }
     },
     "getAbsoluteUrl": {
-      "description": "Converts a temp:/ reference to a URL using the configured temporary-storage endpoint. Throws if no endpoint is configured.",
+      "description": "Resolves a temp:/ reference asynchronously through its originating Temp provider. Unqualified references use the provider named default.",
       "parameters": [{"name":"url","type":"string","required":true,"description":"Temporary resource reference beginning with temp:/."}],
-      "returns": {"type":"string","description":"Resolved temporary-storage URL."}
+      "returns": {"type":"string","description":"A Promise resolving to the temporary-storage URL."}
     }
   }
 }

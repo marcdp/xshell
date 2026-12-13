@@ -145,12 +145,15 @@ function fillXShellOverrides(config) {
         }
 
         let target = config.xshell;
+        const tempProvider = keys[0] === "services" && keys[1] === "temp" && keys[2] === "options" && keys[3] === "providers";
 
         for (const [index, key] of keys.slice(0, -1).entries()) {
             if (!Object.hasOwn(target, key)) {
                 const missingServiceOptions = index === 2 && key === "options" && keys[0] === "services";
-                if (!missingServiceOptions) throw new Error(`Unknown configuration path: ${path}`);
-                target.options = {};
+                // Temp host publications can introduce a registration and its private options.
+                const missingTempProvider = tempProvider && (index === 3 || index === 4 || (index === 5 && key === "options"));
+                if (!missingServiceOptions && !missingTempProvider) throw new Error(`Unknown configuration path: ${path}`);
+                target[key] = {};
             }
 
             target = target[key];
@@ -841,6 +844,10 @@ async function main() {
                     const providerText = (key === "label" || key === "description") && manifestPath.length === 6 && manifestPath[0] === "xshell" &&
                         manifestPath[1] === "services" && ["filesystems", "identities"].includes(manifestPath[2]) &&
                         manifestPath[3] === "options" && manifestPath[4] === "providers";
+                    // This built-in Temp provider reference belongs to the selected framework.
+                    const builtinTemp = key === "implementation" && item === "/providers/temp-http.js" && manifestPath.length === 6 &&
+                        manifestPath[0] === "xshell" && manifestPath[1] === "services" && manifestPath[2] === "temp" &&
+                        manifestPath[3] === "options" && manifestPath[4] === "providers";
                     // The global navigation prefix belongs to the application URL, independent of the declaring module.
                     const globalPrefix = key === "globalPrefix" && manifestPath.length === 4 && manifestPath[0] === "xshell" &&
                         manifestPath[1] === "services" && manifestPath[2] === "navigation" && manifestPath[3] === "options";
@@ -851,7 +858,7 @@ async function main() {
                     // Logger selection is a literal dictionary key even when it looks like a URL.
                     const loggerProvider = key === "provider" && manifestPath.length === 4 && manifestPath[0] === "xshell" &&
                         manifestPath[1] === "services" && manifestPath[2] === "logger" && manifestPath[3] === "options";
-                    return [key, frameworkText || moduleDefaults || inventoryResource || searchPrefixes || providerText || globalPrefix || inventoryPrefix || loggerProvider
+                    return [key, frameworkText || moduleDefaults || inventoryResource || searchPrefixes || providerText || builtinTemp || globalPrefix || inventoryPrefix || loggerProvider
                         ? item : normalizeManifest(item, module, declaringPath, [...manifestPath, key])];
                 }));
             }

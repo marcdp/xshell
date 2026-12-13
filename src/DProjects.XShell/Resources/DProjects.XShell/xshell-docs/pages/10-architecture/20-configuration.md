@@ -208,9 +208,9 @@ Each path is emitted in generated `index.html` as shown below.
 <meta name="xshell:<path>" content="<value>">
 ```
 
-Paths are dotted and relative to `config.xshell`. For example, `services.temp.options.url=/uploads` produces
-`xshell:services.temp.options.url` and targets `config.xshell.services.temp.options.url`; the path must not begin with `xshell.`. The host rejects
-`app.*` override paths because that namespace is reserved for application and hosting inputs.
+Paths are dotted and relative to `config.xshell`. For example, `services.temp.options.providers.default.options.url=/uploads` targets the
+default Temp provider's URL. The path must not begin with `xshell.`. The host rejects `app.*` override paths because that namespace is
+reserved for application and hosting inputs.
 
 Bootstrap applies overrides after manifest normalization and merging and after framework and resolver rules are generated. It applies them before
 Service Worker mappings are generated, before the effective configuration is frozen, and before `xshell.init(config)`.
@@ -227,14 +227,14 @@ Override paths have these current restrictions:
 
 - segments are case-sensitive and cannot be empty or named `__proto__`, `prototype`, or `constructor`;
 - every intermediate segment must already be an own property whose value is a non-null, non-array object;
-- arrays cannot be traversed by index, and missing intermediate objects are not created, except that `options` is created when traversing an
-  existing `services.<id>` registration;
+- arrays cannot be traversed by index. Bootstrap can create missing `options` on an existing service registration, and can create
+  named Temp provider registrations and their immediate options for host publications;
 - the final property is assigned directly and may replace or add a property on the resolved object; and
 - overrides do not rerun manifest normalization or resolver-rule generation.
 
 Configured middleware can contribute typed values through [Middleware client configuration](40-hosting.md#middleware-client-configuration).
-The host validates middleware contributions together, then applies explicit overrides. Temp publishes its mount at `services.temp.options.url`
-by default. Set an explicit override when the browser should use a different endpoint.
+The host validates middleware and endpoint contributions together, then applies explicit overrides. Each Temp endpoint publishes the implementation
+and mount for its named provider. The URL for the provider named `default` is `services.temp.options.providers.default.options.url`.
 
 ## Generated framework and resolver configuration
 

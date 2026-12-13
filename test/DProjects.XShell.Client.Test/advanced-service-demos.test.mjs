@@ -108,7 +108,7 @@ test("Temp Page reports per-file progress, identifiers, URLs, and upload errors"
             progressCalls.push("reported");
             return ["temp:/folder/ok.txt", "error: Upload failed"];
         },
-        getAbsoluteUrl(reference) {
+        async getAbsoluteUrl(reference) {
             return `https://example.test/temp/${reference.substring(6)}`;
         }
     };

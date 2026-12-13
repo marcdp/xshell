@@ -11,8 +11,7 @@ export default {
     `,
 
     template: `
-        <p>The <code>temp</code> service sends local files to XShell's ASP.NET Core Temp endpoint. Select one or several files; this Page uses the real
-        <code>temp.upload()</code> implementation and does not add another upload path.</p>
+        <p>The <code>temp</code> service sends local files through a configured storage provider. Use the default provider or select one for each upload.</p>
 
         <h2>Select and upload</h2>
         <input ref="files" class="picker" type="file" multiple x-on:change="selectFiles">
@@ -23,7 +22,11 @@ export default {
     // progress: {name, loaded, total, percent}
 });
 
-const absoluteUrl = temp.getAbsoluteUrl(results[0]);</x-code>
+const absoluteUrl = await temp.getAbsoluteUrl(results[0]);</x-code>
+
+        <p>The demo host also publishes the <code>large</code> provider. Select it by name when uploading.</p>
+        <x-code language="javascript" x-pre>const results = await temp.upload(files, onProgress, {provider: "large"});
+const absoluteUrl = await temp.getAbsoluteUrl(results[0]);</x-code>
 
         <h2>Per-file progress and results</h2>
         <p x-if="state.uploads.length == 0">Choose files to prepare the upload list.</p>
@@ -67,6 +70,7 @@ const absoluteUrl = temp.getAbsoluteUrl(results[0]);</x-code>
 
         return {
             selectFiles({event}) {
+                ++uploadRevision;
                 selectedFiles = [...(event.currentTarget.files || [])];
                 state.selection = selectedFiles.length === 0
                     ? "No files selected"
@@ -100,7 +104,7 @@ const absoluteUrl = temp.getAbsoluteUrl(results[0]);</x-code>
                     });
                     if (!alive || revision !== uploadRevision) return;
 
-                    state.uploads = state.uploads.map((item, index) => {
+                    const uploads = await Promise.all(state.uploads.map(async (item, index) => {
                         const result = results[index];
                         if (typeof result !== "string") {
                             return {...item, status:"Failed", error:"The Temp service returned an invalid result."};
@@ -108,14 +112,13 @@ const absoluteUrl = temp.getAbsoluteUrl(results[0]);</x-code>
                         if (result.startsWith("error: ")) {
                             return {...item, status:"Failed", error:result.substring(7)};
                         }
-                        return {
-                            ...item,
-                            status:"Uploaded",
-                            progress:100,
-                            reference:result,
-                            url:temp.getAbsoluteUrl(result)
-                        };
-                    });
+                        try {
+                            return {...item, status:"Uploaded", progress:100, reference:result, url:await temp.getAbsoluteUrl(result)};
+                        } catch (error) {
+                            return {...item, status:"Failed", error:error?.message || String(error)};
+                        }
+                    }));
+                    if (alive && revision === uploadRevision) state.uploads = uploads;
                 } catch (error) {
                     if (!alive || revision !== uploadRevision) return;
                     state.error = error?.message || String(error);

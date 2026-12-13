@@ -5,7 +5,6 @@
     },
 
     // auth
-    // auth
     "auth": {
         // authentication schemas
         "authentication": {
@@ -114,7 +113,19 @@
             "openApi": true,
             "authorization": null,
             "options": {
+                "name": "default",
                 "directory": "../obj/demo-temp"
+            }
+        },
+        {
+            "path": "/api/temp-large",
+            "handler": "DProjects.XShell.Endpoints.TempEndpoint",
+            "openApi": true,
+            "authorization": null,
+            "options": {
+                "name": "large",
+                "directory": "../obj/demo-temp-large",
+                "fileSizeLimit": 5368709120
             }
         },
         {

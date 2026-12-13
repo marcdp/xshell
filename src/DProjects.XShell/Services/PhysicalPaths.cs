@@ -29,7 +29,7 @@ namespace DProjects.XShell.Services {
             // Resolve parent links as well as a link at the selected path.
             var parent = item is DirectoryInfo directory ? directory.Parent : ((FileInfo)item).Directory;
             if (parent == null) return item.FullName;
-            if (item.Exists && item.LinkTarget != null && item.ResolveLinkTarget(true) is FileSystemInfo target) return ResolveLinks(target);
+            if (item.LinkTarget != null && item.ResolveLinkTarget(true) is FileSystemInfo target) return ResolveLinks(target);
             return Path.Combine(ResolveLinks(parent), item.Name);
         }
         internal static bool HasUriScheme(string path) {

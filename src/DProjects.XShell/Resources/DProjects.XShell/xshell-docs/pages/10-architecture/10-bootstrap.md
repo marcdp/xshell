@@ -13,14 +13,15 @@ The host supplies these meta values:
 <meta name="xshell:app.params" content="">
 <meta name="xshell:app.environment" content="Development">
 <meta name="xshell:app.repository" content="/_repositories/xshell/index.json">
-<meta name="xshell:services.temp.options.url" content="&quot;/api/temp&quot;">
+<meta name="xshell:services.temp.options.providers.default.implementation" content="&quot;/providers/temp-http.js&quot;">
+<meta name="xshell:services.temp.options.providers.default.options.url" content="&quot;/api/temp&quot;">
 ```
 
 `xshell:app.repository` is repeatable. The order of these elements determines repository precedence. Bootstrap resolves each repository index URL
 against `document.baseURI` and requires the configured URL to end in `index.json`.
 
 The `xshell:app.*` elements are dedicated host inputs and are not generic configuration overrides. Other generated `xshell:<path>` elements use a
-dotted path relative to `config.xshell`; the Temp element above therefore targets `config.xshell.services.temp.options.url`. See
+dotted path relative to `config.xshell`. The two Temp elements above configure the provider named `default`. See
 [Configuration](20-configuration.md#host-overrides) for value parsing, precedence, and path restrictions.
 
 ## Startup sequence
