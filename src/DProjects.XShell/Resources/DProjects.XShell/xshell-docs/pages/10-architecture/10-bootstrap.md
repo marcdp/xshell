@@ -45,8 +45,8 @@ repository can satisfy the request. The framework Bootstrap owns startup notices
 
 ## Host-to-framework handoff
 
-The host requires the selected framework's catalog entry to advertise `/bootstrap/index.js` in `published`. It loads that file relative to
-the generation's `baseUrl` and requires `bootstrapVersion = 2` and an async `start(context)` function. A missing artifact, failed load, or
+The host requires the selected framework's catalog entry to advertise `/bootstrap/index.js` in `files[]`. It loads that file relative to
+the generation's `baseUrl` and requires `bootstrapVersion = 3` and an async `start(context)` function. A missing artifact, failed load, or
 incompatible interface stops startup.
 
 The context carries application base path and URL, environment, parameters, host overrides, ordered repository metadata,
@@ -55,7 +55,7 @@ uses the loaded catalog snapshot. The framework extends the pinned graph after a
 its own. Module inspection after startup opens fresh catalogs.
 
 The versioned Bootstrap is self-contained. Its only JavaScript import loads the XShell runtime after Service Worker mapping registration.
-Development imports the physical Bootstrap directly. Production supplies the catalog digest to a native `modulepreload` link and waits for
+Development imports the physical Bootstrap directly. Production converts the catalog's hexadecimal file hash to SRI and supplies it to a native `modulepreload` link and waits for
 success before importing the same module-map URL. A private fragment isolates that module-map entry while keeping the physical HTTP URL and cache
 key. A failed preload stops execution. This requires browser support for integrity-aware module preload and the application's CSP and CORS
 policies. See [Hosting](40-hosting.md#static-production-hosting) and [Packaging](50-packaging.md#artifact-integrity).
@@ -94,7 +94,7 @@ repository metadata. This example shows the same catalog shape used by Developme
         "1.2.3": {
           "baseUrl": "x/1.2.3.dev/",
           "dependencies": { "xshell": "module:xshell:^1.0.0" },
-          "published": { "/manifest.json": null }
+          "files": [{ "path": "/manifest.json", "size": null, "hash": null }]
         }
       }
     },
@@ -103,7 +103,7 @@ repository metadata. This example shows the same catalog shape used by Developme
         "1.0.0": {
           "baseUrl": "xshell/1.0.0.dev/",
           "dependencies": {},
-          "published": { "/manifest.json": null, "/bootstrap/index.js": null }
+          "files": [{ "path": "/bootstrap/index.js", "size": null, "hash": null }, { "path": "/manifest.json", "size": null, "hash": null }]
         }
       }
     }
@@ -112,7 +112,7 @@ repository metadata. This example shows the same catalog shape used by Developme
 ```
 
 Bootstrap fetches each distinct repository URL once per startup. Module-resolution requests are deduplicated by the complete reference string.
-The selected-module map uses the module ID as its key. Each resolution checks the selected version, generation directory and hash, and published artifact digests against that map before
+The selected-module map uses the module ID as its key. Each resolution checks the selected version, generation directory and hash, and physical file paths, sizes, and hashes against that map before
 reusing a record. Dependency graph traversal rejects cycles and missing dependency IDs.
 
 The framework Bootstrap uses the same lookup rules for Modules Preferences. Catalog discovery returns the first configured catalog advertising each available ID and
@@ -128,9 +128,9 @@ The catalog can publish full semantic versions, including prerelease and build m
 ## Manifest normalization and merge
 
 The framework resolves the `/manifest.json` artifact against the selected version's `baseUrl`. The document must contain the owning
-`xshell` or `modules.<selected-id>` definition with the selected version. Production uses the canonical SHA-256 digest from
-`published["/manifest.json"]` as native Fetch integrity before reading the response, including responses from the HTTP cache. Development
-advertises null artifact digests and the request omits the integrity option. The selected generation determines this policy in mixed repositories.
+`xshell` or `modules.<selected-id>` definition with the selected version. Production converts the `/manifest.json` entry's lowercase hexadecimal SHA-256 hash to native Fetch SRI. Fetch verifies the response, including bytes
+served from the HTTP cache. Bootstrap compares the decoded response body's byte length with the catalog size before parsing. Development catalogs
+advertise null sizes and hashes. The request omits the integrity option in Development. The selected generation determines this policy in mixed repositories.
 
 After Fetch succeeds, Bootstrap checks the HTTP status, parses the manifest, and performs the existing semantic checks before using its configuration,
 resource inventory, or asset metadata. A required manifest failure stops startup. Module inspection uses the same loader and propagates failures to
@@ -150,7 +150,7 @@ The framework Bootstrap enforces the host-fixed effective virtual base `/_assets
 generations use the full 64-character lowercase hexadecimal SHA-256 hash from the selected version entry in the repository index. The published
 manifest must carry the same hash. The framework checks the advertised paths against the automatically published manifest, the Production ZIP,
 and the owning `package.publish` declaration. The catalog ZIP digest must match the verified manifest's `assets.integrity`. Development
-generations advertise a directory with no ZIP. Each individually published Production file must match its canonical inventory digest.
+generations advertise a directory with no ZIP. Each individually published Production file must match its canonical inventory size and hash.
 
 Before normalization and composition, Bootstrap excludes descriptor `package` metadata from its configuration copy.
 It then recursively [normalizes manifest values](../50-specifications/module.md#configuration-url-expressions).

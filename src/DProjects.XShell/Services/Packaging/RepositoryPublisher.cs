@@ -78,9 +78,9 @@ namespace DProjects.XShell.Services.Packaging {
                     var target = Path.Combine(repositoryPath, package.RelativeDirectory);
                     if (Directory.Exists(target)) {
                         var selected = previous?.Modules.GetValueOrDefault(package.Id)?.GetValueOrDefault(package.Version);
-                        var indexedIntegrity = selected != null && selected.Hash == package.Hash ? selected.Published["/" + ManifestFileNames.Json] : null;
-                        var (manifestIntegrity, zipIntegrity) = await builder.ValidateExistingPackageAsync(target, package, indexedIntegrity, cancellationToken);
-                        publishedPackages.Add(package with { ManifestIntegrity = manifestIntegrity, ZipIntegrity = zipIntegrity });
+                        var indexedManifest = selected != null && selected.Hash == package.Hash ? selected.Files[RepositoryIndexBuilder.ManifestPath] : null;
+                        var (manifestFile, zipFile) = await builder.ValidateExistingPackageAsync(target, package, indexedManifest, cancellationToken);
+                        publishedPackages.Add(package with { ManifestFile = manifestFile, ZipFile = zipFile });
                         validatedPackages.Add(package.RelativeDirectory);
                         continue;
                     }
@@ -131,7 +131,7 @@ namespace DProjects.XShell.Services.Packaging {
                     // Finish the manifest first so recovery can identify any later partial artifacts.
                     await CopyArtifactAsync(source.FullName, copy, ManifestFileNames.Json, cancellationToken);
                     if (package.PublishedFiles.Count != 0 &&
-                        await ArtifactIntegrity.ComputeFileAsync(Path.Combine(copy, ManifestFileNames.Json), cancellationToken) != package.ManifestIntegrity) {
+                        await FilesIndexer.ReadFileAsync(Path.Combine(copy, ManifestFileNames.Json), RepositoryIndexBuilder.ManifestPath, cancellationToken) != package.ManifestFile) {
                         throw new InvalidOperationException($"Copied package manifest integrity does not match the repository index: {copy}");
                     }
                     await CopyArtifactAsync(source.FullName, copy, PackageBuilder.ArchiveName, cancellationToken);

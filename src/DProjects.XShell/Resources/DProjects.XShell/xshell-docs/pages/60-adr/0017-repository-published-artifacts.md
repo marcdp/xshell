@@ -5,6 +5,8 @@
 Implemented. Supersedes the catalog representation in [ADR-0006](0006-repository-resolution-and-host-bootstrap.md) and host manifest
 handling in [ADR-0016](0016-versioned-framework-bootstrap.md).
 
+[ADR-0018](0018-repository-file-inventories.md) supersedes the catalog dictionary and version 2 Bootstrap handoff described below.
+
 ## Decision
 
 Repository version entries contain a generation directory URL, dependencies, and a dictionary of published artifacts. The directory

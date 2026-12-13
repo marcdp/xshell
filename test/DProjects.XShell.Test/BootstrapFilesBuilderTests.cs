@@ -187,7 +187,7 @@ namespace DProjects.XShell.Test {
         [Fact]
         public async Task GeneratedIndex_ResolvesExactXShellVersion() {
             // Verify that the generated index resolves exact XShell version.
-            using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", """{"0.9.0":{"dependencies":{},"baseUrl":"xshell/0.9.0.dev/","published":{"/manifest.json":null,"/bootstrap/index.js":null}},"0.9.10":{"dependencies":{},"baseUrl":"xshell/0.9.10.dev/","published":{"/manifest.json":null,"/bootstrap/index.js":null}}}""");
+            using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", """{"0.9.0":{"dependencies":{},"baseUrl":"xshell/0.9.0.dev/","files":[{"path":"/manifest.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]},"0.9.10":{"dependencies":{},"baseUrl":"xshell/0.9.10.dev/","files":[{"path":"/manifest.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}}""");
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
             var xshell = result.RootElement.GetProperty("started").GetProperty("xshell");
             Assert.Equal("0.9.0", xshell.GetProperty("version").GetString());
@@ -198,8 +198,8 @@ namespace DProjects.XShell.Test {
         [Fact]
         public async Task GeneratedIndex_LatestUsesNumericStableVersionFromFirstSuitableRepository() {
             // Verify that the generated index latest uses numeric stable version from first suitable repository.
-            using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.9":{"dependencies":{},"baseUrl":"xshell/0.9.9.dev/","published":{"/manifest.json":null,"/bootstrap/index.js":null}},"0.9.10":{"dependencies":{},"baseUrl":"xshell/0.9.10.dev/","published":{"/manifest.json":null,"/bootstrap/index.js":null}},"0.9.11-rc.1":{"dependencies":{},"baseUrl":"xshell/0.9.11-rc.1.dev/","published":{"/manifest.json":null,"/bootstrap/index.js":null}},"bad":{"dependencies":{},"baseUrl":"xshell/bad.dev/","published":{"/manifest.json":null,"/bootstrap/index.js":null}}}""",
-                """{"9.0.0":{"dependencies":{},"baseUrl":"xshell/9.0.0.dev/","published":{"/manifest.json":null,"/bootstrap/index.js":null}}}""");
+            using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.9":{"dependencies":{},"baseUrl":"xshell/0.9.9.dev/","files":[{"path":"/manifest.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]},"0.9.10":{"dependencies":{},"baseUrl":"xshell/0.9.10.dev/","files":[{"path":"/manifest.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]},"0.9.11-rc.1":{"dependencies":{},"baseUrl":"xshell/0.9.11-rc.1.dev/","files":[{"path":"/manifest.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]},"bad":{"dependencies":{},"baseUrl":"xshell/bad.dev/","files":[{"path":"/manifest.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}}""",
+                """{"9.0.0":{"dependencies":{},"baseUrl":"xshell/9.0.0.dev/","files":[{"path":"/manifest.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}}""");
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
             var started = result.RootElement.GetProperty("started");
             var xshell = started.GetProperty("xshell");
@@ -218,8 +218,8 @@ namespace DProjects.XShell.Test {
         [Fact]
         public async Task GeneratedIndex_FallsBackToNextRepository() {
             // Verify that the generated index falls back to next repository.
-            using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.10-rc.1":{"dependencies":{},"baseUrl":"xshell/0.9.10-rc.1.dev/","published":{"/manifest.json":null,"/bootstrap/index.js":null}}}""",
-                """{"0.9.9":{"dependencies":{},"baseUrl":"xshell/0.9.9.dev/","published":{"/manifest.json":null,"/bootstrap/index.js":null}}}""");
+            using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.10-rc.1":{"dependencies":{},"baseUrl":"xshell/0.9.10-rc.1.dev/","files":[{"path":"/manifest.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}}""",
+                """{"0.9.9":{"dependencies":{},"baseUrl":"xshell/0.9.9.dev/","files":[{"path":"/manifest.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}}""");
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
             var xshell = result.RootElement.GetProperty("started").GetProperty("xshell");
             Assert.Equal("0.9.9", xshell.GetProperty("version").GetString());
@@ -229,7 +229,7 @@ namespace DProjects.XShell.Test {
         [Fact]
         public async Task GeneratedIndex_RejectsUnsupportedVersionExpression() {
             // Verify that the generated index rejects unsupported version expression.
-            using var result = await RunGeneratedIndexAsync("module:xshell:^0.9", """{"0.9.0":{"dependencies":{},"baseUrl":"xshell/0.9.0.dev/","published":{"/manifest.json":null,"/bootstrap/index.js":null}}}""");
+            using var result = await RunGeneratedIndexAsync("module:xshell:^0.9", """{"0.9.0":{"dependencies":{},"baseUrl":"xshell/0.9.0.dev/","files":[{"path":"/manifest.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}}""");
             Assert.False(result.RootElement.GetProperty("ok").GetBoolean());
             Assert.Contains("Invalid version requirement", result.RootElement.GetProperty("error").GetString());
         }
@@ -256,8 +256,8 @@ namespace DProjects.XShell.Test {
             Assert.Contains("Incompatible legacy repository index", result.RootElement.GetProperty("error").GetString());
         }
         [Theory]
-        [InlineData("""{"0.9.0":{"dependencies":{},"baseUrl":"xshell/0.9.0.bad/","published":{"/manifest.json":null,"/bootstrap/index.js":null}}}""", "Invalid generation directory")]
-        [InlineData("""{"0.9.0":{"dependencies":[],"baseUrl":"xshell/0.9.0.dev/","published":{"/manifest.json":null,"/bootstrap/index.js":null}}}""", "Invalid dependencies")]
+        [InlineData("""{"0.9.0":{"dependencies":{},"baseUrl":"xshell/0.9.0.bad/","files":[{"path":"/manifest.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}}""", "Invalid generation directory")]
+        [InlineData("""{"0.9.0":{"dependencies":[],"baseUrl":"xshell/0.9.0.dev/","files":[{"path":"/manifest.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}}""", "Invalid dependencies")]
         public async Task GeneratedIndex_RejectsMalformedVersionEntries(string versions, string message) {
             // Verify that the generated index rejects malformed version entries.
             using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", versions);
@@ -271,7 +271,7 @@ namespace DProjects.XShell.Test {
         [InlineData("/assets/0.9.0.dev/", "https://example.test/assets/0.9.0.dev/manifest.json")]
         public async Task GeneratedIndex_ResolvesManifestUrlsFromTheRepository(string url, string expected) {
             // Verify that the generated index resolves manifest URLs from the repository.
-            var versions = JsonSerializer.Serialize(new Dictionary<string, object> { ["0.9.0"] = new { baseUrl = url, dependencies = new { }, published = new Dictionary<string, string?> { ["/manifest.json"] = null, ["/bootstrap/index.js"] = null } } });
+            var versions = JsonSerializer.Serialize(new Dictionary<string, object> { ["0.9.0"] = new { baseUrl = url, dependencies = new { }, files = new[] { new { path = "/manifest.json", size = (long?)null, hash = (string?)null }, new { path = "/bootstrap/index.js", size = (long?)null, hash = (string?)null } } } });
             using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", versions);
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
             Assert.Equal(expected, result.RootElement.GetProperty("started").GetProperty("xshell").GetProperty("manifestUrl").GetString());
@@ -323,7 +323,7 @@ namespace DProjects.XShell.Test {
                     const bootstrap = load("bootstrap.js").replace("await import(url)", "await importBootstrap(url.split('#')[0])");
                     let started;
                     const globals = {
-                        URL, performance, crypto, btoa, location: { href: "https://example.test/" }, console: { log() {}, warn() {} },
+                        URL, performance, crypto, btoa, TextDecoder, location: { href: "https://example.test/" }, console: { log() {}, warn() {} },
                         document: {
                             baseURI: "https://example.test/", location: { origin: "https://example.test" },
                             querySelector: selector => selector.includes("app.module") ? { content: "module:app:latest" } : null,
@@ -336,7 +336,7 @@ namespace DProjects.XShell.Test {
                             if (url.endsWith("/manifest.json") && integrity !== "sha256-" + createHash("sha256").update(body).digest("base64")) {
                                 throw new Error("Unexpected manifest integrity: " + url);
                             }
-                            return { ok: true, json: async () => JSON.parse(body) };
+                            return { ok: true, json: async () => JSON.parse(body), arrayBuffer: async () => Buffer.from(body) };
                         },
                         async importBootstrap(url) {
                             // Run the packaged framework's manifest-loading phase without Profile or worker infrastructure.
@@ -356,7 +356,7 @@ namespace DProjects.XShell.Test {
                             body: { replaceChildren() {} } },
                         console: { ...globals.console, error(label, error) { throw error; } }
                     });
-                    console.log(JSON.stringify(Object.fromEntries(started.map(module => [module.name, module]))));
+                    console.log(JSON.stringify(Object.fromEntries(started.map(module => [module.name, { ...module, manifestHash: module.files.get("/manifest.json").hash }]))));
                     """);
                 using var process = NodeTestRuntime.Start(harness);
                 var output = await process.StandardOutput.ReadToEndAsync(token);
@@ -368,8 +368,8 @@ namespace DProjects.XShell.Test {
                 var app = result.RootElement.GetProperty("app");
                 Assert.Equal("1.10.0", app.GetProperty("version").GetString());
                 Assert.Equal(appHash, app.GetProperty("hash").GetString());
-                Assert.Equal(packages.Single(package => package.Id == "app" && package.Version == "1.10.0").ManifestIntegrity,
-                    app.GetProperty("integrity").GetString());
+                Assert.Equal(packages.Single(package => package.Id == "app" && package.Version == "1.10.0").ManifestFile.Hash,
+                    app.GetProperty("manifestHash").GetString());
                 Assert.Equal($"https://example.test/repo/app/1.10.0.{appHash}/manifest.json", app.GetProperty("manifestUrl").GetString());
                 Assert.Equal($"https://example.test/repo/app/1.10.0.{appHash}/module.zip", app.GetProperty("assetsUrl").GetString());
                 Assert.Equal(frameworkHash, result.RootElement.GetProperty("xshell").GetProperty("hash").GetString());
@@ -399,7 +399,7 @@ namespace DProjects.XShell.Test {
                 var indexes = new Dictionary<string, object> {
                     ["/first/index.json"] = new { modules = new Dictionary<string, object> {
                         ["app"] = new { versions = new Dictionary<string, object> {
-                            ["1.0.0"] = new { baseUrl = "app/1.0.0.dev/", published = new Dictionary<string, string?> { ["/manifest.json"] = null },
+                            ["1.0.0"] = new { baseUrl = "app/1.0.0.dev/", files = new[] { new { path = "/manifest.json", size = (long?)null, hash = (string?)null } },
                                 dependencies = new Dictionary<string, string> { ["xshell"] = xshellReference } }
                         } },
                         ["xshell"] = new { versions = JsonSerializer.Deserialize<JsonElement>(firstVersions) }
@@ -434,7 +434,7 @@ namespace DProjects.XShell.Test {
                                 return { ok: resource !== undefined, json: async () => resource };
                             },
                             async importBootstrap(url) {
-                                return { bootstrapVersion: 2, start({ graph }) {
+                                return { bootstrapVersion: 3, start({ graph }) {
                                     if (url !== new URL("bootstrap/index.js", graph.framework.baseUrl).href) throw new Error("Unexpected Bootstrap URL: " + url);
                                     modules = graph.order;
                                 } };

@@ -444,7 +444,9 @@ namespace DProjects.XShell.Test {
             var manifestUri = new Uri(new Uri(Path.Combine(repositoryDirectory, "index.json")), url);
             Assert.Equal(publishedManifest, manifestUri.LocalPath);
             Assert.Equal(package.Hash, entry.Hash);
-            Assert.Equal(package.ManifestIntegrity, entry.Published["/manifest.json"]);
+            Assert.Equal(package.ManifestFile.Hash, entry.Files["/manifest.json"].Hash);
+            Assert.Equal(package.ManifestFile.Size, entry.Files["/manifest.json"].Size);
+            Assert.Equal(package.ZipFile.Hash, entry.Files["/module.zip"].Hash);
             Assert.Equal(expected, entry.Dependencies);
             Assert.Equal(archiveBytes, File.ReadAllBytes(archivePath));
             Assert.Equal(manifestBytes, File.ReadAllBytes(publishedManifest));

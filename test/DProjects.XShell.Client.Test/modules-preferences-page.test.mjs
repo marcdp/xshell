@@ -218,7 +218,7 @@ test("module details load an inactive exact version from its repository without 
     assert.equal(fetch.mock.callCount(), 0);
 });
 
-const developmentModule = directory => ({ versions: { "1.0.0": { baseUrl: directory + "/1.0.0.dev/", dependencies: {}, published: { "/manifest.json": null } } } });
+const developmentModule = directory => ({ versions: { "1.0.0": { baseUrl: directory + "/1.0.0.dev/", dependencies: {}, files: [{ path: "/manifest.json", size: null, hash: null }] } } });
 
 function loadPage(t, repositories, fetchIndex) {
     // Exercise the load hook and capture its background work separately from Page startup.

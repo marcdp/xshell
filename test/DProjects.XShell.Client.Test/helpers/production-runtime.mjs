@@ -21,6 +21,9 @@ const htmlPage = "An HTML Page keeps its template and implementation";
 const readJson = async path => JSON.parse(await readFile(path, "utf8"));
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const sri = bytes => "sha256-" + createHash("sha256").update(bytes).digest("base64");
+const rawHash = integrity => Buffer.from(integrity.slice(7), "base64").toString("hex");
+const physicalFile = (entry, path) => entry.files.find(file => file.path === path);
+const fileMetadata = (path, bytes) => ({ path, size: Buffer.byteLength(bytes), hash: sha256(bytes) });
 const packageCacheKey = (base, url, integrity) => new URL("?" + new URLSearchParams({url, integrity}), base).href;
 const {manifests, catalog: developmentCatalog, developmentPage} = await readJson(expectedPath);
 const chartSeries = ["area", "scatter", "bubble", "pie", "doughnut", "candlestick", "ohlc", "range-area", "boxplot", "histogram", "radar", "polar-bars", "polar-scatter", "gauge", "heatmap",
@@ -166,7 +169,7 @@ async function verifyRepository() {
         const dependencies = module.Dependencies.map(({Key, Value}) => [Key, Value]);
         assert.deepEqual(Object.entries(entry.dependencies), dependencies);
         assert.deepEqual(dev[module.Version], { baseUrl: `${id}/${module.Version}.dev/`, dependencies: entry.dependencies,
-            published: Object.fromEntries(Object.keys(entry.published).filter(path => path !== "/module.zip").map(path => [path, null])) });
+            files: entry.files.filter(file => file.path !== "/module.zip").map(({path}) => ({ path, size: null, hash: null })) });
         assert.deepEqual(Object.entries(dev[module.Version].dependencies), dependencies);
         const directory = join(repository, id, `${module.Version}.${hash}`);
         const manifestPath = join(directory, "manifest.json");
@@ -174,12 +177,12 @@ async function verifyRepository() {
         files.push(manifestPath, archivePath);
         const manifestBytes = await readFile(manifestPath);
         const archive = await readFile(archivePath);
-        assert.deepEqual(Object.keys(entry), ["baseUrl", "dependencies", "published"]);
-        assert.equal(entry.published["/manifest.json"], sri(manifestBytes));
+        assert.deepEqual(Object.keys(entry), ["baseUrl", "dependencies", "files"]);
+        assert.deepEqual(physicalFile(entry, "/manifest.json"), fileMetadata("/manifest.json", manifestBytes));
         const manifest = JSON.parse(manifestBytes);
         const owner = id === "xshell" ? manifest.xshell : manifest.modules[id];
         const published = new Set(owner.package?.publish ?? []);
-        assert.deepEqual(Object.keys(entry.published).sort(), ["/manifest.json", "/module.zip", ...published].sort());
+        assert.deepEqual(entry.files.map(file => file.path), ["/manifest.json", "/module.zip", ...published].sort());
         const layout = new Set(["manifest.json", "module.zip"]);
         for (const path of published) {
             const segments = path.slice(1).split("/");
@@ -193,7 +196,7 @@ async function verifyRepository() {
         assert.equal(owner.hash, hash);
         assert.equal(owner.assets.url, "url:./module.zip");
         assert.equal(owner.assets.integrity, sri(archive));
-        assert.equal(entry.published["/module.zip"], owner.assets.integrity);
+        assert.deepEqual(physicalFile(entry, "/module.zip"), fileMetadata("/module.zip", archive));
         assert.deepEqual(Object.entries(owner.dependencies ?? {}), dependencies);
         const worker = createZipWorker({archive});
         assert.equal((await worker.register()).type, "registered");
@@ -220,7 +223,7 @@ async function verifyRepository() {
             assert.equal(content.length, file.size, id + file.path);
             assert.equal(sha256(content), file.hash, id + file.path);
             if (published.delete(file.path)) {
-                assert.equal(entry.published[file.path], sri(content));
+                assert.deepEqual(physicalFile(entry, file.path), fileMetadata(file.path, content));
                 assert.deepEqual(await readFile(join(directory, file.path.slice(1))), content);
             }
         }
@@ -2511,7 +2514,7 @@ async function verifyBootstrapIntegrity(packages) {
             const fetched = countDownloads(physicalUrl);
             assert.equal(fetched - before, 1, "The evaluated module must reuse the preload and fresh HTTP cache.");
             const catalog = JSON.parse(originalCatalog);
-            catalog.modules.xshell.versions[framework.version].published["/bootstrap/index.js"] = sri(altered);
+            Object.assign(physicalFile(catalog.modules.xshell.versions[framework.version], "/bootstrap/index.js"), fileMetadata("/bootstrap/index.js", altered));
             await writeFile(catalogPath, JSON.stringify(catalog));
             await page.send("Page.navigate", {url: base + "/?verify-cached-bootstrap"});
             await waitFor(page, 'location.search === "?verify-cached-bootstrap" && document.querySelector("main pre")?.textContent.includes("Cannot import the selected XShell Bootstrap")',
@@ -2532,9 +2535,11 @@ async function verifyManifestIntegrity(packages) {
     const app = localhostOrigin(appServer), base = app + site.prefix;
     const catalogPath = join(repository, "index.json");
     const originalCatalog = await readFile(catalogPath);
-    const updateDigest = (id, digest) => {
+    const updateDigest = (id, digest, size) => {
         const catalog = JSON.parse(originalCatalog);
-        catalog.modules[id].versions[packages.get(id).version].published["/manifest.json"] = digest;
+        const file = physicalFile(catalog.modules[id].versions[packages.get(id).version], "/manifest.json");
+        file.hash = rawHash(digest);
+        if (size !== undefined) file.size = size;
         return writeFile(catalogPath, JSON.stringify(catalog));
     };
     const wrongDigest = sri("different manifest bytes");
@@ -2543,7 +2548,7 @@ async function verifyManifestIntegrity(packages) {
     const optionalUrl = optionalBase + "manifest.json";
     const alternatePath = join(repository, optionalId, "index.json");
     const writeAlternate = integrity => writeFile(alternatePath, JSON.stringify({ modules: { [optionalId]: { versions: {
-        [optional.version]: { ...optional.entry, baseUrl: optionalBase, published: { ...optional.entry.published, "/manifest.json": integrity } }
+        [optional.version]: { ...optional.entry, baseUrl: optionalBase, files: optional.entry.files.map(file => file.path === "/manifest.json" ? { ...file, hash: rawHash(integrity) } : file) }
     } } } }));
     const htmlPath = join(workspace, "prefix", "index.html"), html = await readFile(htmlPath, "utf8");
     try {
@@ -2572,7 +2577,7 @@ async function verifyManifestIntegrity(packages) {
 
             // Change the preferred catalog's digest while leaving a valid alternative available.
             await updateDigest(optionalId, wrongDigest);
-            await writeAlternate(optional.entry.published["/manifest.json"]);
+            await writeAlternate("sha256-" + Buffer.from(physicalFile(optional.entry, "/manifest.json").hash, "hex").toString("base64"));
             assert.deepEqual(await rejected({version}), failure);
             assert.equal(await page.evaluate(`${inspect({version, repositoryPosition: 1})}.then(result => result.definition.version)`), version);
             assert.equal(countDownloads(app + optionalUrl), before + 1);
@@ -2605,7 +2610,7 @@ async function verifyManifestIntegrity(packages) {
                     else manifest.modules[id].label += " (changed)";
                     const bytes = JSON.stringify(manifest);
                     await writeFile(manifestPath, bytes);
-                    if (name === "semantic") await updateDigest(id, sri(bytes));
+                    if (name === "semantic") await updateDigest(id, sri(bytes), Buffer.byteLength(bytes));
                 }
                 await page.send("Page.navigate", {url: navigation});
                 await waitFor(page, `location.href === ${JSON.stringify(navigation)} &&
@@ -2672,8 +2677,11 @@ async function verifyZipIntegrity(packages) {
                 document.modules[id].assets.integrity = name === "wrong-digest" ? wrongDigest : sri(invalid);
                 const published = JSON.stringify(document);
                 await writeFile(info.manifestPath, published);
-                catalog.modules[id].versions[info.version].published["/manifest.json"] = sri(published);
-                catalog.modules[id].versions[info.version].published["/module.zip"] = document.modules[id].assets.integrity;
+                const entry = catalog.modules[id].versions[info.version];
+                Object.assign(physicalFile(entry, "/manifest.json"), fileMetadata("/manifest.json", published));
+                const zip = physicalFile(entry, "/module.zip");
+                zip.hash = rawHash(document.modules[id].assets.integrity);
+                if (name === "invalid-structure") zip.size = invalid.byteLength;
                 await writeFile(catalogPath, JSON.stringify(catalog));
             }
             await withChromiumPage(join(workspace, "profile-zip-" + name), async page => {

@@ -8,7 +8,9 @@ namespace DProjects.XShell.Services.Packaging {
     internal readonly record struct RepositoryMetadata(string? Id, string? Label, string? Description, string? Author, string? Website, string? Icon,
         IReadOnlyList<string>? Tags);
 
-    internal sealed record RepositoryVersionEntry(string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies, IReadOnlyDictionary<string, string?> Published);
+    internal sealed record RepositoryFile(string Path, long? Size, string? Hash);
+    internal sealed record RepositoryVersionEntry(string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies,
+        IReadOnlyDictionary<string, RepositoryFile> Files);
     internal sealed record RepositoryIndex(RepositoryMetadata Metadata, Dictionary<string, Dictionary<string, RepositoryVersionEntry>> Modules);
 
     // Builds development catalogs and composes and validates production package selections.
@@ -16,6 +18,9 @@ namespace DProjects.XShell.Services.Packaging {
 
         // fields
         internal const string LegacyIndexError = "Incompatible legacy repository index. " + RegenerationGuidance;
+        internal const string ManifestPath = "/" + ManifestFileNames.Json;
+        internal const string ArchivePath = "/" + PackagePublication.ArchiveName;
+        private const long MaximumFileSize = 9_007_199_254_740_991L;
         private const string RegenerationGuidance = "Regenerate the production repository from its source versions into a new destination.";
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
@@ -34,9 +39,9 @@ namespace DProjects.XShell.Services.Packaging {
                 var manifest = ModuleManifest.FindManifest(directory);
                 if (manifest == null || isContained?.Invoke(manifest) == false) continue;
                 var info = await ModuleManifest.ReadManifestAsync(manifest, cancellationToken);
-                var published = info.PublishedFiles.ToDictionary(path => "/" + path, _ => (string?)null, StringComparer.Ordinal);
-                published.Add("/" + ManifestFileNames.Json, null);
-                modules.Add(info.Module, new(StringComparer.Ordinal) { [info.Version] = new("dev", info.Dependencies, published) });
+                var files = info.PublishedFiles.Select(path => "/" + path).Append(ManifestPath)
+                    .ToDictionary(path => path, path => new RepositoryFile(path, null, null), StringComparer.Ordinal);
+                modules.Add(info.Module, new(StringComparer.Ordinal) { [info.Version] = new("dev", info.Dependencies, files) });
             }
             return CreateJson(new(metadata ?? default, modules));
         }
@@ -85,7 +90,7 @@ namespace DProjects.XShell.Services.Packaging {
                         var versionContext = $"{moduleContext} version '{version.Name}'";
                         if (version.Value.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"{versionContext} must contain an object.");
                         if (version.Value.TryGetProperty("url", out _) || version.Value.TryGetProperty("hash", out _) ||
-                            version.Value.TryGetProperty("integrity", out _)) throw new InvalidOperationException(LegacyIndexError);
+                            version.Value.TryGetProperty("integrity", out _) || version.Value.TryGetProperty("published", out _)) throw new InvalidOperationException(LegacyIndexError);
                         ValidateVersion(version.Name, versionContext);
                         var baseUrl = RequireProperty(version.Value, "baseUrl", JsonValueKind.String, versionContext).GetString()!;
                         var generationPrefix = $"{module.Name}/{version.Name}.";
@@ -95,23 +100,30 @@ namespace DProjects.XShell.Services.Packaging {
                         var hash = baseUrl[generationPrefix.Length..^1];
                         ValidateGenerationHash(hash, versionContext);
                         var dependencies = ModuleManifest.ReadDependencies(RequireProperty(version.Value, "dependencies", JsonValueKind.Object, versionContext), versionContext);
-                        var published = new Dictionary<string, string?>(StringComparer.Ordinal);
-                        foreach (var artifact in RequireProperty(version.Value, "published", JsonValueKind.Object, versionContext).EnumerateObject()) {
-                            var digest = artifact.Value.ValueKind == JsonValueKind.String ? artifact.Value.GetString() : null;
-                            if ((artifact.Name != "/" + PackagePublication.ArchiveName && !PackagePublication.IsArtifactPath(artifact.Name)) ||
-                                !ArtifactIntegrity.IsValid(digest)) {
-                                throw new InvalidOperationException($"{versionContext} contains an invalid published artifact '{artifact.Name}' or SHA-256 integrity.");
+                        var files = new Dictionary<string, RepositoryFile>(StringComparer.Ordinal);
+                        foreach (var file in RequireProperty(version.Value, "files", JsonValueKind.Array, versionContext).EnumerateArray()) {
+                            if (file.ValueKind != JsonValueKind.Object || file.GetPropertyCount() != 3) {
+                                throw new InvalidOperationException($"{versionContext} file entries must contain only path, size and hash.");
                             }
-                            published.Add(artifact.Name, digest);
+                            var path = RequireProperty(file, "path", JsonValueKind.String, versionContext).GetString()!;
+                            var fileHash = RequireProperty(file, "hash", JsonValueKind.String, versionContext).GetString();
+                            var declaredSize = RequireProperty(file, "size", JsonValueKind.Number, versionContext);
+                            if (!declaredSize.TryGetInt64(out var size) || !IsValidFileSize(size) || !IsValidGenerationHash(fileHash) ||
+                                (path != ArchivePath && !PackagePublication.IsArtifactPath(path))) {
+                                throw new InvalidOperationException($"{versionContext} contains invalid published file metadata for '{path}'.");
+                            }
+                            if (!files.TryAdd(path, new RepositoryFile(path, size, fileHash))) {
+                                throw new InvalidOperationException($"{versionContext} contains duplicate file path '{path}'.");
+                            }
                         }
-                        if (!published.ContainsKey("/" + ManifestFileNames.Json) || version.Value.GetPropertyCount() != 3) {
-                            throw new InvalidOperationException($"{versionContext} must publish /manifest.json and contain only baseUrl, dependencies and published.");
+                        if (!files.ContainsKey(ManifestPath) || version.Value.GetPropertyCount() != 3) {
+                            throw new InvalidOperationException($"{versionContext} must list /manifest.json and contain only baseUrl, dependencies and files.");
                         }
-                        if (!published.ContainsKey("/" + PackagePublication.ArchiveName)) {
-                            throw new InvalidOperationException($"{versionContext} must publish /module.zip. {RegenerationGuidance}");
+                        if (!files.ContainsKey(ArchivePath)) {
+                            throw new InvalidOperationException($"{versionContext} must list /module.zip. {RegenerationGuidance}");
                         }
-                        PackagePublication.ValidateArtifactPaths(published.Keys.Where(path => path != "/" + PackagePublication.ArchiveName), versionContext);
-                        versions.Add(version.Name, new(hash, dependencies, published));
+                        PackagePublication.ValidateArtifactPaths(files.Keys.Where(path => path != ArchivePath), versionContext);
+                        versions.Add(version.Name, new(hash, dependencies, files));
                     }
                     modules.Add(module.Name, versions);
                 }
@@ -126,37 +138,30 @@ namespace DProjects.XShell.Services.Packaging {
             foreach (var package in packages) {
                 ValidatePackageIdentity(package);
                 var context = $"Production module '{package.Id}' version '{package.Version}'";
-                if (!ArtifactIntegrity.IsValid(package.ManifestIntegrity)) throw new InvalidOperationException($"{context} must supply valid SHA-256 manifest integrity.");
-                if (!ArtifactIntegrity.IsValid(package.ZipIntegrity)) throw new InvalidOperationException($"{context} must supply valid SHA-256 ZIP integrity.");
                 ModuleManifest.ValidateDependencies(package.Dependencies, context);
                 if (!incoming.Add((package.Id, package.Version))) {
                     throw new InvalidOperationException($"Competing package selections for '{package.Id}' version '{package.Version}'.");
                 }
 
-                var published = new Dictionary<string, string?>(StringComparer.Ordinal) {
-                    ["/" + ManifestFileNames.Json] = package.ManifestIntegrity,
-                    ["/" + PackagePublication.ArchiveName] = package.ZipIntegrity
-                };
-                foreach (var file in package.PublishedFiles) {
-                    var path = "/" + file;
-                    var digest = package.PublishedDigests?.GetValueOrDefault(path);
-                    if (!PackagePublication.IsArtifactPath(path) || !ArtifactIntegrity.IsValid(digest)) {
-                        throw new InvalidOperationException($"{context} has invalid integrity for published artifact '{path}'.");
+                var files = new Dictionary<string, RepositoryFile>(StringComparer.Ordinal);
+                foreach (var file in package.PublishedInventory.Append(package.ManifestFile).Append(package.ZipFile)) {
+                    if ((file.Path != ArchivePath && !PackagePublication.IsArtifactPath(file.Path)) ||
+                        !IsValidFileSize(file.Size) || !IsValidGenerationHash(file.Hash) ||
+                        !files.TryAdd(file.Path, new RepositoryFile(file.Path, file.Size, file.Hash))) {
+                        throw new InvalidOperationException($"{context} contains invalid or duplicate file metadata for '{file.Path}'.");
                     }
-                    published.Add(path, digest);
                 }
-
-                PackagePublication.ValidateArtifactPaths(published.Keys.Where(path => path != "/" + PackagePublication.ArchiveName), context);
+                PackagePublication.ValidateArtifactPaths(files.Keys.Where(path => path != ArchivePath), context);
 
                 // Preserve matching metadata or select a different immutable generation.
                 if (!modules.TryGetValue(package.Id, out var versions)) modules.Add(package.Id, versions = new(StringComparer.Ordinal));
                 if (versions.TryGetValue(package.Version, out var previous) && previous.Hash == package.Hash) {
-                    if (previous.Published.Count != published.Count || published.Any(artifact => previous.Published.GetValueOrDefault(artifact.Key) != artifact.Value) || !previous.Dependencies.SequenceEqual(package.Dependencies)) {
+                    if (previous.Files.Count != files.Count || files.Any(file => previous.Files.GetValueOrDefault(file.Key) != file.Value) || !previous.Dependencies.SequenceEqual(package.Dependencies)) {
                         throw new InvalidOperationException($"Conflicting metadata for '{package.Id}' version '{package.Version}' and hash '{package.Hash}'.");
                     }
                     continue;
                 }
-                versions[package.Version] = new(package.Hash, package.Dependencies.ToArray(), published);
+                versions[package.Version] = new(package.Hash, package.Dependencies.ToArray(), files);
             }
             return new(metadata ?? existing?.Metadata ?? default, modules);
         }
@@ -170,8 +175,8 @@ namespace DProjects.XShell.Services.Packaging {
                         ["baseUrl"] = GetBaseUrl(id, version, entry.Hash),
                         ["dependencies"] = new JsonObject(entry.Dependencies.Select(dependency =>
                             new KeyValuePair<string, JsonNode?>(dependency.Key, JsonValue.Create(dependency.Value)))),
-                        ["published"] = new JsonObject(entry.Published.OrderBy(artifact => artifact.Key, StringComparer.Ordinal).Select(artifact =>
-                            new KeyValuePair<string, JsonNode?>(artifact.Key, JsonValue.Create(artifact.Value))))
+                        ["files"] = new JsonArray(entry.Files.Values.OrderBy(file => file.Path, StringComparer.Ordinal).Select(file =>
+                            (JsonNode)new JsonObject { ["path"] = file.Path, ["size"] = file.Size, ["hash"] = file.Hash }).ToArray())
                     };
                 }
                 modules[id] = new JsonObject { ["versions"] = versions };
@@ -205,6 +210,10 @@ namespace DProjects.XShell.Services.Packaging {
         }
 
         // methods private
+        private static bool IsValidFileSize(long size) {
+            // Keep the byte length exact in browser consumers.
+            return size is >= 0 and <= MaximumFileSize;
+        }
         private static string GetBaseUrl(string id, string version, string hash) {
             // Build the relative directory for a selected repository generation.
             return $"{id}/{version}.{hash}/";

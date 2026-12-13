@@ -331,7 +331,7 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         for (const id of ["x-demo", "xshell"]) {
             const entry = modules[id].versions["0.9.0"];
             assert.equal(entry.baseUrl, id + "/0.9.0.dev/");
-            assert.equal(entry.published["/manifest.json"], null);
+            assert.deepEqual(entry.files.find(file => file.path === "/manifest.json"), { path: "/manifest.json", size: null, hash: null });
             const response = await fetch(new URL(entry.baseUrl + "manifest.json", catalogUrl));
             assert.equal(response.status, 200);
             const manifest = await response.json();

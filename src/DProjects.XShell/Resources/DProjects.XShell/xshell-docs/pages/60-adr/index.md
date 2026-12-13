@@ -24,6 +24,7 @@ This section records significant XShell design decisions, their context, and imp
 - [ADR-0015: Server Auth subsystem](0015-server-auth-subsystem.md) â€” Configuration consolidation implemented. Login Provider and challenge-based authentication proposed.
 - [ADR-0016: Versioned framework Bootstrap](0016-versioned-framework-bootstrap.md) — Stable host selection and self-contained framework startup.
 - [ADR-0017: Repository published artifacts](0017-repository-published-artifacts.md) records catalog-based Bootstrap discovery and native script integrity.
+- [ADR-0018: Repository file inventories](0018-repository-file-inventories.md) records shared file metadata and integrity conversion.
 
 ## Conventions
 

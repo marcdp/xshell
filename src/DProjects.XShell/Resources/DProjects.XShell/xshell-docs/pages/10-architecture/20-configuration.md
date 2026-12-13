@@ -21,8 +21,8 @@ user-selected modules, their dependencies, the framework, and host values. `conf
 
 The selected framework's [versioned Bootstrap](10-bootstrap.md) composes effective configuration after the stable host selects the
 root dependency graph and loads the advertised framework script. The framework Bootstrap resolves the admitted Profile's module selection, verifies
-and loads the manifests, then applies the host's configuration overrides. The owning `package.publish` metadata contributes paths to the repository
-catalog and is stripped from effective configuration before normalization.
+and loads the manifests, then applies the host's configuration overrides. The owning `package.publish` metadata selects physical files for the repository catalog. Bootstrap strips it from effective configuration before normalization. The manifest
+inventory still describes canonical module resources.
 
 ## Authored manifests and indexes
 

@@ -29,17 +29,18 @@ namespace DProjects.XShell.Services.Modules {
                 if ((excludedPaths?.Contains(relativePath) ?? false) || IsDescriptor(relativePath)) {
                     continue;
                 }
-                await using var stream = File.OpenRead(file);
-                var hash = await SHA256.HashDataAsync(stream, cancellationToken);
-                files.Add(new FileIndexItem(
-                    relativePath,
-                    new FileInfo(file).Length,
-                    Convert.ToHexString(hash).ToLowerInvariant()
-                ));
+                files.Add(await ReadFileAsync(file, relativePath, cancellationToken));
             }
             // Use ordinal path order so identical trees produce identical inventories.
             files.Sort((a, b) => StringComparer.Ordinal.Compare(a.Path, b.Path));
             return files;
+        }
+
+        internal static async Task<FileIndexItem> ReadFileAsync(string physicalPath, string logicalPath, CancellationToken cancellationToken) {
+            // Hash the byte stream and record the length read from the same file.
+            await using var stream = File.OpenRead(physicalPath);
+            var hash = await SHA256.HashDataAsync(stream, cancellationToken);
+            return new FileIndexItem(logicalPath, stream.Position, Convert.ToHexStringLower(hash));
         }
 
         // methods private

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using DProjects.XShell.Services;
+using DProjects.XShell.Services.Modules;
 using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
@@ -137,12 +138,17 @@ namespace DProjects.XShell.Test {
             }
             var manifestPath = Path.Combine(generation, "manifest.json");
             var manifest = JsonNode.Parse(File.ReadAllText(manifestPath))!;
-            manifest["modules"]!["demo"]!["assets"]!["integrity"] = await ArtifactIntegrity.ComputeFileAsync(archivePath, token);
+            var zipFile = await FilesIndexer.ReadFileAsync(archivePath, "/module.zip", token);
+            manifest["modules"]!["demo"]!["assets"]!["integrity"] = ArtifactIntegrity.FromInventoryHash(zipFile.Hash);
             File.WriteAllText(manifestPath, manifest.ToJsonString());
             var catalogPath = Path.Combine(repository, "index.json");
             var catalog = JsonNode.Parse(File.ReadAllText(catalogPath))!;
-            catalog["modules"]!["demo"]!["versions"]![original.Version]!["published"]!["/manifest.json"] = await ArtifactIntegrity.ComputeFileAsync(manifestPath, token);
-            catalog["modules"]!["demo"]!["versions"]![original.Version]!["published"]!["/module.zip"] = await ArtifactIntegrity.ComputeFileAsync(archivePath, token);
+            var files = catalog["modules"]!["demo"]!["versions"]![original.Version]!["files"]!.AsArray();
+            foreach (var item in new[] { zipFile, await FilesIndexer.ReadFileAsync(manifestPath, "/manifest.json", token) }) {
+                var file = files.Single(file => file!["path"]!.GetValue<string>() == item.Path)!;
+                file["size"] = item.Size;
+                file["hash"] = item.Hash;
+            }
             var previous = catalog.ToJsonString();
             File.WriteAllText(catalogPath, previous);
 

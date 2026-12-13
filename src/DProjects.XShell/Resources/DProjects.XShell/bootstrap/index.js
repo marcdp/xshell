@@ -57,9 +57,7 @@ function hideSpinner() {
 // repositories
 const moduleIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const stableVersionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-const generationHashPattern = /^[0-9a-f]{64}$/;
-// The final Base64 data character has two zero padding bits for a 32-byte digest.
-const artifactIntegrityPattern = /^sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=(?![\s\S])/;
+const generationHashPattern = /^[0-9a-f]{64}(?![\s\S])/;
 
 function parseModuleReference(reference) {
     // Parse the reference shape shared by repository resolution and module selection.
@@ -120,7 +118,7 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
     const context = `${name}@${version}`;
     const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
     if (!isRecord(entry)) throw new Error(`Invalid repository version entry: ${context}`);
-    if (["url", "hash", "integrity"].some(key => Object.hasOwn(entry, key))) {
+    if (["url", "hash", "integrity", "published"].some(key => Object.hasOwn(entry, key))) {
         throw new Error(`Incompatible legacy repository index for ${context}. Regenerate the repository into a new destination or migrate its catalog.`);
     }
     const url = typeof entry.baseUrl === "string" && entry.baseUrl.endsWith("/") && !/[\\?#\s]/.test(entry.baseUrl) ?
@@ -139,18 +137,23 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
         throw new Error(`${generation}: ${context}. Regenerate the repository from its source versions into a new destination.`);
     }
     if (!isRecord(entry.dependencies)) throw new Error(`Invalid dependencies: ${context}`);
-    if (!isRecord(entry.published) || !Object.hasOwn(entry.published, "/manifest.json") || Object.keys(entry).length !== 3) {
-        throw new Error(`Invalid published artifacts: ${context}. Expected baseUrl, dependencies and published with /manifest.json.`);
+    if (!Array.isArray(entry.files) || Object.keys(entry).length !== 3) {
+        throw new Error(`Invalid file inventory: ${context}. Expected baseUrl, dependencies and files.`);
     }
 
-    if (hash === "dev" ? Object.hasOwn(entry.published, "/module.zip") : !Object.hasOwn(entry.published, "/module.zip")) {
-        throw new Error(`Invalid ZIP publication: ${context}. Only Production generations must advertise /module.zip.`);
-    }
-
-    // Validate every advertised file before exposing the selected generation.
-    const paths = new Map();
-    for (const [path, digest] of Object.entries(entry.published)) {
+    // Validate the entire physical inventory and reject duplicate and colliding paths.
+    const paths = new Map(), files = new Map();
+    for (const file of entry.files) {
+        if (!isRecord(file) || !["path", "size", "hash"].every(key => Object.hasOwn(file, key)) ||
+            Object.keys(file).length !== 3 || typeof file.path !== "string") {
+            throw new Error(`Invalid file inventory entry: ${context}. Expected path, size and hash.`);
+        }
+        const { path, size, hash: fileHash } = file;
         resolvePublishedUrl(baseUrl, path);
+        if (hash === "dev" ? size !== null || fileHash !== null : !Number.isSafeInteger(size) || size < 0 ||
+            typeof fileHash !== "string" || !generationHashPattern.test(fileHash)) {
+            throw new Error(`Invalid published file size or SHA-256 hash for '${path}': ${context}`);
+        }
         for (let end = path.indexOf("/", 1);; end = path.indexOf("/", end + 1)) {
             const prefix = end < 0 ? path : path.slice(0, end);
             const key = prefix.toLowerCase(), existing = paths.get(key);
@@ -160,19 +163,28 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
             paths.set(key, { path: prefix, file: end < 0 });
             if (end < 0) break;
         }
-        if (hash === "dev" ? digest !== null : typeof digest !== "string" || !artifactIntegrityPattern.test(digest)) {
-            throw new Error(`Invalid or missing SHA-256 integrity for published artifact '${path}': ${context}`);
-        }
+        files.set(path, file);
     }
-    return { name, version, hash, baseUrl, repositoryPosition, dependencies: entry.dependencies, published: entry.published,
-        manifestUrl: resolvePublishedUrl(baseUrl, "/manifest.json"), ...(hash === "dev" ? {} : { integrity: entry.published["/manifest.json"] }) };
+    if (!files.has("/manifest.json")) throw new Error(`The file inventory must list /manifest.json: ${context}`);
+    if (hash === "dev" ? files.has("/module.zip") : !files.has("/module.zip")) {
+        throw new Error(`Invalid ZIP publication: ${context}. Only Production generations list /module.zip.`);
+    }
+    return { name, version, hash, baseUrl, repositoryPosition, dependencies: entry.dependencies, files,
+        manifestUrl: resolvePublishedUrl(baseUrl, "/manifest.json") };
 }
 
 function matchesGeneration(a, b) {
-    // Match generation identity and all published integrity metadata across references.
-    return a.version === b.version && a.baseUrl === b.baseUrl && a.hash === b.hash &&
-        Object.keys(a.published).length === Object.keys(b.published).length &&
-        Object.entries(a.published).every(([path, digest]) => Object.hasOwn(b.published, path) && b.published[path] === digest);
+    // Compare the file metadata by path independently of catalog ordering.
+    return a.version === b.version && a.baseUrl === b.baseUrl && a.hash === b.hash && a.files.size === b.files.size &&
+        [...a.files].every(([path, file]) => {
+            const other = b.files.get(path);
+            return other && file.hash === other.hash && file.size === other.size;
+        });
+}
+
+function toIntegrity(hash) {
+    // Convert the digest bytes to SRI without hashing their hexadecimal representation.
+    return "sha256-" + btoa(String.fromCharCode(...hash.match(/../g).map(byte => parseInt(byte, 16))));
 }
 
 function readRepositoryMetadata(url, repositoryIndex) {
@@ -287,14 +299,14 @@ function resolveRootGraph(rootReference, resolveVersion) {
 // published modules
 async function loadPublishedModule(generation, path) {
     // Require repository advertisement before touching the physical script.
-    if (!Object.hasOwn(generation.published, path)) {
+    const file = generation.files.get(path);
+    if (!file) {
         throw new Error(`XShell framework does not advertise published Bootstrap '${path}': ${generation.baseUrl}`);
     }
     const physicalUrl = resolvePublishedUrl(generation.baseUrl, path);
     let url = physicalUrl;
     try {
-        const integrity = generation.published[path];
-        if (integrity !== null) {
+        if (file.hash !== null) {
             // A private fragment gives this verification a fresh module-map key without changing the HTTP request.
             url = physicalUrl + "#" + crypto.randomUUID();
             // Populate this document's module map with the integrity-checked module before importing it.
@@ -302,7 +314,7 @@ async function loadPublishedModule(generation, path) {
             if (!link.relList.supports("modulepreload")) throw new Error("This browser cannot preload JavaScript modules with integrity.");
             link.rel = "modulepreload";
             link.crossOrigin = "anonymous";
-            link.integrity = integrity;
+            link.integrity = toIntegrity(file.hash);
             link.href = url;
             try {
                 await new Promise((resolve, reject) => {
@@ -342,8 +354,8 @@ async function main() {
             if (development) throw new Error(`Development generation in Production: ${development.name}@${development.version}`);
         }
         const bootstrap = await loadPublishedModule(graph.framework, "/bootstrap/index.js");
-        if (bootstrap.bootstrapVersion !== 2 || typeof bootstrap.start !== "function") {
-            throw new Error(`Incompatible XShell Bootstrap: ${graph.framework.baseUrl}. Expected bootstrapVersion 2 and a start function.`);
+        if (bootstrap.bootstrapVersion !== 3 || typeof bootstrap.start !== "function") {
+            throw new Error(`Incompatible XShell Bootstrap: ${graph.framework.baseUrl}. Expected bootstrapVersion 3 and a start function.`);
         }
         timings.record("framework bootstrap imported");
         await bootstrap.start({ appBasePath, appBaseUrl, environment, params, overrides, repositories, graph, resolveVersion, timings });

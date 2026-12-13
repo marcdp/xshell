@@ -9,7 +9,9 @@ import { createModuleSelection, moduleSelectionKey } from "./helpers/manifest-co
 
 const frameworkUrl = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
 const baseUrl = "https://example.test/app/";
-const generation = (path, dependencies = {}) => ({ baseUrl: path + ".dev/", dependencies, published: { "/manifest.json": null } });
+const rawHash = integrity => Buffer.from(integrity.slice(7), "base64").toString("hex");
+const physicalFile = (path, integrity, size = 10) => ({ path, size, hash: rawHash(integrity) });
+const generation = (path, dependencies = {}) => ({ baseUrl: path + ".dev/", dependencies, files: [{ path: "/manifest.json", size: null, hash: null }] });
 
 function useSelection(t, value) {
     // Expose the browser storage contract without a real application host.
@@ -104,7 +106,7 @@ test("Modules requires fresh confirmation when the generation directory or manif
     const saved = useSelection(t);
     const repository = { id: "packages", url: "https://packages.test/index.json" };
     const hash = "a".repeat(64), integrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
-    const current = { baseUrl: `addon/1.0.0.${hash}/`, dependencies: {}, published: { "/manifest.json": integrity, "/module.zip": integrity } };
+    const current = { baseUrl: `addon/1.0.0.${hash}/`, dependencies: {}, files: [physicalFile("/manifest.json", integrity), physicalFile("/module.zip", integrity)] };
     const versions = { "1.0.0": current };
     const fetch = t.mock.method(globalThis, "fetch", async url => {
         assert.equal(url, repository.url);
@@ -116,7 +118,7 @@ test("Modules requires fresh confirmation when the generation directory or manif
     assert.equal(candidate.hash, hash);
     assert.equal(candidate.integrity, integrity);
 
-    for (const change of [{ baseUrl: `addon/1.0.0.${"b".repeat(64)}/` }, { published: { ...current.published, "/manifest.json": "sha256-" + Buffer.alloc(32, 2).toString("base64") } }]) {
+    for (const change of [{ baseUrl: `addon/1.0.0.${"b".repeat(64)}/` }, { files: [physicalFile("/manifest.json", "sha256-" + Buffer.alloc(32, 2).toString("base64")), current.files[1]] }]) {
         versions["1.0.0"] = { ...current, ...change };
         await assert.rejects(modules.install(candidate.reference, candidate), /Confirm installation again/);
         assert.throws(saved, SyntaxError);
@@ -260,7 +262,7 @@ test("Modules inspects the chosen repository generation without fallback and kee
     const second = { id: "duplicate", url: "https://second.test/index.json", label: "Secondary at bootstrap" };
     const firstManifest = new URL("addon/2.0.0.dev/manifest.json", first.url).href;
     const hash = "a".repeat(64), integrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
-    const production = { baseUrl: `addon/1.0.0.${hash}/`, dependencies: {}, published: { "/manifest.json": integrity, "/module.zip": integrity } };
+    const production = { baseUrl: `addon/1.0.0.${hash}/`, dependencies: {}, files: [physicalFile("/manifest.json", integrity), physicalFile("/module.zip", integrity)] };
     const secondManifest = new URL(production.baseUrl + "manifest.json", second.url).href;
     const responses = new Map([
         [first.url, { modules: { addon: { versions: { "2.0.0": generation("addon/2.0.0") } },
@@ -269,6 +271,7 @@ test("Modules inspects the chosen repository generation without fallback and kee
         [firstManifest, { modules: { addon: { version: "2.0.0" } } }],
         [secondManifest, { modules: { addon: { version: "1.0.0", hash, label: "Alternate add-on", assets: { integrity } } } }]
     ]);
+    production.files[0].size = Buffer.byteLength(JSON.stringify(responses.get(secondManifest)));
     const fetch = t.mock.method(globalThis, "fetch", async url => {
         assert.ok(responses.has(url), `Unexpected request: ${url}`);
         return Response.json(responses.get(url));

@@ -8,9 +8,11 @@ import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell
 const repositoryValidator = new Validator(RepositorySchema, "2020-12");
 repositoryValidator.addSchema(ContractSchema, ContractSchema.$id);
 
-const manifest = { baseUrl: "x/0.9.0.dev/", dependencies: {}, published: { "/manifest.json": null } };
-const integrity = "sha256-" + "A".repeat(43) + "=";
-const production = { ...manifest, baseUrl: `x/0.9.0.${"a".repeat(64)}/`, published: { "/manifest.json": integrity, "/module.zip": integrity, "/scripts/start here.js": integrity } };
+const developmentFile = path => ({ path, size: null, hash: null });
+const productionFile = path => ({ path, size: 13, hash: "a".repeat(64) });
+const manifest = { baseUrl: "x/0.9.0.dev/", dependencies: {}, files: [developmentFile("/manifest.json")] };
+const production = { ...manifest, baseUrl: `x/0.9.0.${"a".repeat(64)}/`,
+    files: [productionFile("/manifest.json"), productionFile("/module.zip"), productionFile("/scripts/start here.js")] };
 const catalog = (entry = manifest, version = "0.9.0") => ({ modules: { x: { versions: { [version]: entry } } } });
 
 test("repository schema accepts minimal catalogs, complete metadata and empty catalogs", () => {
@@ -62,18 +64,23 @@ test("repository schema accepts Development and Production generations and full 
     }
 });
 
-test("repository schema requires canonical SHA-256 only on production versions", () => {
-    const missingIntegrity = { ...production, published: {} };
-    for (const entry of [
-        missingIntegrity, { ...production, published: { "/manifest.json": integrity } }, { ...manifest, published: { "/manifest.json": integrity } },
-        { ...manifest, published: { "/manifest.json": null, "/code.js": integrity } },
-        { ...production, published: { ...production.published, "/code.js": null } },
-        { ...production, published: { ...production.published, "/module.zip": null } },
-        { ...production, published: { ...production.published, "/module.zip": "sha256-AA==" } },
-        ...[null, "", "sha384-" + "A".repeat(43) + "=", "sha256-AA==", integrity.slice(0, -1), integrity.slice(0, -2) + "B=",
-            integrity + "\n"].map(value => ({ ...production, published: { ...production.published, "/manifest.json": value } }))
+test("repository schema requires the generated files and Production size and SHA-256 metadata", () => {
+    const indexWithFile = file => catalog({ ...production, files: [...production.files.slice(0, 2), file] });
+    for (const index of [
+        catalog({ ...production, files: [] }),
+        catalog({ ...production, files: production.files.slice(0, 1) }),
+        catalog({ ...manifest, files: [...manifest.files, developmentFile("/module.zip")] }),
+        catalog({ ...manifest, files: [productionFile("/manifest.json")] }),
+        indexWithFile(developmentFile("/start.js")),
+        ...[null, -1, 0.5, 9007199254740992, "12"].map(size =>
+            indexWithFile({ ...productionFile("/start.js"), size })),
+        ...[null, "", "a".repeat(63), "A".repeat(64), "a".repeat(64) + "\n"].map(hash =>
+            indexWithFile({ ...productionFile("/start.js"), hash })),
+        indexWithFile({ path: "/start.js", hash: "a".repeat(64) }),
+        indexWithFile({ ...productionFile("/start.js"), resource: {} }),
+        catalog({ ...manifest, published: { "/manifest.json": null } })
     ]) {
-        assert.equal(repositoryValidator.validate(catalog(entry)).valid, false, JSON.stringify(entry));
+        assert.equal(repositoryValidator.validate(index).valid, false, JSON.stringify(index));
     }
 });
 
@@ -89,7 +96,7 @@ test("repository schema rejects malformed identities, versions and entries", () 
         ...[null, "latest", "module:X:latest", "module:x:", "module:x:  "].map(reference =>
             catalog({ ...manifest, dependencies: { x: reference } })),
         ...["/module.zip", "/../file", "//assets/file", "/%2e/code.js", "/x//y", "/x#y"].map(path =>
-            catalog({ ...manifest, published: { ...manifest.published, [path]: null } })),
+            catalog({ ...manifest, files: [...manifest.files, developmentFile(path)] })),
         catalog({ ...manifest, latest: true })
     ]) {
         assert.equal(repositoryValidator.validate(index).valid, false, JSON.stringify(index));

@@ -1,5 +1,5 @@
 // The host and the framework negotiate this interface before Profile admission.
-export const bootstrapVersion = 2;
+export const bootstrapVersion = 3;
 
 function showBootstrapError(error, safeMode, rolledBack, appBasePath) {
     const render = () => {
@@ -117,7 +117,7 @@ function fillXShellOverrides(config, elements) {
 // repositories
 const moduleIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const stableVersionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-const generationHashPattern = /^[0-9a-f]{64}$/;
+const generationHashPattern = /^[0-9a-f]{64}(?![\s\S])/;
 // The final Base64 data character has two zero padding bits for a 32-byte digest.
 const artifactIntegrityPattern = /^sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=(?![\s\S])/;
 
@@ -189,7 +189,7 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
     const context = `${name}@${version}`;
     const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
     if (!isRecord(entry)) throw new Error(`Invalid repository version entry: ${context}`);
-    if (["url", "hash", "integrity"].some(key => Object.hasOwn(entry, key))) {
+    if (["url", "hash", "integrity", "published"].some(key => Object.hasOwn(entry, key))) {
         throw new Error(`Incompatible legacy repository index for ${context}. Regenerate the repository into a new destination or migrate its catalog.`);
     }
     const url = typeof entry.baseUrl === "string" && entry.baseUrl.endsWith("/") && !/[\\?#\s]/.test(entry.baseUrl) ?
@@ -208,18 +208,23 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
         throw new Error(`${generation}: ${context}. Regenerate the repository from its source versions into a new destination.`);
     }
     if (!isRecord(entry.dependencies)) throw new Error(`Invalid dependencies: ${context}`);
-    if (!isRecord(entry.published) || !Object.hasOwn(entry.published, "/manifest.json") || Object.keys(entry).length !== 3) {
-        throw new Error(`Invalid published artifacts: ${context}. Expected baseUrl, dependencies and published with /manifest.json.`);
+    if (!Array.isArray(entry.files) || Object.keys(entry).length !== 3) {
+        throw new Error(`Invalid file inventory: ${context}. Expected baseUrl, dependencies and files.`);
     }
 
-    if (hash === "dev" ? Object.hasOwn(entry.published, "/module.zip") : !Object.hasOwn(entry.published, "/module.zip")) {
-        throw new Error(`Invalid ZIP publication: ${context}. Only Production generations must advertise /module.zip.`);
-    }
-
-    // Validate every advertised file before exposing the selected generation.
-    const paths = new Map();
-    for (const [path, digest] of Object.entries(entry.published)) {
+    // Validate the entire physical inventory and reject duplicate and colliding paths.
+    const paths = new Map(), files = new Map();
+    for (const file of entry.files) {
+        if (!isRecord(file) || !["path", "size", "hash"].every(key => Object.hasOwn(file, key)) ||
+            Object.keys(file).length !== 3 || typeof file.path !== "string") {
+            throw new Error(`Invalid file inventory entry: ${context}. Expected path, size and hash.`);
+        }
+        const { path, size, hash: fileHash } = file;
         resolvePublishedUrl(baseUrl, path);
+        if (hash === "dev" ? size !== null || fileHash !== null : !Number.isSafeInteger(size) || size < 0 ||
+            typeof fileHash !== "string" || !generationHashPattern.test(fileHash)) {
+            throw new Error(`Invalid published file size or SHA-256 hash for '${path}': ${context}`);
+        }
         for (let end = path.indexOf("/", 1);; end = path.indexOf("/", end + 1)) {
             const prefix = end < 0 ? path : path.slice(0, end);
             const key = prefix.toLowerCase(), existing = paths.get(key);
@@ -229,19 +234,28 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
             paths.set(key, { path: prefix, file: end < 0 });
             if (end < 0) break;
         }
-        if (hash === "dev" ? digest !== null : typeof digest !== "string" || !artifactIntegrityPattern.test(digest)) {
-            throw new Error(`Invalid or missing SHA-256 integrity for published artifact '${path}': ${context}`);
-        }
+        files.set(path, file);
     }
-    return { name, version, hash, baseUrl, repositoryPosition, dependencies: entry.dependencies, published: entry.published,
-        manifestUrl: resolvePublishedUrl(baseUrl, "/manifest.json"), ...(hash === "dev" ? {} : { integrity: entry.published["/manifest.json"] }) };
+    if (!files.has("/manifest.json")) throw new Error(`The file inventory must list /manifest.json: ${context}`);
+    if (hash === "dev" ? files.has("/module.zip") : !files.has("/module.zip")) {
+        throw new Error(`Invalid ZIP publication: ${context}. Only Production generations list /module.zip.`);
+    }
+    return { name, version, hash, baseUrl, repositoryPosition, dependencies: entry.dependencies, files,
+        manifestUrl: resolvePublishedUrl(baseUrl, "/manifest.json") };
 }
 
 function matchesGeneration(a, b) {
-    // Match generation identity and all published integrity metadata across references.
-    return a.version === b.version && a.baseUrl === b.baseUrl && a.hash === b.hash &&
-        Object.keys(a.published).length === Object.keys(b.published).length &&
-        Object.entries(a.published).every(([path, digest]) => Object.hasOwn(b.published, path) && b.published[path] === digest);
+    // Compare the file metadata by path independently of catalog ordering.
+    return a.version === b.version && a.baseUrl === b.baseUrl && a.hash === b.hash && a.files.size === b.files.size &&
+        [...a.files].every(([path, file]) => {
+            const other = b.files.get(path);
+            return other && file.hash === other.hash && file.size === other.size;
+        });
+}
+
+function toIntegrity(hash) {
+    // Convert the digest bytes to SRI without hashing their hexadecimal representation.
+    return "sha256-" + btoa(String.fromCharCode(...hash.match(/../g).map(byte => parseInt(byte, 16))));
 }
 
 function readRepositoryMetadata(url, repositoryIndex) {
@@ -799,9 +813,9 @@ function createModuleSelection({ app, modules }, profileId) {
             // Resolve the requested module from the catalogs before showing the installation confirmation.
             if (safeMode) throw new Error("Exit safe mode to install a module.");
             checkInstallableModuleId(id, rootId);
-            const { version, repositoryPosition, manifestUrl, hash, integrity } = await resolveRepositoryVersion(`module:${id}:latest`, signal);
+            const { version, repositoryPosition, manifestUrl, hash, files } = await resolveRepositoryVersion(`module:${id}:latest`, signal);
             return { id, reference: `module:${id}:${version}`, version, repository: repositories[repositoryPosition], configUrl: manifestUrl, hash,
-                ...(hash === "dev" ? {} : { integrity }) };
+                ...(hash === "dev" ? {} : { integrity: toIntegrity(files.get("/manifest.json").hash) }) };
         },
 
         async install(reference, candidate) {
@@ -813,11 +827,12 @@ function createModuleSelection({ app, modules }, profileId) {
             }
             // Recheck the confirmed source using the same precedence as the next bootstrap.
             const changed = "The installation candidate changed or is unavailable. Confirm installation again.";
-            const { repositoryPosition, manifestUrl, hash, integrity } = await resolveRepositoryVersion(reference).catch(error => {
+            const { repositoryPosition, manifestUrl, hash, files } = await resolveRepositoryVersion(reference).catch(error => {
                 if (candidate) throw new Error(changed, { cause: error });
                 throw error;
             });
             const repository = repositories[repositoryPosition];
+            const integrity = hash === "dev" ? undefined : toIntegrity(files.get("/manifest.json").hash);
             if (candidate && (candidate.id !== id || candidate.version !== version || candidate.reference !== reference ||
                 candidate.configUrl !== manifestUrl || candidate.hash !== hash || candidate.integrity !== integrity ||
                 candidate.repository?.url !== repository.url || candidate.repository?.id !== repository.id)) throw new Error(changed);
@@ -846,12 +861,12 @@ async function loadModuleManifest(module, signal) {
     // Let Fetch verify the exact production response bytes using the selected catalog digest.
     const context = `${module.name}@${module.version} (${module.manifestUrl})`;
     signal?.throwIfAborted();
-    const digest = module.published?.["/manifest.json"];
-    if (module.hash === "dev" ? digest !== null : typeof digest !== "string" || !artifactIntegrityPattern.test(digest)) {
-        throw new Error(`Invalid or missing SHA-256 integrity for published manifest: ${context}`);
+    const file = module.files?.get("/manifest.json");
+    if (!file || (module.hash === "dev" ? file.hash !== null : typeof file.hash !== "string" || !generationHashPattern.test(file.hash))) {
+        throw new Error(`Invalid or missing SHA-256 hash for published manifest: ${context}`);
     }
     const options = { signal };
-    if (digest !== null) options.integrity = digest;
+    if (file.hash !== null) options.integrity = toIntegrity(file.hash);
     let response;
     try {
         response = await fetch(module.manifestUrl, options);
@@ -862,7 +877,11 @@ async function loadModuleManifest(module, signal) {
     if (!response.ok) throw new Error(`Cannot load manifest: ${context} (HTTP ${response.status})`);
 
     // Validate the selected descriptor and resolve its physical assets address.
-    const manifest = await response.json();
+    const bytes = await response.arrayBuffer();
+    if (file.size !== null && bytes.byteLength !== file.size) {
+        throw new Error(`Manifest size does not match the repository index: ${module.manifestUrl}`);
+    }
+    const manifest = JSON.parse(new TextDecoder().decode(bytes));
     const definition = module.name === "xshell" ? manifest.xshell : manifest.modules?.[module.name];
     if (!definition || definition.version !== module.version) throw new Error(`Invalid manifest: ${module.manifestUrl}`);
     if (module.hash !== "dev" && definition.hash !== module.hash) throw new Error(`Manifest hash does not match the repository index: ${module.manifestUrl}`);
@@ -873,18 +892,17 @@ async function loadModuleManifest(module, signal) {
         throw new Error(`Invalid package declaration: ${module.manifestUrl}`);
     }
     const paths = declaration && Object.hasOwn(declaration, "publish") ? declaration.publish : [];
-    if (!Array.isArray(paths) || paths.some(path => typeof path !== "string" || ["/manifest.json", "/module.zip"].includes(path) || !Object.hasOwn(module.published, path)) ||
-        new Set(paths).size !== paths.length || Object.keys(module.published).length !== paths.length + (module.hash === "dev" ? 1 : 2)) {
+    if (!Array.isArray(paths) || paths.some(path => typeof path !== "string" || ["/manifest.json", "/module.zip"].includes(path) || !module.files.has(path)) ||
+        new Set(paths).size !== paths.length || module.files.size !== paths.length + (module.hash === "dev" ? 1 : 2)) {
         throw new Error(`Published artifacts do not match the manifest declaration: ${module.manifestUrl}`);
     }
     if (module.hash !== "dev" && paths.length) {
         const inventory = Array.isArray(definition.files) ? definition.files : [];
         for (const path of paths) {
-            const files = inventory.filter(file => file?.path === path);
-            const hash = files[0]?.hash;
-            if (files.length !== 1 || typeof hash !== "string" || !generationHashPattern.test(hash) ||
-                "sha256-" + btoa(String.fromCharCode(...hash.match(/../g).map(byte => parseInt(byte, 16)))) !== module.published[path]) {
-                throw new Error(`Published artifact '${path}' does not match canonical inventory integrity: ${module.manifestUrl}`);
+            const canonical = inventory.filter(file => file?.path === path);
+            const physical = module.files.get(path);
+            if (canonical.length !== 1 || canonical[0].hash !== physical.hash || canonical[0].size !== physical.size) {
+                throw new Error(`Published artifact '${path}' does not match canonical inventory metadata: ${module.manifestUrl}`);
             }
         }
     }
@@ -893,7 +911,7 @@ async function loadModuleManifest(module, signal) {
     const assetsUrl = new URL(value.slice(4).trim(), module.manifestUrl);
     if (!["http:", "https:"].includes(assetsUrl.protocol) || assetsUrl.search || assetsUrl.hash) throw new Error(`Invalid assets URL: ${value}`);
     validateArtifactIntegrity(definition.assets ?? {}, module.hash, assetsUrl.href);
-    if (module.hash !== "dev" && definition.assets.integrity !== module.published["/module.zip"]) {
+    if (module.hash !== "dev" && definition.assets.integrity !== toIntegrity(module.files.get("/module.zip").hash)) {
         throw new Error(`Manifest ZIP integrity does not match the repository index: ${module.manifestUrl}`);
     }
     module.manifest = manifest;

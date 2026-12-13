@@ -147,7 +147,7 @@ namespace DProjects.XShell.Test {
                 var generation = Assert.Single(modules.GetProperty(id).GetProperty("versions").EnumerateObject());
                 Assert.Equal(version, generation.Name);
                 Assert.Equal($"{id}/{version}.dev/", generation.Value.GetProperty("baseUrl").GetString());
-                Assert.Equal(JsonValueKind.Null, generation.Value.GetProperty("published").GetProperty("/manifest.json").ValueKind);
+                Assert.Equal(JsonValueKind.Null, generation.Value.GetProperty("files").EnumerateArray().Single(file => file.GetProperty("path").GetString() == "/manifest.json").GetProperty("hash").ValueKind);
                 Assert.Empty(generation.Value.GetProperty("dependencies").EnumerateObject());
             }
         }

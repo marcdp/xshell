@@ -9,15 +9,6 @@ namespace DProjects.XShell.Services.Packaging {
         private const string Prefix = "sha256-";
 
         // methods
-        internal static string Compute(ReadOnlySpan<byte> bytes) {
-            // Hash the artifact bytes before publishing their integrity value.
-            return Encode(SHA256.HashData(bytes));
-        }
-        internal static async Task<string> ComputeFileAsync(string path, CancellationToken cancellationToken) {
-            // Hash the artifact stream without loading a ZIP into memory.
-            await using var stream = File.OpenRead(path);
-            return Encode(await SHA256.HashDataAsync(stream, cancellationToken));
-        }
         internal static string FromInventoryHash(string hash) {
             // Encode the binary digest recorded in the canonical file inventory.
             if (!RepositoryIndexBuilder.IsValidGenerationHash(hash)) throw new InvalidOperationException("Invalid canonical file SHA-256 hash.");

@@ -631,10 +631,10 @@ namespace DProjects.XShell.Test {
             using var index = JsonDocument.Parse(get.Text);
             var generation = index.RootElement.GetProperty("modules").GetProperty(moduleId).GetProperty("versions").GetProperty("0.9.0");
             Assert.Equal($"{moduleId}/0.9.0.dev/", generation.GetProperty("baseUrl").GetString());
-            Assert.Equal(JsonValueKind.Null, generation.GetProperty("published").GetProperty("/manifest.json").ValueKind);
+            Assert.Equal(JsonValueKind.Null, generation.GetProperty("files").EnumerateArray().Single(file => file.GetProperty("path").GetString() == "/manifest.json").GetProperty("hash").ValueKind);
             Assert.False(generation.TryGetProperty("integrity", out _));
             Assert.False(generation.TryGetProperty("path", out _));
-            Assert.Equal(["baseUrl", "dependencies", "published"], generation.EnumerateObject().Select(property => property.Name).OrderBy(name => name));
+            Assert.Equal(["baseUrl", "dependencies", "files"], generation.EnumerateObject().Select(property => property.Name).OrderBy(name => name));
             if (moduleId == "demo") Assert.Equal("module:xshell:*", generation.GetProperty("dependencies").GetProperty("xshell").GetString());
             else Assert.Empty(generation.GetProperty("dependencies").EnumerateObject());
         }

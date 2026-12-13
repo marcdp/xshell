@@ -81,6 +81,9 @@ In particular:
 - keep module `defaults.component` and `defaults.page` separate from global `xshell.ui` infrastructure;
 - treat Areas as navigation contexts composed from module contributions, not as module instances;
 - keep friendly navigation paths distinct from canonical Page/resource hrefs;
+- repository generation inventories and module manifest inventories share the path, size, and hash vocabulary. Repository files are directly
+  accessible physical artifacts. Manifest files are canonical module resources. File hashes are complete lowercase hexadecimal SHA-256.
+  Browser consumers encode those digest bytes as SRI for native loading APIs. Development repository file sizes and hashes are null.
 - repository version entries advertise generation directories, dependencies, and individually published artifacts. The directory encodes the
   generation identity. The stable host resolves the root graph and loads the advertised framework Bootstrap without interpreting manifests.
   The selected framework owns all manifest loading, Profile admission, configuration composition, and runtime initialization. Framework Bootstrap
@@ -98,8 +101,7 @@ In particular:
   Production generation names use the complete SHA-256 digest of canonical content as 64 lowercase hexadecimal characters. Development uses
   `<version>.dev`. Pack leaves legacy 16-character directories alone. Keep generation identity independent of publication integrity. Production index
   entries digest all published artifacts, including the generated manifest and ZIP. The catalog ZIP digest must match the owning manifest's
-  `assets.integrity`. They use full SHA-256 and canonical padded Base64. Development catalogs omit the ZIP and use null digests for other
-  artifacts. Development descriptors omit integrity. Framework Bootstrap and
+  `assets.integrity`. They use full SHA-256 and canonical padded Base64. Development catalogs omit the ZIP and use null sizes and hashes for other files. Development descriptors omit integrity. Framework Bootstrap and
   module inspection use the selected manifest artifact's digest as native Fetch `integrity` before parsing it. Bootstrap pairs the verified
   manifest's ZIP digest with its physical package URL in worker mappings. The worker
   requires this digest for ZIPs, verifies network responses through Fetch and cached bytes through Web Crypto, then runs the existing ZIP checks.

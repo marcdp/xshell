@@ -35,11 +35,15 @@ plus an ordered `tags` array of unique lowercase kebab-case identifiers. Pack an
 Development and Production generate their catalogs using the same metadata vocabulary. The generated format is described by
 `xshell/schemas/repository.schema.json`.
 The generated `modules` map has a `versions` map for each Module and the framework. Each entry requires `baseUrl`, `dependencies`, and
-`published`. The directory URL is relative to the catalog or absolute HTTP(S) and ends with `<version>.<hash>/` for Production or
-`<version>.dev/` for Development. Artifact paths are relative to that directory. The dictionary always includes `/manifest.json` and includes
-the paths declared by `package.publish`. Production entries also automatically advertise `/module.zip`, completing the set of
-independently accessible artifacts. Production values are canonical SHA-256 SRI strings. The ZIP value matches the owning manifest's
-`assets.integrity`. Development values are null and its directory-backed generations omit `/module.zip`.
+`files`. The directory URL is relative to the catalog or absolute HTTP(S) and ends with `<version>.<hash>/` for Production or
+`<version>.dev/` for Development. Entries in `files[]` contain exactly `path`, `size`, and `hash`, sorted by ordinal path.
+Production sizes are non-negative safe integers and hashes are complete lowercase hexadecimal SHA-256. Development uses null for both
+metadata values. Paths are unique and resolve within the selected generation directory.
+
+Every entry lists `/manifest.json` and the files declared by the owning manifest's `package.publish`. Production also lists
+`/module.zip`, whose hash represents the same digest as the manifest's `assets.integrity`. The repository inventory describes directly
+accessible files. The [manifest inventory](module.md) describes canonical resources. Browser consumers convert individual file hashes
+to padded Base64 SRI when calling native integrity APIs.
 
 Bootstrap and Pack apply operational checks in addition to the interchange schema. See
 [Packaging](../10-architecture/50-packaging.md#production-index-documents) for examples and the local Pack layout.

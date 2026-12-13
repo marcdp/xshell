@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DProjects.XShell.Services.Modules;
 using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
@@ -8,7 +9,7 @@ namespace DProjects.XShell.Test {
         // fields
         private const string FirstHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         private const string SecondHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-        private const string ManifestIntegrity = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+        private const string FileHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         private static readonly KeyValuePair<string, string>[] Dependencies = [
             new("z-base", "module:z-base:latest"), new("a-override", "module:a-override:^1.0.0")
         ];
@@ -50,10 +51,14 @@ namespace DProjects.XShell.Test {
             using var document = JsonDocument.Parse(json);
             var entry = Assert.Single(document.RootElement.GetProperty("modules").GetProperty(module).GetProperty("versions").EnumerateObject());
             Assert.Equal("0.9.0", entry.Name);
-            Assert.Equal(["baseUrl", "dependencies", "published"], entry.Value.EnumerateObject().Select(property => property.Name));
+            Assert.Equal(["baseUrl", "dependencies", "files"], entry.Value.EnumerateObject().Select(property => property.Name));
             Assert.Equal($"{module}/0.9.0.{FirstHash}/", entry.Value.GetProperty("baseUrl").GetString());
-            Assert.Equal(ManifestIntegrity, entry.Value.GetProperty("published").GetProperty("/manifest.json").GetString());
-            Assert.Equal(ManifestIntegrity, entry.Value.GetProperty("published").GetProperty("/module.zip").GetString());
+            var files = entry.Value.GetProperty("files").EnumerateArray().ToArray();
+            Assert.Equal(["/manifest.json", "/module.zip"], files.Select(file => file.GetProperty("path").GetString()));
+            Assert.All(files, file => {
+                Assert.Equal(FileHash, file.GetProperty("hash").GetString());
+                Assert.Equal(10, file.GetProperty("size").GetInt64());
+            });
             Assert.Empty(entry.Value.GetProperty("dependencies").EnumerateObject());
             Assert.Equal(json, RepositoryIndexBuilder.CreateJson(RepositoryIndexBuilder.ParseProduction(json)));
         }
@@ -109,7 +114,7 @@ namespace DProjects.XShell.Test {
             }
             Assert.Equal(Dependencies, existing.Modules["demo"]["1.0.0"].Dependencies);
             Assert.Contains("Conflicting metadata", Assert.Throws<InvalidOperationException>(() =>
-                RepositoryIndexBuilder.MergeProduction(existing, [original with { ManifestIntegrity = "sha256-AEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" }])).Message);
+                RepositoryIndexBuilder.MergeProduction(existing, [original with { ManifestFile = original.ManifestFile with { Size = 30 } }])).Message);
         }
         [Theory]
         [InlineData("Demo", "1.0.0", FirstHash, "module id")]
@@ -148,13 +153,13 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{}}}}}""", "baseUrl")]
         [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dependencies":{}}}}}}""", "Incompatible legacy repository index")]
         [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"}}}}}""", "dependencies")]
-        [InlineData("""{"modules":{"demo":{"versions":{"bad":{"baseUrl":"demo/bad.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"published":{"/manifest.json":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}}}}}""", "semantic version")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.bad/","dependencies":{},"published":{"/manifest.json":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}}}}}""", "hexadecimal hash")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{"x":[]},"published":{"/manifest.json":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}}}}}""", "invalid dependency")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{"x":"latest"},"published":{"/manifest.json":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}}}}}""", "invalid dependency")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"published":{}}}}}}""", "must publish /manifest.json")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"published":{"/manifest.json":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","/module.zip":null}}}}}}""", "invalid published artifact")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"published":{"/manifest.json":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","/a/%2e.txt":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}}}}}""", "invalid published artifact")]
+        [InlineData("""{"modules":{"demo":{"versions":{"bad":{"baseUrl":"demo/bad.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"files":[{"path":"/manifest.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"}]}}}}}""", "semantic version")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.bad/","dependencies":{},"files":[{"path":"/manifest.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"}]}}}}}""", "hexadecimal hash")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{"x":[]},"files":[{"path":"/manifest.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"}]}}}}}""", "invalid dependency")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{"x":"latest"},"files":[{"path":"/manifest.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"}]}}}}}""", "invalid dependency")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"files":[]}}}}}""", "must list /manifest.json")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"files":[{"path":"/manifest.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"},{"path":"/module.zip","size":10,"hash":"invalid"}]}}}}}""", "invalid published file metadata")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"files":[{"path":"/manifest.json","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"},{"path":"/a/%2e.txt","size":10,"hash":"0000000000000000000000000000000000000000000000000000000000000000"}]}}}}}""", "invalid published file metadata")]
         [InlineData("""{"modules":{"demo":{"versions":{},"latest":"1.0.0"}}}""", "unexpected properties")]
         [InlineData("""{"modules":{},"modules":{}}""", "invalid JSON")]
         [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{},"1.0.0":{}}}}}""", "invalid JSON")]
@@ -178,7 +183,7 @@ namespace DProjects.XShell.Test {
             var hash = new string(digit, length);
             var json = $$"""
                 { "modules": { "demo": { "versions": {
-                    "1.0.0": { "baseUrl": "demo/1.0.0.{{hash}}/", "dependencies": {}, "published": { "/manifest.json": "{{ManifestIntegrity}}", "/module.zip": "{{ManifestIntegrity}}" } }
+                    "1.0.0": { "baseUrl": "demo/1.0.0.{{hash}}/", "dependencies": {}, "files": [{ "path": "/manifest.json", "size": 10, "hash": "{{FileHash}}" }, { "path": "/module.zip", "size": 10, "hash": "{{FileHash}}" }] }
                 } } } }
                 """;
             var exception = Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json));
@@ -188,19 +193,19 @@ namespace DProjects.XShell.Test {
         }
         [Theory]
         [InlineData("")]
-        [InlineData("sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")]
-        [InlineData("sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]
-        [InlineData("sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB=")]
+        [InlineData("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]
+        [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
+        [InlineData("gaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
         [InlineData("sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA_=")]
         [InlineData("sha256-AA==")]
-        public void Production_RejectsNonCanonicalManifestIntegrity(string integrity) {
+        public void Production_RejectsNonCanonicalFileHashes(string hash) {
             // Verify that production rejects non canonical manifest integrity.
             var json = $$"""
                 { "modules": { "demo": { "versions": {
-                    "1.0.0": { "baseUrl": "demo/1.0.0.{{FirstHash}}/", "dependencies": {}, "published": { "/manifest.json": "{{integrity}}", "/module.zip": "{{ManifestIntegrity}}" } }
+                    "1.0.0": { "baseUrl": "demo/1.0.0.{{FirstHash}}/", "dependencies": {}, "files": [{ "path": "/manifest.json", "size": 10, "hash": "{{hash}}" }, { "path": "/module.zip", "size": 10, "hash": "{{FileHash}}" }] }
                 } } } }
                 """;
-            Assert.Contains("valid published artifact", Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json)).Message);
+            Assert.Contains("invalid published file metadata", Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json)).Message);
         }
         [Theory]
         [InlineData("https://cdn.example.test/demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/")]
@@ -213,17 +218,41 @@ namespace DProjects.XShell.Test {
             // Verify that production rejects generation directories outside the exact local layout.
             var json = $$"""
                 { "modules": { "demo": { "versions": {
-                    "1.0.0": { "baseUrl": {{JsonSerializer.Serialize(url)}}, "dependencies": {}, "published": { "/manifest.json": "{{ManifestIntegrity}}", "/module.zip": "{{ManifestIntegrity}}" } }
+                    "1.0.0": { "baseUrl": {{JsonSerializer.Serialize(url)}}, "dependencies": {}, "files": [{ "path": "/manifest.json", "size": 10, "hash": "{{FileHash}}" }, { "path": "/module.zip", "size": 10, "hash": "{{FileHash}}" }] }
                 } } } }
                 """;
 
             Assert.Contains("relative generation directory", Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json)).Message);
         }
 
+        [Theory]
+        [InlineData(-1)]
+        [InlineData(9_007_199_254_740_992L)]
+        public void Production_RejectsUnsafeFileSizes(long size) {
+            // Validate that Production sizes remain exact in browser consumers.
+            var package = CreatePackage("demo", "1.0.0", FirstHash);
+            var catalog = RepositoryIndexBuilder.CreateJson(RepositoryIndexBuilder.MergeProduction(null, [package]));
+            var invalid = catalog.Replace("\"size\": 10", $"\"size\": {size}", StringComparison.Ordinal);
+
+            Assert.Contains("invalid published file metadata", Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(invalid)).Message);
+        }
+        [Fact]
+        public void Production_RejectsDuplicatePathsAndThePreviousDictionaryFormat() {
+            // Reject repeated paths even when their metadata differs.
+            var package = CreatePackage("demo", "1.0.0", FirstHash);
+            var catalog = RepositoryIndexBuilder.CreateJson(RepositoryIndexBuilder.MergeProduction(null, [package]));
+            var duplicate = catalog.Replace("\"path\": \"/module.zip\"", "\"path\": \"/manifest.json\"", StringComparison.Ordinal);
+            var legacy = catalog.Replace("\"files\":", "\"published\":", StringComparison.Ordinal);
+
+            Assert.Contains("duplicate file path", Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(duplicate)).Message);
+            Assert.Contains("Incompatible legacy repository index", Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(legacy)).Message);
+        }
+
         // methods private
         private static BuiltPackage CreatePackage(string module, string version, string hash, IReadOnlyList<KeyValuePair<string, string>>? dependencies = null) {
             // Construct the package for use by the fixture.
-            return new BuiltPackage(module, version, hash, dependencies ?? [], "private-staging", ManifestIntegrity, ManifestIntegrity, []);
+            return new BuiltPackage(module, version, hash, dependencies ?? [], "private-staging",
+                new FileIndexItem("/manifest.json", 10, FileHash), new FileIndexItem("/module.zip", 10, FileHash), [], []);
         }
     }
 }
