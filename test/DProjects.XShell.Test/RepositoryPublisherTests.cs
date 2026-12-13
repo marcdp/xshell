@@ -1,4 +1,6 @@
+using System.IO.Compression;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 using DProjects.XShell.Services;
 using DProjects.XShell.Services.Packaging;
@@ -29,6 +31,7 @@ namespace DProjects.XShell.Test {
             var staging = Path.Combine(output.Path, ".repository.pack.tmp");
             var legacy = Directory.CreateDirectory(Path.Combine(output.Path, ".repository-pack-previous.tmp"));
             var partial = Directory.CreateDirectory(Path.Combine(staging, "demo", "1.0.0." + new string('a', 64)));
+            File.WriteAllText(Path.Combine(partial.FullName, "manifest.json"), "{\"modules\":");
             File.WriteAllText(Path.Combine(partial.FullName, "module.zip"), "partial");
             File.WriteAllText(Path.Combine(staging, "index.json"), "partial catalog");
             var token = TestContext.Current.CancellationToken;
@@ -64,6 +67,90 @@ namespace DProjects.XShell.Test {
             Assert.False(Directory.Exists(first));
             Assert.False(Directory.Exists(staging));
             Assert.True(legacy.Exists);
+        }
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task RecoveryChecksPartiallyCopiedPublishedArtifacts(bool unexpected) {
+            // Recover declared partial copies and preserve unexpected entries for inspection.
+            using var output = new PackTestDirectory();
+            var repository = Path.Combine(output.Path, "repository");
+            var staging = Path.Combine(output.Path, ".repository.pack.tmp");
+            var hash = new string('a', 64);
+            var generation = Path.Combine(staging, "demo", "1.0.0." + hash);
+            Directory.CreateDirectory(Path.Combine(generation, "scripts", "helpers"));
+            var definition = new { version = "1.0.0", hash, package = new { publish = new[] { "/scripts/site.js", "/scripts/helpers/utility.js" } } };
+            File.WriteAllText(Path.Combine(generation, "manifest.json"), JsonSerializer.Serialize(new { modules = new { demo = definition } }));
+            var partial = Path.Combine(generation, "scripts", unexpected ? "unknown.js" : "site.js");
+            File.WriteAllText(partial, "partial");
+
+            var publisher = new RepositoryPublisher();
+            var token = TestContext.Current.CancellationToken;
+            if (unexpected) {
+                var failure = await Assert.ThrowsAsync<IOException>(() => publisher.PublishAsync(repository,
+                    (_, _) => throw new InvalidOperationException("The build must not run."), token));
+                Assert.Contains(generation, failure.Message);
+                Assert.Equal("partial", File.ReadAllText(partial));
+                return;
+            }
+            await publisher.PublishAsync(repository, (workspace, _) => {
+                Assert.False(Directory.Exists(staging));
+                return Task.FromResult<IReadOnlyList<BuiltPackage>>([]);
+            }, token);
+            Assert.False(Directory.Exists(staging));
+            Assert.False(Directory.Exists(Path.Combine(repository, "demo")));
+        }
+        [Fact]
+        public async Task ACorruptStagedExternalCopyCannotReplaceTheCatalog() {
+            // Verify that destination staging compares external bytes before installing any new generation.
+            using var output = new PackTestDirectory();
+            var repository = Path.Combine(output.Path, "repository");
+            var publisher = new RepositoryPublisher();
+            var token = TestContext.Current.CancellationToken;
+            var original = await BuildAsync(output.Path, "demo");
+            await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([original]), token);
+            var catalog = Path.Combine(repository, "index.json");
+            var previous = File.ReadAllBytes(catalog);
+
+            var incoming = await BuildAsync(output.Path, "other", publish: true);
+            File.WriteAllText(Path.Combine(incoming.StagedDirectory, "nested", "file.txt"), "damaged");
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([incoming]), token));
+            Assert.Contains("does not match its canonical ZIP entry", failure.Message);
+            Assert.Equal(previous, File.ReadAllBytes(catalog));
+            Assert.False(Directory.Exists(Path.Combine(repository, incoming.RelativeDirectory)));
+            Assert.False(Directory.Exists(Path.Combine(output.Path, ".repository.pack.tmp")));
+        }
+        [Fact]
+        public async Task AnExternallyPublishedFileRequiresItsCanonicalZipEntry() {
+            // Validate an unrelated selection whose digests are consistent but whose ZIP lacks the published file.
+            using var output = new PackTestDirectory();
+            var repository = Path.Combine(output.Path, "repository");
+            var publisher = new RepositoryPublisher();
+            var token = TestContext.Current.CancellationToken;
+            var original = await BuildAsync(output.Path, "demo", publish: true);
+            await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([original]), token);
+            var generation = Path.Combine(repository, original.RelativeDirectory);
+            var archivePath = Path.Combine(generation, "module.zip");
+            using (var archive = ZipFile.Open(archivePath, ZipArchiveMode.Update)) {
+                archive.GetEntry("nested/file.txt")!.Delete();
+            }
+            var manifestPath = Path.Combine(generation, "manifest.json");
+            var manifest = JsonNode.Parse(File.ReadAllText(manifestPath))!;
+            manifest["modules"]!["demo"]!["assets"]!["integrity"] = await ArtifactIntegrity.ComputeFileAsync(archivePath, token);
+            File.WriteAllText(manifestPath, manifest.ToJsonString());
+            var catalogPath = Path.Combine(repository, "index.json");
+            var catalog = JsonNode.Parse(File.ReadAllText(catalogPath))!;
+            catalog["modules"]!["demo"]!["versions"]![original.Version]!["integrity"] = await ArtifactIntegrity.ComputeFileAsync(manifestPath, token);
+            var previous = catalog.ToJsonString();
+            File.WriteAllText(catalogPath, previous);
+
+            var incoming = await BuildAsync(output.Path, "other");
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([incoming]), token));
+            Assert.Contains("must correspond to one canonical ZIP entry", failure.Message);
+            Assert.Equal(previous, File.ReadAllText(catalogPath));
+            Assert.False(Directory.Exists(Path.Combine(repository, incoming.RelativeDirectory)));
         }
         [Theory]
         [InlineData(false)]
@@ -594,12 +681,18 @@ namespace DProjects.XShell.Test {
         }
 
         // methods private
-        private static async Task<BuiltPackage> BuildAsync(string workspace, string id, string version = "1.0.0", string label = "Sample", string? stagingPath = null) {
+        private static async Task<BuiltPackage> BuildAsync(string workspace, string id, string version = "1.0.0", string label = "Sample",
+            string? stagingPath = null, bool publish = false) {
             // prepare a fresh staging directory with an actual package from the builder
             var source = Path.Combine(workspace, $"source-{Guid.NewGuid():N}", id);
             Directory.CreateDirectory(source);
             var descriptor = Path.Combine(source, "manifest.json");
-            var definition = new { version, label };
+            object definition = new { version, label };
+            if (publish) {
+                Directory.CreateDirectory(Path.Combine(source, "nested"));
+                File.WriteAllText(Path.Combine(source, "nested", "file.txt"), "canonical");
+                definition = new { version, label, package = new { publish = new[] { "/nested/file.txt" } } };
+            }
             object configuration = id == "xshell" ? new { xshell = definition } : new { modules = new Dictionary<string, object> { [id] = definition } };
             File.WriteAllText(descriptor, JsonSerializer.Serialize(configuration));
             var token = TestContext.Current.CancellationToken;

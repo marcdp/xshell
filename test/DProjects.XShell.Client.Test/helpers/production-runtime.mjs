@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { cp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { basename, extname, join } from "node:path";
+import { extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -28,6 +28,7 @@ const chartSeries = ["area", "scatter", "bubble", "pie", "doughnut", "candlestic
 const chartConsumers = ["viewport", "navigator", "polar-axis", "polar-grid", "color-legend"];
 const expected = new Map(manifests.map(module => [module.Module, module]));
 const requests = [];
+const publishedResources = new Map();
 let filesystemFixtureFile = "";
 let site = {name: "root", prefix: ""};
 let cacheableManifest;
@@ -47,7 +48,7 @@ async function findCachedZip(page, url) {
 }
 
 function staticServer(repositoryOnly) {
-    // The test host serves only generated startup files and repository documents and ZIPs.
+    // The test host serves generated startup files and the physical repository artifacts.
     return createServer(async (request, response) => {
         const path = new URL(request.url, "http://localhost").pathname;
         const record = {url: `http://${request.headers.host}${path}`, status: 0};
@@ -87,8 +88,9 @@ function staticServer(repositoryOnly) {
         }
         try {
             let file;
-            if (/^\/repository\/(?:index\.json|[a-z][a-z0-9-]*\/(?:index\.json|[a-zA-Z0-9.+-]+\/(?:manifest\.json|module\.zip)))$/.test(path)) {
-                if (repositoryOnly || site.name !== "cross") file = join(repository, path.slice("/repository/".length));
+            if (publishedResources.has(path) ||
+                /^\/repository\/(?:index\.json|[a-z][a-z0-9-]*\/(?:index\.json|[a-zA-Z0-9.+-]+\/(?:manifest\.json|module\.zip)))$/.test(path)) {
+                if (repositoryOnly || site.name !== "cross") file = publishedResources.get(path) ?? join(repository, path.slice("/repository/".length));
             } else if (!repositoryOnly && (site.prefix === "" || path.startsWith(site.prefix + "/"))) {
                 const relative = path.slice(site.prefix.length);
                 if (["/index.html", "/index.js", "/sw.js", "/favicon.svg"].includes(relative) ||
@@ -100,7 +102,7 @@ function staticServer(repositoryOnly) {
             }
             if (!file) return finish(404);
             const types = {".html": "text/html", ".js": "text/javascript", ".svg": "image/svg+xml", ".json": "application/json", ".zip": "application/zip"};
-            const headers = {"Content-Type": types[extname(file)], "Cache-Control": "no-store"};
+            const headers = {"Content-Type": types[extname(file)] ?? "application/octet-stream", "Cache-Control": "no-store"};
             if (file === cacheableManifest) headers["Cache-Control"] = "public, max-age=3600, immutable";
             if (repositoryOnly) headers["Access-Control-Allow-Origin"] = developmentOrigin ?? localhostOrigin(appServer);
             finish(200, headers, await readFile(file));
@@ -136,7 +138,7 @@ async function verifyRepository() {
     const { modules: developmentModules, ...developmentMetadata } = developmentCatalog;
     assert.deepEqual(metadata, developmentMetadata);
     assert.deepEqual(Object.keys(productionModules), Object.keys(developmentModules));
-    assert.deepEqual((await readdir(repository, { recursive: true })).filter(path => basename(path) === "index.json"), ["index.json"]);
+    assert.ok(!(await readdir(repository, {recursive: true})).some(path => /^[^/]+\/index\.json$/.test(path.replaceAll("\\", "/"))));
     assert.deepEqual(Object.keys(catalog.modules), [...expected.keys()].sort());
     assert.ok(catalog.modules.xshell);
     assert.equal(catalog.modules.bootstrap, undefined);
@@ -163,7 +165,6 @@ async function verifyRepository() {
         assert.deepEqual(dev[module.Version], { url: `${id}/${module.Version}.dev/manifest.json`, hash: "dev", dependencies: entry.dependencies });
         assert.deepEqual(Object.entries(dev[module.Version].dependencies), dependencies);
         const directory = join(repository, id, `${module.Version}.${entry.hash}`);
-        assert.deepEqual((await readdir(directory)).sort(), ["manifest.json", "module.zip"]);
         const manifestPath = join(directory, "manifest.json");
         const archivePath = join(directory, "module.zip");
         files.push(manifestPath, archivePath);
@@ -173,6 +174,16 @@ async function verifyRepository() {
         assert.equal(entry.integrity, sri(manifestBytes));
         const manifest = JSON.parse(manifestBytes);
         const owner = id === "xshell" ? manifest.xshell : manifest.modules[id];
+        const published = new Set(owner.package?.publish ?? []);
+        const layout = new Set(["manifest.json", "module.zip"]);
+        for (const path of published) {
+            const segments = path.slice(1).split("/");
+            for (let count = 1; count <= segments.length; count++) layout.add(segments.slice(0, count).join("/"));
+            const artifact = join(directory, path.slice(1));
+            publishedResources.set("/repository/" + entry.url.replace(/manifest\.json$/, segments.map(encodeURIComponent).join("/")), artifact);
+            files.push(artifact);
+        }
+        assert.deepEqual((await readdir(directory, {recursive: true})).map(path => path.replaceAll("\\", "/")).sort(), [...layout].sort());
         assert.equal(owner.version, module.Version);
         assert.equal(owner.hash, entry.hash);
         assert.equal(owner.assets.url, "url:./module.zip");
@@ -200,7 +211,9 @@ async function verifyRepository() {
             const content = Buffer.from(await response.arrayBuffer());
             assert.equal(content.length, file.size, id + file.path);
             assert.equal(sha256(content), file.hash, id + file.path);
+            if (published.delete(file.path)) assert.deepEqual(await readFile(join(directory, file.path.slice(1))), content);
         }
+        assert.equal(published.size, 0);
         assert.equal(worker.parseCount, 1, id);
         if (id === "x-demo") {
             const compiled = owner.files.find(file => file.path === "/pages/02-pages/02-html-page.js");
@@ -2803,14 +2816,27 @@ async function runSite(packages, name, prefix) {
             const unicodeFile = "ma\u00f1ana.txt";
             await writeFile(join(copy, unicodeFile), "UTF-8 package resource");
             await writeFile(join(copy, "empty.txt"), "");
+            const compiledPath = "pages/02-pages/02-html-page.js";
+            const sourceManifest = join(copy, "manifest.jsonc");
+            const changedManifest = JSON.parse((await readFile(sourceManifest, "utf8")).replace(/^\s*\/\/[^\r\n]*/gm, ""));
+            changedManifest.modules["x-demo"].package = {publish: ["/" + compiledPath, "/empty.txt"]};
+            await writeFile(sourceManifest, JSON.stringify(changedManifest));
             await pack(copy, "--keep-generations");
             const updated = (await readJson(join(repository, "index.json"))).modules["x-demo"].versions[first.version];
             assert.notEqual(updated.hash, first.entry.hash);
             assert.deepEqual(await snapshot([first.manifestPath, first.archivePath]), original);
             const next = {...first, entry: updated};
+            const physicalPath = "/repository/" + updated.url.replace(/manifest\.json$/, compiledPath);
+            publishedResources.set(physicalPath, join(repository, physicalPath.slice("/repository/".length)));
             await page.send("Page.navigate", {url: base + "/"});
             await waitForPage(page, changedHome);
-            assert.equal((await effectiveConfig(page)).modules["x-demo"].assets.path, assets("x-demo", next));
+            const effective = (await effectiveConfig(page)).modules["x-demo"];
+            assert.equal(effective.assets.path, assets("x-demo", next));
+            assert.equal(effective.package, undefined);
+            const copies = await page.evaluate(`Promise.all(${JSON.stringify([physicalPath, assets("x-demo", next) + "/" + compiledPath])}
+                .map(async url => { const response = await fetch(url); if (!response.ok) throw new Error(url + " " + response.status); return response.text(); }))`);
+            assert.equal(copies[0], copies[1]);
+            assert.match(copies[0], /export default/);
             const probe = await page.evaluate(`Promise.all(${JSON.stringify([assets("x-demo", next) + "/" + encodeURIComponent(unicodeFile), assets("x-demo", next) + "/empty.txt"])}
                 .map(async url => { const response = await fetch(url); if (!response.ok) throw new Error(url + " " + response.status); return response.text(); }))`);
             assert.deepEqual(probe, ["UTF-8 package resource", ""]);

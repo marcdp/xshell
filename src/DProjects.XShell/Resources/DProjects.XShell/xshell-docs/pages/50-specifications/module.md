@@ -59,6 +59,44 @@ version grammar for manifest versions, including prerelease and build metadata, 
 Pack preserves authored `modules.<id>.configUrl` values on configuration contributions. Pack discovers sources by manifest location. The browser
 discovers dependencies from version entries in repository indexes.
 
+## Package publication
+
+The owning local module definition and the XShell framework definition use the same optional `package.publish` contract.
+Module references, framework contributions from ordinary modules, and top-level manifest fields cannot declare package settings.
+
+```jsonc
+{
+    "modules": {
+        "orders": {
+            "version": "1.2.3",
+            "package": { "publish": ["/initialize.js", "/images/logo.svg"] }
+        }
+    }
+}
+```
+
+```jsonc
+{
+    "xshell": {
+        "version": "0.9.0",
+        "package": { "publish": ["/bootstrap.js", "/sw.js"] }
+    }
+}
+```
+
+In the framework example, both files must exist in the framework's own canonical package. Host startup files in the separate `bootstrap`
+directory are outside that package.
+
+`package` accepts only the optional `publish` array. Use unique, explicit, case-exact file paths with a leading `/` and forward-slash separators.
+Pack rejects directories, wildcard and glob syntax, filesystem drive prefixes, URL schemes, queries, fragments, backslashes, empty or dot
+segments, filesystem aliases, and collisions including names or directory prefixes that differ only by case. Root-level `manifest.json` and
+`module.zip` are reserved. A file must exist after compilation, so an HTML single-file component or Page is identified by its generated
+`.js` path. The physical manifest schema is `xshell/schemas/manifest.schema.json`. See the
+[production package layout](../10-architecture/50-packaging.md#implemented-reusable-package-mechanisms).
+
+Pack retains the declaration in both manifests and publishes the selected canonical bytes beside the ZIP. Development preserves the declaration
+and serves resources as usual. Bootstrap omits descriptor packaging metadata before URL normalization and composition.
+
 ## Normalized effective module
 
 Bootstrap verifies production manifest bytes with native Fetch using the selected repository entry's `integrity`. For `dev` generations it fetches

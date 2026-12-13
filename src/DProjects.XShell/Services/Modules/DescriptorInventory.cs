@@ -41,9 +41,9 @@ namespace DProjects.XShell.Services.Modules {
             }) as JsonObject ?? throw new InvalidOperationException($"Invalid configuration '{descriptorPath}'.");
             var directory = Path.GetDirectoryName(descriptorPath) ?? throw new InvalidOperationException($"Descriptor '{descriptorPath}' has no containing directory.");
 
-            // replace authored inventory metadata with the current physical inventory
-            var physicalInventory = await new FilesIndexer().CreateAsync(directory, cancellationToken, null, skipLinks: true);
-            var inventory = CreateJsonArray(await new ResourceMetadataBuilder().EnrichAsync(directory, physicalInventory, cancellationToken));
+            // Find the owner and validate packaging metadata before reading the Development resources.
+            var id = "xshell";
+            JsonObject owner;
             if (kind == DescriptorKind.Module) {
                 var modules = root["modules"] as JsonObject ??
                     throw new InvalidOperationException($"Module configuration '{descriptorPath}' must contain a modules object.");
@@ -51,11 +51,16 @@ namespace DProjects.XShell.Services.Modules {
                 if (locals.Length != 1) {
                     throw new InvalidOperationException($"Module configuration '{descriptorPath}' must contain exactly one local module definition, but found {locals.Length}.");
                 }
-                ((JsonObject)locals[0].Value!)["files"] = inventory;
+                id = locals[0].Key;
+                owner = (JsonObject)locals[0].Value!;
             } else {
-                var xshell = root["xshell"] as JsonObject ?? throw new InvalidOperationException($"XShell configuration '{descriptorPath}' must contain xshell.");
-                xshell["files"] = inventory;
+                owner = root["xshell"] as JsonObject ?? throw new InvalidOperationException($"XShell configuration '{descriptorPath}' must contain xshell.");
             }
+            PackagePublication.Read(root, kind, id, descriptorPath);
+
+            // Replace authored inventory metadata with the current physical inventory.
+            var physicalInventory = await new FilesIndexer().CreateAsync(directory, cancellationToken, null, skipLinks: true);
+            owner["files"] = CreateJsonArray(await new ResourceMetadataBuilder().EnrichAsync(directory, physicalInventory, cancellationToken));
             RemovePublicationIntegrity(root);
             return root.ToJsonString(JsonOptions);
         }

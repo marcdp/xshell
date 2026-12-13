@@ -12,9 +12,9 @@ using DProjects.XShell.Services.Modules;
 namespace DProjects.XShell.Services.Packaging {
 
     internal sealed record SourceModule(string Id, string Version, string DescriptorPath, JsonObject Configuration, DescriptorKind Kind,
-        IReadOnlyList<KeyValuePair<string, string>> Dependencies);
+        IReadOnlyList<KeyValuePair<string, string>> Dependencies, IReadOnlyList<string> PublishedFiles);
     internal sealed record BuiltPackage(string Id, string Version, string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies,
-        string StagedDirectory, string ManifestIntegrity) {
+        string StagedDirectory, string ManifestIntegrity, IReadOnlyList<string> PublishedFiles) {
 
         // props
         public string RelativeDirectory => Path.Combine(Id, $"{Version}.{Hash}");
@@ -25,7 +25,7 @@ namespace DProjects.XShell.Services.Packaging {
     internal sealed class PackageBuilder {
 
         // fields
-        internal const string ArchiveName = "module.zip";
+        internal const string ArchiveName = PackagePublication.ArchiveName;
         private const long MaxZipEntrySize = 256L * 1024 * 1024;
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
@@ -39,6 +39,8 @@ namespace DProjects.XShell.Services.Packaging {
             }
 
             // use the authored identity and validate descriptor ownership before staging
+            var sourceRoot = PhysicalPaths.ResolveLinks(new DirectoryInfo(directory));
+            RequireContainedSourceEntry(new FileInfo(Path.Combine(sourceRoot, Path.GetFileName(descriptorPath))), sourceRoot);
             var kind = DescriptorClassifier.GetKind(descriptorPath);
             var document = await ModuleManifest.ReadManifestDocumentAsync(descriptorPath, cancellationToken);
             var info = ModuleManifest.ReadManifest(document, descriptorPath, kind, requireMatchingDirectoryName: false);
@@ -46,7 +48,7 @@ namespace DProjects.XShell.Services.Packaging {
             if (root.ContainsKey("app")) throw new InvalidOperationException($"Authored configuration '{descriptorPath}' must not define top-level app.");
             if (kind == DescriptorKind.XShell) ValidateFrameworkDescriptor(root);
             else ValidateModuleDescriptor(root, info.Module, descriptorPath);
-            return new SourceModule(info.Module, info.Version, descriptorPath, root, kind, info.Dependencies);
+            return new SourceModule(info.Module, info.Version, descriptorPath, root, kind, info.Dependencies, info.PublishedFiles);
         }
         internal async Task<BuiltPackage> BuildAsync(SourceModule module, string stagingPath, CancellationToken cancellationToken) {
             // stage the source and prepare the canonical descriptor
@@ -76,6 +78,16 @@ namespace DProjects.XShell.Services.Packaging {
             owner["files"] = DescriptorInventory.CreateJsonArray(enrichedInventory);
             await File.WriteAllTextAsync(stagedDescriptor, root.ToJsonString(JsonOptions), cancellationToken);
 
+            // Match exact canonical paths after compilation has finished.
+            if (module.PublishedFiles.Count != 0) {
+                var canonicalFiles = inventory.Select(file => file.Path).ToHashSet(StringComparer.Ordinal);
+                foreach (var file in module.PublishedFiles) {
+                    if (!canonicalFiles.Contains("/" + file)) {
+                        throw new InvalidOperationException($"Module '{module.Id}' package.publish path '/{file}' is not a file in the completed canonical package.");
+                    }
+                }
+            }
+
             // stage a complete immutable package independently of the destination
             var hash = await ComputeHashAsync(workPath, cancellationToken);
             var packageDirectory = Path.Combine(stagingPath, "packages", module.Id, $"{module.Version}.{hash}");
@@ -98,12 +110,21 @@ namespace DProjects.XShell.Services.Packaging {
             owner["builtAt"] = UtcTimestamp();
             var manifestBytes = Encoding.UTF8.GetBytes(root.ToJsonString(JsonOptions));
             await File.WriteAllBytesAsync(Path.Combine(packageDirectory, ManifestFileNames.Json), manifestBytes, cancellationToken);
-            return new BuiltPackage(module.Id, module.Version, hash, module.Dependencies, packageDirectory, ArtifactIntegrity.Compute(manifestBytes));
+
+            // Publish additional physical copies of the same files that went into the ZIP.
+            foreach (var file in module.PublishedFiles) {
+                cancellationToken.ThrowIfCancellationRequested();
+                var target = Path.Combine(packageDirectory, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(Path.Combine(workPath, file), target);
+            }
+            return new BuiltPackage(module.Id, module.Version, hash, module.Dependencies, packageDirectory,
+                ArtifactIntegrity.Compute(manifestBytes), module.PublishedFiles);
         }
         internal async Task<string> ValidateExistingPackageAsync(string target, BuiltPackage package, string? indexedIntegrity,
             CancellationToken cancellationToken) {
             // Compare logical metadata independently of the original build time and archive representation.
-            var (existing, owner, manifestIntegrity, zipIntegrity) = await ReadPublishedPackageAsync(target, package.Id, indexedIntegrity, cancellationToken);
+            var (existing, owner, manifestIntegrity, zipIntegrity, files) = await ReadPublishedPackageAsync(target, package.Id, indexedIntegrity, cancellationToken);
             var expected = await ReadJsonObjectAsync(Path.Combine(package.StagedDirectory, ManifestFileNames.Json), cancellationToken);
             var expectedOwner = GetOwner(expected, package.Kind, package.Id)!;
             owner.Remove("builtAt");
@@ -123,43 +144,92 @@ namespace DProjects.XShell.Services.Packaging {
                 if (await ComputeZipHashAsync(archive, cancellationToken) != package.Hash) {
                     throw new InvalidOperationException($"Existing immutable package identity collides with different or damaged content: {target}");
                 }
-                await ValidateCanonicalDescriptorAsync(archive, owner, target, package, cancellationToken);
+                await ValidateCanonicalArtifactsAsync(archive, owner, target, package.Id, files, cancellationToken);
             } catch (InvalidDataException exception) {
                 throw new InvalidOperationException($"Existing immutable package has a damaged archive: {archive}", exception);
             }
             return manifestIntegrity;
         }
         internal async Task ValidateSelectedPackageAsync(string target, string id, string version, RepositoryVersionEntry entry, CancellationToken cancellationToken) {
-            // validate indexed identity without rehashing an unrelated archive
-            var (_, owner, _, _) = await ReadPublishedPackageAsync(target, id, entry.Integrity, cancellationToken);
+            // Validate indexed identity before checking separately published representations.
+            var (_, owner, _, zipIntegrity, files) = await ReadPublishedPackageAsync(target, id, entry.Integrity, cancellationToken);
             if (!JsonNode.DeepEquals(owner["version"], (JsonNode?)version) || !JsonNode.DeepEquals(owner["hash"], (JsonNode?)entry.Hash) ||
                 !JsonNode.DeepEquals((owner["assets"] as JsonObject)?["url"], (JsonNode?)$"url:./{ArchiveName}") ||
                 !MatchesDependencies(owner, entry.Dependencies)) {
                 throw new InvalidOperationException($"Selected immutable package metadata does not match the repository index: {target}");
             }
+            if (files.Count != 0) {
+                var archive = Path.Combine(target, ArchiveName);
+                if (await ArtifactIntegrity.ComputeFileAsync(archive, cancellationToken) != zipIntegrity) {
+                    throw new InvalidOperationException($"Selected immutable package ZIP integrity does not match the published manifest: {archive}");
+                }
+                await ValidateCanonicalArtifactsAsync(archive, owner, target, id, files, cancellationToken);
+            }
         }
         internal async Task ValidateCopiedPackageAsync(string target, BuiltPackage package, CancellationToken cancellationToken) {
             // Verify the exact copied manifest and ZIP against the digests produced during the build.
-            var (_, _, _, zipIntegrity) = await ReadPublishedPackageAsync(target, package.Id, package.ManifestIntegrity, cancellationToken);
+            var (_, owner, _, zipIntegrity, files) = await ReadPublishedPackageAsync(target, package.Id, package.ManifestIntegrity, cancellationToken);
             var archive = Path.Combine(target, ArchiveName);
             if (await ArtifactIntegrity.ComputeFileAsync(archive, cancellationToken) != zipIntegrity) {
                 throw new InvalidOperationException($"Copied package ZIP integrity does not match the published manifest: {archive}");
             }
+            if (files.Count != 0) await ValidateCanonicalArtifactsAsync(archive, owner, target, package.Id, files, cancellationToken);
         }
-        internal static void ValidatePackageFiles(string path) {
-            // both staged and selected generations use the same immutable representation
-            if (!File.Exists(Path.Combine(path, ManifestFileNames.Json)) || !File.Exists(Path.Combine(path, ArchiveName)) ||
-                Directory.EnumerateFileSystemEntries(path).Count() != 2) {
+        internal static void ValidatePackageFiles(string path, IReadOnlyList<string> files, bool allowIncomplete = false) {
+            // Match files and necessary parent directories by their exact canonical names.
+            if (!Directory.Exists(path) || PhysicalPaths.HasRedirectedPath(new DirectoryInfo(path))) {
+                throw new InvalidOperationException($"Immutable package has an incomplete or unrecognized representation: {path}");
+            }
+            var expected = new Dictionary<string, bool>(StringComparer.Ordinal) {
+                [ManifestFileNames.Json] = false,
+                [ArchiveName] = false
+            };
+            foreach (var file in files) {
+                expected.Add(file, false);
+                for (var index = file.LastIndexOf('/'); index >= 0; index = file.LastIndexOf('/', index - 1)) expected.TryAdd(file[..index], true);
+            }
+            var pending = new Stack<(DirectoryInfo Directory, string Prefix)>();
+            pending.Push((new DirectoryInfo(path), ""));
+            while (pending.TryPop(out var folder)) {
+                foreach (var entry in folder.Directory.EnumerateFileSystemInfos()) {
+                    var relative = folder.Prefix + entry.Name;
+                    if (!expected.Remove(relative, out var isDirectory) || isDirectory != (entry is DirectoryInfo) ||
+                        (entry.Attributes & FileAttributes.ReparsePoint) != 0) {
+                        throw new InvalidOperationException($"Immutable package has an incomplete or unrecognized representation: {entry.FullName}");
+                    }
+                    if (entry is DirectoryInfo directory) pending.Push((directory, relative + "/"));
+                }
+            }
+            if (!allowIncomplete && expected.Count != 0) {
                 throw new InvalidOperationException($"Immutable package has an incomplete or unrecognized representation: {path}");
             }
         }
+        internal static async Task ValidateInterruptedPackageAsync(DirectoryInfo directory, string id, string version, string hash,
+            CancellationToken cancellationToken) {
+            // A partial manifest is possible only before copying any non-base artifacts.
+            IReadOnlyList<string> files = [];
+            if (directory.EnumerateFileSystemInfos().Any(entry => entry is not FileInfo || entry.Name is not (ManifestFileNames.Json or ArchiveName))) {
+                var path = Path.Combine(directory.FullName, ManifestFileNames.Json);
+                var manifest = await ReadJsonObjectAsync(path, cancellationToken);
+                var kind = GetKind(id);
+                var owner = GetOwner(manifest, kind, id);
+                if (owner == null || !JsonNode.DeepEquals(owner["version"], (JsonNode?)version) || !JsonNode.DeepEquals(owner["hash"], (JsonNode?)hash)) {
+                    throw new InvalidOperationException($"Staged package manifest does not match the generation identity: {path}");
+                }
+                files = PackagePublication.Read(manifest, kind, id, path);
+            }
+            ValidatePackageFiles(directory.FullName, files, allowIncomplete: true);
+        }
 
         // methods private
-        private static async Task<(JsonObject Manifest, JsonObject Owner, string ManifestIntegrity, string ZipIntegrity)> ReadPublishedPackageAsync(
-            string target, string id, string? indexedIntegrity, CancellationToken cancellationToken) {
+        private static async Task<(JsonObject Manifest, JsonObject Owner, string ManifestIntegrity, string ZipIntegrity, IReadOnlyList<string> Files)>
+            ReadPublishedPackageAsync(string target, string id, string? indexedIntegrity, CancellationToken cancellationToken) {
             // Verify indexed manifest bytes before consuming descriptor metadata.
-            ValidatePackageFiles(target);
             var descriptor = Path.Combine(target, ManifestFileNames.Json);
+            if (!Directory.Exists(target) || PhysicalPaths.HasRedirectedPath(new DirectoryInfo(target)) || !File.Exists(descriptor) ||
+                (File.GetAttributes(descriptor) & FileAttributes.ReparsePoint) != 0) {
+                throw new InvalidOperationException($"Immutable package has an incomplete or unrecognized representation: {target}");
+            }
             var bytes = await File.ReadAllBytesAsync(descriptor, cancellationToken);
             var integrity = ArtifactIntegrity.Compute(bytes);
             if (indexedIntegrity != null && integrity != indexedIntegrity) {
@@ -173,7 +243,7 @@ namespace DProjects.XShell.Services.Packaging {
                 throw new InvalidOperationException($"Existing immutable package has an invalid published manifest: {descriptor}", exception);
             }
 
-            var kind = id == "xshell" ? DescriptorKind.XShell : DescriptorKind.Module;
+            var kind = GetKind(id);
             var owner = GetOwner(manifest, kind, id);
             if (owner == null || (kind == DescriptorKind.Module && owner.ContainsKey("configUrl"))) {
                 throw new InvalidOperationException($"Existing immutable package has no local definition: {target}");
@@ -192,7 +262,13 @@ namespace DProjects.XShell.Services.Packaging {
             if (declaredIntegrity is not JsonValue digest || !digest.TryGetValue<string>(out var zipIntegrity) || !ArtifactIntegrity.IsValid(zipIntegrity)) {
                 throw new InvalidOperationException($"Existing immutable package has invalid SHA-256 ZIP integrity: {descriptor}");
             }
-            return (manifest, owner, integrity, zipIntegrity!);
+            var files = PackagePublication.Read(manifest, kind, id, descriptor);
+            ValidatePackageFiles(target, files);
+            return (manifest, owner, integrity, zipIntegrity!, files);
+        }
+        private static DescriptorKind GetKind(string id) {
+            // Published generations carry their module identity in the repository path.
+            return id == "xshell" ? DescriptorKind.XShell : DescriptorKind.Module;
         }
         private static bool MatchesDependencies(JsonObject owner, IReadOnlyList<KeyValuePair<string, string>> expected) {
             // published manifests may omit an empty declaration
@@ -247,9 +323,9 @@ namespace DProjects.XShell.Services.Packaging {
                 throw new InvalidOperationException("XShell configuration xshell.assets must be an object.");
             }
         }
-        private static async Task ValidateCanonicalDescriptorAsync(string archivePath, JsonObject publishedLocal, string target, BuiltPackage package,
-            CancellationToken cancellationToken) {
-            // validate descriptor-embedded inventory and canonical publication fields for every reused package
+        private static async Task ValidateCanonicalArtifactsAsync(string archivePath, JsonObject publishedLocal, string target, string id,
+            IReadOnlyList<string> files, CancellationToken cancellationToken) {
+            // Match the canonical inventory and publication declaration with the published descriptor.
             using var archive = ZipFile.OpenRead(archivePath);
             var descriptorEntry = archive.GetEntry(ManifestFileNames.Json) ??
                 throw new InvalidOperationException($"Existing immutable package has an incomplete canonical archive: {target}");
@@ -260,11 +336,33 @@ namespace DProjects.XShell.Services.Packaging {
             } catch (JsonException exception) {
                 throw new InvalidOperationException($"Existing immutable package has an invalid canonical descriptor: {target}", exception);
             }
-            var canonicalLocal = GetOwner(canonical, package.Kind, package.Id);
+            var canonicalLocal = GetOwner(canonical, GetKind(id), id);
             if (canonicalLocal == null || canonicalLocal["hash"]?.GetValue<string>() != "" || canonicalLocal.ContainsKey("builtAt") ||
                 canonicalLocal["files"] is not JsonArray canonicalFiles || publishedLocal["files"] is not JsonArray publishedFiles ||
-                !JsonNode.DeepEquals(canonicalFiles, publishedFiles)) {
+                !JsonNode.DeepEquals(canonicalFiles, publishedFiles) || !JsonNode.DeepEquals(canonicalLocal["package"], publishedLocal["package"])) {
                 throw new InvalidOperationException($"Existing immutable package has an invalid canonical descriptor: {target}");
+            }
+            if (files.Count == 0) return;
+
+            // Compare complete streams and reject ambiguous or missing ZIP entries.
+            var requested = files.ToHashSet(StringComparer.Ordinal);
+            var entries = archive.Entries.Where(entry => requested.Contains(entry.FullName)).ToLookup(entry => entry.FullName, StringComparer.Ordinal);
+            var externalBuffer = new byte[81920];
+            var canonicalBuffer = new byte[81920];
+            foreach (var file in files) {
+                var path = Path.Combine(target, file);
+                var matches = entries[file];
+                if (matches.Count() != 1) throw new InvalidOperationException($"Published file '{path}' must correspond to one canonical ZIP entry.");
+                await using var external = File.OpenRead(path);
+                await using var archived = matches.Single().Open();
+                while (true) {
+                    var length = await external.ReadAtLeastAsync(externalBuffer, externalBuffer.Length, false, cancellationToken);
+                    var canonicalLength = await archived.ReadAtLeastAsync(canonicalBuffer, canonicalBuffer.Length, false, cancellationToken);
+                    if (length != canonicalLength || !externalBuffer.AsSpan(0, length).SequenceEqual(canonicalBuffer.AsSpan(0, canonicalLength))) {
+                        throw new InvalidOperationException($"Published file '{path}' does not match its canonical ZIP entry.");
+                    }
+                    if (length < externalBuffer.Length) break;
+                }
             }
         }
         private static async Task<string> ReadArchiveTextAsync(ZipArchiveEntry entry, CancellationToken cancellationToken) {
@@ -391,16 +489,39 @@ namespace DProjects.XShell.Services.Packaging {
             return node?.DeepClone();
         }
         private static void CopyDirectory(string source, string destination, CancellationToken cancellationToken) {
-            // copy resources into the private work tree before compiling or replacing descriptors
+            // Stage source bytes under logical paths while confining traversal to the physical module tree.
+            var root = PhysicalPaths.ResolveLinks(new DirectoryInfo(source));
+            var ancestors = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
             Directory.CreateDirectory(destination);
-            foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories).OrderBy(file => file, StringComparer.Ordinal)) {
-                cancellationToken.ThrowIfCancellationRequested();
-                var relative = Path.GetRelativePath(source, file);
-                ValidateZipEntrySize(relative, new FileInfo(file).Length);
-                var target = Path.Combine(destination, relative);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(file, target);
+            CopyTree(root, "");
+
+            void CopyTree(string folder, string prefix) {
+                // Detect links that would revisit a physical directory already on this traversal branch.
+                if (!ancestors.Add(folder)) throw new InvalidOperationException($"Module source contains a redirected directory cycle: {folder}");
+                foreach (var entry in new DirectoryInfo(folder).EnumerateFileSystemInfos()) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var physicalPath = RequireContainedSourceEntry(entry, root);
+                    var relative = Path.Combine(prefix, entry.Name);
+                    if (entry is DirectoryInfo) {
+                        CopyTree(physicalPath, relative);
+                        continue;
+                    }
+                    ValidateZipEntrySize(relative, new FileInfo(physicalPath).Length);
+                    var target = Path.Combine(destination, relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                    File.Copy(physicalPath, target);
+                }
+                ancestors.Remove(folder);
             }
+        }
+        private static string RequireContainedSourceEntry(FileSystemInfo entry, string root) {
+            // Resolve source links before reading bytes, rejecting any target outside the module.
+            if ((entry.Attributes & FileAttributes.ReparsePoint) == 0) return entry.FullName;
+            var physicalPath = PhysicalPaths.ResolveLinks(entry);
+            if (entry.LinkTarget == null || !PhysicalPaths.IsInside(physicalPath, root)) {
+                throw new InvalidOperationException($"Module source contains a redirected path outside its physical package tree: {entry.FullName}");
+            }
+            return physicalPath;
         }
     }
 }

@@ -225,7 +225,7 @@ namespace DProjects.XShell.Test {
         // methods private
         private static BuiltPackage CreatePackage(string module, string version, string hash, IReadOnlyList<KeyValuePair<string, string>>? dependencies = null) {
             // Construct the package for use by the fixture.
-            return new BuiltPackage(module, version, hash, dependencies ?? [], "private-staging", ManifestIntegrity);
+            return new BuiltPackage(module, version, hash, dependencies ?? [], "private-staging", ManifestIntegrity, []);
         }
     }
 }

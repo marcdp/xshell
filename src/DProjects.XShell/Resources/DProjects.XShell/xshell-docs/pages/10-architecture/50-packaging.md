@@ -16,6 +16,8 @@ uploads the resulting repository. Host-owned application startup is a separate s
 `ResourceMetadataBuilder` enriches recognized Pages, Components, Commands, Queries, contracts, and JSON Schemas with optional `resource` metadata.
 Development descriptor generation replaces stale inventory on the owning local module or framework definition without editing the authored JSONC
 file. Bootstrap then normalizes each file path into `/_assets/<id>/<generation>/...` while retaining descriptive resource metadata literally.
+Generated descriptors retain the owner's `package.publish` declaration and validate its syntax and ownership. Development serves all available
+resources through its existing generation URLs. Pack checks the selected files against its completed canonical package after compilation.
 
 JavaScript metadata is extracted statically from default-exported definition objects and is never executed. Development inventories retain authored
 HTML SFC paths and inspect their embedded definitions through the existing HTML section parser. Pack compiles HTML to JavaScript first and enriches
@@ -39,17 +41,24 @@ for manifests and skips directories without one, such as `bootstrap`. Pack rejec
 sources. A manifest in a directory named `xshell` is classified as the framework descriptor.
 
 The `PackageBuilder` service stages each source, compiles normal-module JavaScript, HTML and CSS, and preserves framework resources as authored.
-It enriches the owning descriptor's inventory and hashes the sorted canonical paths and bytes with SHA-256. The deterministic
-archive contains the canonical manifest and packaged resources. Each published generation has the same two-file layout, including XShell. The
-repository root holds the discovery index.
+It enriches the owning descriptor's inventory and hashes the sorted canonical paths and bytes with SHA-256. The deterministic ZIP contains the
+canonical manifest and every packaged resource. The repository root holds the discovery index.
+
+The optional [`package.publish` declaration](../50-specifications/module.md#package-publication) selects files to publish individually alongside
+`manifest.json` and `module.zip`. Pack uses the same contract for ordinary modules and XShell. Each selected file retains its exact path relative
+to the generation directory and contains the same canonical bytes as its ZIP entry. When compilation turns an HTML resource into JavaScript,
+declare the generated `.js` path. Without selected files, the immutable generation still contains exactly the manifest and ZIP.
 
 ```text
 repository/
 ├── index.json
-└── <id>/
-    └── <version>.<hash>/
+└── orders/
+    └── 1.2.3.<hash>/
         ├── manifest.json
-        └── module.zip
+        ├── module.zip
+        ├── initialize.js
+        └── images/
+            └── logo.svg
 ```
 
 The published descriptor sets the owning definition's `assets.url` to `url:./module.zip`. Each module keeps its authored dependency requirements
@@ -64,14 +73,16 @@ After reading the catalog, it recovers the reserved `.<repository>.pack.tmp` sib
 `<system-temp>/xshell/pack/<execution-id>`. Source staging, compilation, inventory generation, hashing, and ZIP creation run in that workspace.
 The workspace location leaves canonical generation hashes and artifact integrity unchanged.
 
-After resolving immutable generation reuse and validating the catalog's selections, Pack copies only the completed `manifest.json` and
-`module.zip` files for new generations into the sibling staging directory. File copying works across filesystems and drives. Pack verifies
-the copied bytes against the manifest and ZIP integrity digests before installing any new generation. It then moves the validated directories
+After resolving immutable generation reuse and validating the catalog's selections, Pack copies completed packages for new generations into
+the sibling staging directory. File copying works across filesystems and drives. Pack verifies the manifest and ZIP integrity digests and
+compares each separately published file with its ZIP entry before installing any new generation. It then moves the validated directories
 into the repository on the same filesystem and atomically publishes the catalog. Use an ordinary repository directory on the same filesystem
 as its reserved sibling. Reused generations keep their original bytes.
 
-The next publication recovers partial package copies and a temporary `index.json` in the reserved sibling. Pack rejects redirected paths or
-unexpected contents so they can be inspected safely. Earlier GUID-based temporary files and directories require manual handling. On success,
+The next publication recovers partial package copies and a temporary `index.json` in the reserved sibling. Pack finishes copying the manifest
+before copying separately published files, so recovery can recognize declared files and their directories even if a copy is incomplete.
+A partial manifest is recoverable when only base artifact paths exist. Pack rejects redirected paths and unexpected entries so they can be
+inspected safely. Earlier GUID-based temporary files and directories require manual handling. On success,
 failure, or cooperative cancellation, Pack attempts
 to remove its own temporary directories before releasing the lock. Cleanup errors are warnings and preserve the original publication outcome.
 After forced termination, an abandoned system-temp workspace can remain until an operating system or administrator cleanup policy removes it.
@@ -81,7 +92,9 @@ Each Pack execution owns only its current workspace.
 
 The generation `hash` encodes the complete SHA-256 digest as 64 lowercase hexadecimal characters. The hashing inputs remain the sorted canonical
 package-relative paths and file contents, including the canonical manifest, with their lengths encoded before their bytes. Archive compression
-and timestamps can change ZIP bytes independently of the generation identity. Each `files[].hash` still describes a single resource.
+and timestamps can change ZIP bytes independently of the generation identity. Changes to `package.publish` affect the hash through the
+canonical manifest. Resource content changes affect it through the canonical files. External copies add no extra hashing inputs.
+Each `files[].hash` still describes a single resource.
 
 Pack stages and compiles the resources, writes the canonical manifest and inventory, computes the generation hash, then creates the ZIP and validates
 its canonical content. It hashes the exact ZIP bytes and writes that digest as `assets.integrity` in the external manifest alongside `assets.url`.
@@ -103,6 +116,9 @@ parsing it. It passes the selected ZIP URL and expected digest to the Service Wo
 ZIP bytes with Web Crypto before applying its ZIP format checks. Successful verification establishes consistency with the trusted index. The index,
 repository operator, package publisher, host bootstrap scripts and arbitrary same-origin code are outside that verification.
 See [Service Worker package verification](110-service-worker.md#zip-package-verification).
+
+Pack verifies individually published copies against their ZIP entries during publication. The manifest adds no separate integrity metadata for
+those copies. The ZIP digest alone cannot verify a file downloaded directly from the generation directory.
 
 Both environments publish dependencies in declaration order. Bootstrap traverses that order when composing configuration, so the owning
 dependency map retains its declaration order in canonical and published manifests and in the metadata returned by the package builder. Other JSON
@@ -188,7 +204,8 @@ for that generation and compares its logical metadata with the staged manifest. 
 content. The merged catalog uses the digest of the manifest that stays on disk, preserving its original bytes and build timestamp.
 
 Before installation, Pack checks previously indexed manifests against their catalog digests and validates their package layout and ZIP integrity
-field. Full ZIP rehashing is limited to incoming generations.
+field. It also verifies the ZIP digest and compares separately published bytes for any selected generation that declares external files.
+Pack rejects missing or undeclared artifacts, unexpected directories, redirections, and mismatched copies. It leaves damaged generations in place.
 
 After installing every required generation directory, Pack writes the new catalog to `.<repository>.pack.tmp/index.json` and atomically publishes
 it as the repository's `index.json`. Metadata-only publications use the same path, including publications that reuse all incoming generations.

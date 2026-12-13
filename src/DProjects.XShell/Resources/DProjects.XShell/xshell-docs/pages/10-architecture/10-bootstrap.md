@@ -157,7 +157,8 @@ The host currently fixes the effective virtual base to `/_assets`; it does not d
 generations use the full 64-character lowercase hexadecimal SHA-256 hash from the selected version entry in the repository index. The published
 manifest must carry the same hash.
 
-Before composition, Bootstrap recursively [normalizes manifest values](../50-specifications/module.md#configuration-url-expressions).
+Before normalization and composition, Bootstrap excludes descriptor `package` metadata from its configuration copy.
+It then recursively [normalizes manifest values](../50-specifications/module.md#configuration-url-expressions).
 `app:` resolves below the application base URL, `url:` resolves against the selected manifest URL, `/` starts at the owning generation's virtual
 root, and `./` or `../` resolve from the declaring logical path within that root. Absolute URLs and ordinary strings retain their values.
 

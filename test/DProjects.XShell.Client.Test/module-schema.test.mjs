@@ -4,6 +4,7 @@ import test from "node:test";
 
 import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with { type: "json" };
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
+import ManifestSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/manifest.schema.json" with { type: "json" };
 import ModuleSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/module.schema.json" with { type: "json" };
 import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/vendor/json-schema/4.1.1/json-schema.js";
 import LoaderSchemaJson from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/loaders/schema-json.js";
@@ -73,6 +74,55 @@ function configuration(module) {
         }
     };
 }
+
+test("physical module and framework descriptors share the optional package schema", () => {
+    for (const [kind, descriptor] of [
+        ["module", owner => ({modules: {test: owner}})],
+        ["framework", owner => ({xshell: owner})]
+    ]) {
+        const validator = new Validator({$ref: ManifestSchema.$id + "#/$defs/" + kind}, "2020-12");
+        validator.addSchema(ManifestSchema, ManifestSchema.$id);
+        for (const owner of [{}, {package: {}}, {package: {publish: []}}, {package: {publish: ["/root.js", "/nested/file.js"]}}]) {
+            const result = validator.validate(descriptor(owner));
+            assert.equal(result.valid, true, JSON.stringify(result.errors));
+        }
+        for (const invalid of [
+            null, [], "bad", {integrity: ""}, {publish: {}},
+            ...[
+                [2], [""], ["/"], ["root.js"], ["/root.js", "/root.js"], ["//host/file.js"], ["/root/"], ["/root//file.js"],
+                ["/root/*"], ["/root/{file,other}"], ["/[a].js"], ["/../file.js"], ["/./file.js"], ["/root\\file.js"],
+                ["url:./file.js"], ["/C:/root.js"], ["/root.js?x"], ["/root.js#x"], ["/manifest.json"], ["/MODULE.ZIP/nested"],
+                ["/AUX.txt"], ["/root.js\n"], ["/root "]
+            ].map(publish => ({publish}))
+        ]) {
+            assert.equal(validator.validate(descriptor({package: invalid})).valid, false, JSON.stringify(invalid));
+        }
+        const packageMetadata = {publish: ["/file.js"]};
+        const contribution = {...descriptor({}), package: packageMetadata};
+        assert.equal(validator.validate(contribution).valid, false);
+        if (kind === "module") {
+            delete contribution.package;
+            contribution.modules.other = {configUrl: "module:other:latest", package: packageMetadata};
+            assert.equal(validator.validate(contribution).valid, false);
+            delete contribution.modules.other;
+            contribution.xshell = {package: packageMetadata};
+        } else {
+            delete contribution.package;
+            contribution.modules = {other: {package: packageMetadata}};
+        }
+        assert.equal(validator.validate(contribution).valid, false);
+    }
+});
+
+test("effective configuration rejects descriptor package metadata at both ownership sites", () => {
+    const config = configuration(moduleDefinition());
+    for (const owner of [config.modules.test, config.xshell]) {
+        owner.package = {publish: ["/file.js"]};
+        assert.equal(validator.validate(config).valid, false);
+        delete owner.package;
+    }
+    assert.equal(validator.validate(config).valid, true);
+});
 
 test("effective configuration validates optional ZIP integrity for modules and the framework", () => {
     const config = configuration(moduleDefinition());

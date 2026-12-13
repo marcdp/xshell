@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace DProjects.XShell.Services.Modules {
@@ -7,7 +8,8 @@ namespace DProjects.XShell.Services.Modules {
     internal static class ModuleManifest {
 
         // inner classes
-        internal sealed record ManifestInfo(string Module, string Version, IReadOnlyList<KeyValuePair<string, string>> Dependencies);
+        internal sealed record ManifestInfo(string Module, string Version, IReadOnlyList<KeyValuePair<string, string>> Dependencies,
+            IReadOnlyList<string> PublishedFiles);
 
         // fields
         private static readonly Regex VersionPattern = new(@"\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z",
@@ -81,7 +83,8 @@ namespace DProjects.XShell.Services.Modules {
                 throw new InvalidOperationException($"Manifest '{manifestPath}' must declare a valid semantic version.");
             }
             var dependencies = definition.TryGetProperty("dependencies", out var declared) ? ReadDependencies(declared, $"Manifest '{manifestPath}'") : [];
-            return new ManifestInfo(module, version, dependencies);
+            var publishedFiles = PackagePublication.Read(JsonObject.Create(root)!, kind, module, manifestPath);
+            return new ManifestInfo(module, version, dependencies, publishedFiles);
         }
         internal static IReadOnlyList<KeyValuePair<string, string>> ReadDependencies(JsonElement declared, string context) {
             // preserve authored order for dependency-first composition in the browser

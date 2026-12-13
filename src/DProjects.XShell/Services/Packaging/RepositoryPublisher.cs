@@ -45,7 +45,7 @@ namespace DProjects.XShell.Services.Packaging {
                 (sourcePath != null && (PathsOverlap(staging.FullName, sourcePath) || PathsOverlap(workspaceRoot.FullName, sourcePath)))) {
                 throw new IOException("Pack source and repository paths must be separate from the reserved temporary directories.");
             }
-            DeleteTemporaryDirectory(staging, publication: true);
+            await DeleteTemporaryDirectoryAsync(staging, publication: true, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             RequireUnredirectedDirectory(workspaceRoot);
             var workspace = workspaceRoot.CreateSubdirectory(Guid.NewGuid().ToString("N"));
@@ -85,7 +85,7 @@ namespace DProjects.XShell.Services.Packaging {
                         continue;
                     }
                     if (File.Exists(target)) throw new IOException($"Cannot publish immutable package '{target}': a file occupies its path.");
-                    PackageBuilder.ValidatePackageFiles(package.StagedDirectory);
+                    PackageBuilder.ValidatePackageFiles(package.StagedDirectory, package.PublishedFiles);
                     pendingPackages.Add(package);
                     publishedPackages.Add(package);
                 }
@@ -124,12 +124,22 @@ namespace DProjects.XShell.Services.Packaging {
                 foreach (var package in pendingPackages) {
                     cancellationToken.ThrowIfCancellationRequested();
                     var source = new DirectoryInfo(package.StagedDirectory);
-                    if (HasRedirectedPath(source) || ContainsRedirectedEntry(source)) {
+                    if (PhysicalPaths.HasRedirectedPath(source) || ContainsRedirectedEntry(source)) {
                         throw new IOException($"Cannot copy redirected package artifacts from '{source.FullName}'.");
                     }
                     var copy = staging.CreateSubdirectory(package.RelativeDirectory).FullName;
+                    // Finish the manifest first so recovery can identify any later partial artifacts.
                     await CopyArtifactAsync(source.FullName, copy, ManifestFileNames.Json, cancellationToken);
+                    if (package.PublishedFiles.Count != 0 &&
+                        await ArtifactIntegrity.ComputeFileAsync(Path.Combine(copy, ManifestFileNames.Json), cancellationToken) != package.ManifestIntegrity) {
+                        throw new InvalidOperationException($"Copied package manifest integrity does not match the repository index: {copy}");
+                    }
                     await CopyArtifactAsync(source.FullName, copy, PackageBuilder.ArchiveName, cancellationToken);
+                    foreach (var file in package.PublishedFiles) {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(copy, file))!);
+                        await CopyArtifactAsync(source.FullName, copy, file, cancellationToken);
+                    }
                     await builder.ValidateCopiedPackageAsync(copy, package, cancellationToken);
                 }
 
@@ -190,7 +200,7 @@ namespace DProjects.XShell.Services.Packaging {
             }
             return true;
         }
-        private static void DeleteTemporaryDirectory(DirectoryInfo directory, bool publication) {
+        private static async Task DeleteTemporaryDirectoryAsync(DirectoryInfo directory, bool publication, CancellationToken cancellationToken) {
             // Callers supply only the reserved repository sibling or the current execution's workspace.
             if (!RequireUnredirectedDirectory(directory)) return;
             if (ContainsRedirectedEntry(directory)) {
@@ -199,6 +209,7 @@ namespace DProjects.XShell.Services.Packaging {
             if (publication) {
                 // Accept a partial catalog, partial package copies, and empty staging directories.
                 foreach (var module in directory.EnumerateFileSystemInfos()) {
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (module is FileInfo && module.Name == IndexName) continue;
                     if (module is not DirectoryInfo moduleDirectory || !ModuleIds.IsValid(module.Name)) throw UnexpectedStagingEntry(module);
                     foreach (var generation in moduleDirectory.EnumerateFileSystemInfos()) {
@@ -206,10 +217,11 @@ namespace DProjects.XShell.Services.Packaging {
                         if (generation is not DirectoryInfo generationDirectory || separator < 0 ||
                             !ModuleManifest.IsValidVersion(generation.Name[..separator]) ||
                             !RepositoryIndexBuilder.IsValidGenerationHash(generation.Name[(separator + 1)..])) throw UnexpectedStagingEntry(generation);
-                        foreach (var artifact in generationDirectory.EnumerateFileSystemInfos()) {
-                            if (artifact is not FileInfo || artifact.Name is not (ManifestFileNames.Json or PackageBuilder.ArchiveName)) {
-                                throw UnexpectedStagingEntry(artifact);
-                            }
+                        try {
+                            await PackageBuilder.ValidateInterruptedPackageAsync(generationDirectory, module.Name, generation.Name[..separator],
+                                generation.Name[(separator + 1)..], cancellationToken);
+                        } catch (Exception exception) when (exception is IOException or InvalidOperationException or System.Text.Json.JsonException) {
+                            throw new IOException($"Unexpected entry in Pack publication staging: '{generation.FullName}'. Inspect the staging directory and move the conflicting entry before retrying.", exception);
                         }
                     }
                 }
@@ -223,7 +235,7 @@ namespace DProjects.XShell.Services.Packaging {
         private static async Task CleanupTemporaryDirectoryAsync(DirectoryInfo directory, bool publication, Func<string, Task>? reportWarning) {
             // Clear the reserved staging location so a later publication can start cleanly.
             try {
-                DeleteTemporaryDirectory(directory, publication);
+                await DeleteTemporaryDirectoryAsync(directory, publication, CancellationToken.None);
             } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
                 await WarnTemporaryCleanupAsync(directory.FullName, exception, reportWarning);
             }
@@ -248,7 +260,7 @@ namespace DProjects.XShell.Services.Packaging {
                 var module = new DirectoryInfo(Path.Combine(repositoryPath, package.Id));
                 DirectoryInfo[] generations;
                 try {
-                    if (HasRedirectedPath(module)) throw new IOException("The module path contains a filesystem redirection.");
+                    if (PhysicalPaths.HasRedirectedPath(module)) throw new IOException("The module path contains a filesystem redirection.");
                     generations = module.GetDirectories();
                 } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
                     await WarnCleanupAsync(reportWarning, module.FullName, exception.Message);
@@ -267,7 +279,7 @@ namespace DProjects.XShell.Services.Packaging {
                     // Skip redirected paths or contents before deleting the recognized generation.
                     try {
                         if (!PhysicalPaths.IsInside(generation.FullName, module.FullName) ||
-                            HasRedirectedPath(generation) || ContainsRedirectedEntry(generation)) {
+                            PhysicalPaths.HasRedirectedPath(generation) || ContainsRedirectedEntry(generation)) {
                             throw new IOException("The generation path or contents cannot be safely removed.");
                         }
                         if (cancellationToken.IsCancellationRequested) return;
@@ -277,11 +289,6 @@ namespace DProjects.XShell.Services.Packaging {
                     }
                 }
             }
-        }
-        private static bool HasRedirectedPath(DirectoryInfo directory) {
-            // Check ancestors from the filesystem root before inspecting a child path.
-            return (directory.Parent is DirectoryInfo parent && HasRedirectedPath(parent)) ||
-                (File.GetAttributes(directory.FullName) & FileAttributes.ReparsePoint) != 0;
         }
         private static bool ContainsRedirectedEntry(DirectoryInfo directory) {
             // Inspect entries without descending into a redirected directory.

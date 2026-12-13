@@ -32,6 +32,11 @@ namespace DProjects.XShell.Services {
             if (item.LinkTarget != null && item.ResolveLinkTarget(true) is FileSystemInfo target) return ResolveLinks(target);
             return Path.Combine(ResolveLinks(parent), item.Name);
         }
+        internal static bool HasRedirectedPath(DirectoryInfo directory) {
+            // Check ancestors from the filesystem root before inspecting a child path.
+            return (directory.Parent is DirectoryInfo parent && HasRedirectedPath(parent)) ||
+                (File.GetAttributes(directory.FullName) & FileAttributes.ReparsePoint) != 0;
+        }
         internal static bool HasUriScheme(string path) {
             // Recognize rooted Windows drive paths before treating a prefix as a scheme.
             var drivePath = OperatingSystem.IsWindows() && path.Length > 2 && path[1] == ':' && (path[2] == '/' || path[2] == '\\');

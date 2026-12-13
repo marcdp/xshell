@@ -98,6 +98,9 @@ In particular:
   The worker keys verified packages by deployment scope, physical URL and digest. ZIP mappings require immutable integrity from initial
   registration. Development manifests and directory mappings omit integrity. Keep the Chromium integrity and Cookbook startup coverage on the
   existing host bootstrap.
+- modules and the XShell framework may declare individually published resources through the same `package.publish` contract. Published files
+  remain part of the complete canonical ZIP and must be identical to their corresponding ZIP entries. Packaging metadata belongs exclusively
+  to the owning descriptor and does not participate in effective runtime configuration.
 
 ## Components, Pages, and contracts
 

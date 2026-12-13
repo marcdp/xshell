@@ -219,6 +219,33 @@ function validateEffectiveConfig(config) {
     });
 }
 
+test("bootstrap skips package metadata before normalization and composition", async () => {
+    const addon = entry("addon", "1.0.0", {...moduleMetadata, package: {publish: ["/nested/addon.js"]}});
+    const docs = application({...moduleMetadata, package: {publish: ["/app.js"]}, dependencies: {addon: "module:addon:latest"}},
+        {addon: {"1.0.0": addon}});
+    const manifest = docs.get(new URL("xshell/0.9.0/manifest.json", repositoryUrl).href);
+    manifest.xshell.files = [];
+    manifest.xshell.package = {publish: ["/xshell.js"]};
+    // Foreign physical manifests can reach Bootstrap without passing through Pack.
+    addon.manifest.xshell = {package: {publish: ["../must-not-normalize"]}};
+    addon.manifest.modules.app = {configUrl: "url:./app.json", package: {publish: ["../must-not-normalize"]}};
+    const root = docs.get(new URL("app/1.0.0/manifest.json", repositoryUrl).href);
+    root.xshell = {services: {temp: {options: {package: "literal:/ordinary-service-option"}}}};
+    const before = structuredClone(docs);
+
+    for (const environment of ["Development", "Production"]) {
+        const {config, errors} = await start(docs, {environment});
+        assert.deepEqual(errors, []);
+        assert.equal(config.xshell.package, undefined);
+        assert.equal(config.modules.app.package, undefined);
+        assert.equal(config.modules.addon.package, undefined);
+        assert.equal(config.xshell.services.temp.options.package, "/ordinary-service-option");
+        const result = validateEffectiveConfig(config);
+        assert.equal(result.valid, true, JSON.stringify(result.errors));
+    }
+    assert.deepEqual(docs, before);
+});
+
 test("bootstrap completes optional Module defaults independently in Development and Production", async t => {
     const full = {component: {renderEngine: "none", stateEngine: "custom"}, page: {renderEngine: "x-client", stateEngine: "custom"}};
     const cases = {

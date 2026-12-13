@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -91,15 +91,15 @@ function assertCatalog(output, ids) {
     assert.equal(result.valid, true, JSON.stringify(result.errors));
     assert.deepEqual(metadata, { id: "", label: "", description: "", author: "", website: "", icon: "", tags: [] });
     assert.deepEqual(Object.keys(modules), [...ids].sort());
-    assert.deepEqual(readdirSync(output, { recursive: true }).filter(path => basename(path) === "index.json"), ["index.json"]);
+    assert.ok(ids.every(id => !existsSync(join(output, id, "index.json"))));
     for (const [id, { versions }] of Object.entries(modules)) {
         for (const [version, entry] of Object.entries(versions)) {
             assert.match(entry.hash, /^[0-9a-f]{64}$/);
             assert.equal(entry.url, id + "/" + version + "." + entry.hash + "/manifest.json");
             const manifestPath = join(output, entry.url);
-            assert.deepEqual(readdirSync(dirname(manifestPath)).sort(), ["manifest.json", "module.zip"]);
             const manifest = readDescriptor(manifestPath);
             const owner = id === "xshell" ? manifest.xshell : manifest.modules[id];
+            assertPackageLayout(dirname(manifestPath), owner.package?.publish);
             assert.equal(owner.version, version);
             assert.equal(owner.hash, entry.hash);
             assert.deepEqual(Object.keys(entry), ["url", "hash", "integrity", "dependencies"]);
@@ -152,15 +152,30 @@ function contentHash(archive) {
     return hash.digest("hex");
 }
 
+function assertPackageLayout(directory, published = []) {
+    // Require precisely the base artifacts, the selected files, and their parent directories.
+    const expected = new Set(["manifest.json", "module.zip"]);
+    for (const file of published) {
+        const segments = file.slice(1).split("/");
+        for (let count = 1; count <= segments.length; count++) expected.add(segments.slice(0, count).join("/"));
+    }
+    assert.deepEqual(readdirSync(directory, { recursive: true }).map(path => path.replaceAll("\\", "/")).sort(), [...expected].sort());
+    for (const file of published) assert.ok(statSync(join(directory, file.slice(1))).isFile());
+}
+
 function assertPackage(path, id, version = "1.0.0") {
     const directory = dirname(path);
     assert.equal(basename(dirname(directory)), id);
-    assert.deepEqual(readdirSync(directory).sort(), ["manifest.json", "module.zip"]);
     const published = readDescriptor(path);
     const archive = entries(join(directory, "module.zip"));
     const canonical = JSON.parse(archive.get("manifest.json").toString());
     const publishedOwner = id === "xshell" ? published.xshell : published.modules[id];
     const canonicalOwner = id === "xshell" ? canonical.xshell : canonical.modules[id];
+    assertPackageLayout(directory, publishedOwner.package?.publish);
+    assert.deepEqual(canonicalOwner.package, publishedOwner.package);
+    for (const file of publishedOwner.package?.publish ?? []) {
+        assert.deepEqual(readFileSync(join(directory, file.slice(1))), archive.get(file.slice(1)), file);
+    }
     const hash = contentHash(archive);
     assert.equal(publishedOwner.hash, hash);
     assert.equal(basename(directory), version + "." + hash);
@@ -174,6 +189,143 @@ function assertPackage(path, id, version = "1.0.0") {
     assert.deepEqual(canonicalOwner.files, publishedOwner.files);
     return { published, canonical, archive };
 }
+
+test("modules and the framework publish selected root and nested canonical files in the same generation", t => {
+    const root = fixture(t), output = join(root, "repository"), source = join(root, "source");
+    const demo = join(source, "demo"), xshell = join(source, "xshell");
+    const page = "/pages/tutorial.js", authoredPage = "<template><p>Packed tutorial</p></template><script type=\"module\">export default {};</script>";
+    const publication = {publish: ["/resource.txt", page, "/pages/data/index.json"]};
+    module(demo, "demo", {}, {package: publication});
+    mkdirSync(join(demo, "pages", "data"), {recursive: true});
+    writeFileSync(join(demo, "pages", "tutorial.html"), authoredPage);
+    writeFileSync(join(demo, "pages", "data", "index.json"), '{"count":2}');
+    writeFileSync(join(demo, "archive-only.txt"), "ZIP only");
+    const frameworkPublication = {publish: ["/bootstrap.js", "/workers/sw.js"]};
+    mkdirSync(join(xshell, "workers"), {recursive: true});
+    writeFileSync(join(xshell, "manifest.jsonc"), JSON.stringify({xshell: {version: "1.0.0", package: frameworkPublication}}));
+    writeFileSync(join(xshell, "bootstrap.js"), "export const bootstrap = true;\n");
+    writeFileSync(join(xshell, "workers", "sw.js"), "// worker\n");
+
+    const [regular, framework] = successfulPack(source, output);
+    const {published, archive} = assertPackage(regular, "demo");
+    assert.deepEqual(published.modules.demo.package, publication);
+    assert.deepEqual(assertPackage(framework, "xshell").published.xshell.package, frameworkPublication);
+    assert.match(archive.get(page.slice(1)).toString(), /Packed tutorial/);
+    assert.notEqual(archive.get(page.slice(1)).toString(), authoredPage);
+    assert.equal(archive.has("pages/tutorial.html"), false);
+    assert.equal(archive.get("archive-only.txt").toString(), "ZIP only");
+
+    // Repack unchanged sources without replacing their external copies, then verify both retention modes.
+    const copy = join(dirname(regular), page.slice(1));
+    utimesSync(copy, new Date("2020-01-01T00:00:00Z"), new Date("2020-01-01T00:00:00Z"));
+    const modified = statSync(copy).mtimeMs;
+    assert.deepEqual(successfulPack(source, output), [regular, framework]);
+    assert.equal(statSync(copy).mtimeMs, modified);
+    writeFileSync(join(demo, "pages", "tutorial.html"), authoredPage.replace("Packed tutorial", "Updated tutorial"));
+    const [updated] = successfulPack(demo, output, "--keep-generations");
+    assert.notEqual(updated, regular);
+    assertPackage(regular, "demo");
+    assertPackage(updated, "demo");
+    assertCatalog(output, ["demo", "xshell"]);
+    module(demo, "demo", {}, {package: {publish: []}});
+    const [empty] = successfulPack(demo, output);
+    assert.notEqual(empty, updated);
+    assert.equal(existsSync(dirname(regular)), false);
+    assert.equal(existsSync(dirname(updated)), false);
+    assert.deepEqual(assertPackage(empty, "demo").published.modules.demo.package, {publish: []});
+    module(demo, "demo");
+    const [absent] = successfulPack(demo, output);
+    assert.notEqual(absent, empty);
+    assert.equal(assertPackage(absent, "demo").published.modules.demo.package, undefined);
+    module(demo, "demo", {}, {package: {}});
+    assert.deepEqual(assertPackage(successfulPack(demo, output)[0], "demo").published.modules.demo.package, {});
+});
+
+test("Pack rejects invalid publication paths, declarations, and ownership", t => {
+    const root = fixture(t), source = join(root, "demo"), output = join(root, "repository");
+    mkdirSync(join(source, "nested"), {recursive: true});
+    writeFileSync(join(source, "nested", "page.html"), "<template><p>Compiled</p></template>");
+    for (const declaration of [
+        null, [], "bad", {publish: null}, {publish: {}}, {integrity: "unsupported"},
+        ...[
+            [2], [""], ["/"], ["resource.txt"], ["/resource.txt", "/resource.txt"],
+            ["/resource.txt", "/RESOURCE.txt"], ["/Nested/a.txt", "/nested/b.txt"], ["/a/b", "/a"],
+            ["/missing.txt"], ["/nested"], ["/nested/"], ["/nested/page.html"], ["/RESOURCE.txt"],
+            ["/*"], ["/**/foo"], ["/{one,two}.js"], ["/[ab].js"], ["C:/users/asset.txt"], ["/C:/users/asset.txt"],
+            ["https://example.test/asset.txt"], ["//example.test/asset.txt"], ["url:asset.txt"], ["/foo?bar"], ["/foo#bar"],
+            ["/foo\\bar"], ["/foo//bar"], ["/./foo"], ["/foo/../bar"], ["/foo "], ["/foo."], ["/AUX.txt"],
+            ["/manifest.json"], ["/MODULE.ZIP"], ["/module.zip/nested.txt"]
+        ].map(publish => ({publish}))
+    ]) {
+        module(source, "demo", {}, {package: declaration});
+        assertPackFails(source, output, /package(?:\.publish)?/);
+    }
+    module(source, "demo", {another: {configUrl: "module:another:latest", package: {publish: []}}});
+    assertPackFails(source, output, /outside its owning definition/);
+    module(source, "demo", {}, {}, {xshell: {package: {}}});
+    assertPackFails(source, output, /outside its owning definition/);
+    const framework = join(root, "xshell");
+    mkdirSync(framework);
+    writeFileSync(join(framework, "manifest.jsonc"), JSON.stringify({xshell: {version: "1.0.0"}, modules: {demo: {package: {}}}}));
+    assertPackFails(framework, output, /outside its owning definition/);
+    assert.equal(existsSync(join(output, "index.json")), false);
+});
+
+test("Pack rejects redirected source and installed publication directories when links are available", t => {
+    const root = fixture(t), source = join(root, "demo"), output = join(root, "repository");
+    const external = join(root, "outside"), resource = join(source, "nested");
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    module(source, "demo", {}, {package: {publish: ["/nested/resource.txt"]}});
+    mkdirSync(external);
+    writeFileSync(join(external, "resource.txt"), "demo");
+    try {
+        symlinkSync(external, resource, linkType);
+    } catch (error) {
+        if (["EPERM", "EACCES", "ENOSYS"].includes(error.code)) return t.skip("Directory redirections are unavailable");
+        throw error;
+    }
+    assertPackFails(source, output, /redirected path/);
+    rmSync(resource);
+    mkdirSync(resource);
+    writeFileSync(join(resource, "resource.txt"), "demo");
+    const [manifest] = successfulPack(source, output);
+    const installed = join(dirname(manifest), "nested");
+    rmSync(installed, {recursive: true});
+    symlinkSync(external, installed, linkType);
+    const catalog = readFileSync(join(output, "index.json"));
+    assertPackFails(source, output, /unrecognized representation/);
+    assert.deepEqual(readFileSync(join(output, "index.json")), catalog);
+    assert.equal(readFileSync(join(external, "resource.txt"), "utf8"), "demo");
+});
+
+test("immutable generations reject missing, changed, and unexpected files before catalog replacement", t => {
+    const root = fixture(t), source = join(root, "demo"), output = join(root, "repository");
+    const other = join(root, "other");
+    module(source, "demo", {}, {package: {publish: ["/nested/resource.txt"]}});
+    module(other, "other");
+    mkdirSync(join(source, "nested"));
+    writeFileSync(join(source, "nested", "resource.txt"), "original");
+    const [manifest] = successfulPack(source, output);
+    const directory = dirname(manifest), published = join(directory, "nested", "resource.txt");
+    const extra = join(directory, "nested", "extra.txt"), extraDirectory = join(directory, "extra");
+    const catalog = readFileSync(join(output, "index.json"));
+    for (const [damage, restore, expected] of [
+        [() => rmSync(published), () => writeFileSync(published, "original"), /incomplete or unrecognized representation/],
+        [() => writeFileSync(published, "modified"), () => writeFileSync(published, "original"), /does not match its canonical ZIP entry/],
+        [() => writeFileSync(extra, "undeclared"), () => rmSync(extra), /incomplete or unrecognized representation/],
+        [() => mkdirSync(extraDirectory), () => rmSync(extraDirectory, {recursive: true}), /incomplete or unrecognized representation/]
+    ]) {
+        damage();
+        assertPackFails(source, output, expected);
+        assertPackFails(other, output, expected);
+        assert.deepEqual(readFileSync(join(output, "index.json")), catalog);
+        assert.equal(existsSync(join(output, "other")), false);
+        restore();
+    }
+    assert.deepEqual(successfulPack(source, output), [manifest]);
+    successfulPack(other, output);
+    assertCatalog(output, ["demo", "other"]);
+});
 
 test("the optional OIDC package preserves its native callback and pinned local browser modules", t => {
     const root = fixture(t), output = join(root, "repository");

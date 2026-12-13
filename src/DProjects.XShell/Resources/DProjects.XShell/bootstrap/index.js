@@ -830,7 +830,11 @@ async function main() {
         function normalizeManifest(value, module, declaringPath = "/manifest.json", manifestPath = []) {
             if (Array.isArray(value)) return value.map((item, index) => normalizeManifest(item, module, declaringPath, [...manifestPath, index]));
             if (value && typeof value === "object") {
-                return Object.fromEntries(Object.entries(value).map(([key, item]) => {
+                // Omit packaging metadata from the configuration copy before traversing its values.
+                const descriptor = manifestPath.length === 0 || manifestPath.length === 1 && manifestPath[0] === "xshell" ||
+                    manifestPath.length === 2 && manifestPath[0] === "modules" && typeof manifestPath[1] === "string";
+                const entries = Object.entries(value).filter(([key]) => key !== "package" || !descriptor);
+                return Object.fromEntries(entries.map(([key, item]) => {
                     // Framework display text and tags are literal values.
                     const frameworkText = manifestPath.length === 1 && manifestPath[0] === "xshell" &&
                         (key === "label" || key === "description" || key === "tags");

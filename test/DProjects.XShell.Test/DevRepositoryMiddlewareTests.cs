@@ -907,7 +907,10 @@ namespace DProjects.XShell.Test {
         public async Task VersionedResources_UsePhysicalFilesAndExistingCompilationStages() {
             // Verify that versioned resources use physical files and existing compilation stages.
             using var workspace = new TemporaryDirectory();
-            workspace.Write("resources/demo/manifest.jsonc", VersionedDescriptor);
+            workspace.Write("resources/demo/manifest.jsonc", """
+                { "modules": { "demo": { "version": "0.9.0", "package": { "publish": ["/pages/page.js"] },
+                    "defaults": { "page": { "renderEngine": "x" } } } } }
+                """);
             workspace.Write("resources/demo/pages/page.html",
                 "<template><p>Versioned</p></template><script type=\"module\">export default { contract: { tags: ['demo', 'navigation'] } };</script>");
             workspace.Write("resources/demo/styles/site.css", ".card { background: url('../image.png'); }");
@@ -923,7 +926,10 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal(200, descriptor.StatusCode);
             using var parsed = JsonDocument.Parse(descriptor.Text);
-            var files = parsed.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("files");
+            var owner = parsed.RootElement.GetProperty("modules").GetProperty("demo");
+            Assert.Equal("/pages/page.js", owner.GetProperty("package").GetProperty("publish")[0].GetString());
+            Assert.False(owner.TryGetProperty("assets", out _));
+            var files = owner.GetProperty("files");
             var pageMetadata = files.EnumerateArray().Single(file => file.GetProperty("path").GetString() == "/pages/page.html").GetProperty("resource");
             Assert.Equal(["demo", "navigation"], pageMetadata.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()).ToArray());
             Assert.DoesNotContain("\"files\"", File.ReadAllText(workspace.PathFor("resources/demo/manifest.jsonc")));
@@ -948,11 +954,32 @@ namespace DProjects.XShell.Test {
             Assert.Equal(0, descriptor.NextCalls + updatedDescriptor.NextCalls + descriptorHead.NextCalls + page.NextCalls + pageHead.NextCalls +
                 css.NextCalls + image.NextCalls);
         }
+        [Theory]
+        [InlineData("/_repositories/demo/manifest.json")]
+        [InlineData("/_repositories/demo/0.9.0.dev/manifest.json")]
+        [InlineData("/_repositories/index.json")]
+        public async Task DevelopmentRejectsInvalidPublicationDeclarations(string path) {
+            // Apply the authored publication contract at direct, versioned, and catalog entry points.
+            using var workspace = new TemporaryDirectory();
+            workspace.Write("resources/demo/manifest.jsonc", """
+                { "modules": { "demo": { "version": "0.9.0", "package": { "publish": ["/../file.txt"] } } } }
+                """);
+            var root = workspace.PathFor("resources");
+            if (path == "/_repositories/demo/manifest.json") {
+                var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => SendAsync(root, path));
+                Assert.Contains("package.publish", failure.Message);
+            } else {
+                var response = await SendAsync(root, path);
+                Assert.Equal(500, response.StatusCode);
+            }
+        }
         [Fact]
         public async Task VersionedFrameworkScripts_AndHeadUsePhysicalFiles() {
             // Verify that versioned framework scripts and HEAD use physical files.
             using var workspace = new TemporaryDirectory();
-            workspace.Write("resources/xshell/manifest.jsonc", "{ \"xshell\": { \"version\": \"0.9.0\" } }");
+            workspace.Write("resources/xshell/manifest.jsonc", """
+                { "xshell": { "version": "0.9.0", "package": { "publish": ["/bootstrap.js"] } } }
+                """);
             workspace.Write("resources/xshell/bootstrap.js", "bootstrap");
             workspace.Write("resources/xshell/sw.js", "worker");
             var root = workspace.PathFor("resources");
@@ -960,9 +987,14 @@ namespace DProjects.XShell.Test {
             var bootstrap = await SendAsync(root, "/_repositories/xshell/0.9.0.dev/bootstrap.js");
             var worker = await SendAsync(root, "/_repositories/xshell/0.9.0.dev/sw.js");
             var head = await SendAsync(root, "/_repositories/xshell/0.9.0.dev/bootstrap.js", HttpMethods.Head);
+            var descriptor = await SendAsync(root, "/_repositories/xshell/0.9.0.dev/manifest.json");
 
             Assert.Equal("bootstrap", bootstrap.Text);
             Assert.Equal("worker", worker.Text);
+            using var parsed = JsonDocument.Parse(descriptor.Text);
+            var owner = parsed.RootElement.GetProperty("xshell");
+            Assert.Equal("/bootstrap.js", owner.GetProperty("package").GetProperty("publish")[0].GetString());
+            Assert.False(owner.TryGetProperty("assets", out _));
             Assert.Equal(200, head.StatusCode);
             Assert.Empty(head.Body);
             Assert.Equal(bootstrap.Body.Length, head.Headers.ContentLength);
