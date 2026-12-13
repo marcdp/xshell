@@ -213,7 +213,7 @@ test("a provider can resolve an instrumented service during initialization and i
 });
 
 test("provider contributions compose, preserve module ownership and delegate original arguments once initialized", async () => {
-    const config = composeLogger("/custom", {"/custom": {implementation: "/providers/selected.js",
+    const config = composeLogger("literal:/custom", {"/custom": {implementation: "/providers/selected.js",
         options: {endpoint: "app:/api/logs", nested: {enabled: true, source: "module"}}}},
     {"/custom": {options: {endpoint: "app:/api/application/logs", nested: {source: "app"}}}},
     {["__proto__"]: {implementation: "./providers/unused.js"}});

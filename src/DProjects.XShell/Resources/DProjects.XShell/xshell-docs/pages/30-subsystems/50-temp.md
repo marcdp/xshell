@@ -60,6 +60,8 @@ are reserved. A nonempty registry must contain the configured default. Choose a 
 An unknown provider produces an error for each requested file.
 
 Temp resolves implementations through the ESM Resolver and Loader. The built-in reference resolves against the selected framework assets.
+When writing that registration in a manifest, use `"literal:/providers/temp-http.js"` for the built-in reference and
+`"literal:/api/temp"` for an origin-relative endpoint URL. The effective options and host overrides use the values shown above.
 Custom implementations can use module-relative asset references in an authored manifest or an `esm:` locator registered with the Resolver.
 They default-export a class with a static `optionsSchema`, a constructor receiving the service dependencies and validated options,
 and asynchronous `upload(file, onProgress)` and `getAbsoluteUrl(reference)` methods. The provider returns an unqualified logical reference.
@@ -149,6 +151,10 @@ The HTTP provider uses up to three attempts for parts and completion on transien
 part response is ambiguous, it checks status for acceptance before resending. Initialization runs once because a lost response may have already
 created a session. If a known session fails, the client attempts cancellation and preserves the original error. An abandoned session expires
 automatically. Applications cannot pause or resume a default-client upload across reloads. Direct HTTP clients can recover with a saved capability.
+
+Capabilities discovery, initialization, status, cancellation, and individual part uploads each have a 60-second timeout. Each completion attempt
+has a 10-minute timeout to allow for waiting, consolidation, hashing, and publication. Completion retries reuse the same upload ID. External
+proxies or hosting infrastructure may impose shorter limits.
 
 HTTP completion returns a plain-text URI with an independent file GUID. The client adds provider qualification after receiving it.
 

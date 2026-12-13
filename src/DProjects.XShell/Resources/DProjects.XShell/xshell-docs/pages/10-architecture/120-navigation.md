@@ -235,7 +235,7 @@ After reverse route generation, path mode prepends `App.BasePath` directly. With
                 "contract": "navigation",
                 "implementation": "/services/navigation.js",
                 "lifetime": "singleton",
-                "options": { "mode": "path", "globalPrefix": "/global" }
+                "options": { "mode": "path", "globalPrefix": "literal:/global" }
             }
         }
     }

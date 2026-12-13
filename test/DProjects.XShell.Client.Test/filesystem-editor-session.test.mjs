@@ -92,11 +92,13 @@ test("a module contributes filesystem provider presentation metadata and its own
     // Keep literal display metadata and resolve the implementation relative to its declaring module.
     const framework = normalizeModule("xshell", "/framework", {xshell: {resolver: {esm: {xshell: {src: "/index.js"}}}}});
     const filesystem = normalizeModule("x-filesystem", filesystemAssets, manifest);
-    const descriptor = {label: "/ Shared filesystem", icon: "contributor-storage", description: "/ Shared workspace", implementation: "/filesystem-provider.mjs"};
+    const descriptor = {label: "literal:/ Shared filesystem", icon: "contributor-storage",
+        description: "literal:/ Shared workspace", implementation: "/filesystem-provider.mjs"};
     const contributor = normalizeModule("contributor", "/test/DProjects.XShell.Client.Test/fixtures", {
         modules: {contributor: {}}, xshell: {services: {filesystems: {options: {providers: {external: descriptor}}}}}
     }, {"x-filesystem": true});
-    const expected = {...descriptor, implementation: `${contributor.assetsPath}/filesystem-provider.mjs`};
+    const expected = {label: "/ Shared filesystem", icon: "contributor-storage",
+        description: "/ Shared workspace", implementation: `${contributor.assetsPath}/filesystem-provider.mjs`};
     assert.deepEqual({...contributor.manifest.xshell.services.filesystems.options.providers.external}, expected);
     const config = mergeManifests([framework, filesystem, contributor], contributor);
     const {options} = config.xshell.services.filesystems;
@@ -107,7 +109,7 @@ test("a module contributes filesystem provider presentation metadata and its own
     const {filesystems} = await createRuntime(options);
     const [external, ...builtIn] = await filesystems.listProviders();
     assert.deepEqual([external.id, external.label, external.icon, external.description], [
-        "external", descriptor.label, descriptor.icon, descriptor.description
+        "external", expected.label, expected.icon, expected.description
     ]);
     config.app = {baseUrl: repository.href};
     fillResolverRules(config);

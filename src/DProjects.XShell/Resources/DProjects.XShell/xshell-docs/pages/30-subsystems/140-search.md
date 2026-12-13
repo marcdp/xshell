@@ -83,7 +83,8 @@ Modules contribute providers through the existing Service options composition me
 Provider IDs are the keys below `providers`. `label` and `implementation` are required. `description`, `icon`, `prefixes`, provider-specific
 `options`, and `mode` are optional. The mode defaults to `default`. Each prefix must be a non-empty string without whitespace, and case-insensitive
 duplicates within one provider are invalid. A module can declare several aliases for a provider, as shown by `catalog:` and `cat:`, and
-different providers can share a prefix. Bootstrap preserves the prefixes as literal text and normalizes the declaring module's implementation path.
+different providers can share a prefix. In a manifest, use `"literal:/"`, `"literal:./"`, or `"literal:app:"` for aliases that would otherwise
+resolve as URLs. An alias such as `"catalog:"` already survives normalization. The implementation path resolves against the declaring module.
 Ordinary manifest merging composes the contribution into `xshell.services.search.options`.
 
 Provider implementations follow `providers/<domain>-<provider>.js`. The directory identifies the architectural role, while the filename identifies

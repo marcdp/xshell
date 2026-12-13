@@ -6,7 +6,9 @@ export default class TempHttp {
     static #protocolVersion = "2.0.0";
     static #capabilitiesLifetime = 60_000;
     static #attempts = 3;
-    static #timeout = 60_000;
+    static #requestTimeout = 60_000;
+    static #partTimeout = 60_000;
+    static #completionTimeout = 600_000;
 
     // options schema
     static optionsSchema = {
@@ -82,7 +84,7 @@ export default class TempHttp {
             }
 
             // Completion is idempotent and its response remains the application's result.
-            const result = await this.#retry(() => this.#request(url + "/complete", "POST", id));
+            const result = await this.#retry(() => this.#request(url + "/complete", "POST", id, undefined, TempHttp.#completionTimeout));
             report(file.size, true);
             return result;
         } catch (error) {
@@ -110,7 +112,7 @@ export default class TempHttp {
         }).finally(() => { this.#capabilitiesPending = undefined; });
         return await this.#capabilitiesPending;
     }
-    async #request(url, method, id, input) {
+    async #request(url, method, id, input, timeout = TempHttp.#requestTimeout) {
         // Keep session capabilities in headers and reject redirects on control requests.
         const headers = {};
         if (id) headers["X-Upload-Id"] = id;
@@ -118,7 +120,7 @@ export default class TempHttp {
         let response, text;
         try {
             response = await fetch(url, {method, headers, body: input ? JSON.stringify(input) : undefined,
-                cache: "no-store", redirect: "error", signal: AbortSignal.timeout(TempHttp.#timeout)});
+                cache: "no-store", redirect: "error", signal: AbortSignal.timeout(timeout)});
             if (response.ok) text = await response.text();
         } catch {
             throw Object.assign(new Error("Upload failed"), {transient: true});
@@ -141,7 +143,7 @@ export default class TempHttp {
                 xhr.addEventListener(event, () => reject(Object.assign(new Error("Upload failed"), {transient: true})));
             }
             xhr.open("PUT", url);
-            xhr.timeout = TempHttp.#timeout;
+            xhr.timeout = TempHttp.#partTimeout;
             xhr.setRequestHeader("X-Upload-Id", id);
             xhr.setRequestHeader("Content-Type", "application/octet-stream");
             xhr.send(part);

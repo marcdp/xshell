@@ -53,6 +53,17 @@ function initialized(id, partSize, size) {
     return Response.json({id, partSize, partCount: Math.ceil(size / partSize), expiration}, {status: 201});
 }
 
+function mockTimeouts(t) {
+    // Record the timeout attached to each request without starting a browser timer.
+    const timeouts = new WeakMap();
+    t.mock.method(AbortSignal, "timeout", duration => {
+        const {signal} = new AbortController();
+        timeouts.set(signal, duration);
+        return signal;
+    });
+    return timeouts;
+}
+
 test("Temp applies one protocol to concurrent empty, single-part and multi-part files with ordered results", async t => {
     const ids = { "large.bin": firstId, "small.txt": secondId, "empty.txt": "c".repeat(64) };
     const seen = new Map(), progress = [], finished = [];
@@ -106,9 +117,13 @@ test("Temp applies one protocol to concurrent empty, single-part and multi-part 
 
 test("Temp resolves ambiguous parts through status, retries safely and withholds 100% until completion succeeds", async t => {
     const attempts = [0, 0], progress = [];
-    let probes = 0, completed = 0;
-    installTransport(t, async (url, {method, headers}) => {
-        if (url === endpoint && method === "POST") return initialized(firstId, 3, 5);
+    const timeouts = mockTimeouts(t), completions = [];
+    let probes = 0, initializations = 0;
+    installTransport(t, async (url, {method, headers, signal}) => {
+        if (url === endpoint && method === "POST") {
+            initializations++;
+            return initialized(firstId, 3, 5);
+        }
         assert.equal(headers["X-Upload-Id"], firstId);
         if (method === "GET") {
             assert.equal(url, endpoint);
@@ -116,7 +131,8 @@ test("Temp resolves ambiguous parts through status, retries safely and withholds
         }
         assert.equal(url, endpoint + "/complete");
         assert.equal(progress.some(event => event.percent === 100), false);
-        if (++completed === 1) throw new TypeError("response lost");
+        completions.push([headers["X-Upload-Id"], timeouts.get(signal)]);
+        if (completions.length === 1) throw new DOMException("Completion timed out", "TimeoutError");
         return new Response("temp:/unchanged", {status: 201});
     }, (xhr, body) => {
         const index = Number(xhr.url.at(-1)) - 1;
@@ -133,9 +149,41 @@ test("Temp resolves ambiguous parts through status, retries safely and withholds
     const temp = new TempHttp({}, {url: "/host/temp"});
     assert.equal(await temp.upload(new File(["abcde"], "retry.txt"), event => progress.push(event)), "temp:/unchanged");
     assert.deepEqual(attempts, [1, 2]);
-    assert.equal(completed, 2);
+    assert.equal(initializations, 1);
+    assert.deepEqual(completions, [[firstId, 600_000], [firstId, 600_000]]);
     assert.deepEqual(progress.map(event => event.loaded), [3, 5, 5]);
     assert.equal(progress.at(-1).percent, 100);
+});
+
+test("Temp keeps operation timeouts separate and preserves a terminal completion error after cancellation", async t => {
+    const timeouts = mockTimeouts(t), requests = [], partTimeouts = [], progress = [];
+    const control = (url, {method, headers, signal}) => {
+        requests.push([url, method, headers["X-Upload-Id"], timeouts.get(signal)]);
+        if (url === mount + "/capabilities") return capabilities();
+        if (url === endpoint && method === "POST") return initialized(firstId, 1, 1);
+        if (url === endpoint && method === "GET") return Response.json({state: "pending", acceptedParts: [1]});
+        if (method === "DELETE") return new Response(null, {status: 409, statusText: "Conflict"});
+        return new Response(null, {status: 504, statusText: "Gateway Timeout"});
+    };
+    control.capabilities = true;
+    installTransport(t, control, (xhr, body) => {
+        partTimeouts.push(xhr.timeout);
+        xhr.progress(body.size);
+        xhr.dispatchEvent(new Event("timeout"));
+    });
+
+    const temp = new TempHttp({}, {url: mount});
+    await assert.rejects(temp.upload(new File(["x"], "slow.txt"), event => progress.push(event)),
+        {message: "HTTP 504: Gateway Timeout"});
+    assert.deepEqual(requests, [
+        [mount + "/capabilities", "GET", undefined, 60_000],
+        [endpoint, "POST", undefined, 60_000],
+        [endpoint, "GET", firstId, 60_000],
+        ...Array.from({length: 3}, () => [endpoint + "/complete", "POST", firstId, 600_000]),
+        [endpoint, "DELETE", firstId, 60_000]
+    ]);
+    assert.deepEqual(partTimeouts, [60_000]);
+    assert.deepEqual(progress.map(event => event.percent), [99.99]);
 });
 
 test("Temp bounds retries, keeps individual errors and attempts cancellation only when it has a capability", async t => {

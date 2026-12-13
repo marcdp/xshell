@@ -171,10 +171,13 @@ test("repository indexes select the root and dependencies before bootstrapping e
     const rootUrl = new URL("app/1.0.0/manifest.json", repositoryUrl).href;
     const rootManifest = docs.get(rootUrl);
     rootManifest.modules.app.configUrl = "https://unused.test/manifest.jsonc";
-    rootManifest.xshell = { services: { temp: { implementation: "/services/custom-temp.js", options: {providers: {
-        sharedHttp: {implementation: "/providers/temp-http.js"},
-        custom: {implementation: "/providers/custom.js"}
-    }} } } };
+    const dependencyManifest = docs.get(new URL("left/1.2.0/manifest.json", repositoryUrl).href);
+    dependencyManifest.xshell = { services: { reports: { options: {
+        left: { path: "literal:/reports/queue", src: "/pages/report.js" }
+    } } } };
+    rootManifest.xshell = { services: { reports: { options: {
+        root: { path: "literal:/reports/queue", src: "/pages/report.js" }
+    } } } };
     const { config, errors, calls, imported } = await start(docs);
     assert.deepEqual(errors, []);
     assert.deepEqual(plain(config.app), {
@@ -191,10 +194,12 @@ test("repository indexes select the root and dependencies before bootstrapping e
     assert.equal(calls.includes("https://unused.test/manifest.jsonc"), false);
     assert.equal(config.xshell.assets.basePath, "/_assets");
     assert.equal(config.xshell.assets.path, "/_assets/xshell/0.9.0.dev");
-    assert.equal(config.xshell.services.temp.implementation, "/_assets/app/1.0.0.dev/services/custom-temp.js");
+    assert.equal(config.xshell.services.navigation.options.globalPrefix, "/global");
     assert.equal(config.xshell.services.temp.options.providers.default.options.url, "/app/api/temp");
-    assert.equal(config.xshell.services.temp.options.providers.sharedHttp.implementation, "/providers/temp-http.js");
-    assert.equal(config.xshell.services.temp.options.providers.custom.implementation, "/_assets/app/1.0.0.dev/providers/custom.js");
+    assert.deepEqual(plain(config.xshell.services.reports.options), {
+        left: { path: "/reports/queue", src: "/_assets/left/1.2.0.dev/pages/report.js" },
+        root: { path: "/reports/queue", src: "/_assets/app/1.0.0.dev/pages/report.js" }
+    });
     assert.deepEqual(plain(config.modules.app.files), [
         { path: "/_assets/app/1.0.0.dev/pages/index.js", size: 12, hash: "page", resource: { type: "page", title: "/literal" } }
     ]);
@@ -897,8 +902,10 @@ test("bootstrap keeps authored percent escapes distinct from literal Resolver pl
     const config = normalizeManifest({xshell: {resolver: {asset: {
         "relative:{name}": {src: "/icons/{name}/%7Bname%7d.svg?name={name}#preview"},
         "app:{name}": {src: "app:/icons/%7Bname%7D/{name}.svg"},
-        "remote:{name}": {src: "url:./icons/%7Bname%7D/{name}.svg"}
+        "remote:{name}": {src: "url:./icons/%7Bname%7D/{name}.svg"},
+        "literal:{name}": {src: "literal:/icons/%7Bname%7D/{name}.svg"}
     }}}}, module, baseUrl);
+    assert.equal(config.xshell.resolver.asset["literal:{name}"].src, "/icons/%7Bname%7D/{name}.svg");
     config.app = {baseUrl};
     const resolver = new Resolver({config});
     const relative = resolver.resolve("asset:relative:$& icon");
@@ -906,6 +913,7 @@ test("bootstrap keeps authored percent escapes distinct from literal Resolver pl
     assert.equal(relative.url, baseUrl + "_assets/sample/1.0.hash/icons/$&%20icon/%7Bname%7d.svg?name=$&%20icon#preview");
     assert.equal(resolver.resolve("asset:app:check").url, baseUrl + "icons/%7Bname%7D/check.svg");
     assert.equal(resolver.resolve("asset:remote:check").url, "https://repo.test/sample/icons/%7Bname%7D/check.svg");
+    assert.equal(resolver.resolve("asset:literal:check").path, "/icons/%7Bname%7D/check.svg");
 });
 
 test("authored HTTP and DataSet rules retain their existing locator semantics", async () => {

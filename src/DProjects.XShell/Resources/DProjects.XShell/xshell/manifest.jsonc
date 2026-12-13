@@ -155,7 +155,7 @@
                 "lifetime": "singleton",
                 "options": {
                     "mode": "path",
-                    "globalPrefix": "/global"
+                    "globalPrefix": "literal:/global"
                 }
             },
             "profiles": {

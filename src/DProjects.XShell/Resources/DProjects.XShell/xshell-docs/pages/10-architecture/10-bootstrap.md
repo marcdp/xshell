@@ -157,9 +157,13 @@ The host currently fixes the effective virtual base to `/_assets`; it does not d
 generations use the full 64-character lowercase hexadecimal SHA-256 hash from the selected version entry in the repository index. The published
 manifest must carry the same hash.
 
-Manifest values are normalized recursively. `app:` resolves below the application base URL, `url:` resolves against the selected manifest URL,
-absolute schemes remain unchanged, `/` starts at the owning generation's virtual root, and `./` or `../` resolve from the declaring logical path
-without escaping that root. Ordinary strings are unchanged.
+Before composition, Bootstrap recursively [normalizes manifest values](../50-specifications/module.md#configuration-url-expressions).
+`app:` resolves below the application base URL, `url:` resolves against the selected manifest URL, `/` starts at the owning generation's virtual
+root, and `./` or `../` resolve from the declaring logical path within that root. Absolute URLs and ordinary strings retain their values.
+
+Normalization depends on the authored value and its declaring module. A leading `literal:` is removed once before any URL or Resolver template
+processing, so service options such as `literal:/global` arrive as `/global`. Bootstrap preserves framework display text and tags, module engine
+defaults, and generated inventory resource metadata directly. Host overrides are applied later and use effective configuration values.
 
 Merge behavior is deterministic:
 

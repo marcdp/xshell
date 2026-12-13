@@ -145,17 +145,26 @@ and [ADR-0008](../60-adr/0008-user-installed-modules.md).
 
 ## Configuration URL expressions
 
-Bootstrap recursively normalizes recognized strings in a selected manifest:
+Bootstrap recursively normalizes configuration values in each selected manifest before composition. The prefix of a string determines its
+interpretation independently of the service or provider receiving the value.
 
-- `app:` resolves below the application base URL;
-- `url:` resolves against the selected physical manifest URL;
-- `/` resolves from the owning module's virtual generation root;
-- `./` and `../` resolve from the declaring logical path without escaping that root;
-- absolute schemes remain unchanged; and
-- other strings remain unchanged.
+| Authored form | Interpretation |
+| --- | --- |
+| `/path` | Resolve from the declaring module's virtual generation root. |
+| `./path`, `../path` | Resolve from the declaring logical resource or its parent directory, within that generation. |
+| `app:/path` | Resolve below the application base URL. |
+| `url:./path` | Resolve against the selected physical manifest URL. |
+| `literal:value` | Strip the first prefix and keep the remainder verbatim. |
+| Absolute URLs and other strings | Keep the authored value. |
 
-This means `configUrl`, `assets.url`, and `assets.path` describe different addressing layers. Runtime module resources normally use the virtual
-`assets.path`, not the physical manifest or asset-container URL.
+Use `literal:` when an authored option looks like a resource URL but represents text, such as `literal:/global` for a navigation prefix.
+`literal:` alone yields an empty string, and `literal:literal:/example` yields `literal:/example`. Whitespace, braces, and percent escapes
+in the remainder survive verbatim. Service implementations receive the resulting values.
+
+The convention applies to authored values that go through URL normalization, including nested object and array values. Property names,
+framework display text and tags, module engine defaults, and generated `files[].resource` metadata retain their values directly.
+Generated inventory paths still resolve into the generation's virtual namespace. Host overrides, runtime values, and module source code use
+their own rules. Structural descriptor fields such as the owning definition's `assets.url` also retain their own validation requirements.
 
 ## Inventories and conventional resources
 

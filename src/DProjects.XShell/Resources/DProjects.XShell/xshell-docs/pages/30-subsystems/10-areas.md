@@ -126,8 +126,8 @@ order after the static items. A source starting with `/` names an inventory dire
 
 An inventory source accepts an optional Area-relative `path` prefix and boolean `default` for its generated root. In the `/main` Area, the
 example generates roots at `/main/customers` and `/main/inventory`, and descendants such as `/main/customers/help` and `/main/inventory/help`.
-Leading and trailing slashes on the prefix are optional. Bootstrap preserves the authored prefix as text and normalizes the `source` resource
-path against its module. An omitted or empty prefix uses the Area root. An omitted `default` keeps the root eligible for home selection,
+Leading and trailing slashes on the prefix are optional. Use `"literal:/customers"` to author a leading slash in a manifest. The `source` resource
+path resolves against its module. An omitted or empty prefix uses the Area root. An omitted `default` keeps the root eligible for home selection,
 with the first eligible destination winning in menu order. Set `default: false` to skip the default search for that root. It remains
 eligible for the ordinary home fallback. Registered source references accept `id` and `source`.
 

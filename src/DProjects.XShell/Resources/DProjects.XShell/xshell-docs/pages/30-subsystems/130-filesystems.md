@@ -121,7 +121,8 @@ Identity or Connection is removed fail until the reference can be resolved again
 
 ### Declarative definitions
 
-Set `xshell.services.filesystems.options.definitions` in application configuration. The object key supplies the name.
+Set `xshell.services.filesystems.options.definitions` in the application manifest. The object key supplies the name. Use `literal:` to preserve a
+rooted server path in the provider's options.
 
 ~~~json
 {
@@ -133,7 +134,7 @@ Set `xshell.services.filesystems.options.definitions` in application configurati
                         "documents": {
                             "provider": "https",
                             "connection": "work:company-files",
-                            "options": {"host": "files.example.com", "path": "/documents"}
+                            "options": {"host": "files.example.com", "path": "literal:/documents"}
                         },
                         "local": {"provider": "opfs"}
                     }

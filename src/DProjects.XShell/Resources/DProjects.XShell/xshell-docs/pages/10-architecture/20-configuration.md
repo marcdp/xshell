@@ -165,14 +165,15 @@ Bootstrap recursively normalizes recognized string forms in each selected manife
 | `url:./foo` | Against the selected physical manifest URL. |
 | `/foo` | From the owning module generation's virtual root. |
 | `./foo`, `../foo` | From the declaring logical path inside the generation; escaping the generation root is rejected. |
+| `literal:foo` | Remove the first prefix and preserve the remainder verbatim. |
 | Absolute scheme | Left unchanged. |
 | Other string | Left unchanged. |
 
 `url:` therefore normally creates an absolute physical URL, while `/`, `./`, and `../` create application-relative virtual Paths. Object property
 names are not normalized.
 
-`xshell.services.navigation.options.globalPrefix` is preserved as a literal application-relative path. For example, `/global` remains `/global`
-when declared by the framework or overridden by an application manifest.
+The same value rules apply to every service's options. In an authored manifest, set `xshell.services.navigation.options.globalPrefix` to
+`"literal:/global"` to supply the application-relative path `/global` before composition. See [manifest URL expressions](../50-specifications/module.md#configuration-url-expressions).
 
 ## Merge and precedence
 

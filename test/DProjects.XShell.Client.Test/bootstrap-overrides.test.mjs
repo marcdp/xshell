@@ -162,7 +162,7 @@ test("manifests merge normalized Area route targets in ordinary configuration or
 
 test("menu configuration follows generic value-driven path semantics", () => {
     const definition = { xshell: { services: { menus: { options: { definitions: {
-        navigation: { sources: [{ source: "/pages/navigation", path: "/friendly/navigation/", default: false }] },
+        navigation: { sources: [{ source: "/pages/navigation", path: "literal:/friendly/navigation/", default: false }] },
         tools: { sources: [{ source: "/pages/tools" }] },
         arbitraryMenu123: { sources: [{ source: "/pages/custom" }] },
         registered: { sources: [{ source: "customer-pages" }] },
@@ -171,12 +171,8 @@ test("menu configuration follows generic value-driven path semantics", () => {
             children: [{ label: "Detail", path: "/reports/detail", href: "./pages/detail.js", class: "/literal-class" }]
         }] }
     } } } } }, params: { metadata: { path: "/metadata" }, sample: { href: "/sample", url: "ordinary-url" } } };
-    // Exercise the path normalization functions scoped to the active bootstrap.
-    const normalize = bootstrapSource.match(/^        function normalizeUrl\([\s\S]*?^        \}\r?\n        function normalizeManifest\([\s\S]*?^        \}/m)[0];
-    const module = plain(vm.runInNewContext(`${normalize}\nnormalizeManifest(definition, owner)`, {
-        URL, definition, appBaseUrl: "https://example.test/app/",
-        owner: { assetsPath: "/_assets/x/1.0.0.dev", manifestUrl: "https://example.test/modules/x/manifest.json" }
-    }));
+    const owner = { assetsPath: "/_assets/x/1.0.0.dev", manifestUrl: "https://example.test/modules/x/manifest.json" };
+    const module = plain(normalizeManifest(definition, owner, "https://example.test/app/"));
 
     const menus = module.xshell.services.menus.options.definitions;
     assert.deepEqual(menus.navigation.sources[0], {
@@ -200,55 +196,41 @@ test("menu configuration follows generic value-driven path semantics", () => {
     });
 });
 
-test("manifest normalization keeps Navigation's global prefix application-relative", () => {
-    const normalize = bootstrapSource.match(/^        function normalizeUrl\([\s\S]*?^        \}\r?\n        function normalizeManifest\([\s\S]*?^        \}/m)[0];
-    for (const [name, globalPrefix] of [["xshell", "/global"], ["x-demo", "/tools/workbench"]]) {
-        const assetPath = `/_assets/${name}/0.9.0.dev`;
-        const owner = { assetsPath: assetPath, manifestUrl: `https://example.test/modules/${name}/manifest.json` };
-        const definition = { xshell: { services: {
-            navigation: { implementation: "/services/navigation.js", options: { globalPrefix } },
-            other: { options: { globalPrefix: "/resource.js" } }
-        } } };
-        const config = vm.runInNewContext(`${normalize}\nnormalizeManifest(definition, owner)`, {
-            URL, definition, owner, appBaseUrl: "https://example.test/prefix/"
-        });
-
-        // Construct Areas with the namespace supplied by bootstrap before XShell starts.
-        config.xshell.assets = { basePath: "/_assets" };
-        config.modules = {};
-        const areas = new Areas({ config, bus: new EventTarget() }, { default: null, definitions: {} });
-        assert.equal(areas.globalPrefix, globalPrefix);
-        assert.equal(config.xshell.services.navigation.implementation, assetPath + "/services/navigation.js");
-        assert.equal(config.xshell.services.other.options.globalPrefix, assetPath + "/resource.js");
-    }
+test("manifest values normalize identically under unrelated services and arbitrary providers", () => {
+    const owner = { assetsPath: "/_assets/orders/1.0.0.dev", manifestUrl: "https://repo.test/orders/manifest.json" };
+    const provider = {
+        implementation: "/providers/custom.js", label: "literal:/Orders", description: "literal: \t{orders} %7B%2f\n ",
+        prefixes: ["literal:/", "literal:./", "literal:../", "literal:app:", "literal:url:", "literal:literal:/example", "literal:", "page:"],
+        options: { links: ["/root.js", "./next.js", "../parent.js", "app:/api/orders", "url:./icons/order.svg", "https://other.test/x", null, 3] }
+    };
+    const manifest = { xshell: { services: {
+        ledger: { contract: "ledger-api", options: { providers: { entries: provider } } },
+        calendar: { contract: "calendar-api", options: { providers: { dates: provider } } }
+    } } };
+    const { ledger, calendar } = normalizeManifest(manifest, owner, "https://example.test/app/", "/nested/manifest.json").xshell.services;
+    const expected = {
+        implementation: owner.assetsPath + "/providers/custom.js", label: "/Orders", description: " \t{orders} %7B%2f\n ",
+        prefixes: ["/", "./", "../", "app:", "url:", "literal:/example", "", "page:"],
+        options: { links: [owner.assetsPath + "/root.js", owner.assetsPath + "/nested/next.js", owner.assetsPath + "/parent.js",
+            "https://example.test/app/api/orders", "https://repo.test/orders/icons/order.svg", "https://other.test/x", null, 3] }
+    };
+    assert.deepEqual(ledger.options.providers.entries, expected);
+    assert.deepEqual(calendar.options.providers.dates, expected);
 });
 
-test("generated resource metadata and Search provider prefixes remain literal", () => {
-    const metadata = { type: "page", title: "/Getting Started", description: "app: configuration guide", icon: "x-settings" };
-    const prefixes = ["/", "./", "app:", "url:", "page:"];
+test("inventory paths normalize while generated resource metadata remains verbatim", () => {
+    const metadata = { type: "page", title: "/Getting Started", description: "literal:app: configuration guide", icon: "x-settings" };
     const definition = {
-        xshell: {
-            files: [{ path: "/framework.js", size: 12, hash: "framework", resource: metadata }],
-            services: { search: { options: { providers: { custom: { implementation: "/providers/search-custom.js", prefixes } } } } }
-        },
+        xshell: { files: [{ path: "/framework.js", size: 12, hash: "framework", resource: metadata }] },
         modules: { x: { files: [{ path: "/pages/index.js", size: 123, hash: "module", resource: metadata }] } },
         unrelated: { path: "/ordinary.js", size: 1, hash: "ordinary", resource: { title: "/Normalize me" }, prefixes: ["/ordinary.js"] }
     };
-    const normalize = bootstrapSource.match(/^        function normalizeUrl\([\s\S]*?^        \}\r?\n        function normalizeManifest\([\s\S]*?^        \}/m)[0];
-    const module = plain(vm.runInNewContext(`${normalize}\nnormalizeManifest(definition, owner)`, {
-        URL, definition, appBaseUrl: "https://example.test/app/",
-        owner: { assetsPath: "/_assets/x/1.0.0.dev", manifestUrl: "https://example.test/modules/x/manifest.json" }
-    }));
+    const module = normalizeManifest(definition, { assetsPath: "/_assets/x/1.0.0.dev" });
 
-    assert.equal(module.xshell.files[0].path, "/_assets/x/1.0.0.dev/framework.js");
-    assert.deepEqual(module.xshell.files[0].resource, metadata);
-    assert.equal(module.modules.x.files[0].path, "/_assets/x/1.0.0.dev/pages/index.js");
-    assert.deepEqual(module.modules.x.files[0].resource, metadata);
+    assert.deepEqual(module.xshell.files[0], { ...definition.xshell.files[0], path: "/_assets/x/1.0.0.dev/framework.js" });
+    assert.deepEqual(module.modules.x.files[0], { ...definition.modules.x.files[0], path: "/_assets/x/1.0.0.dev/pages/index.js" });
     assert.equal(module.unrelated.resource.title, "/_assets/x/1.0.0.dev/Normalize%20me");
     assert.deepEqual(module.unrelated.prefixes, ["/_assets/x/1.0.0.dev/ordinary.js"]);
-    assert.deepEqual(module.xshell.services.search.options.providers.custom, {
-        implementation: "/_assets/x/1.0.0.dev/providers/search-custom.js", prefixes
-    });
 });
 
 function apply(config, entries) {
@@ -284,12 +266,13 @@ test("multiple overrides are applied in metadata order", () => {
         "xshell:services.navigation.options.mode": '"hash"',
         "xshell:services.areas.options.definitions.shop.routes": JSON.stringify(routes),
         "xshell:flags.enabled": "true",
-        "xshell:flags.values": "[1,2]"
+        "xshell:flags.values": "[1,2]",
+        "xshell:flags.label": '"literal:/host"'
     });
 
     assert.deepEqual(plain(config.xshell), {
         services: { navigation: { options: { mode: "hash" } }, areas: { options: { definitions: { shop: { routes } } } } },
-        flags: { enabled: true, values: [1, 2] }
+        flags: { enabled: true, values: [1, 2], label: "literal:/host" }
     });
 });
 

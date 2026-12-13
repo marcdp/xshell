@@ -807,7 +807,11 @@ async function main() {
         const assetsBasePath = "/_assets";
         const environment = meta("xshell:app.environment");
         function normalizeUrl(value, module, declaringPath = "/manifest.json", restoreBracesInUrl = true) {
+            // Return literal text before interpreting any URL syntax.
             if (typeof value !== "string") return value;
+            if (value.startsWith("literal:")) return value.slice(8);
+
+            // Resolve application, physical manifest, and virtual module URLs.
             const restoreBraces = url => restoreBracesInUrl ? url.replace(/%7B/gi, "{").replace(/%7D/gi, "}") : url;
             if (value.startsWith("app:")) {
                 const root = new URL(appBaseUrl);
@@ -837,34 +841,13 @@ async function main() {
                         manifestPath.length === 3 && manifestPath[0] === "xshell" && manifestPath[1] === "files" && Number.isInteger(manifestPath[2]) ||
                         manifestPath.length === 4 && manifestPath[0] === "modules" && typeof manifestPath[1] === "string" &&
                             manifestPath[2] === "files" && Number.isInteger(manifestPath[3]));
-                    // Search prefixes are literal text even when an alias looks like a URL.
-                    const searchPrefixes = key === "prefixes" && manifestPath.length === 6 && manifestPath[0] === "xshell" &&
-                        manifestPath[1] === "services" && manifestPath[2] === "search" && manifestPath[3] === "options" && manifestPath[4] === "providers";
-                    // Provider labels and descriptions are literal display text.
-                    const providerText = (key === "label" || key === "description") && manifestPath.length === 6 && manifestPath[0] === "xshell" &&
-                        manifestPath[1] === "services" && ["filesystems", "identities"].includes(manifestPath[2]) &&
-                        manifestPath[3] === "options" && manifestPath[4] === "providers";
-                    // This built-in Temp provider reference belongs to the selected framework.
-                    const builtinTemp = key === "implementation" && item === "/providers/temp-http.js" && manifestPath.length === 6 &&
-                        manifestPath[0] === "xshell" && manifestPath[1] === "services" && manifestPath[2] === "temp" &&
-                        manifestPath[3] === "options" && manifestPath[4] === "providers";
-                    // The global navigation prefix belongs to the application URL, independent of the declaring module.
-                    const globalPrefix = key === "globalPrefix" && manifestPath.length === 4 && manifestPath[0] === "xshell" &&
-                        manifestPath[1] === "services" && manifestPath[2] === "navigation" && manifestPath[3] === "options";
-                    // Inventory menu prefixes are Area-relative paths. The source resource still normalizes against the module.
-                    const inventoryPrefix = key === "path" && manifestPath.length === 8 && manifestPath[0] === "xshell" &&
-                        manifestPath[1] === "services" && manifestPath[2] === "menus" && manifestPath[3] === "options" &&
-                        manifestPath[4] === "definitions" && manifestPath[6] === "sources" && Number.isInteger(manifestPath[7]);
-                    // Logger selection is a literal dictionary key even when it looks like a URL.
-                    const loggerProvider = key === "provider" && manifestPath.length === 4 && manifestPath[0] === "xshell" &&
-                        manifestPath[1] === "services" && manifestPath[2] === "logger" && manifestPath[3] === "options";
-                    return [key, frameworkText || moduleDefaults || inventoryResource || searchPrefixes || providerText || builtinTemp || globalPrefix || inventoryPrefix || loggerProvider
-                        ? item : normalizeManifest(item, module, declaringPath, [...manifestPath, key])];
+                    return [key, frameworkText || moduleDefaults || inventoryResource ? item : normalizeManifest(item, module, declaringPath, [...manifestPath, key])];
                 }));
             }
             // Carry literal resolver template braces through URL serialization while preserving authored escapes.
             if (manifestPath.length === 5 && manifestPath[0] === "xshell" && manifestPath[1] === "resolver" && manifestPath[4] === "src") {
-                if (typeof value !== "string" || !/[{}]/.test(value)) return normalizeUrl(value, module, declaringPath, false);
+                if (typeof value !== "string" || value.startsWith("literal:") || !/[{}]/.test(value))
+                    return normalizeUrl(value, module, declaringPath, false);
                 const context = (value + appBaseUrl + module.assetsPath + module.manifestUrl).toLowerCase();
                 let marker = "__xshell_brace_";
                 while (context.includes(marker)) marker += "_";

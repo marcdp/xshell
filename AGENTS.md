@@ -81,6 +81,8 @@ In particular:
 - keep module `defaults.component` and `defaults.page` separate from global `xshell.ui` infrastructure;
 - treat Areas as navigation contexts composed from module contributions, not as module instances;
 - keep friendly navigation paths distinct from canonical Page/resource hrefs;
+- keep Bootstrap manifest normalization independent of service contracts, implementations, and providers. Preserve the implicit module-relative URL
+  conventions and use `literal:` for authored strings that must remain unchanged. New services and providers use the same normalization rules.
 - keep reusable package generation, local repository publication, and Service Worker ZIP consumption distinct. Pack installs immutable production
   packages incrementally and atomically commits their selections in the root repository index. It cleans superseded generations of the published
   module and version pairs under the publication lock after the commit. The `--keep-generations` flag preserves generation directories.

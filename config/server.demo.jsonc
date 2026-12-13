@@ -118,17 +118,6 @@
             }
         },
         {
-            "path": "/api/temp-large",
-            "handler": "DProjects.XShell.Endpoints.TempEndpoint",
-            "openApi": true,
-            "authorization": null,
-            "options": {
-                "name": "large",
-                "directory": "../obj/demo-temp-large",
-                "fileSizeLimit": 5368709120
-            }
-        },
-        {
             "path": "/api/auth/signature/me",
             "handler": "DProjects.XShell.Endpoints.MeEndpoint",
             "openApi": true,

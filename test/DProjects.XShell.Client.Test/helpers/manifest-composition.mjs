@@ -13,7 +13,12 @@ const host = vm.compileFunction(
 export const { createModuleSelection, loadRepositories, loadModuleManifest, resolveModuleGraph, orderModuleGraph, fillModuleDefaults } = host;
 export { moduleSelectionKey };
 
-const normalize = bootstrap.match(/^        function normalizeUrl\([\s\S]*?^        \}\r?\n        function normalizeManifest\([\s\S]*?^        \}/m)[0];
+// Exercise the host normalizer with the application base and logical declaring path supplied by the test.
+const normalize = vm.compileFunction(
+    bootstrap.match(/^        function normalizeUrl\([\s\S]*?^        \}\r?\n        function normalizeManifest\([\s\S]*?^        \}/m)[0] +
+        "\nreturn normalizeManifest(manifest, module, declaringPath);",
+    ["manifest", "module", "appBaseUrl", "declaringPath"]
+);
 const resolverRules = bootstrap.slice(
     bootstrap.indexOf("function fillXShellResolverRules(config)"),
     bootstrap.indexOf("config = fillXShell(config);")
@@ -26,6 +31,6 @@ export function mergeManifests(modules, app) {
     return host.mergeManifests(orderModuleGraph(graph).order);
 }
 
-export function normalizeManifest(manifest, module, appBaseUrl = "https://example.test/") {
-    return vm.runInNewContext(normalize + "\nnormalizeManifest(manifest, module)", { URL, manifest, module, appBaseUrl });
+export function normalizeManifest(manifest, module, appBaseUrl = "https://example.test/", declaringPath) {
+    return normalize(manifest, module, appBaseUrl, declaringPath);
 }
