@@ -4,6 +4,9 @@
 
 Implemented for development hosting, browser bootstrap, and incremental publication of local production repositories. Chromium integration verifies static Cookbook startup from production ZIPs.
 
+[ADR-0016](0016-versioned-framework-bootstrap.md) supersedes host ownership of application startup. The stable host continues to own
+ordered repository discovery, framework selection and the application Service Worker script.
+
 ## Context
 
 The previous browser bootstrap loaded a framework `bootstrap.js`, started from a root manifest URL, and recursively discovered module documents from
@@ -36,8 +39,8 @@ context in `config.app`.
 Downloaded manifests do not introduce packages through authored `configUrl` entries. `configUrl` remains valid generated metadata identifying each
 selected manifest. `assets.url` remains the physical resource-container URL, and generated `assets.path` remains the virtual generation namespace.
 
-The host generates resolver rules and Service Worker mappings, imports the selected framework runtime entry, deep-freezes the effective
-configuration, and calls `xshell.init(config)`. There is no version-specific bootstrap script and no separate pre-init validation call.
+Under the original decision, the host generated resolver rules and Service Worker mappings, imported the selected framework runtime entry,
+deep-froze configuration, and called `xshell.init(config)`. ADR-0016 moves those responsibilities into a version-specific Bootstrap.
 
 ## Version contract
 

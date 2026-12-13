@@ -19,6 +19,11 @@ The sections have different responsibilities:
 The selected root module and browser-local user selections are entry points of dependency resolution. The application includes the root, the
 user-selected modules, their dependencies, the framework, and host values. `config.app` contains the application's effective metadata.
 
+The selected framework's [versioned Bootstrap](10-bootstrap.md) composes effective configuration after the stable host selects the
+root dependency graph and verifies the framework manifest. It uses the admitted Profile's module selection, then applies the host's
+configuration overrides. The framework's owning `package.publish` metadata lets the host find the startup file and is stripped from effective
+configuration before normalization.
+
 ## Authored manifests and indexes
 
 Module specifications are normally authored as `manifest.jsonc`. A representative root definition is:
@@ -257,8 +262,7 @@ application startup; the worker's durable registry can contain additional genera
 manifest that supplies its physical `dst`. Directory mappings omit it. Host overrides preserve the production framework's selected asset URL, path,
 and digest.
 
-`config.schema.json` describes the final merged object passed to `xshell.init()`, not a partial authored manifest. The host bootstrap does not call
-`xshell.validateConfig()` directly. It freezes the effective configuration and calls `xshell.init(config)`; initialization performs schema and
-cross-reference validation before constructing the remaining subsystems.
+`config.schema.json` describes the final merged object passed to `xshell.init()`. The framework Bootstrap freezes the configuration and
+calls `xshell.init(config)`. The runtime performs schema and cross-reference validation before constructing the remaining subsystems.
 
 See [Bootstrap](10-bootstrap.md), [Modules](30-modules.md), [Service Worker](110-service-worker.md), and [Specifications](../50-specifications/).

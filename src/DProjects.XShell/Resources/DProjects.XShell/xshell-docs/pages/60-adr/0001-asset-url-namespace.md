@@ -12,7 +12,7 @@ Framework and module resources can originate from different directories or URLs.
 
 ## Current implementation
 
-The checked-in XShell configuration authors `xshell.assets.basePath` as `app:/_assets`. The active host bootstrap currently initializes the effective
+The checked-in XShell configuration authors `xshell.assets.basePath` as `app:/_assets`. The versioned framework Bootstrap initializes the effective
 base explicitly as `/_assets`, then derives paths such as `/_assets/xshell/0.9.0.dev` and `/_assets/<module-id>/<generation>`. It sends corresponding
 rules to the service worker. Dynamic selection of another virtual base is not currently implemented by the host.
 

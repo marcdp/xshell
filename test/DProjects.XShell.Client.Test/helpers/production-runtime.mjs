@@ -57,6 +57,9 @@ function staticServer(repositoryOnly) {
             record.status = status;
             response.writeHead(status, headers).end(request.method === "HEAD" ? undefined : body);
         };
+        if (scenario === "profiles" && !repositoryOnly && path === "/profile-registry-fixture") {
+            return finish(200, {"Content-Type": "text/html"}, '<!doctype html><link rel="icon" href="/favicon.svg">');
+        }
         // Keep the controlled authenticated endpoint separate from the framework asset routes.
         if (path === (repositoryOnly ? "" : site.prefix) + "/authenticated-fetch/items") {
             const headers = {"Access-Control-Allow-Origin":"*", "Access-Control-Allow-Headers":"Authorization"};
@@ -93,8 +96,7 @@ function staticServer(repositoryOnly) {
                 if (repositoryOnly || site.name !== "cross") file = publishedResources.get(path) ?? join(repository, path.slice("/repository/".length));
             } else if (!repositoryOnly && (site.prefix === "" || path.startsWith(site.prefix + "/"))) {
                 const relative = path.slice(site.prefix.length);
-                if (["/index.html", "/index.js", "/sw.js", "/favicon.svg"].includes(relative) ||
-                    /^\/_bootstrap\/xshell\/(?:services\/profiles|utils)\/[a-z-]+\.js$/.test(relative)) {
+                if (["/index.html", "/index.js", "/sw.js", "/favicon.svg"].includes(relative)) {
                     file = join(workspace, site.name, relative.slice(1));
                 } else if (relative === "/" || (!relative.startsWith("/_assets/") && request.headers["sec-fetch-mode"] === "navigate")) {
                     file = join(workspace, site.name, "index.html");
@@ -192,7 +194,9 @@ async function verifyRepository() {
         const worker = createZipWorker({archive});
         assert.equal((await worker.register()).type, "registered");
         if (id === "xshell") {
-            // Require the relocated service entry points and support files in the generated inventory.
+            // Require the published entry and its canonical ZIP copy alongside the runtime's Profile support.
+            assert.ok(published.has("/bootstrap/index.js"));
+            assert.ok(owner.files.some(file => file.path === "/bootstrap/index.js"));
             for (const [service, files] of Object.entries({
                 profiles: ["profiles.js", "registry.js", "startup.js"],
                 identities: ["identities.js", "metadata.js", "registry.js"],
@@ -246,6 +250,18 @@ async function verifyRepository() {
         packages.set(id, {entry, manifestPath, archivePath, zipIntegrity: owner.assets.integrity, version: module.Version});
     }
     return {files, packages};
+}
+
+function assertPhysicalBootstrap(page, config) {
+    // The selected script is requested from the descriptor directory before virtual runtime assets.
+    const expected = new URL("bootstrap/index.js", config.xshell.configUrl).href;
+    const responses = page.events.filter(event => event.method === "Network.responseReceived").map(event => event.params.response);
+    const bootstrapIndex = responses.findIndex(response => response.url === expected && response.status === 200);
+    const runtimeIndex = responses.findIndex(response => response.url.endsWith(config.xshell.resolver.esm.xshell.src) && response.fromServiceWorker);
+    assert.ok(bootstrapIndex >= 0, expected);
+    assert.ok(runtimeIndex > bootstrapIndex, config.xshell.resolver.esm.xshell.src);
+    assert.ok(!page.events.some(({method, params}) => method === "Network.requestWillBeSent" &&
+        new URL(params.request.url).pathname.includes("/_bootstrap/xshell/")));
 }
 
 function domMatches(selector, text) {
@@ -1714,6 +1730,7 @@ async function runHostedCookbook({packed = false} = {}) {
             await waitForPage(page, home);
             const config = await effectiveConfig(page);
             assert.equal(config.app.environment, packed ? "Production" : "Development");
+            assertPhysicalBootstrap(page, config);
             if (tempScenario) {
                 if (packed) assert.ok(config.xshell.assets.integrity);
                 else assert.match(config.xshell.assets.path, /\.dev$/);
@@ -2531,6 +2548,11 @@ async function verifyManifestIntegrity(packages) {
                 const message = name === "semantic" ? `Invalid manifest: ${manifestUrl}` : `Cannot fetch manifest: ${id}@${version} (${manifestUrl})`;
                 assert.equal(await page.evaluate('document.querySelector("main pre").textContent'), message);
                 assert.equal(countDownloads(manifestUrl), downloads + 1, `${name} scenario retried or skipped the manifest`);
+                if (id === "xshell") {
+                    const bootstrapUrl = new URL("bootstrap/index.js", manifestUrl).href;
+                    assert.ok(!page.events.slice(events).some(({method, params}) =>
+                        method === "Network.requestWillBeSent" && params.request.url === bootstrapUrl));
+                }
                 assert.ok(!page.events.slice(events).some(({method, params}) =>
                     method === "Runtime.consoleAPICalled" && params.args[0]?.value === "bootstrap: xshell: init"));
             } finally {
@@ -2706,7 +2728,7 @@ async function verifyZipIntegrity(packages) {
     console.log("Verified ZIP integrity in Chromium with same-origin, cross-origin and restarted workers");
 }
 
-async function runSite(packages, name, prefix) {
+async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
     site = {name, prefix};
     requests.length = 0;
     const app = localhostOrigin(appServer);
@@ -2772,11 +2794,10 @@ async function runSite(packages, name, prefix) {
         const xshellAssets = assets("xshell", packages.get("xshell"));
         assert.ok(config.xshell.files.some(file => file.path === config.xshell.assets.path + "/utils/storage-names.js"));
         assert.ok(virtualRequests().some(response => response.url === app + xshellAssets + "/utils/storage-names.js" && response.fromServiceWorker));
-        for (const file of [
-            "services/profiles/startup.js", "services/profiles/registry.js", "services/profiles/id.js", "services/profiles/color.js", "utils/storage-names.js"
-        ]) {
-            assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
-                params.response.url === base + "/_bootstrap/xshell/" + file && params.response.status === 200), file);
+        assertPhysicalBootstrap(page, config);
+        if (startupOnly) {
+            assertBrowserHealthy(page);
+            return;
         }
         await verifyVault(page, app + xshellAssets + "/xshell.js");
         assert.ok(virtualRequests().some(response => response.url === app + xshellAssets + "/services/vault/vault.js" && response.fromServiceWorker));
@@ -2871,7 +2892,7 @@ async function runSite(packages, name, prefix) {
             console.log("Verified searchable picker from production ZIPs");
         }
     });
-    if (name === "root") {
+    if (name === "root" && !startupOnly) {
         // Restart Chromium in the same profile to exercise persistent Cache Storage without the previous worker's memory.
         await withChromiumPage(profile, async page => {
             await page.send("Page.navigate", {url: base + "/"});
@@ -2929,6 +2950,11 @@ async function runPackedScenarios() {
         await verifyPackedFilesystemAuthentication();
     } else if (scenario === "profiles") {
         await verifyConcurrentProfiles(packages);
+    } else if (scenario === "bootstrap") {
+        await runSite(packages, "root", "", {startupOnly: true});
+        await runSite(packages, "prefix", "/apps/demo", {startupOnly: true});
+        await runSite(packages, "cross", "", {startupOnly: true});
+        console.log("Verified the versioned Bootstrap on all static Production mounts");
     } else {
         // Exercise packaged startup before the separate development hosting checks.
         await runSite(packages, "prefix", "/apps/demo");
@@ -3004,7 +3030,25 @@ async function verifyConcurrentProfiles(packages) {
         const reload = page => navigate(page, () => page.send("Page.reload"));
         const resolve = name => `testServices.resolve(${JSON.stringify(name)})`;
         const select = (page, id) => navigate(page, () => page.evaluate(`void ${resolve("profiles")}.select("${id}")`));
+        // Seed the previous registry schema before the framework Bootstrap first opens this application.
+        const fixture = base + "/profile-registry-fixture";
+        await development.send("Page.navigate", {url:fixture});
+        await waitFor(development, `location.href === ${JSON.stringify(fixture)}`, "Profile seed origin did not load");
+        await development.evaluate(`new Promise((resolve, reject) => {
+            const request = indexedDB.open("xshell-profiles", 1);
+            request.onerror = () => reject(request.error);
+            request.onupgradeneeded = () => {
+                const store = request.result.createObjectStore("profiles", {keyPath: "id"});
+                store.add({id: "default", label: "Default", description: "", color: "var(--x-color-primary)"});
+                store.add({id: "legacy-work", label: "Legacy work", description: "Existing Profile", color: "#003366"});
+            };
+            request.onsuccess = () => { request.result.close(); resolve(true); };
+        })`);
         await start(development);
+        assert.equal(await development.evaluate(`${resolve("profiles")}.current.id`), "default");
+        assert.deepEqual(await development.evaluate(`${resolve("profiles")}.get("legacy-work")`),
+            {id:"legacy-work", label:"Legacy work", description:"Existing Profile", color:"#003366", createdAt:null, modifiedAt:null, lastUsedAt:null});
+        assert.equal(await development.evaluate('indexedDB.databases().then(dbs => dbs.find(db => db.name === "xshell-profiles")?.version)'), 2);
         // Exercise the packed Preferences UI against Default before composing the other profiles.
         const version = packages.get("x-demo").version;
         const {versions} = (await readJson(join(repository, "index.json"))).modules["x-demo"];

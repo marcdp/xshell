@@ -13,6 +13,12 @@ namespace DProjects.XShell.Test {
 
         // methods
         [Fact]
+        public void Load_IncludesOnlyStableHostResources() {
+            // Generated applications carry the browser entry, worker, HTML and favicon.
+            Assert.Equal(["/favicon.svg", "/index.html", "/index.js", "/sw.js"],
+                BootstrapFilesBuilder.Load(GetBootstrapPath()).Keys.Order(StringComparer.Ordinal));
+        }
+        [Fact]
         public void Build_ReplacesTemplateTokensInOnePass() {
             // Authored markup and token-like text must survive as encoded data.
             var index = BuildIndex(new AppMiddleware.Options {
@@ -123,7 +129,7 @@ namespace DProjects.XShell.Test {
                 .Select(match => new { name = WebUtility.HtmlDecode(match.Groups["name"].Value), content = WebUtility.HtmlDecode(match.Groups["content"].Value) });
             var directory = Directory.CreateTempSubdirectory("xshell-middleware-bootstrap-");
             try {
-                File.WriteAllText(Path.Combine(directory.FullName, "bootstrap.js"), files["/index.js"]);
+                File.Copy(Path.Combine(GetBootstrapPath(), "..", "xshell", "bootstrap", "index.js"), Path.Combine(directory.FullName, "bootstrap.js"));
                 File.WriteAllText(Path.Combine(directory.FullName, "metadata.json"), JsonSerializer.Serialize(elements));
                 var harness = Path.Combine(directory.FullName, "harness.mjs");
                 File.WriteAllText(harness, """
@@ -132,15 +138,9 @@ namespace DProjects.XShell.Test {
 
                     const load = name => readFileSync(new URL(name, import.meta.url), "utf8");
                     const metadata = JSON.parse(load("metadata.json"));
-                    const source = load("bootstrap.js").replace(/^import .+;\r?\n/m, "").replace(/\/\/ main\s+main\(\);\s*$/,
-                        'fillXShellOverrides({ xshell: { services: { example: {}, other: {} } } }).xshell.services;');
-                    const services = runInNewContext(source, {
-                        URL, performance,
-                        document: {
-                            querySelector: () => null,
-                            querySelectorAll: selector => selector === 'meta[name^="xshell:"]' ? metadata : []
-                        }
-                    });
+                    const source = load("bootstrap.js").replace(/^export /gm, "") +
+                        '\nfillXShellOverrides({ xshell: { services: { example: {}, other: {} } } }, metadata).xshell.services;';
+                    const services = runInNewContext(source, { metadata });
                     console.log(JSON.stringify(services));
                     """);
                 var token = TestContext.Current.CancellationToken;
@@ -239,7 +239,7 @@ namespace DProjects.XShell.Test {
         [InlineData("https://cdn.example.test/module/other.json", "Invalid manifest URL")]
         [InlineData("package/manifest.json?cache=1", "Invalid manifest URL")]
         [InlineData("package/manifest.json#section", "Invalid manifest URL")]
-        [InlineData("http://[invalid", "Invalid URL")]
+        [InlineData("http://[invalid", "Invalid manifest URL")]
         public async Task GeneratedIndex_RejectsMissingOrInvalidManifestUrl(string? url, string error) {
             // Verify that the generated index rejects missing or invalid manifest URL.
             var versions = url == null ? """{"0.9.0":{}}""" : "{\"0.9.0\":{\"url\":" + JsonSerializer.Serialize(url) + "}}";
@@ -290,8 +290,13 @@ namespace DProjects.XShell.Test {
                     var source = Path.Combine(directory.FullName, $"source-{id}-{version}", id);
                     Directory.CreateDirectory(source);
                     var descriptor = Path.Combine(source, "manifest.json");
-                    var manifest = id == "xshell" ? $$"""{ "xshell": { "version": "{{version}}" } }"""
+                    var manifest = id == "xshell"
+                        ? $$"""{ "xshell": { "version": "{{version}}", "package": { "publish": ["/bootstrap/index.js"] } } }"""
                         : $$"""{ "modules": { "app": { "version": "{{version}}", "dependencies": { "xshell": "module:xshell:0.9.0" } } } }""";
+                    if (id == "xshell") {
+                        Directory.CreateDirectory(Path.Combine(source, "bootstrap"));
+                        File.Copy(Path.Combine(GetBootstrapPath(), "..", "xshell", "bootstrap", "index.js"), Path.Combine(source, "bootstrap", "index.js"));
+                    }
                     File.WriteAllText(descriptor, manifest);
                     var module = await builder.ReadSourceAsync(descriptor, token);
                     packages.Add(await builder.BuildAsync(module, Path.Combine(directory.FullName, $"stage-{id}-{version}"), token));
@@ -302,39 +307,55 @@ namespace DProjects.XShell.Test {
                 var frameworkHash = packages.Single(package => package.Id == "xshell").Hash;
 
                 // serve actual repository documents through the bootstrap harness
-                var routes = Directory.EnumerateFiles(repository, "*.json", SearchOption.AllDirectories)
+                var routes = Directory.EnumerateFiles(repository, "*", SearchOption.AllDirectories)
+                    .Where(path => Path.GetExtension(path) is ".json" or ".js")
                     .ToDictionary(path => "/repo/" + Path.GetRelativePath(repository, path).Replace('\\', '/'), File.ReadAllText);
                 File.Copy(Path.Combine(GetBootstrapPath(), "index.js"), Path.Combine(directory.FullName, "bootstrap.js"));
                 File.WriteAllText(Path.Combine(directory.FullName, "routes.json"), JsonSerializer.Serialize(routes));
                 var harness = Path.Combine(directory.FullName, "harness.mjs");
                 File.WriteAllText(harness, """
+                    import { createHash } from "node:crypto";
                     import { readFileSync } from "node:fs";
                     import { runInNewContext } from "node:vm";
 
                     const load = name => readFileSync(new URL(name, import.meta.url), "utf8");
                     const routes = JSON.parse(load("routes.json"));
-                    const bootstrap = load("bootstrap.js").replace(/^import .+;\r?\n/m, "")
-                        .replace('await import("./_bootstrap/xshell/services/profiles/startup.js")', "profileSupport");
-                    const end = bootstrap.indexOf("// Normalize manifest URLs before merging");
-                    if (end < 0) throw new Error("Missing bootstrap manifest-loading boundary");
-                    const source = bootstrap.slice(0, end) + "return order; } catch (error) { throw error; } } main();";
-                    const modules = await runInNewContext(source, {
-                        moduleSelectionKey: () => "unused",
-                        profileSupport: { async initializeProfile() { return {profile:{id:"default"}}; } },
+                    const bootstrap = load("bootstrap.js").replace("await import(bootstrapUrl)", "await importBootstrap(bootstrapUrl)");
+                    let started;
+                    const globals = {
                         URL, performance, location: { href: "https://example.test/" }, console: { log() {}, warn() {} },
                         document: {
-                            baseURI: "https://example.test/",
+                            baseURI: "https://example.test/", location: { origin: "https://example.test" },
                             querySelector: selector => selector.includes("app.module") ? { content: "module:app:latest" } : null,
-                            querySelectorAll: () => [{ content: "/repo/index.json" }],
+                            querySelectorAll: selector => selector.includes("app.repository") ? [{ content: "/repo/index.json" }] : [],
                             addEventListener() {}
                         },
-                        async fetch(url) {
+                        async fetch(url, { integrity } = {}) {
                             const body = routes[new URL(url).pathname];
                             if (body === undefined) throw new Error("Unexpected request: " + url);
+                            if (url.endsWith("/manifest.json") && integrity !== "sha256-" + createHash("sha256").update(body).digest("base64")) {
+                                throw new Error("Unexpected manifest integrity: " + url);
+                            }
                             return { ok: true, json: async () => JSON.parse(body) };
+                        },
+                        async importBootstrap(url) {
+                            // Run the packaged framework's manifest-loading phase without Profile or worker infrastructure.
+                            if (!url.endsWith("/bootstrap/index.js")) throw new Error("Unexpected Bootstrap URL: " + url);
+                            const framework = routes[new URL(url).pathname].replace(/^export /gm, "")
+                                .replace("await initializeProfile(appBasePath)", "profileFixture");
+                            const end = framework.indexOf("// Normalize manifest URLs before merging");
+                            if (end < 0) throw new Error("Missing framework manifest-loading boundary");
+                            const source = framework.slice(0, end) + "return order; } catch (error) { throw error; } } ({ start, bootstrapVersion });";
+                            const entry = runInNewContext(source, {...globals, localStorage: {}, profileFixture: { profile: { id: "default" } }});
+                            return { ...entry, async start(context) { started = await entry.start(context); } };
                         }
+                    };
+                    await runInNewContext(bootstrap, {
+                        ...globals, document: { ...globals.document, createElement() { return { append() {} }; },
+                            body: { replaceChildren() {} } },
+                        console: { ...globals.console, error(label, error) { throw error; } }
                     });
-                    console.log(JSON.stringify(Object.fromEntries(modules.map(module => [module.name, module]))));
+                    console.log(JSON.stringify(Object.fromEntries(started.map(module => [module.name, module]))));
                     """);
                 using var process = NodeTestRuntime.Start(harness);
                 var output = await process.StandardOutput.ReadToEndAsync(token);
@@ -401,33 +422,33 @@ namespace DProjects.XShell.Test {
                         for (const [module, { versions }] of Object.entries(modules)) {
                             for (const [version, { url }] of Object.entries(versions)) {
                                 if (!url || !URL.canParse(url, base)) continue;
-                                const definition = { version };
+                                const definition = { version, package: { publish: ["/bootstrap/index.js"] } };
                                 const manifest = module === 'xshell' ? { xshell: definition } : { modules: { [module]: definition } };
                                 manifests.set(new URL(url, base).href, manifest);
                             }
                         }
                     }
 
-                    const bootstrap = load('bootstrap.js').replace(/^import .+;\r?\n/m, "")
-                        .replace('await import("./_bootstrap/xshell/services/profiles/startup.js")', "profileSupport");
-                    const end = bootstrap.indexOf('// Normalize manifest URLs before merging');
-                    if (end < 0) throw new Error('Missing bootstrap manifest-loading boundary');
-                    const source = bootstrap.slice(0, end) +
-                        'return order; } catch (error) { throw error; } } main();';
+                    const bootstrap = load('bootstrap.js').replace("await import(bootstrapUrl)", "await importBootstrap(bootstrapUrl)");
                     try {
-                        const modules = await runInNewContext(source, {
-                            moduleSelectionKey: () => "unused",
-                        profileSupport: { async initializeProfile() { return {profile:{id:"default"}}; } },
-                        URL, performance, location: { href: origin }, console: { log() {}, warn() {} },
+                        let modules;
+                        await runInNewContext(bootstrap, {
+                            URL, performance, console: { log() {}, warn() {}, error(label, error) { throw error; } },
                             document: {
-                                baseURI: origin,
-                                querySelector: selector => selector.includes("app.module") ? { content: "module:app:1.0.0" } : null,
-                                querySelectorAll: () => repositoryUrls.map(content => ({ content })),
+                                baseURI: origin, location: { origin },
+                                querySelector: selector => selector.includes("app.module") ? { content: "module:app:1.0.0" }
+                                    : selector.includes("app.environment") ? { content: "Development" } : null,
+                                querySelectorAll: selector => selector.includes("app.repository") ? repositoryUrls.map(content => ({ content })) : [],
                                 addEventListener() {}
                             },
                             async fetch(url) {
                                 const resource = manifests.get(url) ?? indexes[new URL(url).pathname];
                                 return { ok: resource !== undefined, json: async () => resource };
+                            },
+                            async importBootstrap(url) {
+                                const manifestUrl = new URL("../manifest.json", url).href;
+                                if (!manifests.has(manifestUrl)) throw new Error("Unexpected Bootstrap URL: " + url);
+                                return { bootstrapVersion: 1, start({ graph }) { modules = graph.order; } };
                             }
                         });
                         const started = Object.fromEntries(modules.map(module => [module.name, module]));

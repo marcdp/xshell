@@ -72,7 +72,8 @@ Existing records with a stored `revision` remain readable, but new runtimes neit
 `revision` and may reject new records or records upgraded from version 1 by the new runtime. Close older tabs before using the updated
 runtime; mixed-generation use and downgrading are not supported. Existing profile-owned data retains the same storage names.
 
-Host bootstrap opens the registry and admits one profile before reading installed modules or composing the application. It tries these choices in order:
+After the host selects the framework generation, the versioned Bootstrap opens the registry and admits a Profile before reading installed
+modules or composing the application. Admission tries these choices in order.
 
 1. The remembered tab profile in Session Storage.
 2. The last active profile in Local Storage.

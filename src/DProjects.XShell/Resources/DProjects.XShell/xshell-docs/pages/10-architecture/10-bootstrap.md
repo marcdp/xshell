@@ -1,7 +1,8 @@
 # Bootstrap
 
-The active browser bootstrap is the host-owned `bootstrap/index.js`. The generated host `index.html` loads it directly; startup is not delegated to
-a version-specific framework `bootstrap.js`.
+The generated HTML loads the stable host `bootstrap/index.js`. This script selects one XShell generation from the application root's repository
+dependencies and verifies its physical manifest. The selected generation's `xshell/bootstrap/index.js` owns the rest of page startup. The
+application's `sw.js` remains a stable host resource.
 
 ## Host inputs
 
@@ -28,41 +29,36 @@ dotted path relative to `config.xshell`. The two Temp elements above configure t
 
 ```mermaid
 flowchart TD
-    H[Host index.html and meta values] --> P[Resolve and admit profile]
-    P --> S[Read that profile's explicit module selection]
-    S --> R[Ordered repository indexes]
-    R --> G[Root and recursive dependency generations]
-    G --> M[Selected manifests]
-    M --> C[Normalized and merged config.app, config.modules, config.xshell]
-    C --> E[Module engine defaults and generated resolver rules]
-    E --> O[Host configuration overrides]
-    O --> W[Generated Service Worker mappings]
-    W --> I[Import selected XShell runtime]
-    I --> F[Deep-freeze and xshell.init]
+    H[Host metadata and ordered repository indexes] --> G[Resolve the application root dependency graph]
+    G --> V[Verify the selected XShell manifest]
+    V --> B[Import the physical framework Bootstrap and call start]
+    B --> P[Admit the Profile and read its module selection]
+    P --> M[Extend the pinned graph and download remaining manifests]
+    M --> C[Compose configuration, defaults, resolver rules, and host overrides]
+    C --> W[Register mappings with the host Service Worker]
+    W --> I[Import XShell, freeze configuration, and await initialization]
+    I --> F[Commit the successful module selection]
 ```
 
-```text
-host index.html
-    -> read host metadata and ordered repository URLs
-    -> validate and admit the tab's profile using the application registry
-    -> remember the admitted ID in sessionStorage and read its explicit module selection
-    -> load available repository indexes and resolve the root and explicit references
-    -> follow the dependency requirements in the selected version entries
-    -> register one generation per module ID during resolution
-    -> validate and order the dependency graph and identify the root's required modules
-    -> download selected manifests
-    -> generate asset paths and normalize manifest values
-    -> merge XShell, root dependencies, user selections and their dependencies, then the root
-    -> construct config.app, complete Module engine defaults, and generate resolver rules
-    -> apply host configuration overrides
-    -> register generated Service Worker mappings
-    -> import the selected XShell runtime entry
-    -> deep-freeze config and await xshell.init(config, timings, { profileStartup, moduleSelection })
-```
+The stable host logs startup timings, shows a delayed spinner, and renders errors before delegation. Index failures are warnings when another
+repository can satisfy the request. The framework Bootstrap owns startup notices and recovery for application composition and initialization.
 
-The implementation records a performance checkpoint after each major phase. It shows a delayed spinner while
-startup is running. A failure is logged, removes the spinner, and replaces the document body with an application-startup error. Individual
-repository index failures are warnings when another repository can satisfy the request. A manifest failure after selection is fatal.
+## Host-to-framework handoff
+
+The host requires the selected descriptor to declare `/bootstrap/index.js` under `xshell.package.publish`. It resolves
+`bootstrap/index.js` relative to the verified physical manifest URL. This locates the file in the same generation directory in Development
+and Production, before Service Worker registration. The module must export `bootstrapVersion = 1` and an async `start(context)` function.
+A missing publication, failed import, or incompatible interface stops startup.
+
+The context carries the application base path and URL, environment, parameters, host overrides, ordered repository metadata,
+the dependency-first root graph with the verified framework manifest, and shared startup timings. A synchronous `resolveVersion(reference)`
+looks up references in the loaded catalog snapshot. The framework Bootstrap uses it to extend the graph while retaining the selected generation
+for every module in the root closure. It uses the manifest already verified by the host. Module inspection after startup opens fresh catalogs.
+
+The versioned Bootstrap is a self-contained JavaScript module. Its only JavaScript import loads the XShell runtime after Service Worker
+mapping registration. The direct physical import relies on trusted repository hosting, CORS, and CSP. Production manifest integrity verifies
+the publication declaration, and ZIP integrity covers the archived copy. The browser has no independent digest check for the directly imported
+file. See [Hosting](40-hosting.md#static-production-hosting) and [Packaging](50-packaging.md#artifact-integrity).
 
 ## Repository and version resolution
 
@@ -119,12 +115,12 @@ Bootstrap fetches each distinct repository URL once per startup. Module-resoluti
 The selected-module map uses the module ID as its key. Each resolution checks the selected version, manifest URL, generation hash, and expected digest against that map before
 reusing a record. Dependency graph traversal rejects cycles and missing dependency IDs.
 
-The same repository loader serves Modules Preferences. Catalog discovery returns the first configured catalog advertising each available ID and
+The framework Bootstrap uses the same lookup rules for Modules Preferences. Catalog discovery returns the first configured catalog advertising each available ID and
 reports unavailable or malformed catalogs separately. Installation preview looks up the requested module in the catalogs and identifies the
 repository supplying its selected stable version.
 
 Discovery follows the dependency map in the selected version entry. Bootstrap downloads the selected manifests for configuration composition
-after resolving the graph. Authored `modules.<id>.configUrl` values describe configuration references and do not participate in discovery.
+after resolving the graph. The host downloads the framework manifest before delegation. Authored `modules.<id>.configUrl` values describe configuration references and do not participate in discovery.
 
 The catalog can publish full semantic versions, including prerelease and build metadata. Bootstrap selects only plain stable
 `major.minor.patch` keys.
@@ -153,7 +149,7 @@ For each selected generation, bootstrap adds effective metadata:
 - `assets.path`: `/_assets/<id>/<version>.dev` in Development or `/_assets/<id>/<version>.<hash>` otherwise; and
 - `files`: inventory paths normalized into that generation-qualified virtual namespace.
 
-The host currently fixes the effective virtual base to `/_assets`; it does not derive a selectable base from authored configuration. Production
+The framework Bootstrap enforces the host-fixed effective virtual base `/_assets`. Production
 generations use the full 64-character lowercase hexadecimal SHA-256 hash from the selected version entry in the repository index. The published
 manifest must carry the same hash.
 
@@ -212,28 +208,32 @@ the application root, cannot supply or override those defaults. Bootstrap then f
 both Components and Pages, leaving explicit invalid values for runtime validation. This keeps runtime engine selection aligned with compilation,
 which reads the owning manifest.
 
-There is no separate `xshell.validateConfig(config)` call in the host bootstrap. `XShell.init()` creates Resolver and Loader, then calls its own
-`validateConfig()` before constructing the remaining runtime subsystems.
+`XShell.init()` creates Resolver and Loader, then calls its own `validateConfig()` before constructing the remaining runtime subsystems.
 
-Before consulting repositories, the host uses a small allowlisted bootstrap copy of the shared profile registry and persistence code,
-including `xshell/utils/storage-names.js`. This does not depend on package availability.
-It admits the remembered tab profile (`xshell-profile` in Session Storage), the last active profile (`xshell-profile-last-active` in Local
-Storage), or Default, in that order. Both keys are scoped to the normalized mount. Unavailable profiles are skipped; a registry or
-required Session Storage failure does not trigger fallback. Bootstrap remembers the admitted ID in Session Storage before composing modules.
-Bootstrap checks the selected framework supports the profile handoff before starting it; older framework packages must be republished or replaced.
-After registering Services, the runtime initializes [Profiles](../30-subsystems/170-profiles.md) before Logger, module controllers and Navigation.
-Profiles adopts the host's admitted ID instead of selecting again. The profile context is not authored configuration and is not placed inside
-the frozen effective configuration. Repository configuration and package mappings are not scoped to a profile.
+After framework selection, the versioned Bootstrap admits the remembered tab Profile (`xshell-profile` in Session Storage), the last
+active Profile (`xshell-profile-last-active` in Local Storage), or Default, in that order. Both keys are scoped to the normalized mount.
+Unavailable Profiles are skipped. A registry or required Session Storage failure stops startup. Bootstrap remembers the admitted ID before
+composing modules.
+
+The Bootstrap intentionally inlines the runtime's Profile ID and storage naming rules, IndexedDB registry contract and record validation,
+lifecycle locks, and module selection key and locking helpers. Repository and manifest helpers used by runtime module inspection also live
+in the Bootstrap. Keep the two implementations of shared persistence protocols compatible and cover changes with regression tests.
+
+The framework Bootstrap requires the runtime's `profileStartupVersion` to match its Profile handoff contract. After registering Services,
+the runtime initializes [Profiles](../30-subsystems/170-profiles.md) before Logger, module controllers and Navigation. Profiles adopts the
+admitted ID. The Profile context is passed separately from the frozen effective configuration. Repositories and package mappings are shared
+across Profiles.
 
 ## User selection and recovery
 
-The host reads the admitted profile's module selection before dependency discovery. Bootstrap uses the pending selection when present and commits it
-only after `xshell.init(config)` resolves. A reload to obtain a controlling Service Worker keeps the pending selection. A failed candidate is
-discarded before one reload of that tab's profile and its last successful selection. A startup notice reports the rollback, and a failure of the restored startup
-uses the bootstrap error page.
+The framework Bootstrap reads the admitted Profile's selection and extends the root dependency graph with it. An incompatible generation
+required by an installed module fails composition. Bootstrap uses the pending selection when present and commits it only after
+`xshell.init(config)` resolves. A reload to obtain a controlling Service Worker keeps the pending selection. A failed candidate is discarded
+before one reload of that tab's Profile and its last successful selection. A startup notice reports the rollback. If restored startup fails,
+Bootstrap shows an error page.
 
-The runtime registers the host's optional `moduleSelection` capability as a named constructor dependency of the Modules Service.
-Preferences and startup share the host's storage and repository rules. The capability is bound to the admitted profile, not to the preference.
+The runtime registers the framework Bootstrap's Profile-bound `moduleSelection` capability as a named constructor dependency of the Modules
+Service. Preferences and startup share its storage and repository rules.
 
 The bootstrap error page offers safe mode on the current route and at the application base URL with navigation state cleared. Safe mode composes
 the framework, root and root dependencies using normal host overrides and preserves the selected profile and its saved module selections during startup. Navigation checks the

@@ -81,6 +81,10 @@ In particular:
 - keep module `defaults.component` and `defaults.page` separate from global `xshell.ui` infrastructure;
 - treat Areas as navigation contexts composed from module contributions, not as module instances;
 - keep friendly navigation paths distinct from canonical Page/resource hrefs;
+- the stable host Bootstrap selects the XShell generation from the application root's dependency graph. The selected framework owns application
+  startup, Profile admission, configuration composition, and runtime initialization. Framework Bootstrap files are self-contained execution
+  units without supporting module imports or pre-initialization dependencies on runtime infrastructure. Inline small helpers where needed.
+  Keep duplicated persistence protocols compatible with the runtime and cover them with regression tests. The host still serves the Service Worker.
 - keep Bootstrap manifest normalization independent of service contracts, implementations, and providers. Preserve the implicit module-relative URL
   conventions and use `literal:` for authored strings that must remain unchanged. New services and providers use the same normalization rules.
 - keep reusable package generation, local repository publication, and Service Worker ZIP consumption distinct. Pack installs immutable production

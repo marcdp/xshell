@@ -12,6 +12,9 @@
         "tags": ["framework", "runtime", "infrastructure"],
         "icon": "x-xshell",
         "version": "0.9.0",
+        "package": {
+            "publish": ["/bootstrap/index.js"]
+        },
         "assets": {
             "basePath": "app:/_assets",
             "url": "url:./"

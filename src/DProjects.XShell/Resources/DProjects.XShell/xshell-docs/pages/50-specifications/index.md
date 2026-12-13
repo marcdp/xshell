@@ -8,7 +8,7 @@ for local definitions, repository dependency references, and asset locations.
 The root also composes [Areas](../30-subsystems/10-areas.md) from module ids. Areas select named Menus definitions independently of module placement.
 
 The validation boundary is the complete effective configuration after repository resolution, descriptor and embedded-inventory normalization,
-merge, Module engine default completion, worker mapping, and resolver generation. Host bootstrap imports XShell, deep-freezes the object, and
+merge, Module engine default completion, worker mapping, and resolver generation. The framework Bootstrap imports XShell, deep-freezes the object, and
 calls `xshell.init(config)`.
 Initialization creates Resolver and Loader and then validates against `xshell/schemas/config.schema.json` before constructing the remaining runtime
 services. There is no separate host-side `xshell.validateConfig(config)` call.

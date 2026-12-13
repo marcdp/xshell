@@ -49,6 +49,10 @@ The optional [`package.publish` declaration](../50-specifications/module.md#pack
 to the generation directory and contains the same canonical bytes as its ZIP entry. When compilation turns an HTML resource into JavaScript,
 declare the generated `.js` path. Without selected files, the immutable generation still contains exactly the manifest and ZIP.
 
+The XShell descriptor declares `xshell.package.publish: ["/bootstrap/index.js"]`. The versioned Bootstrap is published at
+`xshell/<version>.<hash>/bootstrap/index.js` and remains in the ZIP. Development serves the file through the ordinary
+`xshell/<version>.dev/bootstrap/index.js` repository route. The host resolves both from the selected physical manifest URL.
+
 ```text
 repository/
 ├── index.json
@@ -119,6 +123,10 @@ See [Service Worker package verification](110-service-worker.md#zip-package-veri
 
 Pack verifies individually published copies against their ZIP entries during publication. The manifest adds no separate integrity metadata for
 those copies. The ZIP digest alone cannot verify a file downloaded directly from the generation directory.
+
+The versioned Bootstrap is a direct JavaScript module import. Manifest integrity verifies its publication declaration, and ZIP integrity
+covers its archive entry. The directly served copy relies on trusted repository hosting and the browser's CSP and CORS policies for the import.
+See [Static production hosting](40-hosting.md#static-production-hosting).
 
 Both environments publish dependencies in declaration order. Bootstrap traverses that order when composing configuration, so the owning
 dependency map retains its declaration order in canonical and published manifests and in the metadata returned by the package builder. Other JSON
@@ -239,7 +247,8 @@ source revision. To preserve repository metadata, copy the previous catalog's me
 [authored source index](#source-repository-metadata), keeping tags in their published order. Move metadata from existing Pack scripts into
 the same file and remove the metadata arguments.
 
-XShell is alpha software. Deploy the updated host bootstrap with the regenerated catalog and its packages. The full digest gives regenerated
+Deploy the stable host Bootstrap with a catalog selecting framework generations that publish the compatible versioned Bootstrap. Republish
+older framework generations before deploying them with this host. The full digest gives regenerated
 packages distinct manifest URLs and virtual asset paths. Reload existing tabs after an incompatible Service Worker update.
 See [Service Worker mappings](110-service-worker.md).
 

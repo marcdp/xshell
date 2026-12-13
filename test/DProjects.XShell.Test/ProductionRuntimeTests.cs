@@ -18,6 +18,11 @@ namespace DProjects.XShell.Test {
             return RunProductionRuntimeAsync("cookbook");
         }
         [Fact]
+        public Task PackedVersionedBootstrapStartsOnStaticMounts() {
+            // Verify physical Bootstrap startup at root, nested and cross-origin mounts.
+            return RunProductionRuntimeAsync("bootstrap");
+        }
+        [Fact]
         public Task DevelopmentCookbookUsesTheConfiguredFilesystemEndpoint() {
             // Launch the development Cookbook and use its HTTP provider against the configured filesystem.
             return RunProductionRuntimeAsync("development-filesystem");
@@ -112,7 +117,10 @@ namespace DProjects.XShell.Test {
                         ("cross", "", origin + "/repository/index.json")
                     }) {
                         var csp = new AppMiddleware.Options().ContentSecurityPolicy;
-                        if (name == "cross") csp = csp.Replace("connect-src 'self'", $"connect-src 'self' {origin}", StringComparison.Ordinal);
+                        if (name == "cross") {
+                            csp = csp.Replace("connect-src 'self'", $"connect-src 'self' {origin}", StringComparison.Ordinal)
+                                .Replace("script-src 'self'", $"script-src 'self' {origin}", StringComparison.Ordinal);
+                        }
                         var options = new AppMiddleware.Options {
                             Module = $"module:{app.Module}:{app.Version}", Repositories = [repositoryUrl], ContentSecurityPolicy = csp,
                             Params = new Dictionary<string, string> { ["integration"] = "packed + static" },
@@ -142,6 +150,7 @@ namespace DProjects.XShell.Test {
                     await process.WaitForExitAsync(token);
                     Assert.True(process.ExitCode == 0, output + errors);
                     Assert.Contains(scenario switch {
+                        "bootstrap" => "Verified the versioned Bootstrap on all static Production mounts",
                         "zip-integrity" => "Verified ZIP integrity in Chromium",
                         "manifest-integrity" => "Verified manifest integrity with mixed Production and Development repositories",
                         "charts" => "Verified packed Cookbook charts",

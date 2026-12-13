@@ -8,13 +8,6 @@ namespace DProjects.XShell.Services {
     // Loads bundled bootstrap files and renders the application entry page with host-provided settings.
     internal static partial class BootstrapFilesBuilder {
 
-        // fields
-        private const string SupportPrefix = "/_bootstrap/xshell/";
-        private static readonly string[] ProfileSupport = [
-            "services/profiles/startup.js", "services/profiles/registry.js", "utils/module.js",
-            "services/profiles/id.js", "services/profiles/color.js", "utils/storage-names.js", "utils/urls.js"
-        ];
-
         // methods
         internal static Dictionary<string, string> Load(string bootstrapPath) {
             // Cache bundled files at startup and exclude linked files and directories.
@@ -24,26 +17,7 @@ namespace DProjects.XShell.Services {
                 var relativePath = "/" + Path.GetRelativePath(bootstrapPath, file).Replace(Path.DirectorySeparatorChar, '/');
                 result.Add(relativePath, File.ReadAllText(file));
             }
-            // Share the profile persistence protocol without discovering or importing the selected runtime.
-            foreach (var resource in ProfileSupport) {
-                var path = SupportPrefix + resource;
-                var root = GetBootstrapFileRoot(bootstrapPath, path);
-                var file = PhysicalPaths.ResolveLinks(new FileInfo(GetBootstrapFilePath(bootstrapPath, path)));
-                if (!PhysicalPaths.IsInside(file, root)) {
-                    throw new InvalidOperationException("A profile bootstrap resource escapes the bundled resource directory.");
-                }
-                result.Add(path, File.ReadAllText(file));
-            }
             return result;
-        }
-        internal static string GetBootstrapFileRoot(string bootstrapPath, string path) {
-            // Select the allowed source root for bundled bootstrap resources.
-            return path.StartsWith(SupportPrefix, StringComparison.Ordinal) ? Path.Combine(bootstrapPath, "..", "xshell") : bootstrapPath;
-        }
-        internal static string GetBootstrapFilePath(string bootstrapPath, string path) {
-            // Resolve a bootstrap resource to its corresponding file on disk.
-            return Path.Combine(GetBootstrapFileRoot(bootstrapPath, path), path.StartsWith(SupportPrefix, StringComparison.Ordinal)
-                ? path[SupportPrefix.Length..] : path[1..]);
         }
         internal static string RenderIndex(string template, AppMiddleware.Options options, string publicBasePath, string environment,
             IReadOnlyDictionary<string, JsonElement> client) {

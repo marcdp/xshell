@@ -2,29 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
-import { hostScript, mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
+import { frameworkPath, frameworkScript, mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
 import Areas from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/areas.js";
 
-const bootstrapPath = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/index.js", import.meta.url);
-const bootstrapSource = hostScript(readFileSync(bootstrapPath, "utf8"));
 const metadata = [];
-const source = bootstrapSource.replace(
-    /\/\/ main\s+main\(\);\s*$/,
-    "globalThis.__bootstrapOverrides = { fillXShellOverrides, parseXShellOverrideValue };"
-);
-const context = vm.createContext({
-    URL,
-    performance,
-    document: {
-        querySelector() { return null; },
-        querySelectorAll(selector) {
-            if (selector === 'meta[name="xshell:app.repository"]') return [];
-            if (selector === 'meta[name^="xshell:"]') return metadata;
-            throw new Error(`Unexpected selector: ${selector}`);
-        }
-    }
-});
-new vm.Script(source, { filename: bootstrapPath.pathname }).runInContext(context);
+const source = frameworkScript +
+    "\nglobalThis.__bootstrapOverrides = { fillXShellOverrides: config => fillXShellOverrides(config, metadata), parseXShellOverrideValue };";
+const context = vm.createContext({metadata});
+new vm.Script(source, { filename: frameworkPath.pathname }).runInContext(context);
 const api = context.__bootstrapOverrides;
 const plain = value => JSON.parse(JSON.stringify(value));
 
@@ -316,8 +301,8 @@ test("reserved app metadata is not applied as a config.xshell override", () => {
 });
 
 test("bootstrap applies overrides before XShell initialization and configuration validation", () => {
-    const applyIndex = bootstrapSource.indexOf("config = fillXShellOverrides(config)");
-    const initIndex = bootstrapSource.indexOf("await xshell.init(deepFreeze(config), timings,");
+    const applyIndex = frameworkScript.indexOf("config = fillXShellOverrides(config, overrides)");
+    const initIndex = frameworkScript.indexOf("await xshell.init(deepFreeze(config), timings,");
 
     assert.notEqual(applyIndex, -1);
     assert.notEqual(initIndex, -1);

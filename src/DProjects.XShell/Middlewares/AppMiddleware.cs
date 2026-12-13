@@ -80,8 +80,8 @@ namespace DProjects.XShell.Middlewares {
             // Serve known bootstrap files before considering SPA fallback.
             if (path != "/index.html" && mBootstrapFiles.TryGetValue(path, out var content)) {
                 if (mDevelopment && path.EndsWith(".js", StringComparison.OrdinalIgnoreCase)) {
-                    var file = PhysicalPaths.ResolveLinks(new FileInfo(BootstrapFilesBuilder.GetBootstrapFilePath(mBootstrapPath, path)));
-                    if (!PhysicalPaths.IsInside(file, BootstrapFilesBuilder.GetBootstrapFileRoot(mBootstrapPath, path))) {
+                    var file = PhysicalPaths.ResolveLinks(new FileInfo(Path.Combine(mBootstrapPath, path[1..])));
+                    if (!PhysicalPaths.IsInside(file, mBootstrapPath)) {
                         await mNext(context);
                         return;
                     }

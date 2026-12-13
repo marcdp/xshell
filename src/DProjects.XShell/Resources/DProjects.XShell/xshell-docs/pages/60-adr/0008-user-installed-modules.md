@@ -33,7 +33,7 @@ Selection order breaks ties among independent user entries. Dependencies precede
 The selected root and framework retain their identity and generation. A user module that depends on the root would violate root-last
 composition and fails startup.
 
-The host supplies repository discovery and profile-bound selection operations as the `moduleSelection` dependency registered during `XShell.init()`.
+The framework Bootstrap supplies repository discovery and profile-bound selection operations as the `moduleSelection` dependency registered during `XShell.init()`.
 The Modules Service provides the public API. The available list uses the first catalog advertising each ID. Installation confirmation uses
 the repository and exact stable version returned by version resolution. Staging a confirmed candidate also requires the same module, manifest URL,
 generation hash and expected manifest integrity. Development candidates omit manifest integrity.

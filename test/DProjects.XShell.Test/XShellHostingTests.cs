@@ -146,11 +146,6 @@ namespace DProjects.XShell.Test {
         [InlineData("/app/index.html", "text/html")]
         [InlineData("/app/index.js", "application/javascript")]
         [InlineData("/app/sw.js", "application/javascript")]
-        [InlineData("/app/_bootstrap/xshell/services/profiles/startup.js", "application/javascript")]
-        [InlineData("/app/_bootstrap/xshell/services/profiles/registry.js", "application/javascript")]
-        [InlineData("/app/_bootstrap/xshell/services/profiles/id.js", "application/javascript")]
-        [InlineData("/app/_bootstrap/xshell/services/profiles/color.js", "application/javascript")]
-        [InlineData("/app/_bootstrap/xshell/utils/storage-names.js", "application/javascript")]
         [InlineData("/app/customers/42", "text/html")]
         public async Task GeneratedResponse_HeadHasGetHeadersWithoutBody(string path, string contentType) {
             // Verify that generated response HEAD has GET headers without body.
@@ -173,11 +168,6 @@ namespace DProjects.XShell.Test {
         [Theory]
         [InlineData("/app/index.js")]
         [InlineData("/app/sw.js")]
-        [InlineData("/app/_bootstrap/xshell/services/profiles/startup.js")]
-        [InlineData("/app/_bootstrap/xshell/services/profiles/registry.js")]
-        [InlineData("/app/_bootstrap/xshell/services/profiles/id.js")]
-        [InlineData("/app/_bootstrap/xshell/services/profiles/color.js")]
-        [InlineData("/app/_bootstrap/xshell/utils/storage-names.js")]
         public async Task DevelopmentBootstrapScripts_DisableCaching(string path) {
             // Verify that development bootstrap scripts disable caching.
             await using var host = await HostingApplication.StartAsync();
@@ -263,6 +253,25 @@ namespace DProjects.XShell.Test {
             using var resource = await host.Client.GetAsync(new Uri(manifestUrl, "xshell.js"), cancellationToken);
             Assert.Equal(HttpStatusCode.OK, resource.StatusCode);
         }
+        [Theory]
+        [InlineData("")]
+        [InlineData("/apps/demo")]
+        public async Task Repository_ServesVersionedBootstrapAtPhysicalGeneration(string appBasePath) {
+            // The repository serves the framework entry as JavaScript for both supported request methods.
+            await using var host = await HostingApplication.StartAsync(appBasePath: appBasePath);
+            var token = TestContext.Current.CancellationToken;
+            var path = appBasePath + "/_repositories/xshell/xshell/0.9.0.dev/bootstrap/index.js";
+            using var get = await host.Client.GetAsync(path, token);
+            using var head = await host.Client.SendAsync(new HttpRequestMessage(HttpMethod.Head, path), token);
+
+            Assert.Equal(HttpStatusCode.OK, get.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, head.StatusCode);
+            Assert.Equal("text/javascript", get.Content.Headers.ContentType?.MediaType);
+            Assert.Equal(get.Content.Headers.ContentType, head.Content.Headers.ContentType);
+            Assert.True(get.Headers.CacheControl?.NoStore);
+            Assert.Contains("export const bootstrapVersion = 1", await get.Content.ReadAsStringAsync(token));
+            Assert.Empty(await head.Content.ReadAsByteArrayAsync(token));
+        }
         [Fact]
         public async Task Repository_InvalidRouteIsNotRewritten() {
             // Verify that repository invalid route is not rewritten.
@@ -336,6 +345,7 @@ namespace DProjects.XShell.Test {
         [InlineData("/app/api/missing")]
         [InlineData("/app/API-extra/missing")]
         [InlineData("/app/_internal/missing")]
+        [InlineData("/app/_bootstrap/xshell/services/profiles/startup.js")]
         public async Task DefaultUnhandledPrefixes_BypassSpaFallback(string path) {
             // Check that default unhandled prefixes remain available to the rest of the host pipeline.
             await using var host = await HostingApplication.StartAsync();

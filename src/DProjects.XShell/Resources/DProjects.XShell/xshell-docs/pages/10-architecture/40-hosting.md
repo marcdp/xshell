@@ -42,9 +42,10 @@ The application handler uses its public request path base, including any upstrea
 serves the generated set at the application base. The checked-in set is:
 
 - `index.html`, containing application module, base path, parameters, environment, repository index URLs, configuration overrides, CSP, and the module
-  script;
-- `index.js`, containing the complete repository-driven browser bootstrap; and
+  script.
+- `index.js`, the stable entry that selects the XShell framework and delegates startup.
 - `sw.js`, the application Service Worker.
+- `favicon.svg`, the default application icon.
 
 The generated HTML uses these current interfaces:
 
@@ -64,9 +65,9 @@ There is one `xshell:app.repository` element per configured repository. The curr
 The application handler combines the contribution snapshot with its own `options.client`. Each effective entry becomes a
 `<meta name="xshell:<path>" content="<JSON value>">` element. Its dotted path is relative to `config.xshell`.
 
-`index.js` owns the complete startup pipeline. It resolves the root and dependencies, downloads manifests, merges effective configuration,
-registers mappings, imports the selected runtime, freezes the configuration, and calls `xshell.init(config)`. It does not import a framework
-`bootstrap.js`.
+The stable entry imports `bootstrap/index.js` from the directory of the selected framework manifest. The framework script owns Profile
+admission, configuration composition, Service Worker registration and runtime initialization. The application host serves the four startup files
+above. The repository serves the versioned framework file and the `/_bootstrap/xshell/` support routes have been removed.
 
 ## Static production hosting
 
@@ -95,20 +96,22 @@ default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: bl
 
 Serve `www/` over HTTPS or loopback HTTP. For a local launch at the root, run `python -m http.server 8000 --bind 127.0.0.1 --directory www`
 and open `http://127.0.0.1:8000/`. Use an HTML fallback for direct navigation and reloads at friendly app URLs. Serve repository
-`index.json` files, manifests, ZIPs, and host assets from their exact paths with their own content types. Keep virtual asset paths available to
-the Service Worker. Package resource files are served from ZIPs through that worker.
+`index.json` files, manifests, ZIPs, individually published files and host assets from their exact paths with their own content types. Serve
+the physical `bootstrap/index.js` as JavaScript. Keep virtual asset paths available to the Service Worker, which serves package resources from ZIPs.
 
 For a base path such as `/apps/demo`, put the startup files under that path and use the same path in the HTML base-path metadata,
 startup script URL, favicon URL, and application fallback. Bootstrap registers `/apps/demo/sw.js` with scope `/apps/demo/`. The effective
 `/_assets` namespace is app-relative, so browser requests for it start with `/apps/demo/_assets/` under that scope. The repository may be
 outside the application base path. Set the repository index URL to its actual location.
 
-For a separate repository origin, use its absolute catalog URL, allow that origin in the application's CSP `connect-src`, and serve the
-catalog, manifests, and ZIPs with an `Access-Control-Allow-Origin` header that permits the application origin. The application
-and its worker script stay on the application origin. If the worker script has its own CSP response header, its `connect-src` must also allow
-the repository. If a manifest URL points to a different origin from its catalog, that manifest origin needs the same CSP and CORS allowances.
+For a separate repository origin, use its absolute catalog URL and allow the catalog and manifest origins in the application CSP's
+`connect-src`. Allow the framework Bootstrap origin in `script-src` (or its applicable script-element directive). The module import requires
+a JavaScript response with CORS permission for the application origin. The catalogs, manifests and ZIPs also require CORS permission when
+fetched across origins. The application and its worker script stay on the application origin. A CSP response header on the worker must permit
+the package origin in its own `connect-src`.
+
 Production manifests require a same-origin or CORS-readable Fetch response for integrity verification. Serve their published bytes unchanged.
-Revalidate mutable indexes so reloads can see new selections. Generation-qualified manifests and ZIPs can use standard immutable HTTP caching.
+Revalidate mutable indexes so reloads can see new selections. Generation-qualified manifests, ZIPs and the published Bootstrap can use immutable HTTP caching.
 The browser verifies cached production manifest bytes against the digest from the currently selected catalog entry.
 Production ZIPs also require a same-origin or CORS-readable response for integrity verification. The worker downloads the exact published ZIP URL with
 Fetch integrity and checks Cache Storage bytes again when it starts a new worker lifetime. Serve the published archive bytes and allow any separate
@@ -180,8 +183,8 @@ redirects to the trailing-slash URL with its query string intact. Requests outsi
 Within the mount, unhandled GET and HEAD requests fall back to `index.html`. Selected ASP.NET Core endpoints, the virtual `/_assets` namespace,
 and URLs matching `options.unhandledPrefixes` bypass the fallback.
 
-For a root application, use `/` for application hosting and navigation. The host uses `/_assets` for virtual module assets and `/_bootstrap`
-for Bootstrap support resources. The demo uses `/_repositories/` for physical module repositories and `/api/` for backend HTTP capabilities.
+For a root application, use `/` for application hosting and navigation. The host fixes `/_assets` as the virtual module asset namespace.
+The demo uses `/_repositories/` for physical module repositories, including the versioned Bootstrap, and `/api/` for backend HTTP capabilities.
 Repository middleware can mount at any valid path, independent of the authored repository ID. For a backend outside `/api`, add its path
 relative to the application mount to `options.unhandledPrefixes` if requests that reach the application handler should bypass the fallback.
 An explicit list replaces the defaults.

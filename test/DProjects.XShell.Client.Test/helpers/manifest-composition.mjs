@@ -1,34 +1,41 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-import { moduleSelectionKey, withModuleSelectionLock } from "../../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/module.js";
+export { moduleSelectionKey } from "../../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/module.js";
 
-export const hostScript = source => source.replace(/^import .+;\r?\n/m, "");
-const bootstrap = hostScript( readFileSync(new URL("../../../src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/index.js", import.meta.url), "utf8"));
-// Evaluate the host's internal functions without starting the browser application.
-const host = vm.compileFunction(
-    bootstrap.replace(/\/\/ main\s+main\(\);\s*$/, "return { createModuleSelection, loadRepositories, loadModuleManifest, moduleSelectionKey, resolveModuleGraph, orderModuleGraph, mergeManifests, fillModuleDefaults };"),
-    ["document", "moduleSelectionKey", "withModuleSelectionLock"]
-)({ querySelectorAll: () => [] }, moduleSelectionKey, withModuleSelectionLock);
-export const { createModuleSelection, loadRepositories, loadModuleManifest, resolveModuleGraph, orderModuleGraph, fillModuleDefaults } = host;
-export { moduleSelectionKey };
+export const frameworkPath = new URL("../../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/bootstrap/index.js", import.meta.url);
+export const frameworkScript = readFileSync(frameworkPath, "utf8").replace(/^export /gm, "");
 
-// Exercise the host normalizer with the application base and logical declaring path supplied by the test.
+// Evaluate the selected framework's internals without starting an application.
+const framework = vm.compileFunction(frameworkScript +
+    "\nreturn { createModuleSelection, loadRepositories, loadModuleManifest, extendModuleGraph, mergeManifests, fillModuleDefaults };"
+)();
+export const { createModuleSelection, loadRepositories, loadModuleManifest, extendModuleGraph, fillModuleDefaults } = framework;
+
+// Exercise the normalizer with the application base and logical declaring path supplied by the test.
 const normalize = vm.compileFunction(
-    bootstrap.match(/^        function normalizeUrl\([\s\S]*?^        \}\r?\n        function normalizeManifest\([\s\S]*?^        \}/m)[0] +
+    frameworkScript.match(/^        function normalizeUrl\([\s\S]*?^        \}\r?\n        function normalizeManifest\([\s\S]*?^        \}/m)[0] +
         "\nreturn normalizeManifest(manifest, module, declaringPath);",
     ["manifest", "module", "appBaseUrl", "declaringPath"]
 );
-const resolverRules = bootstrap.slice(
-    bootstrap.indexOf("function fillXShellResolverRules(config)"),
-    bootstrap.indexOf("config = fillXShell(config);")
+const resolverRules = frameworkScript.slice(
+    frameworkScript.indexOf("function fillXShellResolverRules(config)"),
+    frameworkScript.indexOf("config = fillXShell(config);")
 ).trim();
 
 export const fillResolverRules = vm.runInNewContext("(" + resolverRules + ")");
 
 export function mergeManifests(modules, app) {
-    const graph = { root: app, selectedModules: new Map(modules.map(module => [module.name, module])), installed: [] };
-    return host.mergeManifests(orderModuleGraph(graph).order);
+    const selected = new Map(modules.map(module => [module.name, module]));
+    const order = [selected.get("xshell")], visited = new Set(["xshell"]);
+    function visit(module) {
+        if (visited.has(module.name)) return;
+        visited.add(module.name);
+        for (const id of Object.keys(module.dependencies ?? {})) visit(selected.get(id));
+        order.push(module);
+    }
+    visit(app);
+    return framework.mergeManifests(order);
 }
 
 export function normalizeManifest(manifest, module, appBaseUrl = "https://example.test/", declaringPath) {
