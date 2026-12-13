@@ -34,12 +34,12 @@ plus an ordered `tags` array of unique lowercase kebab-case identifiers. Pack an
 
 Development and Production generate their catalogs using the same metadata vocabulary. The generated format is described by
 `xshell/schemas/repository.schema.json`.
-The generated `modules` map contains
-a `versions` map for each Module and the XShell framework. Every version entry carries a manifest URL, the selected generation hash, and direct
-dependency references in declaration order. Production entries use the full 64-character lowercase hexadecimal SHA-256 generation hash and require
-an `integrity` string for the exact published manifest bytes. Bootstrap requires native Fetch verification with this digest before consuming a
-production manifest. Development entries use the generation hash `dev` and omit `integrity`. Manifest URLs
-can be relative to the catalog or absolute HTTP(S) URLs. Repository metadata is optional.
+The generated `modules` map has a `versions` map for each Module and the framework. Each entry requires `baseUrl`, `dependencies`, and
+`published`. The directory URL is relative to the catalog or absolute HTTP(S) and ends with `<version>.<hash>/` for Production or
+`<version>.dev/` for Development. Artifact paths are relative to that directory. The dictionary always includes `/manifest.json` and includes
+the paths declared by `package.publish`. Production entries also automatically advertise `/module.zip`, completing the set of
+independently accessible artifacts. Production values are canonical SHA-256 SRI strings. The ZIP value matches the owning manifest's
+`assets.integrity`. Development values are null and its directory-backed generations omit `/module.zip`.
 
 Bootstrap and Pack apply operational checks in addition to the interchange schema. See
 [Packaging](../10-architecture/50-packaging.md#production-index-documents) for examples and the local Pack layout.

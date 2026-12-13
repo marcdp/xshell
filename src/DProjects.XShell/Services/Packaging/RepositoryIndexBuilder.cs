@@ -8,7 +8,7 @@ namespace DProjects.XShell.Services.Packaging {
     internal readonly record struct RepositoryMetadata(string? Id, string? Label, string? Description, string? Author, string? Website, string? Icon,
         IReadOnlyList<string>? Tags);
 
-    internal sealed record RepositoryVersionEntry(string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies, string? Integrity = null);
+    internal sealed record RepositoryVersionEntry(string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies, IReadOnlyDictionary<string, string?> Published);
     internal sealed record RepositoryIndex(RepositoryMetadata Metadata, Dictionary<string, Dictionary<string, RepositoryVersionEntry>> Modules);
 
     // Builds development catalogs and composes and validates production package selections.
@@ -16,7 +16,6 @@ namespace DProjects.XShell.Services.Packaging {
 
         // fields
         internal const string LegacyIndexError = "Incompatible legacy repository index. " + RegenerationGuidance;
-        private const string MissingIntegrityError = "Production repository index lacks manifest integrity metadata. " + RegenerationGuidance;
         private const string RegenerationGuidance = "Regenerate the production repository from its source versions into a new destination.";
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
@@ -35,7 +34,9 @@ namespace DProjects.XShell.Services.Packaging {
                 var manifest = ModuleManifest.FindManifest(directory);
                 if (manifest == null || isContained?.Invoke(manifest) == false) continue;
                 var info = await ModuleManifest.ReadManifestAsync(manifest, cancellationToken);
-                modules.Add(info.Module, new(StringComparer.Ordinal) { [info.Version] = new("dev", info.Dependencies) });
+                var published = info.PublishedFiles.ToDictionary(path => "/" + path, _ => (string?)null, StringComparer.Ordinal);
+                published.Add("/" + ManifestFileNames.Json, null);
+                modules.Add(info.Module, new(StringComparer.Ordinal) { [info.Version] = new("dev", info.Dependencies, published) });
             }
             return CreateJson(new(metadata ?? default, modules));
         }
@@ -83,17 +84,34 @@ namespace DProjects.XShell.Services.Packaging {
                     foreach (var version in declaredVersions.EnumerateObject()) {
                         var versionContext = $"{moduleContext} version '{version.Name}'";
                         if (version.Value.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"{versionContext} must contain an object.");
-                        var url = RequireProperty(version.Value, "url", JsonValueKind.String, versionContext).GetString()!;
-                        var hash = RequireProperty(version.Value, "hash", JsonValueKind.String, versionContext).GetString()!;
+                        if (version.Value.TryGetProperty("url", out _) || version.Value.TryGetProperty("hash", out _) ||
+                            version.Value.TryGetProperty("integrity", out _)) throw new InvalidOperationException(LegacyIndexError);
+                        ValidateVersion(version.Name, versionContext);
+                        var baseUrl = RequireProperty(version.Value, "baseUrl", JsonValueKind.String, versionContext).GetString()!;
+                        var generationPrefix = $"{module.Name}/{version.Name}.";
+                        if (!baseUrl.StartsWith(generationPrefix, StringComparison.Ordinal) || !baseUrl.EndsWith('/')) {
+                            throw new InvalidOperationException($"{versionContext} must use a relative generation directory for its module and version.");
+                        }
+                        var hash = baseUrl[generationPrefix.Length..^1];
+                        ValidateGenerationHash(hash, versionContext);
                         var dependencies = ModuleManifest.ReadDependencies(RequireProperty(version.Value, "dependencies", JsonValueKind.Object, versionContext), versionContext);
-                        ValidateVersionIdentity(version.Name, hash, versionContext);
-                        var expectedUrl = GetManifestUrl(module.Name, version.Name, hash);
-                        if (url != expectedUrl) throw new InvalidOperationException($"{versionContext} must use the relative manifest URL '{expectedUrl}'.");
-                        if (!version.Value.TryGetProperty("integrity", out var declaredIntegrity)) throw new InvalidOperationException(MissingIntegrityError);
-                        var integrity = declaredIntegrity.ValueKind == JsonValueKind.String ? declaredIntegrity.GetString() : null;
-                        if (!ArtifactIntegrity.IsValid(integrity)) throw new InvalidOperationException($"{versionContext} must supply valid SHA-256 manifest integrity.");
-                        if (version.Value.GetPropertyCount() != 4) throw new InvalidOperationException($"{versionContext} contains unexpected properties.");
-                        versions.Add(version.Name, new(hash, dependencies, integrity));
+                        var published = new Dictionary<string, string?>(StringComparer.Ordinal);
+                        foreach (var artifact in RequireProperty(version.Value, "published", JsonValueKind.Object, versionContext).EnumerateObject()) {
+                            var digest = artifact.Value.ValueKind == JsonValueKind.String ? artifact.Value.GetString() : null;
+                            if ((artifact.Name != "/" + PackagePublication.ArchiveName && !PackagePublication.IsArtifactPath(artifact.Name)) ||
+                                !ArtifactIntegrity.IsValid(digest)) {
+                                throw new InvalidOperationException($"{versionContext} contains an invalid published artifact '{artifact.Name}' or SHA-256 integrity.");
+                            }
+                            published.Add(artifact.Name, digest);
+                        }
+                        if (!published.ContainsKey("/" + ManifestFileNames.Json) || version.Value.GetPropertyCount() != 3) {
+                            throw new InvalidOperationException($"{versionContext} must publish /manifest.json and contain only baseUrl, dependencies and published.");
+                        }
+                        if (!published.ContainsKey("/" + PackagePublication.ArchiveName)) {
+                            throw new InvalidOperationException($"{versionContext} must publish /module.zip. {RegenerationGuidance}");
+                        }
+                        PackagePublication.ValidateArtifactPaths(published.Keys.Where(path => path != "/" + PackagePublication.ArchiveName), versionContext);
+                        versions.Add(version.Name, new(hash, dependencies, published));
                     }
                     modules.Add(module.Name, versions);
                 }
@@ -109,20 +127,36 @@ namespace DProjects.XShell.Services.Packaging {
                 ValidatePackageIdentity(package);
                 var context = $"Production module '{package.Id}' version '{package.Version}'";
                 if (!ArtifactIntegrity.IsValid(package.ManifestIntegrity)) throw new InvalidOperationException($"{context} must supply valid SHA-256 manifest integrity.");
+                if (!ArtifactIntegrity.IsValid(package.ZipIntegrity)) throw new InvalidOperationException($"{context} must supply valid SHA-256 ZIP integrity.");
                 ModuleManifest.ValidateDependencies(package.Dependencies, context);
                 if (!incoming.Add((package.Id, package.Version))) {
                     throw new InvalidOperationException($"Competing package selections for '{package.Id}' version '{package.Version}'.");
                 }
 
+                var published = new Dictionary<string, string?>(StringComparer.Ordinal) {
+                    ["/" + ManifestFileNames.Json] = package.ManifestIntegrity,
+                    ["/" + PackagePublication.ArchiveName] = package.ZipIntegrity
+                };
+                foreach (var file in package.PublishedFiles) {
+                    var path = "/" + file;
+                    var digest = package.PublishedDigests?.GetValueOrDefault(path);
+                    if (!PackagePublication.IsArtifactPath(path) || !ArtifactIntegrity.IsValid(digest)) {
+                        throw new InvalidOperationException($"{context} has invalid integrity for published artifact '{path}'.");
+                    }
+                    published.Add(path, digest);
+                }
+
+                PackagePublication.ValidateArtifactPaths(published.Keys.Where(path => path != "/" + PackagePublication.ArchiveName), context);
+
                 // Preserve matching metadata or select a different immutable generation.
                 if (!modules.TryGetValue(package.Id, out var versions)) modules.Add(package.Id, versions = new(StringComparer.Ordinal));
                 if (versions.TryGetValue(package.Version, out var previous) && previous.Hash == package.Hash) {
-                    if (previous.Integrity != package.ManifestIntegrity || !previous.Dependencies.SequenceEqual(package.Dependencies)) {
+                    if (previous.Published.Count != published.Count || published.Any(artifact => previous.Published.GetValueOrDefault(artifact.Key) != artifact.Value) || !previous.Dependencies.SequenceEqual(package.Dependencies)) {
                         throw new InvalidOperationException($"Conflicting metadata for '{package.Id}' version '{package.Version}' and hash '{package.Hash}'.");
                     }
                     continue;
                 }
-                versions[package.Version] = new(package.Hash, package.Dependencies.ToArray(), package.ManifestIntegrity);
+                versions[package.Version] = new(package.Hash, package.Dependencies.ToArray(), published);
             }
             return new(metadata ?? existing?.Metadata ?? default, modules);
         }
@@ -132,14 +166,13 @@ namespace DProjects.XShell.Services.Packaging {
             foreach (var (id, entries) in index.Modules.OrderBy(module => module.Key, StringComparer.Ordinal)) {
                 var versions = new JsonObject();
                 foreach (var (version, entry) in entries.OrderBy(item => item.Key, StringComparer.Ordinal)) {
-                    var value = new JsonObject {
-                        ["url"] = GetManifestUrl(id, version, entry.Hash),
-                        ["hash"] = entry.Hash
+                    versions[version] = new JsonObject {
+                        ["baseUrl"] = GetBaseUrl(id, version, entry.Hash),
+                        ["dependencies"] = new JsonObject(entry.Dependencies.Select(dependency =>
+                            new KeyValuePair<string, JsonNode?>(dependency.Key, JsonValue.Create(dependency.Value)))),
+                        ["published"] = new JsonObject(entry.Published.OrderBy(artifact => artifact.Key, StringComparer.Ordinal).Select(artifact =>
+                            new KeyValuePair<string, JsonNode?>(artifact.Key, JsonValue.Create(artifact.Value))))
                     };
-                    if (entry.Integrity != null) value["integrity"] = entry.Integrity;
-                    value["dependencies"] = new JsonObject(entry.Dependencies.Select(dependency =>
-                        new KeyValuePair<string, JsonNode?>(dependency.Key, JsonValue.Create(dependency.Value))));
-                    versions[version] = value;
                 }
                 modules[id] = new JsonObject { ["versions"] = versions };
             }
@@ -166,21 +199,26 @@ namespace DProjects.XShell.Services.Packaging {
         internal static void ValidatePackageIdentity(BuiltPackage package) {
             // Validate path components before the publisher uses them to inspect an immutable generation.
             ValidateModuleId(package.Id);
-            ValidateVersionIdentity(package.Version, package.Hash, $"Production module '{package.Id}' version '{package.Version}'");
+            var context = $"Production module '{package.Id}' version '{package.Version}'";
+            ValidateVersion(package.Version, context);
+            ValidateGenerationHash(package.Hash, context);
         }
 
         // methods private
-        private static string GetManifestUrl(string id, string version, string hash) {
-            // Resolve the selected version's manifest URL from its catalog entry.
-            return $"{id}/{version}.{hash}/{ManifestFileNames.Json}";
+        private static string GetBaseUrl(string id, string version, string hash) {
+            // Build the relative directory for a selected repository generation.
+            return $"{id}/{version}.{hash}/";
         }
         private static void ValidateModuleId(string id) {
             // Reject invalid catalog keys before identifying module paths.
             if (!ModuleIds.IsValid(id)) throw new InvalidOperationException($"Invalid production module id '{id}'.");
         }
-        private static void ValidateVersionIdentity(string version, string hash, string context) {
-            // Check that the chosen generation belongs to the advertised version.
+        private static void ValidateVersion(string version, string context) {
+            // Validate the full semantic version key before parsing its directory.
             if (!ModuleManifest.IsValidVersion(version)) throw new InvalidOperationException($"{context} must use a valid semantic version.");
+        }
+        private static void ValidateGenerationHash(string hash, string context) {
+            // Check the production hash used to address the immutable package.
             if (!IsValidGenerationHash(hash)) {
                 if (hash is { Length: 16 } && hash.All(char.IsAsciiHexDigitLower)) {
                     throw new InvalidOperationException($"{context} uses a legacy 16-character generation hash. {RegenerationGuidance}");

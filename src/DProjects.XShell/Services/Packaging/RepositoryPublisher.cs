@@ -78,9 +78,9 @@ namespace DProjects.XShell.Services.Packaging {
                     var target = Path.Combine(repositoryPath, package.RelativeDirectory);
                     if (Directory.Exists(target)) {
                         var selected = previous?.Modules.GetValueOrDefault(package.Id)?.GetValueOrDefault(package.Version);
-                        var indexedIntegrity = selected != null && selected.Hash == package.Hash ? selected.Integrity : null;
-                        var actualIntegrity = await builder.ValidateExistingPackageAsync(target, package, indexedIntegrity, cancellationToken);
-                        publishedPackages.Add(package with { ManifestIntegrity = actualIntegrity });
+                        var indexedIntegrity = selected != null && selected.Hash == package.Hash ? selected.Published["/" + ManifestFileNames.Json] : null;
+                        var (manifestIntegrity, zipIntegrity) = await builder.ValidateExistingPackageAsync(target, package, indexedIntegrity, cancellationToken);
+                        publishedPackages.Add(package with { ManifestIntegrity = manifestIntegrity, ZipIntegrity = zipIntegrity });
                         validatedPackages.Add(package.RelativeDirectory);
                         continue;
                     }

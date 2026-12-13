@@ -141,7 +141,8 @@ namespace DProjects.XShell.Test {
             File.WriteAllText(manifestPath, manifest.ToJsonString());
             var catalogPath = Path.Combine(repository, "index.json");
             var catalog = JsonNode.Parse(File.ReadAllText(catalogPath))!;
-            catalog["modules"]!["demo"]!["versions"]![original.Version]!["integrity"] = await ArtifactIntegrity.ComputeFileAsync(manifestPath, token);
+            catalog["modules"]!["demo"]!["versions"]![original.Version]!["published"]!["/manifest.json"] = await ArtifactIntegrity.ComputeFileAsync(manifestPath, token);
+            catalog["modules"]!["demo"]!["versions"]![original.Version]!["published"]!["/module.zip"] = await ArtifactIntegrity.ComputeFileAsync(archivePath, token);
             var previous = catalog.ToJsonString();
             File.WriteAllText(catalogPath, previous);
 

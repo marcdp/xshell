@@ -50,6 +50,9 @@ composition under `xshell.services.areas.options`.
 
 ## Resolution and effective definitions
 
+Catalog version entries advertise the generation directory in `baseUrl` and the manifest and other individually published paths in
+`published`. The versioned framework Bootstrap owns manifest loading and checks the selected version and generation against the owning definition.
+
 For every selected generation, bootstrap validates that the manifest contains the expected `modules.<id>` object and matching version. It then
 normalizes the complete manifest and merges it into the effective configuration. A manifest can therefore contribute its own module definition and
 additional sections such as `xshell` configuration.

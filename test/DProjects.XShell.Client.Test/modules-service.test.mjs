@@ -9,7 +9,7 @@ import { createModuleSelection, moduleSelectionKey } from "./helpers/manifest-co
 
 const frameworkUrl = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
 const baseUrl = "https://example.test/app/";
-const generation = (path, dependencies = {}) => ({ url: path + "/manifest.json", hash: "dev", dependencies });
+const generation = (path, dependencies = {}) => ({ baseUrl: path + ".dev/", dependencies, published: { "/manifest.json": null } });
 
 function useSelection(t, value) {
     // Expose the browser storage contract without a real application host.
@@ -61,12 +61,12 @@ test("Modules prepares and persists the highest stable version in configured pre
     const confirmed = await modules.resolveInstallation("addon");
     assert.deepEqual(confirmed, {
         id: "addon", reference: "module:addon:1.10.0", version: "1.10.0", repository: { id: "first", url: first },
-        configUrl: "https://first.test/addon/1.10.0/manifest.json", hash: "dev"
+        configUrl: "https://first.test/addon/1.10.0.dev/manifest.json", hash: "dev"
     });
     const request = new AbortController();
     assert.deepEqual(await modules.resolveInstallation("fallback", { signal: request.signal }), {
         id: "fallback", reference: "module:fallback:1.0.0", version: "1.0.0", repository: { id: "second", url: second },
-        configUrl: "https://second.test/fallback/1.0.0/manifest.json", hash: "dev"
+        configUrl: "https://second.test/fallback/1.0.0.dev/manifest.json", hash: "dev"
     });
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [
         first, second, first, second, first, second
@@ -82,10 +82,10 @@ test("Modules prepares and persists the highest stable version in configured pre
     await assert.rejects(modules.install("https://external.test/manifest.json"), /Invalid module reference/);
     // A changed manifest or repository requires fresh confirmation even for the same exact version.
     const initial = versions["1.10.0"];
-    versions["1.10.0"] = generation("addon/replaced");
+    versions["1.10.0"] = generation("new/addon/1.10.0");
     await assert.rejects(modules.install(confirmed.reference, confirmed), /Confirm installation again/);
     delete versions["1.10.0"];
-    nodes[second].modules.addon.versions["1.10.0"] = { ...initial, url: confirmed.configUrl };
+    nodes[second].modules.addon.versions["1.10.0"] = { ...initial, baseUrl: new URL("./", confirmed.configUrl).href };
     await assert.rejects(modules.install(confirmed.reference, confirmed), /Confirm installation again/);
     delete nodes[second].modules.addon.versions["1.10.0"];
     await assert.rejects(modules.install(confirmed.reference, confirmed), /Confirm installation again/);
@@ -100,11 +100,11 @@ test("Modules prepares and persists the highest stable version in configured pre
     assert.deepEqual(Object.keys(config.modules), ["orders"]);
 });
 
-test("Modules requires fresh confirmation when the generation hash or manifest digest changes at the same URL", async t => {
+test("Modules requires fresh confirmation when the generation directory or manifest digest changes", async t => {
     const saved = useSelection(t);
     const repository = { id: "packages", url: "https://packages.test/index.json" };
     const hash = "a".repeat(64), integrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
-    const current = { ...generation("addon/1.0.0"), hash, integrity };
+    const current = { baseUrl: `addon/1.0.0.${hash}/`, dependencies: {}, published: { "/manifest.json": integrity, "/module.zip": integrity } };
     const versions = { "1.0.0": current };
     const fetch = t.mock.method(globalThis, "fetch", async url => {
         assert.equal(url, repository.url);
@@ -116,7 +116,7 @@ test("Modules requires fresh confirmation when the generation hash or manifest d
     assert.equal(candidate.hash, hash);
     assert.equal(candidate.integrity, integrity);
 
-    for (const change of [{ hash: "b".repeat(64) }, { integrity: "sha256-" + Buffer.alloc(32, 2).toString("base64") }]) {
+    for (const change of [{ baseUrl: `addon/1.0.0.${"b".repeat(64)}/` }, { published: { ...current.published, "/manifest.json": "sha256-" + Buffer.alloc(32, 2).toString("base64") } }]) {
         versions["1.0.0"] = { ...current, ...change };
         await assert.rejects(modules.install(candidate.reference, candidate), /Confirm installation again/);
         assert.throws(saved, SyntaxError);
@@ -150,7 +150,7 @@ test("Modules removes only explicit references and permits removing pending sele
 
 test("Modules inspects only the requested repository descriptor and its indexed dependencies", async t => {
     const repository = { id: "packages", url: "https://packages.test/index.json" };
-    const manifestUrl = "https://packages.test/addon/1.0.0/manifest.json";
+    const manifestUrl = "https://packages.test/addon/1.0.0.dev/manifest.json";
     const dependencies = { x: "module:x:latest" };
     const definition = { label: "Add-on", version: "1.0.0", assets: { url: "url:./module.zip" }, files: [{ path: "/index.js", size: 12 }] };
     const responses = new Map([
@@ -169,7 +169,7 @@ test("Modules inspects only the requested repository descriptor and its indexed 
     const modules = services.resolve("modules");
     const request = new AbortController();
     assert.deepEqual(await modules.getRepositoryModule("addon", { version: "1.0.0", signal: request.signal }), {
-        definition, dependencies, repository, repositoryPosition: 0, assetsUrl: "https://packages.test/addon/1.0.0/module.zip", configUrl: manifestUrl
+        definition, dependencies, repository, repositoryPosition: 0, assetsUrl: "https://packages.test/addon/1.0.0.dev/module.zip", configUrl: manifestUrl
     });
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [repository.url, manifestUrl]);
     assert.ok(fetch.mock.calls.every(call => call.arguments[1].signal === request.signal));
@@ -210,9 +210,9 @@ test("Modules reads only the selected catalog and retains its configured identit
         id: "shared", position: 1, url: secondUrl, label: "Fresh label", description: "Products", author: "Example",
         website: "https://example.test/", icon: "x-module", tags: ["catalog", "ui"],
         modules: [
-            { id: "xshell", version: "1.0.0", url: secondUrl, manifestUrl: new URL("xshell/1.0.0/manifest.json", secondUrl).href },
-            { id: "orders", version: "1.10.0", url: secondUrl, manifestUrl: new URL("../orders/1.10.0/manifest.json", secondUrl).href },
-            { id: "external", version: "1.0.0", url: secondUrl, manifestUrl: "https://cdn.test/external/1.0.0/manifest.json" },
+            { id: "xshell", version: "1.0.0", url: secondUrl, manifestUrl: new URL("xshell/1.0.0.dev/manifest.json", secondUrl).href },
+            { id: "orders", version: "1.10.0", url: secondUrl, manifestUrl: new URL("../orders/1.10.0.dev/manifest.json", secondUrl).href },
+            { id: "external", version: "1.0.0", url: secondUrl, manifestUrl: "https://cdn.test/external/1.0.0.dev/manifest.json" },
             { id: "preview", version: null, url: secondUrl, manifestUrl: null },
             { id: "broken-link", version: "1.0.0", url: secondUrl, manifestUrl: null }
         ]
@@ -258,10 +258,10 @@ test("Modules rejects unavailable and invalid catalogs and honors repository req
 test("Modules inspects the chosen repository generation without fallback and keeps default precedence", async t => {
     const first = { id: "duplicate", url: "https://first.test/index.json", label: "Preferred" };
     const second = { id: "duplicate", url: "https://second.test/index.json", label: "Secondary at bootstrap" };
-    const firstManifest = new URL("addon/2.0.0/manifest.json", first.url).href;
-    const secondManifest = new URL("addon/1.0.0/manifest.json", second.url).href;
+    const firstManifest = new URL("addon/2.0.0.dev/manifest.json", first.url).href;
     const hash = "a".repeat(64), integrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
-    const production = { ...generation("addon/1.0.0"), hash, integrity };
+    const production = { baseUrl: `addon/1.0.0.${hash}/`, dependencies: {}, published: { "/manifest.json": integrity, "/module.zip": integrity } };
+    const secondManifest = new URL(production.baseUrl + "manifest.json", second.url).href;
     const responses = new Map([
         [first.url, { modules: { addon: { versions: { "2.0.0": generation("addon/2.0.0") } },
             missing: { versions: { "1.0.0": generation("missing/1.0.0") } } } }],

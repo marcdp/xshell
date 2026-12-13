@@ -50,10 +50,10 @@ namespace DProjects.XShell.Test {
             using var document = JsonDocument.Parse(json);
             var entry = Assert.Single(document.RootElement.GetProperty("modules").GetProperty(module).GetProperty("versions").EnumerateObject());
             Assert.Equal("0.9.0", entry.Name);
-            Assert.Equal(["url", "hash", "integrity", "dependencies"], entry.Value.EnumerateObject().Select(property => property.Name));
-            Assert.Equal($"{module}/0.9.0.{FirstHash}/manifest.json", entry.Value.GetProperty("url").GetString());
-            Assert.Equal(FirstHash, entry.Value.GetProperty("hash").GetString());
-            Assert.Equal(ManifestIntegrity, entry.Value.GetProperty("integrity").GetString());
+            Assert.Equal(["baseUrl", "dependencies", "published"], entry.Value.EnumerateObject().Select(property => property.Name));
+            Assert.Equal($"{module}/0.9.0.{FirstHash}/", entry.Value.GetProperty("baseUrl").GetString());
+            Assert.Equal(ManifestIntegrity, entry.Value.GetProperty("published").GetProperty("/manifest.json").GetString());
+            Assert.Equal(ManifestIntegrity, entry.Value.GetProperty("published").GetProperty("/module.zip").GetString());
             Assert.Empty(entry.Value.GetProperty("dependencies").EnumerateObject());
             Assert.Equal(json, RepositoryIndexBuilder.CreateJson(RepositoryIndexBuilder.ParseProduction(json)));
         }
@@ -84,7 +84,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal(["0.9.0", "1.0.0", "2.0.0"], roundTrip.Modules["demo"].Keys);
             Assert.Equal(SecondHash, roundTrip.Modules["demo"]["1.0.0"].Hash);
             using var serialized = JsonDocument.Parse(RepositoryIndexBuilder.CreateJson(roundTrip));
-            Assert.Equal($"demo/1.0.0.{SecondHash}/manifest.json", serialized.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("versions").GetProperty("1.0.0").GetProperty("url").GetString());
+            Assert.Equal($"demo/1.0.0.{SecondHash}/", serialized.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("versions").GetProperty("1.0.0").GetProperty("baseUrl").GetString());
             Assert.Equal(Dependencies.Reverse(), roundTrip.Modules["demo"]["1.0.0"].Dependencies);
             Assert.Same(parsed.Modules["demo"]["2.0.0"], merged.Modules["demo"]["2.0.0"]);
             Assert.Same(parsed.Modules["xshell"]["1.0.0"], merged.Modules["xshell"]["1.0.0"]);
@@ -145,20 +145,19 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"modules":{"Demo":{"versions":{}}}}""", "module id")]
         [InlineData("""{"modules":{"demo":{"url":"demo/index.json"}}}""", "Incompatible legacy repository index")]
         [InlineData("""{"modules":{"demo":{"versions":[]}}}""", "versions")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{}}}}}""", "url")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json","dependencies":{}}}}}}""", "hash")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}}""", "dependencies")]
-        [InlineData("""{"modules":{"demo":{"versions":{"bad":{"url":"demo/bad.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dependencies":{}}}}}}""", "semantic version")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.bad/manifest.json","hash":"bad","dependencies":{}}}}}}""", "hexadecimal hash")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dependencies":{"x":[]}}}}}}""", "invalid dependency")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dependencies":{"x":"latest"}}}}}}""", "invalid dependency")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{}}}}}""", "baseUrl")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dependencies":{}}}}}}""", "Incompatible legacy repository index")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"}}}}}""", "dependencies")]
+        [InlineData("""{"modules":{"demo":{"versions":{"bad":{"baseUrl":"demo/bad.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"published":{"/manifest.json":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}}}}}""", "semantic version")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.bad/","dependencies":{},"published":{"/manifest.json":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}}}}}""", "hexadecimal hash")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{"x":[]},"published":{"/manifest.json":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}}}}}""", "invalid dependency")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{"x":"latest"},"published":{"/manifest.json":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}}}}}""", "invalid dependency")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"published":{}}}}}}""", "must publish /manifest.json")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"published":{"/manifest.json":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","/module.zip":null}}}}}}""", "invalid published artifact")]
+        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"baseUrl":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/","dependencies":{},"published":{"/manifest.json":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","/a/%2e.txt":"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}}}}}""", "invalid published artifact")]
         [InlineData("""{"modules":{"demo":{"versions":{},"latest":"1.0.0"}}}""", "unexpected properties")]
         [InlineData("""{"modules":{},"modules":{}}""", "invalid JSON")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dependencies":{}}}}}}""",
-            "Regenerate the production repository from its source versions into a new destination.")]
         [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{},"1.0.0":{}}}}}""", "invalid JSON")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"one","url":"two","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dependencies":{}}}}}}""", "invalid JSON")]
-        [InlineData("""{"modules":{"demo":{"versions":{"1.0.0":{"url":"demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json","hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","dependencies":{"x":"one","x":"two"}}}}}}""", "invalid JSON")]
         [InlineData("""{"modules":{},}""", "invalid JSON")]
         [InlineData("""{/* comment */"modules":{}}""", "invalid JSON")]
         public void Production_RejectsMalformedIndexes(string json, string message) {
@@ -179,7 +178,7 @@ namespace DProjects.XShell.Test {
             var hash = new string(digit, length);
             var json = $$"""
                 { "modules": { "demo": { "versions": {
-                    "1.0.0": { "url": "demo/1.0.0.{{hash}}/manifest.json", "hash": "{{hash}}", "integrity": "{{ManifestIntegrity}}", "dependencies": {} }
+                    "1.0.0": { "baseUrl": "demo/1.0.0.{{hash}}/", "dependencies": {}, "published": { "/manifest.json": "{{ManifestIntegrity}}", "/module.zip": "{{ManifestIntegrity}}" } }
                 } } } }
                 """;
             var exception = Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json));
@@ -198,34 +197,33 @@ namespace DProjects.XShell.Test {
             // Verify that production rejects non canonical manifest integrity.
             var json = $$"""
                 { "modules": { "demo": { "versions": {
-                    "1.0.0": { "url": "demo/1.0.0.{{FirstHash}}/manifest.json", "hash": "{{FirstHash}}", "integrity": "{{integrity}}", "dependencies": {} }
+                    "1.0.0": { "baseUrl": "demo/1.0.0.{{FirstHash}}/", "dependencies": {}, "published": { "/manifest.json": "{{integrity}}", "/module.zip": "{{ManifestIntegrity}}" } }
                 } } } }
                 """;
-            Assert.Contains("valid SHA-256 manifest integrity", Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json)).Message);
+            Assert.Contains("valid published artifact", Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json)).Message);
         }
         [Theory]
-        [InlineData("https://cdn.example.test/demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json")]
-        [InlineData("/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json")]
-        [InlineData("../1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json")]
-        [InlineData("demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json?query=1")]
-        [InlineData("demo/2.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json")]
-        [InlineData("demo/1.0.0.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/manifest.json")]
-        [InlineData("1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\manifest.json")]
-        public void Production_RejectsManifestUrlsOutsideTheExactLocalLayout(string url) {
-            // Verify that production rejects manifest URLs outside the exact local layout.
+        [InlineData("https://cdn.example.test/demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/")]
+        [InlineData("/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/")]
+        [InlineData("../1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/")]
+        [InlineData("demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/?query=1")]
+        [InlineData("demo/2.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/")]
+        [InlineData("1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\")]
+        public void Production_RejectsGenerationDirectoriesOutsideTheExactLocalLayout(string url) {
+            // Verify that production rejects generation directories outside the exact local layout.
             var json = $$"""
                 { "modules": { "demo": { "versions": {
-                    "1.0.0": { "url": {{JsonSerializer.Serialize(url)}}, "hash": "{{FirstHash}}", "dependencies": {} }
+                    "1.0.0": { "baseUrl": {{JsonSerializer.Serialize(url)}}, "dependencies": {}, "published": { "/manifest.json": "{{ManifestIntegrity}}", "/module.zip": "{{ManifestIntegrity}}" } }
                 } } } }
                 """;
 
-            Assert.Contains("relative manifest URL", Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json)).Message);
+            Assert.Contains("relative generation directory", Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json)).Message);
         }
 
         // methods private
         private static BuiltPackage CreatePackage(string module, string version, string hash, IReadOnlyList<KeyValuePair<string, string>>? dependencies = null) {
             // Construct the package for use by the fixture.
-            return new BuiltPackage(module, version, hash, dependencies ?? [], "private-staging", ManifestIntegrity, []);
+            return new BuiltPackage(module, version, hash, dependencies ?? [], "private-staging", ManifestIntegrity, ManifestIntegrity, []);
         }
     }
 }

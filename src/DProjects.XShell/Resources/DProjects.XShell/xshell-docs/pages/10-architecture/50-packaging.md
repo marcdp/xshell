@@ -51,7 +51,7 @@ declare the generated `.js` path. Without selected files, the immutable generati
 
 The XShell descriptor declares `xshell.package.publish: ["/bootstrap/index.js"]`. The versioned Bootstrap is published at
 `xshell/<version>.<hash>/bootstrap/index.js` and remains in the ZIP. Development serves the file through the ordinary
-`xshell/<version>.dev/bootstrap/index.js` repository route. The host resolves both from the selected physical manifest URL.
+`xshell/<version>.dev/bootstrap/index.js` repository route. The host discovers both through the selected catalog entry.
 
 ```text
 repository/
@@ -114,19 +114,17 @@ For example, the published asset fields for the demo package shown in the catalo
 }
 ```
 
-Both integrity fields use `sha256-` followed by all 32 digest bytes encoded in standard padded Base64. These fields form a verification chain from
+All artifact integrity values use `sha256-` followed by all 32 digest bytes encoded in standard padded Base64. These fields form a verification chain from
 a trusted catalog to the published manifest and then to the ZIP. Bootstrap verifies the external production manifest with native Fetch before
 parsing it. It passes the selected ZIP URL and expected digest to the Service Worker, which verifies network ZIP responses with Fetch and cached
 ZIP bytes with Web Crypto before applying its ZIP format checks. Successful verification establishes consistency with the trusted index. The index,
 repository operator, package publisher, host bootstrap scripts and arbitrary same-origin code are outside that verification.
 See [Service Worker package verification](110-service-worker.md#zip-package-verification).
 
-Pack verifies individually published copies against their ZIP entries during publication. The manifest adds no separate integrity metadata for
-those copies. The ZIP digest alone cannot verify a file downloaded directly from the generation directory.
-
-The versioned Bootstrap is a direct JavaScript module import. Manifest integrity verifies its publication declaration, and ZIP integrity
-covers its archive entry. The directly served copy relies on trusted repository hosting and the browser's CSP and CORS policies for the import.
-See [Static production hosting](40-hosting.md#static-production-hosting).
+Pack checks individually published copies against their ZIP entries and converts canonical inventory hashes into catalog SRI values by encoding the
+binary digests. The catalog also records the digest of the exact external manifest bytes. Production Bootstrap module preloading checks the
+advertised script digest before the browser evaluates the module. The catalog advertises the ZIP with the same digest as the manifest's `assets.integrity`.
+See [Bootstrap](10-bootstrap.md#host-to-framework-handoff).
 
 Both environments publish dependencies in declaration order. Bootstrap traverses that order when composing configuration, so the owning
 dependency map retains its declaration order in canonical and published manifests and in the metadata returned by the package builder. Other JSON
@@ -150,44 +148,36 @@ starts with empty metadata.
 ## Production index documents
 
 The [repository index schema](../50-specifications/index.md#repository-index-schemas) describes the shared Development and Production format.
-The root `index.json` maps module IDs to `versions` objects. Each semantic version selects one generation with a manifest URL, hash, and direct
-dependency map. Production entries also record the published manifest digest.
+The root `index.json` maps module IDs to `versions` objects. Each version entry contains exactly `baseUrl`, `dependencies`, and `published`.
+For example, a Production framework entry can look like this:
 
 ```json
 {
-    "id": "xshell-official",
-    "label": "XShell Official",
-    "tags": ["framework", "ui", "utilities"],
-    "modules": {
-        "demo": {
-            "versions": {
-                "1.0.0": {
-                    "url": "demo/1.0.0.30056e82d2ed1c4f8b5d55a3e5d32349c31d09ca3f686854c66994e65e0f34e1/manifest.json",
-                    "hash": "30056e82d2ed1c4f8b5d55a3e5d32349c31d09ca3f686854c66994e65e0f34e1",
-                    "integrity": "sha256-GubwkKJK7DZ8o+ipjNlWcaPMmoXhmOQ7ZxOSTpdQbOI=",
-                    "dependencies": {}
-                }
-            }
-        },
-        "xshell": {
-            "versions": {
-                "1.0.0": {
-                    "url": "xshell/1.0.0.89b18906079d0e203c080ac57e5bc8eb0c0b4f2cdd7532772c74e1e1d339fabd/manifest.json",
-                    "hash": "89b18906079d0e203c080ac57e5bc8eb0c0b4f2cdd7532772c74e1e1d339fabd",
-                    "integrity": "sha256-yhDVMvv3UBIVqCdZFMhxBOVfxwtVAogZcXpiXKfTshs=",
-                    "dependencies": {}
-                }
-            }
-        }
+    "baseUrl": "xshell/1.0.0.89b18906079d0e203c080ac57e5bc8eb0c0b4f2cdd7532772c74e1e1d339fabd/",
+    "dependencies": {},
+    "published": {
+        "/manifest.json": "sha256-yhDVMvv3UBIVqCdZFMhxBOVfxwtVAogZcXpiXKfTshs=",
+        "/module.zip": "sha256-4ft2mLWXrYDsvDUO1jy9Q4D5OKKxqBgOiDzFA9eXsbQ=",
+        "/bootstrap/index.js": "sha256-GubwkKJK7DZ8o+ipjNlWcaPMmoXhmOQ7ZxOSTpdQbOI="
     }
 }
 ```
 
-Bootstrap accepts relative manifest URLs resolved against the root index and absolute HTTP(S) URLs. Pack writes and validates the canonical
-local URL `<module-id>/<version>.<hash>/manifest.json`, with the complete 64-character hash. Bootstrap checks that the Production manifest's hash
-matches the selected catalog entry and uses it in the virtual asset path `/_assets/<module-id>/<version>.<hash>`. Development uses
-`<module-id>/<version>.dev/manifest.json` and the hash value `dev`. Development catalog entries and generated manifests omit production integrity
-fields. Each entry includes a dependency map, including an empty object when the owning definition declares no dependencies.
+Production advertises every independently accessible artifact in the generation directory. The catalog automatically includes
+`/manifest.json` and `/module.zip`, plus any files from the owning descriptor's `package.publish`. The catalog and the manifest's
+`assets.integrity` carry the same digest of the installed ZIP. Pack reuses the already computed archive digest and checks the installed
+bytes before reusing a generation or retaining a selection in a new catalog.
+
+The same Development entry uses `"baseUrl": "xshell/1.0.0.dev/"` and advertises the manifest and Bootstrap with null digest values.
+Its directory-backed generation omits the ZIP. Both generated file names are reserved in `package.publish`. Canonical artifact paths
+start with `/` and resolve within the generation directory. Use decoded path names with their exact case. The validator rejects
+percent-encoded octets, traversal, and ambiguous path names.
+
+Browser Bootstrap accepts a relative generation directory resolved against the catalog or an absolute HTTP(S) directory. Its URL must end
+in a slash and have no credentials, query, or fragment. The final segment starts with the complete version key followed by a dot and
+either `dev` or a 64-character lowercase hexadecimal hash. Pack validates the exact local layout
+`<module-id>/<version>.<hash>/`. The Production manifest's hash must match the directory hash. The generation hash also qualifies
+`/_assets/<module-id>/<version>.<hash>`. Each Production artifact digest describes its served bytes independently of that generation identity.
 
 Generated indexes include the `id`, `label`, `description`, `author`, `website`, and `icon` strings, which default to empty strings.
 The optional `tags` field defaults to `[]` and preserves the order of unique lowercase kebab-case identifiers. It follows the
@@ -241,9 +231,9 @@ through that mapping may fail. Cached ZIPs may still serve requests, but continu
 
 ### Migrating an existing repository
 
-Production repositories using legacy 16-character hashes or missing artifact integrity require regeneration. Pack rejects their catalogs and leaves
-their selections and immutable artifacts intact. Build into a fresh destination and pack every required semantic version from its corresponding
-source revision. To preserve repository metadata, copy the previous catalog's metadata fields into the
+Repositories with legacy `url`, `hash`, or `integrity` version-entry properties or missing Production ZIP digests require a new catalog. Pack rejects incompatible catalogs
+and preserves their selections and artifacts. Build into a fresh destination and pack every required version from its corresponding source
+revision. For source that already produces a complete package, the format change leaves the canonical generation hashing algorithm intact. To preserve repository metadata, copy the previous catalog's metadata fields into the
 [authored source index](#source-repository-metadata), keeping tags in their published order. Move metadata from existing Pack scripts into
 the same file and remove the metadata arguments.
 

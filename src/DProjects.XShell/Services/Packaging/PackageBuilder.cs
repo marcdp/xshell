@@ -14,7 +14,7 @@ namespace DProjects.XShell.Services.Packaging {
     internal sealed record SourceModule(string Id, string Version, string DescriptorPath, JsonObject Configuration, DescriptorKind Kind,
         IReadOnlyList<KeyValuePair<string, string>> Dependencies, IReadOnlyList<string> PublishedFiles);
     internal sealed record BuiltPackage(string Id, string Version, string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies,
-        string StagedDirectory, string ManifestIntegrity, IReadOnlyList<string> PublishedFiles) {
+        string StagedDirectory, string ManifestIntegrity, string ZipIntegrity, IReadOnlyList<string> PublishedFiles, IReadOnlyDictionary<string, string?>? PublishedDigests = null) {
 
         // props
         public string RelativeDirectory => Path.Combine(Id, $"{Version}.{Hash}");
@@ -79,12 +79,14 @@ namespace DProjects.XShell.Services.Packaging {
             await File.WriteAllTextAsync(stagedDescriptor, root.ToJsonString(JsonOptions), cancellationToken);
 
             // Match exact canonical paths after compilation has finished.
+            var publishedDigests = new Dictionary<string, string?>(StringComparer.Ordinal);
             if (module.PublishedFiles.Count != 0) {
-                var canonicalFiles = inventory.Select(file => file.Path).ToHashSet(StringComparer.Ordinal);
+                var canonicalFiles = inventory.ToDictionary(file => file.Path, StringComparer.Ordinal);
                 foreach (var file in module.PublishedFiles) {
-                    if (!canonicalFiles.Contains("/" + file)) {
+                    if (!canonicalFiles.TryGetValue("/" + file, out var item)) {
                         throw new InvalidOperationException($"Module '{module.Id}' package.publish path '/{file}' is not a file in the completed canonical package.");
                     }
+                    publishedDigests.Add(item.Path, ArtifactIntegrity.FromInventoryHash(item.Hash));
                 }
             }
 
@@ -105,7 +107,8 @@ namespace DProjects.XShell.Services.Packaging {
             owner["hash"] = hash;
             var assets = owner["assets"] as JsonObject ?? new JsonObject();
             assets["url"] = $"url:./{ArchiveName}";
-            assets["integrity"] = await ArtifactIntegrity.ComputeFileAsync(zipPath, cancellationToken);
+            var zipIntegrity = await ArtifactIntegrity.ComputeFileAsync(zipPath, cancellationToken);
+            assets["integrity"] = zipIntegrity;
             owner["assets"] = assets;
             owner["builtAt"] = UtcTimestamp();
             var manifestBytes = Encoding.UTF8.GetBytes(root.ToJsonString(JsonOptions));
@@ -119,12 +122,13 @@ namespace DProjects.XShell.Services.Packaging {
                 File.Copy(Path.Combine(workPath, file), target);
             }
             return new BuiltPackage(module.Id, module.Version, hash, module.Dependencies, packageDirectory,
-                ArtifactIntegrity.Compute(manifestBytes), module.PublishedFiles);
+                ArtifactIntegrity.Compute(manifestBytes), zipIntegrity, module.PublishedFiles, publishedDigests);
         }
-        internal async Task<string> ValidateExistingPackageAsync(string target, BuiltPackage package, string? indexedIntegrity,
+        internal async Task<(string ManifestIntegrity, string ZipIntegrity)> ValidateExistingPackageAsync(string target, BuiltPackage package, string? indexedIntegrity,
             CancellationToken cancellationToken) {
             // Compare logical metadata independently of the original build time and archive representation.
             var (existing, owner, manifestIntegrity, zipIntegrity, files) = await ReadPublishedPackageAsync(target, package.Id, indexedIntegrity, cancellationToken);
+            ValidatePublishedDigests(owner, files, package.PublishedDigests, target);
             var expected = await ReadJsonObjectAsync(Path.Combine(package.StagedDirectory, ManifestFileNames.Json), cancellationToken);
             var expectedOwner = GetOwner(expected, package.Kind, package.Id)!;
             owner.Remove("builtAt");
@@ -148,29 +152,33 @@ namespace DProjects.XShell.Services.Packaging {
             } catch (InvalidDataException exception) {
                 throw new InvalidOperationException($"Existing immutable package has a damaged archive: {archive}", exception);
             }
-            return manifestIntegrity;
+            return (manifestIntegrity, zipIntegrity);
         }
         internal async Task ValidateSelectedPackageAsync(string target, string id, string version, RepositoryVersionEntry entry, CancellationToken cancellationToken) {
             // Validate indexed identity before checking separately published representations.
-            var (_, owner, _, zipIntegrity, files) = await ReadPublishedPackageAsync(target, id, entry.Integrity, cancellationToken);
+            var (_, owner, _, zipIntegrity, files) = await ReadPublishedPackageAsync(target, id, entry.Published["/" + ManifestFileNames.Json], cancellationToken);
+            ValidatePublishedDigests(owner, files, entry.Published, target, generatedCount: 2);
+            if (entry.Published["/" + ArchiveName] != zipIntegrity) {
+                throw new InvalidOperationException($"Selected immutable package ZIP integrity does not match the repository index: {target}");
+            }
             if (!JsonNode.DeepEquals(owner["version"], (JsonNode?)version) || !JsonNode.DeepEquals(owner["hash"], (JsonNode?)entry.Hash) ||
                 !JsonNode.DeepEquals((owner["assets"] as JsonObject)?["url"], (JsonNode?)$"url:./{ArchiveName}") ||
                 !MatchesDependencies(owner, entry.Dependencies)) {
                 throw new InvalidOperationException($"Selected immutable package metadata does not match the repository index: {target}");
             }
-            if (files.Count != 0) {
-                var archive = Path.Combine(target, ArchiveName);
-                if (await ArtifactIntegrity.ComputeFileAsync(archive, cancellationToken) != zipIntegrity) {
-                    throw new InvalidOperationException($"Selected immutable package ZIP integrity does not match the published manifest: {archive}");
-                }
-                await ValidateCanonicalArtifactsAsync(archive, owner, target, id, files, cancellationToken);
+            // Check the installed archive even when the generation advertises no authored files.
+            var archive = Path.Combine(target, ArchiveName);
+            if (await ArtifactIntegrity.ComputeFileAsync(archive, cancellationToken) != zipIntegrity) {
+                throw new InvalidOperationException($"Selected immutable package ZIP integrity does not match the published manifest: {archive}");
             }
+            if (files.Count != 0) await ValidateCanonicalArtifactsAsync(archive, owner, target, id, files, cancellationToken);
         }
         internal async Task ValidateCopiedPackageAsync(string target, BuiltPackage package, CancellationToken cancellationToken) {
             // Verify the exact copied manifest and ZIP against the digests produced during the build.
             var (_, owner, _, zipIntegrity, files) = await ReadPublishedPackageAsync(target, package.Id, package.ManifestIntegrity, cancellationToken);
             var archive = Path.Combine(target, ArchiveName);
-            if (await ArtifactIntegrity.ComputeFileAsync(archive, cancellationToken) != zipIntegrity) {
+            ValidatePublishedDigests(owner, files, package.PublishedDigests, target);
+            if (zipIntegrity != package.ZipIntegrity || await ArtifactIntegrity.ComputeFileAsync(archive, cancellationToken) != zipIntegrity) {
                 throw new InvalidOperationException($"Copied package ZIP integrity does not match the published manifest: {archive}");
             }
             if (files.Count != 0) await ValidateCanonicalArtifactsAsync(archive, owner, target, package.Id, files, cancellationToken);
@@ -323,6 +331,22 @@ namespace DProjects.XShell.Services.Packaging {
                 throw new InvalidOperationException("XShell configuration xshell.assets must be an object.");
             }
         }
+        private static void ValidatePublishedDigests(JsonObject owner, IReadOnlyList<string> files, IReadOnlyDictionary<string, string?>? published,
+            string target, int generatedCount = 0) {
+            // Derive the exact artifact selection from the owning descriptor and canonical inventory.
+            if ((published?.Count ?? 0) != files.Count + generatedCount) {
+                throw new InvalidOperationException($"Published artifacts do not match the repository index: {target}");
+            }
+            if (files.Count == 0) return;
+            var inventory = (owner["files"] as JsonArray)?.OfType<JsonObject>().ToLookup(file => file["path"]?.GetValue<string>(), StringComparer.Ordinal);
+            foreach (var file in files) {
+                var path = "/" + file;
+                var hash = inventory?[path].SingleOrDefault()?["hash"]?.GetValue<string>();
+                if (!RepositoryIndexBuilder.IsValidGenerationHash(hash) || published!.GetValueOrDefault(path) != ArtifactIntegrity.FromInventoryHash(hash!)) {
+                    throw new InvalidOperationException($"Published artifact '{path}' does not match canonical inventory integrity: {target}");
+                }
+            }
+        }
         private static async Task ValidateCanonicalArtifactsAsync(string archivePath, JsonObject publishedLocal, string target, string id,
             IReadOnlyList<string> files, CancellationToken cancellationToken) {
             // Match the canonical inventory and publication declaration with the published descriptor.
@@ -349,8 +373,14 @@ namespace DProjects.XShell.Services.Packaging {
             var entries = archive.Entries.Where(entry => requested.Contains(entry.FullName)).ToLookup(entry => entry.FullName, StringComparer.Ordinal);
             var externalBuffer = new byte[81920];
             var canonicalBuffer = new byte[81920];
+            var inventoryHashes = canonicalFiles.OfType<JsonObject>().ToDictionary(file => file["path"]!.GetValue<string>(),
+                file => file["hash"]!.GetValue<string>(), StringComparer.Ordinal);
             foreach (var file in files) {
                 var path = Path.Combine(target, file);
+                if (!inventoryHashes.TryGetValue("/" + file, out var hash) ||
+                    await ArtifactIntegrity.ComputeFileAsync(path, cancellationToken) != ArtifactIntegrity.FromInventoryHash(hash)) {
+                    throw new InvalidOperationException($"Published file '{path}' does not match its canonical ZIP entry or inventory digest.");
+                }
                 var matches = entries[file];
                 if (matches.Count() != 1) throw new InvalidOperationException($"Published file '{path}' must correspond to one canonical ZIP entry.");
                 await using var external = File.OpenRead(path);

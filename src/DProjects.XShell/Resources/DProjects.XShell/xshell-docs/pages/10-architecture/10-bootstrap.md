@@ -1,7 +1,7 @@
 # Bootstrap
 
 The generated HTML loads the stable host `bootstrap/index.js`. This script selects one XShell generation from the application root's repository
-dependencies and verifies its physical manifest. The selected generation's `xshell/bootstrap/index.js` owns the rest of page startup. The
+dependencies and loads its published Bootstrap. The selected generation's `xshell/bootstrap/index.js` loads all manifests and owns application startup. The
 application's `sw.js` remains a stable host resource.
 
 ## Host inputs
@@ -30,10 +30,10 @@ dotted path relative to `config.xshell`. The two Temp elements above configure t
 ```mermaid
 flowchart TD
     H[Host metadata and ordered repository indexes] --> G[Resolve the application root dependency graph]
-    G --> V[Verify the selected XShell manifest]
+    G --> V[Locate and verify the published framework Bootstrap]
     V --> B[Import the physical framework Bootstrap and call start]
     B --> P[Admit the Profile and read its module selection]
-    P --> M[Extend the pinned graph and download remaining manifests]
+    P --> M[Extend the pinned graph and fetch every manifest]
     M --> C[Compose configuration, defaults, resolver rules, and host overrides]
     C --> W[Register mappings with the host Service Worker]
     W --> I[Import XShell, freeze configuration, and await initialization]
@@ -45,20 +45,20 @@ repository can satisfy the request. The framework Bootstrap owns startup notices
 
 ## Host-to-framework handoff
 
-The host requires the selected descriptor to declare `/bootstrap/index.js` under `xshell.package.publish`. It resolves
-`bootstrap/index.js` relative to the verified physical manifest URL. This locates the file in the same generation directory in Development
-and Production, before Service Worker registration. The module must export `bootstrapVersion = 1` and an async `start(context)` function.
-A missing publication, failed import, or incompatible interface stops startup.
+The host requires the selected framework's catalog entry to advertise `/bootstrap/index.js` in `published`. It loads that file relative to
+the generation's `baseUrl` and requires `bootstrapVersion = 2` and an async `start(context)` function. A missing artifact, failed load, or
+incompatible interface stops startup.
 
-The context carries the application base path and URL, environment, parameters, host overrides, ordered repository metadata,
-the dependency-first root graph with the verified framework manifest, and shared startup timings. A synchronous `resolveVersion(reference)`
-looks up references in the loaded catalog snapshot. The framework Bootstrap uses it to extend the graph while retaining the selected generation
-for every module in the root closure. It uses the manifest already verified by the host. Module inspection after startup opens fresh catalogs.
+The context carries application base path and URL, environment, parameters, host overrides, ordered repository metadata,
+the dependency-first root graph with the selected framework generation, and shared startup timings. A synchronous `resolveVersion(reference)`
+uses the loaded catalog snapshot. The framework extends the pinned graph after admitting the Profile and loads every selected manifest, including
+its own. Module inspection after startup opens fresh catalogs.
 
-The versioned Bootstrap is a self-contained JavaScript module. Its only JavaScript import loads the XShell runtime after Service Worker
-mapping registration. The direct physical import relies on trusted repository hosting, CORS, and CSP. Production manifest integrity verifies
-the publication declaration, and ZIP integrity covers the archived copy. The browser has no independent digest check for the directly imported
-file. See [Hosting](40-hosting.md#static-production-hosting) and [Packaging](50-packaging.md#artifact-integrity).
+The versioned Bootstrap is self-contained. Its only JavaScript import loads the XShell runtime after Service Worker mapping registration.
+Development imports the physical Bootstrap directly. Production supplies the catalog digest to a native `modulepreload` link and waits for
+success before importing the same module-map URL. A private fragment isolates that module-map entry while keeping the physical HTTP URL and cache
+key. A failed preload stops execution. This requires browser support for integrity-aware module preload and the application's CSP and CORS
+policies. See [Hosting](40-hosting.md#static-production-hosting) and [Packaging](50-packaging.md#artifact-integrity).
 
 ## Repository and version resolution
 
@@ -92,18 +92,18 @@ repository metadata. This example shows the same catalog shape used by Developme
     "x": {
       "versions": {
         "1.2.3": {
-          "url": "x/1.2.3.dev/manifest.json",
-          "hash": "dev",
-          "dependencies": { "xshell": "module:xshell:^1.0.0" }
+          "baseUrl": "x/1.2.3.dev/",
+          "dependencies": { "xshell": "module:xshell:^1.0.0" },
+          "published": { "/manifest.json": null }
         }
       }
     },
     "xshell": {
       "versions": {
         "1.0.0": {
-          "url": "xshell/1.0.0.dev/manifest.json",
-          "hash": "dev",
-          "dependencies": {}
+          "baseUrl": "xshell/1.0.0.dev/",
+          "dependencies": {},
+          "published": { "/manifest.json": null, "/bootstrap/index.js": null }
         }
       }
     }
@@ -112,7 +112,7 @@ repository metadata. This example shows the same catalog shape used by Developme
 ```
 
 Bootstrap fetches each distinct repository URL once per startup. Module-resolution requests are deduplicated by the complete reference string.
-The selected-module map uses the module ID as its key. Each resolution checks the selected version, manifest URL, generation hash, and expected digest against that map before
+The selected-module map uses the module ID as its key. Each resolution checks the selected version, generation directory and hash, and published artifact digests against that map before
 reusing a record. Dependency graph traversal rejects cycles and missing dependency IDs.
 
 The framework Bootstrap uses the same lookup rules for Modules Preferences. Catalog discovery returns the first configured catalog advertising each available ID and
@@ -120,20 +120,17 @@ reports unavailable or malformed catalogs separately. Installation preview looks
 repository supplying its selected stable version.
 
 Discovery follows the dependency map in the selected version entry. Bootstrap downloads the selected manifests for configuration composition
-after resolving the graph. The host downloads the framework manifest before delegation. Authored `modules.<id>.configUrl` values describe configuration references and do not participate in discovery.
+after extending the graph. Authored `modules.<id>.configUrl` values describe configuration references and do not participate in discovery.
 
 The catalog can publish full semantic versions, including prerelease and build metadata. Bootstrap selects only plain stable
 `major.minor.patch` keys.
 
 ## Manifest normalization and merge
 
-Bootstrap resolves the selected version entry's `url` against the repository index URL. The result must be an HTTP(S) URL whose path ends in `/manifest.json` and has no query or fragment. The downloaded
-document must contain `xshell` for the framework or `modules.<selected-id>` for a normal module, with a version equal to the selected index version.
-
-Bootstrap validates the selected generation hash and integrity metadata before requesting the manifest. For a production generation it passes the
-selected entry's canonical padded SHA-256 digest as the native Fetch `integrity` option. The browser verifies the exact response bytes, including
-bytes served from the HTTP cache. For a `dev` generation, the index and manifest omit their artifact digests and the request omits `integrity`.
-The selected generation determines this policy even when the application uses both kinds of repository.
+The framework resolves the `/manifest.json` artifact against the selected version's `baseUrl`. The document must contain the owning
+`xshell` or `modules.<selected-id>` definition with the selected version. Production uses the canonical SHA-256 digest from
+`published["/manifest.json"]` as native Fetch integrity before reading the response, including responses from the HTTP cache. Development
+advertises null artifact digests and the request omits the integrity option. The selected generation determines this policy in mixed repositories.
 
 After Fetch succeeds, Bootstrap checks the HTTP status, parses the manifest, and performs the existing semantic checks before using its configuration,
 resource inventory, or asset metadata. A required manifest failure stops startup. Module inspection uses the same loader and propagates failures to
@@ -151,7 +148,9 @@ For each selected generation, bootstrap adds effective metadata:
 
 The framework Bootstrap enforces the host-fixed effective virtual base `/_assets`. Production
 generations use the full 64-character lowercase hexadecimal SHA-256 hash from the selected version entry in the repository index. The published
-manifest must carry the same hash.
+manifest must carry the same hash. The framework checks the advertised paths against the automatically published manifest, the Production ZIP,
+and the owning `package.publish` declaration. The catalog ZIP digest must match the verified manifest's `assets.integrity`. Development
+generations advertise a directory with no ZIP. Each individually published Production file must match its canonical inventory digest.
 
 Before normalization and composition, Bootstrap excludes descriptor `package` metadata from its configuration copy.
 It then recursively [normalizes manifest values](../50-specifications/module.md#configuration-url-expressions).

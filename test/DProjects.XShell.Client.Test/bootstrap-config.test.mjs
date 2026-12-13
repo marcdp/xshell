@@ -17,7 +17,7 @@ import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
 const bootstrapPath = new URL("bootstrap/index.js", resources);
 // Replace the two browser imports with fixtures, and isolate Profile admission for composition scenarios.
-const bootstrapSource = readFileSync(bootstrapPath, "utf8").replace("await import(bootstrapUrl)", "await importBootstrap(bootstrapUrl)");
+const bootstrapSource = readFileSync(bootstrapPath, "utf8").replace("await import(url)", "await importBootstrap(url.split('#')[0])");
 const startupSource = frameworkScript.replace("await initializeProfile(appBasePath)", "await admitFixture(appBasePath)")
     .replace("await import(xshellUrl)", "await importXShell(xshellUrl)");
 const origin = "https://example.test";
@@ -25,6 +25,8 @@ const repositoryUrl = "https://repository.test/catalog/index.json";
 const generationHash = (id, version) => createHash("sha256").update(id + "@" + version).digest("hex");
 const manifestIntegrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
 const zipIntegrity = "sha256-" + Buffer.alloc(32, 2).toString("base64");
+const manifestHref = (id, version, repo = repositoryUrl, hash = generationHash(id, version)) =>
+    new URL(`${id}/${version}.${hash}/manifest.json`, repo).href;
 const plain = value => JSON.parse(JSON.stringify(value));
 const readManifest = id => JSON.parse(readFileSync(new URL(id + "/manifest.jsonc", resources), "utf8")
     .replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
@@ -37,20 +39,26 @@ function repository(modules, repositoryIndexUrl = repositoryUrl) {
         const entries = {};
         catalog.modules[id] = { versions: entries };
         for (const [version, { manifest, hash, dependencies = {} }] of Object.entries(versions)) {
-            const url = id + "/" + version + "/manifest.json";
-            entries[version] = { url, hash, dependencies };
+            const owner = id === "xshell" ? manifest.xshell : manifest.modules?.[id];
+            const published = { "/manifest.json": hash === "dev" ? null : manifestIntegrity };
+            for (const path of owner?.package?.publish ?? []) {
+                const file = (owner.files ??= []).find(item => item.path === path);
+                const digest = file?.hash ?? generationHash(id, path);
+                if (!file) owner.files.push({ path, size: 10, hash: digest });
+                published[path] = hash === "dev" ? null : "sha256-" + Buffer.from(digest, "hex").toString("base64");
+            }
+            entries[version] = { baseUrl: `${id}/${version}.${hash}/`, dependencies, published };
             if (hash !== "dev") {
-                entries[version].integrity = manifestIntegrity;
-                const owner = id === "xshell" ? manifest.xshell : manifest.modules?.[id];
                 if (owner) {
                     owner.hash ??= hash;
                     owner.assets ??= {};
                     if (owner.assets.url === "url:./") owner.assets.url = "url:./module.zip";
                     owner.assets.url ??= "url:./module.zip";
                     owner.assets.integrity ??= zipIntegrity;
+                    published["/module.zip"] = owner.assets.integrity;
                 }
             }
-            documents.set(new URL(url, repositoryIndexUrl).href, manifest);
+            documents.set(manifestHref(id, version, repositoryIndexUrl, hash), manifest);
         }
     }
     return documents;
@@ -73,7 +81,7 @@ function application(root = {}, modules = {}) {
 
 async function start(documents, { repositories = [repositoryUrl], root = "module:app:latest", basePath = "/app", environment = "Development",
     controller = true, reply = { type: "registered", zipIntegrity: true }, storage = new Map(), history = { state: null }, unavailable = false,
-    href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {}, fetchFailure, overrides, bootstrapError, bootstrapVersion = 1, missingStart = false } = {}) {
+    href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {}, fetchFailure, overrides, bootstrapError, bootstrapVersion = 2, missingStart = false } = {}) {
     const calls = [], requests = [], errors = [], warnings = [], worker = { reloads: 0 };
     const metadata = {
         "xshell:app.module": root, "xshell:app.basePath": basePath,
@@ -85,11 +93,11 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
     const phases = [];
     const listeners = [];
     function element(tag) {
-        return { tag, children: [], append(...children) { this.children.push(...children); },
+        return { tag, relList: { supports: () => true }, children: [], append(...children) { this.children.push(...children); },
             setAttribute() {}, addEventListener() {}, remove() {} };
     }
     const context = vm.createContext({
-        URL, URLSearchParams, performance, structuredClone,
+        URL, URLSearchParams, performance, structuredClone, crypto, btoa,
         async admitFixture() {
             phases.push("profile");
             if (profileError) throw profileError;
@@ -111,6 +119,7 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
                 if (name === "DOMContentLoaded" && callback.name === "render") listeners.push(callback);
             },
             createElement: element,
+            head: { append(link) { queueMicrotask(() => link.onload()); } },
             adoptedStyleSheets: [],
             body: { append(value) { notice = value; }, replaceChildren(value) { errorPage = value; } }
         },
@@ -180,10 +189,10 @@ test("repository indexes select the root and dependencies before bootstrapping e
         },
         shared: { "1.0.0": entry("shared") }
     });
-    const rootUrl = new URL("app/1.0.0/manifest.json", repositoryUrl).href;
+    const rootUrl = manifestHref("app", "1.0.0");
     const rootManifest = docs.get(rootUrl);
     rootManifest.modules.app.configUrl = "https://unused.test/manifest.jsonc";
-    const dependencyManifest = docs.get(new URL("left/1.2.0/manifest.json", repositoryUrl).href);
+    const dependencyManifest = docs.get(manifestHref("left", "1.2.0"));
     dependencyManifest.xshell = { services: { reports: { options: {
         left: { path: "literal:/reports/queue", src: "/pages/report.js" }
     } } } };
@@ -223,29 +232,29 @@ test("the host delegates to the physical Bootstrap with the verified catalog sel
     const docs = application();
     const catalog = docs.get(repositoryUrl);
     const entry = catalog.modules.xshell.versions["0.9.0"];
-    const definition = docs.get(new URL(entry.url, repositoryUrl).href);
-    entry.url = "https://packages.test/framework/manifest.json";
-    docs.set(entry.url, definition);
+    const definition = docs.get(new URL("manifest.json", new URL(entry.baseUrl, repositoryUrl)).href);
+    entry.baseUrl = `https://packages.test/framework/0.9.0.${generationHash("xshell", "0.9.0")}/`;
+    const manifestUrl = entry.baseUrl + "manifest.json";
+    docs.set(manifestUrl, definition);
     const result = await start(docs, { environment: "Production" });
     assert.deepEqual(result.errors, []);
-    assert.equal(result.delegated, "https://packages.test/framework/bootstrap/index.js");
-    assert.equal(result.config.xshell.assets.url, "https://packages.test/framework/module.zip");
-    assert.deepEqual(result.phases.slice(0, 4), [repositoryUrl, entry.url, result.delegated, "profile"]);
+    assert.equal(result.delegated, entry.baseUrl + "bootstrap/index.js");
+    assert.equal(result.config.xshell.assets.url, entry.baseUrl + "module.zip");
+    assert.deepEqual(result.phases.slice(0, 4), [repositoryUrl, result.delegated, "profile", manifestUrl]);
     assert.equal(result.calls.filter(url => url === repositoryUrl).length, 1);
-    assert.equal(result.calls.filter(url => url === entry.url).length, 1);
-    assert.deepEqual({ ...result.requests.find(({url}) => url === entry.url).options }, { integrity: entry.integrity });
+    assert.equal(result.calls.filter(url => url === manifestUrl).length, 1);
+    assert.deepEqual({ ...result.requests.find(({url}) => url === manifestUrl).options }, { signal: undefined, integrity: entry.published["/manifest.json"] });
 
-    const rejected = await start(docs, { fetchFailure(url) { if (url === entry.url) throw new TypeError("Integrity check failed"); } });
+    const rejected = await start(docs, { fetchFailure(url) { if (url === manifestUrl) throw new TypeError("Integrity check failed"); } });
     assert.match(rejected.errors[0].message, /Cannot fetch manifest: xshell@0.9.0/);
-    assert.deepEqual(rejected.phases, [repositoryUrl, entry.url]);
+    assert.deepEqual(rejected.phases, [repositoryUrl, rejected.delegated, "profile", manifestUrl, manifestHref("app", "1.0.0")]);
 });
 
 test("the host rejects invalid framework startup before admitting a Profile", async () => {
-    const manifestUrl = new URL("xshell/0.9.0/manifest.json", repositoryUrl).href;
     for (const [options, expected] of [
         [{ bootstrapError: new TypeError("HTTP 404") }, /Cannot import the selected XShell Bootstrap.*bootstrap\/index.js/],
         [{ bootstrapError: new SyntaxError("Invalid module") }, /Cannot import the selected XShell Bootstrap/],
-        [{ bootstrapVersion: 2 }, /Incompatible XShell Bootstrap/],
+        [{ bootstrapVersion: 1 }, /Incompatible XShell Bootstrap/],
         [{ missingStart: true }, /Incompatible XShell Bootstrap/]
     ]) {
         const failed = await start(application(), options);
@@ -255,15 +264,10 @@ test("the host rejects invalid framework startup before admitting a Profile", as
     }
 
     const unpublished = application();
-    const manifest = unpublished.get(manifestUrl);
-    manifest.package = manifest.xshell.package;
-    delete manifest.xshell.package;
-    for (const publish of [undefined, "/bootstrap/index.js", ["/xshell.js"]]) {
-        manifest.xshell.package = publish === undefined ? undefined : { publish };
-        const failed = await start(unpublished);
-        assert.match(failed.errors[0].message, /does not declare package.publish/);
-        assert.deepEqual(failed.phases, [repositoryUrl, manifestUrl]);
-    }
+    delete unpublished.get(repositoryUrl).modules.xshell.versions["0.9.0"].published["/bootstrap/index.js"];
+    const failed = await start(unpublished);
+    assert.match(failed.errors[0].message, /does not advertise published Bootstrap/);
+    assert.deepEqual(failed.phases, [repositoryUrl]);
 });
 
 test("an installed module cannot supply a missing framework dependency of the root", async () => {
@@ -275,12 +279,72 @@ test("an installed module cannot supply a missing framework dependency of the ro
     assert.equal(failed.worker.reloads, 0);
 });
 
+test("both repository parsers enforce the same generation and published-artifact contract", () => {
+    const hostSource = readFileSync(bootstrapPath, "utf8").replace(/main\(\);\s*$/, "return readGeneration;");
+    const host = vm.compileFunction(hostSource, ["document"])({ querySelectorAll: () => [] });
+    const framework = vm.compileFunction(frameworkScript + "\nreturn readGeneration;")();
+    const version = "1.2.3-rc.2+build.7", hash = generationHash("app", version);
+    for (const parse of [host, framework]) {
+        const generation = { baseUrl: `https://cdn.test/app/${version}.${hash}/`, dependencies: {},
+            published: { "/manifest.json": manifestIntegrity, "/module.zip": zipIntegrity, "/assets/logo image.svg": zipIntegrity } };
+        assert.equal(parse("app", version, generation, repositoryUrl, 0).hash, hash);
+        assert.equal(parse("app", version, { baseUrl: `app/${version}.dev/`, dependencies: {}, published: { "/manifest.json": null } },
+            repositoryUrl, 0).manifestUrl, new URL(`app/${version}.dev/manifest.json`, repositoryUrl).href);
+        for (const baseUrl of [generation.baseUrl.slice(0, -1), generation.baseUrl + "?#", generation.baseUrl.replace("1.2.3", "2.0.0"),
+            generation.baseUrl.replace("cdn.test", "user:password@cdn.test"), generation.baseUrl.replace("https:", "ftp:")]) {
+            assert.throws(() => parse("app", version, { ...generation, baseUrl }, repositoryUrl, 0), /Invalid generation/);
+        }
+        for (const path of ["/module.zip/nested.txt", "/MODULE.ZIP", "/%2e/script.js", "//other.test/script.js", "/folder/../script.js", "/COM1.txt", "/manifest.json/script.js"]) {
+            assert.throws(() => parse("app", version, { ...generation, published: { ...generation.published, [path]: zipIntegrity } },
+                repositoryUrl, 0), /Invalid published artifact path/);
+        }
+        const missingZip = { "/manifest.json": manifestIntegrity };
+        assert.throws(() => parse("app", version, { ...generation, published: missingZip }, repositoryUrl, 0), /Invalid ZIP publication/);
+        assert.throws(() => parse("app", version, { ...generation, published: { ...missingZip, "/module.zip": "sha256-AA==" } },
+            repositoryUrl, 0), /Invalid or missing SHA-256 integrity/);
+        assert.throws(() => parse("app", version, { baseUrl: `app/${version}.dev/`, dependencies: {},
+            published: { "/manifest.json": null, "/module.zip": null } }, repositoryUrl, 0), /Invalid ZIP publication/);
+        assert.throws(() => parse("app", version, { ...generation, url: "manifest.json" }, repositoryUrl, 0), /Regenerate the repository/);
+    }
+});
+
+test("framework Bootstrap checks advertised paths and inventory digests before worker registration", async () => {
+    for (const issue of ["declaration", "inventory", "catalog"]) {
+        const docs = application();
+        const manifest = docs.get(manifestHref("xshell", "0.9.0")).xshell;
+        const generation = docs.get(repositoryUrl).modules.xshell.versions["0.9.0"];
+        if (issue === "declaration") delete manifest.package;
+        else if (issue === "inventory") manifest.files.find(file => file.path === "/bootstrap/index.js").hash = generationHash("test", "1.0.0");
+        else generation.published["/more.js"] = zipIntegrity;
+        const result = await start(docs);
+        assert.match(result.errors[0]?.message, /Published artifact.*(?:manifest declaration|inventory integrity)/);
+        assert.equal(result.worker.registration, undefined);
+    }
+});
+
+test("the framework rejects mismatched catalog ZIP integrity and manually declared ZIP publication", async () => {
+    for (const id of ["app", "xshell"]) {
+        for (const authored of [false, true]) {
+            const docs = application();
+            const version = id === "xshell" ? "0.9.0" : "1.0.0";
+            const manifest = docs.get(manifestHref(id, version));
+            const definition = id === "xshell" ? manifest.xshell : manifest.modules.app;
+            if (authored) (definition.package ??= { publish: [] }).publish.push("/module.zip");
+            else docs.get(repositoryUrl).modules[id].versions[version].published["/module.zip"] = manifestIntegrity;
+            const result = await start(docs);
+            assert.match(result.errors[0]?.message, authored ? /Published artifacts do not match the manifest declaration/ :
+                /Manifest ZIP integrity does not match the repository index/);
+            assert.equal(result.worker.registration, undefined);
+        }
+    }
+});
+
 test("the framework Bootstrap has only the final runtime import", async () => {
     const source = readFileSync(frameworkPath, "utf8");
     assert.doesNotMatch(source, /^\s*import\b(?!\s*\()/m);
     assert.doesNotMatch(source, /^\s*export\s+(?:\*[^\n]*|\{[^}]*\})\s+from\b/m);
     assert.deepEqual(source.match(/\bimport\s*\([^)]*\)/g), ["import(xshellUrl)"]);
-    assert.equal((await import(frameworkPath.href)).bootstrapVersion, 1);
+    assert.equal((await import(frameworkPath.href)).bootstrapVersion, 2);
 });
 
 const standardEngines = {renderEngine: "x", stateEngine: "proxy"};
@@ -299,13 +363,12 @@ test("bootstrap skips package metadata before normalization and composition", as
     const addon = entry("addon", "1.0.0", {...moduleMetadata, package: {publish: ["/nested/addon.js"]}});
     const docs = application({...moduleMetadata, package: {publish: ["/app.js"]}, dependencies: {addon: "module:addon:latest"}},
         {addon: {"1.0.0": addon}});
-    const manifest = docs.get(new URL("xshell/0.9.0/manifest.json", repositoryUrl).href);
-    manifest.xshell.files = [];
-    manifest.xshell.package.publish.push("/xshell.js");
+    const manifest = docs.get(manifestHref("xshell", "0.9.0"));
+
     // Foreign physical manifests can reach Bootstrap without passing through Pack.
     addon.manifest.xshell = {package: {publish: ["../must-not-normalize"]}};
     addon.manifest.modules.app = {configUrl: "url:./app.json", package: {publish: ["../must-not-normalize"]}};
-    const root = docs.get(new URL("app/1.0.0/manifest.json", repositoryUrl).href);
+    const root = docs.get(manifestHref("app", "1.0.0"));
     root.xshell = {services: {temp: {options: {package: "literal:/ordinary-service-option"}}}};
     const before = structuredClone(docs);
 
@@ -342,7 +405,7 @@ test("bootstrap completes optional Module defaults independently in Development 
         id, {"1.0.0": entry(id, "1.0.0", {...moduleMetadata, defaults})}
     ]));
     const docs = application({...moduleMetadata, dependencies}, modules);
-    docs.get(new URL("xshell/0.9.0/manifest.json", repositoryUrl).href).xshell.files = [];
+    docs.get(manifestHref("xshell", "0.9.0")).xshell.files = docs.get(manifestHref("xshell", "0.9.0")).xshell.files.filter(file => file.path === "/bootstrap/index.js");
 
     for (const environment of ["Development", "Production"]) {
         await t.test(environment, async () => {
@@ -375,7 +438,7 @@ test("bootstrap preserves malformed defaults for effective configuration validat
         [{component: {unexpected: true}}, {component: {...standardEngines, unexpected: true}, page: standardEngines}]
     ]) {
         const docs = application({...moduleMetadata, defaults});
-        docs.get(new URL("xshell/0.9.0/manifest.json", repositoryUrl).href).xshell.files = [];
+        docs.get(manifestHref("xshell", "0.9.0")).xshell.files = docs.get(manifestHref("xshell", "0.9.0")).xshell.files.filter(file => file.path === "/bootstrap/index.js");
         const {config, errors} = await start(docs);
         assert.deepEqual(errors, []);
         assert.deepEqual(plain(config.modules.app.defaults), expected);
@@ -394,14 +457,14 @@ test("bootstrap completes defaults owned by each selected Module generation", as
         addon: {"1.0.0": entry("addon", "1.0.0", {...moduleMetadata, defaults: null,
             dependencies: {base: "module:base:latest", plain: "module:plain:latest"}})}
     });
-    docs.get(new URL("xshell/0.9.0/manifest.json", repositoryUrl).href).xshell.files = [];
-    const addon = docs.get(new URL("addon/1.0.0/manifest.json", repositoryUrl).href);
+    docs.get(manifestHref("xshell", "0.9.0")).xshell.files = docs.get(manifestHref("xshell", "0.9.0")).xshell.files.filter(file => file.path === "/bootstrap/index.js");
+    const addon = docs.get(manifestHref("addon", "1.0.0"));
     addon.modules.base = {
         defaults: {component: {renderEngine: "x", stateEngine: "proxy"}, page: {stateEngine: "custom"}},
         params: {addon: true, mode: "addon"}
     };
     addon.modules.plain = {defaults: {component: {renderEngine: "none"}, page: {stateEngine: "custom"}}};
-    const root = docs.get(new URL("app/1.0.0/manifest.json", repositoryUrl).href);
+    const root = docs.get(manifestHref("app", "1.0.0"));
     root.modules.base = {
         defaults: {component: {renderEngine: "x-client", stateEngine: "proxy"}, page: {renderEngine: "x"}},
         params: {mode: "root"}
@@ -429,12 +492,12 @@ test("bootstrap completes defaults owned by each selected Module generation", as
 
 test("repository priority wins when an earlier repository satisfies a requested version", async t => {
     const fallbackUrl = "https://fallback.test/index.json";
-    const externalManifestUrl = "https://packages.test/app/2.0.0/manifest.json";
+    const externalManifestUrl = manifestHref("app", "2.0.0", "https://packages.test/index.json");
     const docs = new Map([...application({ label: "First" }),
         ...repository({ app: { "2.0.0": entry("app", "2.0.0", { label: "Later", dependencies: { xshell: "module:xshell:latest" } }) } }, fallbackUrl)]);
     // Let the fallback repository advertise a module whose artifacts are hosted elsewhere.
-    docs.get(fallbackUrl).modules.app.versions["2.0.0"].url = externalManifestUrl;
-    docs.set(externalManifestUrl, docs.get("https://fallback.test/app/2.0.0/manifest.json"));
+    docs.get(fallbackUrl).modules.app.versions["2.0.0"].baseUrl = new URL("./", externalManifestUrl).href;
+    docs.set(externalManifestUrl, docs.get(manifestHref("app", "2.0.0", fallbackUrl)));
     const metadata = { id: "primary", label: "Primary modules", description: "Preferred repository.", author: "XShell Team",
         website: "https://example.test", icon: "x-module", tags: ["ui", "core-framework"] };
     Object.assign(docs.get(repositoryUrl), metadata);
@@ -468,7 +531,7 @@ test("repository priority wins when an earlier repository satisfies a requested 
     const later = await start(docs, { repositories, root: "module:app:2.0.0" });
     assert.deepEqual(later.errors, []);
     assert.equal(later.config.app.label, "Later");
-    assert.equal(later.config.modules.app.configUrl, "https://packages.test/app/2.0.0/manifest.json");
+    assert.equal(later.config.modules.app.configUrl, externalManifestUrl);
 
     // The Installed modules rows display the selected repositories for both the application and the framework.
     const installedState = {};
@@ -516,7 +579,7 @@ test("malformed catalog entries do not hide valid modules in the same repository
 test("extension reuses the pinned root closure and rejects different generations for a selected version", () => {
     const exact = "module:shared:1.0.0", latest = "module:shared:latest", addon = "module:addon:1.0.0";
     const make = (name, dependencies = {}) => ({ name, version: "1.0.0", manifestUrl: `https://packages.test/${name}/manifest.json`,
-        hash: generationHash(name, "1.0.0"), integrity: manifestIntegrity, dependencies });
+        hash: generationHash(name, "1.0.0"), baseUrl: `https://packages.test/${name}/`, published: { "/manifest.json": manifestIntegrity, "/module.zip": zipIntegrity }, dependencies });
     const root = make("app", { xshell: "module:xshell:latest", shared: exact });
     const shared = make("shared"), framework = make("xshell");
     const graph = { root, framework, order: [framework, shared, root] };
@@ -526,7 +589,7 @@ test("extension reuses the pinned root closure and rejects different generations
     assert.equal(order[1], shared);
     assert.deepEqual(requiredModules, ["shared"]);
 
-    for (const change of [{ manifestUrl: "https://mirror.test/shared/manifest.json" }, { integrity: zipIntegrity }]) {
+    for (const change of [{ baseUrl: "https://mirror.test/shared/" }, { published: { "/manifest.json": zipIntegrity, "/module.zip": zipIntegrity } }]) {
         catalog.set(latest, { ...make("shared"), ...change });
         assert.throws(() => extendModuleGraph(graph, [addon], reference => catalog.get(reference)), /Conflicting module generations: shared/);
     }
@@ -558,7 +621,7 @@ test("bootstrap composes user entries in selection order with exact versions and
     // Merge real configuration contributions from every layer and a duplicate repository generation.
     for (const id of ["xshell", "common", "required", "beta", "indirect", "alpha", "app"]) {
         const version = id === "xshell" ? "0.9.0" : "1.0.0";
-        const manifest = docs.get(new URL(`${id}/${version}/manifest.json`, repositoryUrl).href);
+        const manifest = docs.get(manifestHref(id, version));
         manifest.xshell ??= {};
         manifest.xshell.services ??= {};
         manifest.xshell.services.temp ??= {};
@@ -644,11 +707,11 @@ test("invalid installed graphs roll back once before initializing XShell", async
             transit: { "1.0.0": entry("transit", "1.0.0", { dependencies: { app: "module:app:1.0.0" } }) }
         });
         docs.get(repositoryUrl).modules.app.versions["1.0.0"].dependencies.xshell = "module:xshell:0.9.0";
-        if (name === "unavailable manifest") docs.delete(new URL("addon/1.0.0/manifest.json", repositoryUrl).href);
+        if (name === "unavailable manifest") docs.delete(manifestHref("addon", "1.0.0"));
         const storage = storeSelection({ modules: [], pending: ["module:addon:1.0.0"] });
         const failed = await start(docs, { storage });
         assert.match(failed.errors[0].message, message);
-        if (Object.keys(dependencies).length) assert.deepEqual(failed.calls.filter(url => url.endsWith("/manifest.json")), [new URL("xshell/0.9.0/manifest.json", repositoryUrl).href]);
+        if (Object.keys(dependencies).length) assert.deepEqual(failed.calls.filter(url => url.endsWith("/manifest.json")), []);
         assert.equal(failed.imported, undefined);
         assert.equal(failed.worker.reloads, 1);
         assert.deepEqual(selectionAt(storage), { modules: [], rolledBack: true });
@@ -777,8 +840,8 @@ test("malformed or inaccessible storage cannot prevent root startup", async () =
 
 test("production uses indexed hashes and sends the generated application-relative mappings", async () => {
     const docs = application({ assets: { url: "url:./app.zip" } });
-    const rootUrl = new URL("app/1.0.0/manifest.json", repositoryUrl).href;
-    const frameworkUrl = new URL("xshell/0.9.0/manifest.json", repositoryUrl).href;
+    const rootUrl = manifestHref("app", "1.0.0");
+    const frameworkUrl = manifestHref("xshell", "0.9.0");
     for (const basePath of ["", "/app"]) {
         const { config, worker, errors } = await start(docs, { basePath, environment: "Production", overrides: {
             "xshell:assets.url": "https://override.test/other.zip", "xshell:assets.integrity": manifestIntegrity
@@ -815,14 +878,14 @@ test("startup requires an integrity-aware controlling worker before importing th
 });
 
 test("bootstrap rejects invalid production generation identities in catalogs and manifests", async () => {
-    const rootUrl = new URL("app/1.0.0/manifest.json", repositoryUrl).href;
+    const rootUrl = manifestHref("app", "1.0.0");
     for (const [hash, error] of [
-        [undefined, /Missing package hash/], ["", /Missing package hash/],
+        [undefined, /Invalid generation directory/], ["", /Invalid generation directory/],
         ["a".repeat(16), /Legacy 16-character generation hash.*Regenerate.*new destination/],
-        ...["a".repeat(63), "a".repeat(65), "A".repeat(64), "g".repeat(64)].map(hash => [hash, /Invalid package hash/])
+        ...["a".repeat(63), "a".repeat(65), "A".repeat(64), "g".repeat(64)].map(hash => [hash, /Invalid generation directory/])
     ]) {
         const docs = application();
-        docs.get(repositoryUrl).modules.app.versions["1.0.0"].hash = hash;
+        docs.get(repositoryUrl).modules.app.versions["1.0.0"].baseUrl = `app/1.0.0.${hash}/`;
         const result = await start(docs, { environment: "Production" });
         assert.match(result.errors[0]?.message, error);
         assert.ok(!result.calls.includes(rootUrl));
@@ -838,14 +901,14 @@ test("bootstrap rejects invalid production generation identities in catalogs and
 });
 
 test("bootstrap enforces integrity structure and keeps Development free of publication integrity", async () => {
-    const rootUrl = new URL("app/1.0.0/manifest.json", repositoryUrl).href;
+    const rootUrl = manifestHref("app", "1.0.0");
     for (const invalid of [undefined, null, "", "sha384-" + "A".repeat(43) + "=", "sha256-AA==", "sha256-" + "A".repeat(42) + "B="]) {
         const catalog = application();
         const selected = catalog.get(repositoryUrl).modules.app.versions["1.0.0"];
-        if (invalid === undefined) delete selected.integrity;
-        else selected.integrity = invalid;
+        if (invalid === undefined) delete selected.published["/manifest.json"];
+        else selected.published["/manifest.json"] = invalid;
         const badCatalog = await start(catalog);
-        assert.match(badCatalog.errors[0]?.message, /Invalid or missing SHA-256 integrity/);
+        assert.match(badCatalog.errors[0]?.message, /Invalid (?:or missing SHA-256 integrity|published artifacts)/);
         assert.ok(!badCatalog.calls.includes(rootUrl));
 
         const manifests = application();
@@ -865,31 +928,31 @@ test("bootstrap enforces integrity structure and keeps Development free of publi
     assert.equal(result.config.modules.app.assets.integrity, undefined);
     assert.equal(result.config.xshell.assets.integrity, undefined);
     assert.ok(result.worker.message.payload.rules.every(rule => !Object.hasOwn(rule, "integrity")));
-    development.get(rootUrl).modules.app.assets = { integrity: zipIntegrity };
+    development.get(manifestHref("app", "1.0.0", repositoryUrl, "dev")).modules.app.assets = { integrity: zipIntegrity };
     assert.match((await start(development)).errors[0]?.message, /Development artifacts must omit integrity/);
-    development.get(repositoryUrl).modules.app.versions["1.0.0"].integrity = manifestIntegrity;
-    assert.match((await start(development)).errors[0]?.message, /Development artifacts must omit integrity/);
+    development.get(repositoryUrl).modules.app.versions["1.0.0"].published["/manifest.json"] = manifestIntegrity;
+    assert.match((await start(development)).errors[0]?.message, /Invalid or missing SHA-256 integrity/);
 });
 
 test("the shared manifest loader validates selected integrity before calling Fetch", async t => {
-    const manifestUrl = new URL("app/1.0.0/manifest.json", repositoryUrl).href;
+    const manifestUrl = manifestHref("app", "1.0.0");
     const hash = generationHash("app", "1.0.0");
     const module = { name: "app", version: "1.0.0", hash, manifestUrl };
     const documents = application();
     const fetch = t.mock.method(globalThis, "fetch", async url => new Response(JSON.stringify(documents.get(url))));
-    for (const invalid of [module, { ...module, integrity: "sha256-AA==" }]) {
+    for (const invalid of [module, { ...module, published: { "/manifest.json": "sha256-AA==" } }]) {
         await assert.rejects(loadModuleManifest(invalid), /Invalid or missing SHA-256 integrity/);
     }
-    await assert.rejects(loadModuleManifest({ ...module, hash: "dev", integrity: undefined }), /Development artifacts must omit integrity/);
+    await assert.rejects(loadModuleManifest({ ...module, hash: "dev", published: {} }), /Invalid or missing SHA-256 integrity/);
     const reason = new Error("Inspection cancelled");
     await assert.rejects(loadModuleManifest(module, AbortSignal.abort(reason)), error => error === reason);
     assert.equal(fetch.mock.callCount(), 0);
 
     const signal = new AbortController().signal;
-    assert.equal((await loadModuleManifest({ ...module, integrity: manifestIntegrity }, signal)).hash, hash);
+    assert.equal((await loadModuleManifest({ ...module, published: { "/manifest.json": manifestIntegrity, "/module.zip": zipIntegrity } }, signal)).hash, hash);
     assert.deepEqual(fetch.mock.calls[0].arguments, [manifestUrl, { signal, integrity: manifestIntegrity }]);
     documents.set(manifestUrl, entry("app", "1.0.0", { hash: "dev" }).manifest);
-    await loadModuleManifest({ ...module, hash: "dev" }, signal);
+    await loadModuleManifest({ ...module, hash: "dev", published: { "/manifest.json": null } }, signal);
     assert.deepEqual(fetch.mock.calls[1].arguments, [manifestUrl, { signal }]);
 });
 
@@ -897,17 +960,17 @@ test("manifest Fetch policy follows the selected generation in mixed repositorie
     const secondary = "https://development.test/index.json";
     const development = repository({ addon: { "1.0.0": entry("addon", "1.0.0", { hash: "dev" }) } }, secondary);
     const docs = new Map([...application({ dependencies: { addon: "module:addon:latest" } }), ...development]);
-    const rootUrl = new URL("app/1.0.0/manifest.json", repositoryUrl).href;
-    const frameworkUrl = new URL("xshell/0.9.0/manifest.json", repositoryUrl).href;
-    const addonUrl = new URL("addon/1.0.0/manifest.json", secondary).href;
+    const rootUrl = manifestHref("app", "1.0.0");
+    const frameworkUrl = manifestHref("xshell", "0.9.0");
+    const addonUrl = manifestHref("addon", "1.0.0", secondary, "dev");
     const rootEntry = docs.get(repositoryUrl).modules.app.versions["1.0.0"];
-    rootEntry.integrity = "sha256-" + Buffer.alloc(32, 3).toString("base64");
+    rootEntry.published["/manifest.json"] = "sha256-" + Buffer.alloc(32, 3).toString("base64");
     const repositories = [repositoryUrl, secondary];
     const startup = await start(docs, { repositories });
     const options = url => ({ ...startup.requests.find(request => request.url === url).options });
     assert.deepEqual(startup.errors, []);
-    assert.deepEqual(options(rootUrl), { signal: undefined, integrity: rootEntry.integrity });
-    assert.deepEqual(options(frameworkUrl), { integrity: manifestIntegrity });
+    assert.deepEqual(options(rootUrl), { signal: undefined, integrity: rootEntry.published["/manifest.json"] });
+    assert.deepEqual(options(frameworkUrl), { signal: undefined, integrity: manifestIntegrity });
     assert.deepEqual(options(addonUrl), { signal: undefined });
     assert.deepEqual(options(repositoryUrl), {});
 
@@ -919,7 +982,7 @@ test("manifest Fetch policy follows the selected generation in mixed repositorie
     assert.equal(rejected.errors[0].message, `Cannot fetch manifest: app@1.0.0 (${rootUrl})`);
     assert.equal(rejected.errors[0].cause, failure);
     assert.deepEqual(rejected.requests.filter(request => request.url === rootUrl).map(request => ({ ...request.options })),
-        [{ signal: undefined, integrity: rootEntry.integrity }]);
+        [{ signal: undefined, integrity: rootEntry.published["/manifest.json"] }]);
 });
 
 test("bootstrap reports malformed roots, invalid assets and unresolved dependencies before starting XShell", async () => {
@@ -928,7 +991,7 @@ test("bootstrap reports malformed roots, invalid assets and unresolved dependenc
         [application({ dependencies: { missing: "module:missing:latest" } }), {}, /Cannot resolve module: module:missing:latest/],
         [application({ assets: { url: "app:/assets" } }), {}, /Invalid assets\.url: app/],
         [application({ assets: { path: "/forged" } }), {}, /must not define generated assets\.path/],
-        [application({ hash: "" }), { environment: "Production" }, /Missing package hash: app@1.0.0/],
+        [application({ hash: "" }), { environment: "Production" }, /Invalid generation directory: app@1.0.0/],
         [application({ controller: "../outside.js" }), {}, /Module URL escapes asset root/],
         [application({ dependencies: { child: "module:child:latest" } },
             { child: { "1.0.0": entry("child", "1.0.0", { dependencies: { app: "module:app:latest" } }) } }), {},
@@ -1305,7 +1368,7 @@ test("profile rollback and safe mode leave other profiles and newer identical ca
 test("framework Bootstrap fails closed on profile errors before loading the remaining manifests and rejects incompatible runtimes", async () => {
     const failed = await start(application(), {profileError:new Error("Profiles registry is unavailable")});
     assert.match(failed.errors[0].message, /Profiles registry/);
-    assert.deepEqual(failed.calls, [repositoryUrl, new URL("xshell/0.9.0/manifest.json", repositoryUrl).href]);
+    assert.deepEqual(failed.calls, [repositoryUrl]);
     assert.deepEqual(failed.phases, [...failed.calls, failed.delegated, "profile"]);
     assert.equal(failed.config, undefined);
     const incompatible = await start(application(), {runtimeVersion:0});

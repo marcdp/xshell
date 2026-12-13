@@ -439,12 +439,12 @@ namespace DProjects.XShell.Test {
             var parsed = RepositoryIndexBuilder.ParseProduction(productionJson);
             var entry = parsed.Modules[id][package.Version];
             using var productionDocument = JsonDocument.Parse(productionJson);
-            var url = productionDocument.RootElement.GetProperty("modules").GetProperty(id).GetProperty("versions").GetProperty(package.Version).GetProperty("url").GetString()!;
+            var url = productionDocument.RootElement.GetProperty("modules").GetProperty(id).GetProperty("versions").GetProperty(package.Version).GetProperty("baseUrl").GetString() + "manifest.json";
             var repositoryDirectory = Path.GetDirectoryName(Path.GetDirectoryName(package.StagedDirectory))!;
             var manifestUri = new Uri(new Uri(Path.Combine(repositoryDirectory, "index.json")), url);
             Assert.Equal(publishedManifest, manifestUri.LocalPath);
             Assert.Equal(package.Hash, entry.Hash);
-            Assert.Equal(package.ManifestIntegrity, entry.Integrity);
+            Assert.Equal(package.ManifestIntegrity, entry.Published["/manifest.json"]);
             Assert.Equal(expected, entry.Dependencies);
             Assert.Equal(archiveBytes, File.ReadAllBytes(archivePath));
             Assert.Equal(manifestBytes, File.ReadAllBytes(publishedManifest));

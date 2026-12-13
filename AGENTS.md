@@ -81,9 +81,11 @@ In particular:
 - keep module `defaults.component` and `defaults.page` separate from global `xshell.ui` infrastructure;
 - treat Areas as navigation contexts composed from module contributions, not as module instances;
 - keep friendly navigation paths distinct from canonical Page/resource hrefs;
-- the stable host Bootstrap selects the XShell generation from the application root's dependency graph. The selected framework owns application
-  startup, Profile admission, configuration composition, and runtime initialization. Framework Bootstrap files are self-contained execution
-  units without supporting module imports or pre-initialization dependencies on runtime infrastructure. Inline small helpers where needed.
+- repository version entries advertise generation directories, dependencies, and individually published artifacts. The directory encodes the
+  generation identity. The stable host resolves the root graph and loads the advertised framework Bootstrap without interpreting manifests.
+  The selected framework owns all manifest loading, Profile admission, configuration composition, and runtime initialization. Framework Bootstrap
+  files are self-contained execution units without supporting module imports or pre-initialization dependencies on runtime infrastructure. Inline
+  small helpers where needed.
   Keep duplicated persistence protocols compatible with the runtime and cover them with regression tests. The host still serves the Service Worker.
 - keep Bootstrap manifest normalization independent of service contracts, implementations, and providers. Preserve the implicit module-relative URL
   conventions and use `literal:` for authored strings that must remain unchanged. New services and providers use the same normalization rules.
@@ -95,9 +97,11 @@ In particular:
   Prepare the catalog at `.<repository>.pack.tmp/index.json` and atomically publish it as the root `index.json` under the lock.
   Production generation names use the complete SHA-256 digest of canonical content as 64 lowercase hexadecimal characters. Development uses
   `<version>.dev`. Pack leaves legacy 16-character directories alone. Keep generation identity independent of publication integrity. Production index
-  entries digest the external manifest, whose `assets.integrity` digests the ZIP. Both use full SHA-256 and canonical padded Base64. Development
-  descriptors omit these digests. Bootstrap and module inspection must use the selected production entry's digest as native Fetch `integrity`
-  before parsing the manifest. Bootstrap pairs the verified manifest's ZIP digest with its physical package URL in worker mappings. The worker
+  entries digest all published artifacts, including the generated manifest and ZIP. The catalog ZIP digest must match the owning manifest's
+  `assets.integrity`. They use full SHA-256 and canonical padded Base64. Development catalogs omit the ZIP and use null digests for other
+  artifacts. Development descriptors omit integrity. Framework Bootstrap and
+  module inspection use the selected manifest artifact's digest as native Fetch `integrity` before parsing it. Bootstrap pairs the verified
+  manifest's ZIP digest with its physical package URL in worker mappings. The worker
   requires this digest for ZIPs, verifies network responses through Fetch and cached bytes through Web Crypto, then runs the existing ZIP checks.
   The worker keys verified packages by deployment scope, physical URL and digest. ZIP mappings require immutable integrity from initial
   registration. Development manifests and directory mappings omit integrity. Keep the Chromium integrity and Cookbook startup coverage on the

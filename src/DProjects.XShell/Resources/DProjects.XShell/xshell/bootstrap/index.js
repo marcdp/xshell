@@ -1,5 +1,5 @@
 // The host and the framework negotiate this interface before Profile admission.
-export const bootstrapVersion = 1;
+export const bootstrapVersion = 2;
 
 function showBootstrapError(error, safeMode, rolledBack, appBasePath) {
     const render = () => {
@@ -119,7 +119,7 @@ const moduleIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const stableVersionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const generationHashPattern = /^[0-9a-f]{64}$/;
 // The final Base64 data character has two zero padding bits for a 32-byte digest.
-const artifactIntegrityPattern = /^sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
+const artifactIntegrityPattern = /^sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=(?![\s\S])/;
 
 function validateArtifactIntegrity(descriptor, hash, context) {
     // Validate the canonical encoding required for each published artifact digest.
@@ -169,11 +169,79 @@ function normalizeRepositoryUrl(repositoryUrl, baseUrl) {
     return new URL(repositoryUrl, baseUrl).href;
 }
 
-function normalizeManifestUrl(value, repositoryUrl) {
-    // Resolve the advertised manifest path against its catalog and validate the resulting URL.
-    const url = typeof value === "string" && value.trim() ? URL.parse(value, repositoryUrl) : null;
-    if (!url || !["http:", "https:"].includes(url.protocol) || !url.pathname.endsWith("/manifest.json") || url.search || url.hash) return null;
-    return url.href;
+function resolvePublishedUrl(baseUrl, path) {
+    // Encode decoded path segments once and keep the result within the generation.
+    const segments = path.slice(1).split("/");
+    const first = segments[0].toLowerCase();
+    if (!path.startsWith("/") || !path.isWellFormed() || /%[0-9a-f]{2}/i.test(path) ||
+        (first === "module.zip" && path !== "/module.zip") || (first === "manifest.json" && path !== "/manifest.json") ||
+        segments.some(segment => !segment || /[\\:*?"<>|#\[\]{}\x00-\x1f\x7f]|[. ]$/u.test(segment) ||
+            /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:[ .]|$)/i.test(segment))) {
+        throw new Error(`Invalid published artifact path: ${path}`);
+    }
+    const url = new URL(segments.map(encodeURIComponent).join("/"), baseUrl).href;
+    if (!url.startsWith(baseUrl)) throw new Error(`Published artifact escapes its generation: ${path}`);
+    return url;
+}
+
+function readGeneration(name, version, entry, repositoryUrl, repositoryPosition) {
+    // Interpret the physical directory and require exactly the catalog entry properties.
+    const context = `${name}@${version}`;
+    const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
+    if (!isRecord(entry)) throw new Error(`Invalid repository version entry: ${context}`);
+    if (["url", "hash", "integrity"].some(key => Object.hasOwn(entry, key))) {
+        throw new Error(`Incompatible legacy repository index for ${context}. Regenerate the repository into a new destination or migrate its catalog.`);
+    }
+    const url = typeof entry.baseUrl === "string" && entry.baseUrl.endsWith("/") && !/[\\?#\s]/.test(entry.baseUrl) ?
+        URL.parse(entry.baseUrl, repositoryUrl) : null;
+    if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+        throw new Error(`Invalid generation baseUrl: ${context}`);
+    }
+    const baseUrl = url.href;
+    let directory;
+    try { directory = decodeURIComponent(url.pathname.split("/").at(-2)); }
+    catch { throw new Error(`Invalid generation directory: ${context}`); }
+    const prefix = version + ".";
+    const hash = directory.startsWith(prefix) ? directory.slice(prefix.length) : "";
+    if (hash !== "dev" && !generationHashPattern.test(hash)) {
+        const generation = /^[0-9a-f]{16}$/.test(hash) ? "Legacy 16-character generation hash" : "Invalid generation directory";
+        throw new Error(`${generation}: ${context}. Regenerate the repository from its source versions into a new destination.`);
+    }
+    if (!isRecord(entry.dependencies)) throw new Error(`Invalid dependencies: ${context}`);
+    if (!isRecord(entry.published) || !Object.hasOwn(entry.published, "/manifest.json") || Object.keys(entry).length !== 3) {
+        throw new Error(`Invalid published artifacts: ${context}. Expected baseUrl, dependencies and published with /manifest.json.`);
+    }
+
+    if (hash === "dev" ? Object.hasOwn(entry.published, "/module.zip") : !Object.hasOwn(entry.published, "/module.zip")) {
+        throw new Error(`Invalid ZIP publication: ${context}. Only Production generations must advertise /module.zip.`);
+    }
+
+    // Validate every advertised file before exposing the selected generation.
+    const paths = new Map();
+    for (const [path, digest] of Object.entries(entry.published)) {
+        resolvePublishedUrl(baseUrl, path);
+        for (let end = path.indexOf("/", 1);; end = path.indexOf("/", end + 1)) {
+            const prefix = end < 0 ? path : path.slice(0, end);
+            const key = prefix.toLowerCase(), existing = paths.get(key);
+            if (existing && (existing.path !== prefix || existing.file || end < 0)) {
+                throw new Error(`Conflicting published artifact path: ${path}`);
+            }
+            paths.set(key, { path: prefix, file: end < 0 });
+            if (end < 0) break;
+        }
+        if (hash === "dev" ? digest !== null : typeof digest !== "string" || !artifactIntegrityPattern.test(digest)) {
+            throw new Error(`Invalid or missing SHA-256 integrity for published artifact '${path}': ${context}`);
+        }
+    }
+    return { name, version, hash, baseUrl, repositoryPosition, dependencies: entry.dependencies, published: entry.published,
+        manifestUrl: resolvePublishedUrl(baseUrl, "/manifest.json"), ...(hash === "dev" ? {} : { integrity: entry.published["/manifest.json"] }) };
+}
+
+function matchesGeneration(a, b) {
+    // Match generation identity and all published integrity metadata across references.
+    return a.version === b.version && a.baseUrl === b.baseUrl && a.hash === b.hash &&
+        Object.keys(a.published).length === Object.keys(b.published).length &&
+        Object.entries(a.published).every(([path, digest]) => Object.hasOwn(b.published, path) && b.published[path] === digest);
 }
 
 function readRepositoryMetadata(url, repositoryIndex) {
@@ -235,22 +303,7 @@ async function loadRepositories(repositoryUrls, baseUrl, { repositoryPosition, s
             const version = selectVersion(versions, requirement);
             if (!version) continue;
 
-            // Resolve and validate the selected entry before downloading its manifest.
-            const entry = versions[version];
-            if (typeof entry?.url !== "string" || !entry.url.trim()) throw new Error(`Missing manifest URL: ${name}@${version}`);
-            const manifestUrl = normalizeManifestUrl(entry.url, repository.url);
-            if (!manifestUrl) throw new Error(`Invalid manifest URL: ${entry.url}`);
-            if (typeof entry.hash !== "string" || !entry.hash.trim()) throw new Error(`Missing package hash: ${name}@${version}`);
-            if (entry.hash !== "dev" && !generationHashPattern.test(entry.hash)) {
-                if (/^[0-9a-f]{16}$/.test(entry.hash)) {
-                    throw new Error(`Legacy 16-character generation hash: ${name}@${version}. Regenerate the repository from its source versions into a new destination.`);
-                }
-                throw new Error(`Invalid package hash: ${name}@${version}. Expected 64 lowercase hexadecimal characters.`);
-            }
-            if (!isRecord(entry.dependencies)) throw new Error(`Invalid dependencies: ${name}@${version}`);
-            validateArtifactIntegrity(entry, entry.hash, manifestUrl);
-            return { name, hash: entry.hash, ...(entry.hash === "dev" ? {} : { integrity: entry.integrity }), version, repositoryPosition,
-                dependencies: entry.dependencies, manifestUrl };
+            return readGeneration(name, version, versions[version], repository.url, repositoryPosition);
         }
         throw new Error(`Cannot resolve module: ${reference}`);
     }
@@ -708,7 +761,11 @@ function createModuleSelection({ app, modules }, profileId) {
             const { repository, modules } = await inspectRepository(position, signal);
             const entries = Array.from(modules, ([id, versions]) => {
                 const version = selectVersion(versions, "latest") ?? null;
-                const manifestUrl = version ? normalizeManifestUrl(versions[version]?.url, repository.url) : null;
+                let manifestUrl = null;
+                if (version) {
+                    try { manifestUrl = readGeneration(id, version, versions[version], repository.url, position).manifestUrl; }
+                    catch { /* Leave a broken entry visible without offering its manifest URL. */ }
+                }
                 return { id, version, url: repository.url, manifestUrl };
             });
             return { ...repository, position, modules: entries };
@@ -789,9 +846,12 @@ async function loadModuleManifest(module, signal) {
     // Let Fetch verify the exact production response bytes using the selected catalog digest.
     const context = `${module.name}@${module.version} (${module.manifestUrl})`;
     signal?.throwIfAborted();
-    validateArtifactIntegrity(module, module.hash, context);
+    const digest = module.published?.["/manifest.json"];
+    if (module.hash === "dev" ? digest !== null : typeof digest !== "string" || !artifactIntegrityPattern.test(digest)) {
+        throw new Error(`Invalid or missing SHA-256 integrity for published manifest: ${context}`);
+    }
     const options = { signal };
-    if (module.hash !== "dev") options.integrity = module.integrity;
+    if (digest !== null) options.integrity = digest;
     let response;
     try {
         response = await fetch(module.manifestUrl, options);
@@ -806,11 +866,36 @@ async function loadModuleManifest(module, signal) {
     const definition = module.name === "xshell" ? manifest.xshell : manifest.modules?.[module.name];
     if (!definition || definition.version !== module.version) throw new Error(`Invalid manifest: ${module.manifestUrl}`);
     if (module.hash !== "dev" && definition.hash !== module.hash) throw new Error(`Manifest hash does not match the repository index: ${module.manifestUrl}`);
+    // Check publication metadata before using the manifest's asset container.
+    const declaration = definition.package;
+    if (Object.hasOwn(definition, "package") && (!declaration || typeof declaration !== "object" ||
+        Array.isArray(declaration) || Object.keys(declaration).some(key => key !== "publish"))) {
+        throw new Error(`Invalid package declaration: ${module.manifestUrl}`);
+    }
+    const paths = declaration && Object.hasOwn(declaration, "publish") ? declaration.publish : [];
+    if (!Array.isArray(paths) || paths.some(path => typeof path !== "string" || ["/manifest.json", "/module.zip"].includes(path) || !Object.hasOwn(module.published, path)) ||
+        new Set(paths).size !== paths.length || Object.keys(module.published).length !== paths.length + (module.hash === "dev" ? 1 : 2)) {
+        throw new Error(`Published artifacts do not match the manifest declaration: ${module.manifestUrl}`);
+    }
+    if (module.hash !== "dev" && paths.length) {
+        const inventory = Array.isArray(definition.files) ? definition.files : [];
+        for (const path of paths) {
+            const files = inventory.filter(file => file?.path === path);
+            const hash = files[0]?.hash;
+            if (files.length !== 1 || typeof hash !== "string" || !generationHashPattern.test(hash) ||
+                "sha256-" + btoa(String.fromCharCode(...hash.match(/../g).map(byte => parseInt(byte, 16)))) !== module.published[path]) {
+                throw new Error(`Published artifact '${path}' does not match canonical inventory integrity: ${module.manifestUrl}`);
+            }
+        }
+    }
     const value = definition.assets?.url ?? "url:./";
     if (typeof value !== "string" || !value.startsWith("url:")) throw new Error(`Invalid assets.url: ${module.name}`);
     const assetsUrl = new URL(value.slice(4).trim(), module.manifestUrl);
     if (!["http:", "https:"].includes(assetsUrl.protocol) || assetsUrl.search || assetsUrl.hash) throw new Error(`Invalid assets URL: ${value}`);
     validateArtifactIntegrity(definition.assets ?? {}, module.hash, assetsUrl.href);
+    if (module.hash !== "dev" && definition.assets.integrity !== module.published["/module.zip"]) {
+        throw new Error(`Manifest ZIP integrity does not match the repository index: ${module.manifestUrl}`);
+    }
     module.manifest = manifest;
     module.assetsUrl = assetsUrl.href;
     return definition;
@@ -831,8 +916,7 @@ function extendModuleGraph({ root, order: rootOrder }, installed, resolveVersion
         }
         const candidate = resolveVersion(reference);
         const existing = selected.get(name);
-        if (existing && (existing.version !== candidate.version || existing.manifestUrl !== candidate.manifestUrl ||
-            existing.hash !== candidate.hash || existing.integrity !== candidate.integrity)) {
+        if (existing && !matchesGeneration(existing, candidate)) {
             throw new Error(`Conflicting module generations: ${name}`);
         }
         if (name === root.name) throw new Error(`User-installed modules cannot depend on the application root '${name}'.`);
@@ -974,7 +1058,7 @@ function fillModuleDefaults(config) {
 export async function start({ appBasePath, appBaseUrl, environment, params, overrides, repositories, graph, resolveVersion, timings }) {
     // Admit the tab to its Profile before reading its optional module selection.
     const safeMode = new URL(location.href).searchParams.get("xshell.safe") === "true";
-    const { root: app, framework } = graph;
+    const { root: app } = graph;
     let selection;
     try {
         const profileStartup = await initializeProfile(appBasePath);
@@ -983,9 +1067,9 @@ export async function start({ appBasePath, appBaseUrl, environment, params, over
         const installedModules = safeMode ? [] : (selection = readModuleSelection(appBasePath, app.name, profileId)).pending ?? selection.modules;
         const { order, requiredModules } = extendModuleGraph(graph, installedModules, resolveVersion);
 
-        // The framework manifest was verified by the host. Read the other selected descriptors now.
+        // Read and verify every selected descriptor after admitting the Profile and extending the graph.
         console.log("bootstrap: loading module manifests ...");
-        await Promise.all(order.filter(module => module !== framework).map(module => loadModuleManifest(module)));
+        await Promise.all(order.map(module => loadModuleManifest(module)));
         timings.record("modules manifests downloaded");
 
         // Normalize manifest URLs before merging

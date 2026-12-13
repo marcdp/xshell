@@ -7,6 +7,8 @@ Implemented for development hosting, browser bootstrap, and incremental publicat
 [ADR-0016](0016-versioned-framework-bootstrap.md) supersedes host ownership of application startup. The stable host continues to own
 ordered repository discovery, framework selection and the application Service Worker script.
 
+[ADR-0017](0017-repository-published-artifacts.md) supersedes the version-entry representation and host manifest discovery described below.
+
 ## Context
 
 The previous browser bootstrap loaded a framework `bootstrap.js`, started from a root manifest URL, and recursively discovered module documents from

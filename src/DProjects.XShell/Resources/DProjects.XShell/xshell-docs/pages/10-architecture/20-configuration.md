@@ -20,9 +20,9 @@ The selected root module and browser-local user selections are entry points of d
 user-selected modules, their dependencies, the framework, and host values. `config.app` contains the application's effective metadata.
 
 The selected framework's [versioned Bootstrap](10-bootstrap.md) composes effective configuration after the stable host selects the
-root dependency graph and verifies the framework manifest. It uses the admitted Profile's module selection, then applies the host's
-configuration overrides. The framework's owning `package.publish` metadata lets the host find the startup file and is stripped from effective
-configuration before normalization.
+root dependency graph and loads the advertised framework script. The framework Bootstrap resolves the admitted Profile's module selection, verifies
+and loads the manifests, then applies the host's configuration overrides. The owning `package.publish` metadata contributes paths to the repository
+catalog and is stripped from effective configuration before normalization.
 
 ## Authored manifests and indexes
 

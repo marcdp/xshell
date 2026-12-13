@@ -146,8 +146,8 @@ namespace DProjects.XShell.Test {
             foreach (var (id, version) in new[] { ("x-demo", "1.2.3"), ("x-filesystem", "2.1.0"), ("xshell", "0.9.0") }) {
                 var generation = Assert.Single(modules.GetProperty(id).GetProperty("versions").EnumerateObject());
                 Assert.Equal(version, generation.Name);
-                Assert.Equal($"{id}/{version}.dev/manifest.json", generation.Value.GetProperty("url").GetString());
-                Assert.Equal("dev", generation.Value.GetProperty("hash").GetString());
+                Assert.Equal($"{id}/{version}.dev/", generation.Value.GetProperty("baseUrl").GetString());
+                Assert.Equal(JsonValueKind.Null, generation.Value.GetProperty("published").GetProperty("/manifest.json").ValueKind);
                 Assert.Empty(generation.Value.GetProperty("dependencies").EnumerateObject());
             }
         }
@@ -162,7 +162,7 @@ namespace DProjects.XShell.Test {
 
             var generation = Assert.Single(demo.GetProperty("versions").EnumerateObject());
             Assert.Equal("1.0.0-rc.1", generation.Name);
-            Assert.Equal("demo/1.0.0-rc.1.dev/manifest.json", generation.Value.GetProperty("url").GetString());
+            Assert.Equal("demo/1.0.0-rc.1.dev/", generation.Value.GetProperty("baseUrl").GetString());
         }
         [Fact]
         public async Task Builder_IgnoresDirectoriesWithoutManifestOrValidId() {

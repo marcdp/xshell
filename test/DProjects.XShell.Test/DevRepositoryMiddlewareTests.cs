@@ -630,11 +630,11 @@ namespace DProjects.XShell.Test {
             Assert.Equal(0, get.NextCalls + head.NextCalls);
             using var index = JsonDocument.Parse(get.Text);
             var generation = index.RootElement.GetProperty("modules").GetProperty(moduleId).GetProperty("versions").GetProperty("0.9.0");
-            Assert.Equal($"{moduleId}/0.9.0.dev/manifest.json", generation.GetProperty("url").GetString());
-            Assert.Equal("dev", generation.GetProperty("hash").GetString());
+            Assert.Equal($"{moduleId}/0.9.0.dev/", generation.GetProperty("baseUrl").GetString());
+            Assert.Equal(JsonValueKind.Null, generation.GetProperty("published").GetProperty("/manifest.json").ValueKind);
             Assert.False(generation.TryGetProperty("integrity", out _));
             Assert.False(generation.TryGetProperty("path", out _));
-            Assert.Equal(["dependencies", "hash", "url"], generation.EnumerateObject().Select(property => property.Name).OrderBy(name => name));
+            Assert.Equal(["baseUrl", "dependencies", "published"], generation.EnumerateObject().Select(property => property.Name).OrderBy(name => name));
             if (moduleId == "demo") Assert.Equal("module:xshell:*", generation.GetProperty("dependencies").GetProperty("xshell").GetString());
             else Assert.Empty(generation.GetProperty("dependencies").EnumerateObject());
         }
@@ -671,7 +671,7 @@ namespace DProjects.XShell.Test {
             var entry = repository.RootElement.GetProperty("modules").GetProperty("x-logs");
             var generation = Assert.Single(entry.GetProperty("versions").EnumerateObject());
             Assert.Equal("0.9.0", generation.Name);
-            var manifestPath = "/_repositories/" + generation.Value.GetProperty("url").GetString();
+            var manifestPath = "/_repositories/" + generation.Value.GetProperty("baseUrl").GetString() + "manifest.json";
             var descriptor = await SendAsync(root, manifestPath);
             Assert.Equal(200, descriptor.StatusCode);
             using var manifest = JsonDocument.Parse(descriptor.Body);
@@ -781,8 +781,8 @@ namespace DProjects.XShell.Test {
             Assert.Equal("", index.RootElement.GetProperty("icon").GetString());
             Assert.Empty(index.RootElement.GetProperty("tags").EnumerateArray());
             Assert.Equal(["x-demo", "xshell"], index.RootElement.GetProperty("modules").EnumerateObject().Select(item => item.Name));
-            Assert.Equal("x-demo/1.2.3.dev/manifest.json", index.RootElement.GetProperty("modules").GetProperty("x-demo")
-                .GetProperty("versions").GetProperty("1.2.3").GetProperty("url").GetString());
+            Assert.Equal("x-demo/1.2.3.dev/", index.RootElement.GetProperty("modules").GetProperty("x-demo")
+                .GetProperty("versions").GetProperty("1.2.3").GetProperty("baseUrl").GetString());
             Assert.Contains("x-filesystem", updated.Text);
             Assert.DoesNotContain("x-filesystem", removed.Text);
             Assert.Equal(0, get.NextCalls + head.NextCalls + updated.NextCalls + removed.NextCalls);
@@ -829,8 +829,8 @@ namespace DProjects.XShell.Test {
                 Assert.Equal("https://example.test", index.RootElement.GetProperty("website").GetString());
                 Assert.Equal("x-module", index.RootElement.GetProperty("icon").GetString());
                 Assert.Equal(["local", "development"], index.RootElement.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()));
-                Assert.Equal("demo/0.9.0.dev/manifest.json", index.RootElement.GetProperty("modules").GetProperty("demo")
-                    .GetProperty("versions").GetProperty("0.9.0").GetProperty("url").GetString());
+                Assert.Equal("demo/0.9.0.dev/", index.RootElement.GetProperty("modules").GetProperty("demo")
+                    .GetProperty("versions").GetProperty("0.9.0").GetProperty("baseUrl").GetString());
                 Assert.Equal(authoredBytes, File.ReadAllBytes(indexPath));
             }
 
@@ -843,7 +843,7 @@ namespace DProjects.XShell.Test {
             using var updatedIndex = JsonDocument.Parse(updated.Text);
             var version = Assert.Single(updatedIndex.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("versions").EnumerateObject());
             Assert.Equal("1.0.0", version.Name);
-            Assert.Equal("demo/1.0.0.dev/manifest.json", version.Value.GetProperty("url").GetString());
+            Assert.Equal("demo/1.0.0.dev/", version.Value.GetProperty("baseUrl").GetString());
             Assert.Equal("Updated", updatedIndex.RootElement.GetProperty("label").GetString());
             Assert.Equal("", updatedIndex.RootElement.GetProperty("description").GetString());
             Assert.Empty(updatedIndex.RootElement.GetProperty("tags").EnumerateArray());

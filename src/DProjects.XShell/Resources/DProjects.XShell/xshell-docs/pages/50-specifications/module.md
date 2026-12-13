@@ -61,6 +61,10 @@ discovers dependencies from version entries in repository indexes.
 
 ## Package publication
 
+The repository catalog advertises these files alongside the automatic `/manifest.json` and Production `/module.zip` entries. The catalog encodes the canonical inventory
+hashes as Production SRI digests and records null values in Development. Use decoded path names with exact case. The path validator rejects
+percent-encoded octets. See [Repository index schemas](index.md#repository-index-schemas).
+
 The owning local module definition and the XShell framework definition use the same optional `package.publish` contract.
 Module references, framework contributions from ordinary modules, and top-level manifest fields cannot declare package settings.
 

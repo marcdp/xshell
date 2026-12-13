@@ -18,6 +18,11 @@ namespace DProjects.XShell.Services.Packaging {
             await using var stream = File.OpenRead(path);
             return Encode(await SHA256.HashDataAsync(stream, cancellationToken));
         }
+        internal static string FromInventoryHash(string hash) {
+            // Encode the binary digest recorded in the canonical file inventory.
+            if (!RepositoryIndexBuilder.IsValidGenerationHash(hash)) throw new InvalidOperationException("Invalid canonical file SHA-256 hash.");
+            return Encode(Convert.FromHexString(hash));
+        }
         internal static bool IsValid(string? value) {
             // Require exactly one full SHA-256 digest in its canonical padded Base64 form.
             if (value is not { Length: 51 } || !value.StartsWith(Prefix, StringComparison.Ordinal)) return false;

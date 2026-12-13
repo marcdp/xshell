@@ -330,9 +330,9 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         const { modules, ...metadata } = catalog;
         for (const id of ["x-demo", "xshell"]) {
             const entry = modules[id].versions["0.9.0"];
-            assert.equal(entry.url, id + "/0.9.0.dev/manifest.json");
-            assert.equal(entry.hash, "dev");
-            const response = await fetch(new URL(entry.url, catalogUrl));
+            assert.equal(entry.baseUrl, id + "/0.9.0.dev/");
+            assert.equal(entry.published["/manifest.json"], null);
+            const response = await fetch(new URL(entry.baseUrl + "manifest.json", catalogUrl));
             assert.equal(response.status, 200);
             const manifest = await response.json();
             const definition = id === "xshell" ? manifest.xshell : manifest.modules[id];

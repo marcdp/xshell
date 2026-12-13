@@ -65,7 +65,7 @@ There is one `xshell:app.repository` element per configured repository. The curr
 The application handler combines the contribution snapshot with its own `options.client`. Each effective entry becomes a
 `<meta name="xshell:<path>" content="<JSON value>">` element. Its dotted path is relative to `config.xshell`.
 
-The stable entry imports `bootstrap/index.js` from the directory of the selected framework manifest. The framework script owns Profile
+The stable entry discovers `/bootstrap/index.js` in the selected framework generation's catalog entry. The framework script owns Profile
 admission, configuration composition, Service Worker registration and runtime initialization. The application host serves the four startup files
 above. The repository serves the self-contained framework Bootstrap.
 
@@ -110,7 +110,7 @@ a JavaScript response with CORS permission for the application origin. The catal
 fetched across origins. The application and its worker script stay on the application origin. A CSP response header on the worker must permit
 the package origin in its own `connect-src`.
 
-Production manifests require a same-origin or CORS-readable Fetch response for integrity verification. Serve their published bytes unchanged.
+Production Bootstrap scripts use a native integrity-aware module preload. Production manifests require a same-origin or CORS-readable Fetch response for integrity verification. Serve their published bytes unchanged.
 Revalidate mutable indexes so reloads can see new selections. Generation-qualified manifests, ZIPs and the published Bootstrap can use immutable HTTP caching.
 The browser verifies cached production manifest bytes against the digest from the currently selected catalog entry.
 Production ZIPs also require a same-origin or CORS-readable response for integrity verification. The worker downloads the exact published ZIP URL with
