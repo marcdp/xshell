@@ -27,7 +27,15 @@ namespace DProjects.XShell.Endpoints {
 
             // Document access failures and expose policy names even for custom authentication handlers.
             operation.Responses ??= new();
-            operation.Responses.TryAdd("401", new OpenApiResponse { Description = "Authentication challenge" });
+            const string challenge = "Authentication challenge";
+            if (!operation.Responses.TryGetValue("401", out var unauthorized)) {
+                operation.Responses.Add("401", new OpenApiResponse { Description = challenge });
+            } else if (unauthorized is OpenApiResponse response) {
+                response.Description = string.IsNullOrWhiteSpace(response.Description) ? challenge : $"{response.Description}\n\n{challenge}";
+            } else {
+                // OpenAPI 3.0 response references have no local description field.
+                operation.Description = $"{operation.Description}\n\n401 {challenge}".TrimStart();
+            }
             operation.Responses.TryAdd("403", new OpenApiResponse { Description = "Access forbidden by the authorization policy" });
             var names = authorize.Select(data => data.Policy).OfType<string>().Distinct().ToArray();
             if (names.Length != 0) operation.Description = $"{operation.Description}\n\nAuthorization policies: {string.Join(", ", names)}.".TrimStart();

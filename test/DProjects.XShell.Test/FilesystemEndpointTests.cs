@@ -149,13 +149,35 @@ namespace DProjects.XShell.Test {
                     var root = document.RootElement;
                     Assert.StartsWith("3.0.", root.GetProperty("openapi").GetString());
                     Assert.Equal("Filesystem API", root.GetProperty("info").GetProperty("title").GetString());
-                    Assert.Equal(path, root.GetProperty("servers")[0].GetProperty("url").GetString());
+                    Assert.Equal("1.0.0", root.GetProperty("info").GetProperty("version").GetString());
+                    Assert.Equal(path, Assert.Single(root.GetProperty("servers").EnumerateArray()).GetProperty("url").GetString());
                     var route = Assert.Single(root.GetProperty("paths").EnumerateObject());
                     Assert.Equal("/{filesystemPath}", route.Name);
                     Assert.Equal(["delete", "get", "head", "options", "patch", "put"], route.Value.EnumerateObject().Select(operation => operation.Name).Order());
+                    AssertFilesystemOpenApi(root, route.Value);
+
+                    // The host adds policy documentation only to the protected declaration.
+                    Assert.Equal(protectedService, root.GetProperty("components").TryGetProperty("securitySchemes", out var schemes));
+                    if (protectedService) {
+                        var scheme = schemes.GetProperty("key");
+                        Assert.Equal("apiKey", scheme.GetProperty("type").GetString());
+                        Assert.Equal("header", scheme.GetProperty("in").GetString());
+                        Assert.Equal("X-API-Key", scheme.GetProperty("name").GetString());
+                    }
                     foreach (var operation in route.Value.EnumerateObject()) {
+                        var responses = operation.Value.GetProperty("responses");
+                        var unauthorized = responses.GetProperty("401");
+                        var description = unauthorized.GetProperty("description").GetString()!;
+                        Assert.Contains("filesystem provider denied access", description);
+                        Assert.Contains("after the filesystem path is resolved", unauthorized.GetProperty("headers")
+                            .GetProperty(FilesystemHttp.HEADER_FS_PATH_PREFIX).GetProperty("description").GetString());
+                        Assert.Equal(protectedService, description.Contains("Authentication challenge", StringComparison.Ordinal));
+                        Assert.Equal(protectedService, responses.TryGetProperty("403", out _));
                         Assert.Equal(protectedService, operation.Value.TryGetProperty("security", out var security));
-                        if (protectedService) Assert.True(Assert.Single(security.EnumerateArray()).TryGetProperty("key", out _));
+                        if (protectedService) {
+                            Assert.True(Assert.Single(security.EnumerateArray()).TryGetProperty("key", out _));
+                            Assert.Contains("Authorization policies: documents.", operation.Value.GetProperty("description").GetString());
+                        }
                     }
                 }
 
@@ -178,6 +200,69 @@ namespace DProjects.XShell.Test {
         }
 
         // methods private
+        private static void AssertFilesystemOpenApi(JsonElement document, JsonElement route) {
+            // Verify that the published document includes the native read parameters and representations.
+            var get = route.GetProperty("get");
+            var parameters = get.GetProperty("parameters").EnumerateArray().ToArray();
+            Assert.Equal(["feature", "mode", "pattern"], parameters.Where(parameter => parameter.GetProperty("in").GetString() == "query")
+                .Select(parameter => parameter.GetProperty("name").GetString()).Order());
+            var mode = Assert.Single(parameters, parameter => parameter.GetProperty("name").GetString() == "mode").GetProperty("schema");
+            Assert.Equal(Enum.GetNames<GetModes>(), mode.GetProperty("enum").EnumerateArray().Select(value => value.GetString()));
+            Assert.Equal(["If-Modified-Since", "Range"], parameters.Where(parameter => parameter.GetProperty("in").GetString() == "header")
+                .Select(parameter => parameter.GetProperty("name").GetString()).Order());
+            var path = Assert.Single(parameters, parameter => parameter.GetProperty("in").GetString() == "path");
+            Assert.Equal("filesystemPath", path.GetProperty("name").GetString());
+            Assert.True(path.GetProperty("required").GetBoolean());
+            var responses = get.GetProperty("responses");
+            var content = responses.GetProperty("200").GetProperty("content");
+            Assert.Equal(4, content.EnumerateObject().Count());
+            Assert.Equal("binary", GetSchema(document, content, "*/*").GetProperty("format").GetString());
+            Assert.Equal("string", GetSchema(document, content, FilesystemHttp.MIMETYPE_FS_ENTRIES).GetProperty("type").GetString());
+            Assert.Equal("string", GetSchema(document, content, FilesystemHttp.MIMETYPE_FS_METADATA)
+                .GetProperty("additionalProperties").GetProperty("type").GetString());
+            var entry = GetSchema(document, content, FilesystemHttp.MIMETYPE_FS_ENTRY);
+            Assert.Equal("string", entry.GetProperty("properties").GetProperty("path").GetProperty("type").GetString());
+            Assert.Equal("int64", entry.GetProperty("properties").GetProperty("length").GetProperty("format").GetString());
+            var partial = responses.GetProperty("206");
+            Assert.Equal("binary", GetSchema(document, partial.GetProperty("content"), "*/*").GetProperty("format").GetString());
+            Assert.True(partial.GetProperty("headers").TryGetProperty("Content-Range", out _));
+
+            // Check protocol headers and write schemas that are supplied by the library's route metadata.
+            var delete = route.GetProperty("delete");
+            var entryType = Assert.Single(delete.GetProperty("parameters").EnumerateArray(), parameter => parameter.GetProperty("in").GetString() == "header");
+            Assert.Equal(FilesystemHttp.HEADER_FS_IF_ENTRY_FILE, entryType.GetProperty("name").GetString());
+            var options = route.GetProperty("options").GetProperty("responses").GetProperty("204");
+            Assert.True(options.GetProperty("headers").TryGetProperty("Allow", out _));
+            var put = route.GetProperty("put");
+            var alternatives = put.GetProperty("requestBody").GetProperty("content");
+            Assert.Equal(6, alternatives.EnumerateObject().Count());
+            Assert.Equal("binary", GetSchema(document, alternatives, "application/octet-stream").GetProperty("format").GetString());
+            Assert.Equal("binary", GetSchema(document, alternatives, FilesystemHttp.MIMETYPE_FS_APPEND).GetProperty("format").GetString());
+            Assert.Contains("body is ignored", GetSchema(document, alternatives, FilesystemHttp.MIMETYPE_FS_ENTRY_DIRECTORY).GetProperty("description").GetString());
+            foreach (var mediaType in new[] { FilesystemHttp.MIMETYPE_FS_COPY, FilesystemHttp.MIMETYPE_FS_MOVE, FilesystemHttp.MIMETYPE_FS_SYNC }) {
+                var transfer = GetSchema(document, alternatives, mediaType);
+                Assert.Equal("source", Assert.Single(transfer.GetProperty("required").EnumerateArray()).GetString());
+                Assert.Equal("string", transfer.GetProperty("properties").GetProperty("source").GetProperty("type").GetString());
+            }
+            var created = put.GetProperty("responses").GetProperty("201").GetProperty("content");
+            Assert.True(JsonElement.DeepEquals(entry, GetSchema(document, created, FilesystemHttp.MIMETYPE_FS_ENTRY)));
+            var patch = route.GetProperty("patch").GetProperty("requestBody");
+            Assert.True(patch.GetProperty("required").GetBoolean());
+            var patchContent = patch.GetProperty("content");
+            var patchSchema = GetSchema(document, patchContent, "application/json");
+            Assert.True(JsonElement.DeepEquals(patchSchema, GetSchema(document, patchContent, FilesystemHttp.MIMETYPE_FS_ENTRY)));
+            var fields = patchSchema.GetProperty("properties");
+            Assert.Equal("string", fields.GetProperty("metadata").GetProperty("additionalProperties").GetProperty("type").GetString());
+            Assert.Equal("date-time", fields.GetProperty("modified").GetProperty("format").GetString());
+        }
+        private static JsonElement GetSchema(JsonElement document, JsonElement content, string mediaType) {
+            // Resolve a component reference against the document that published it.
+            var schema = content.GetProperty(mediaType).GetProperty("schema");
+            if (!schema.TryGetProperty("$ref", out var reference)) return schema;
+            var target = reference.GetString()!;
+            Assert.StartsWith("#/components/schemas/", target);
+            return document.GetProperty("components").GetProperty("schemas").GetProperty(target.Split('/')[^1]);
+        }
         private static ServerConfiguration.Endpoint Mount(string path, string? authorization = null, bool openApi = false, string filesystemUrl = "mem:") {
             // Use one declaration and options instance per mount.
             return new() { Handler = typeof(FilesystemEndpoint).FullName!, Path = path, Authorization = authorization, OpenApi = openApi,
