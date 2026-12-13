@@ -12,6 +12,9 @@ namespace DProjects.XShell.Configuration {
         internal static void ValidateHandlerDeclaration(string handler, string path, JsonElement options, string? authorization, string field, bool routeGroup = false) {
             // Validate declaration fields in order before resolving handlers or collecting contributions.
             if (string.IsNullOrWhiteSpace(handler)) throw new ServerConfigurationException($"{field}.handler is required and must be a nonempty string.");
+            if (handler.Split(',', 2)[0].Trim() == "DProjects.Fs.Http.FilesystemHttpMiddleware") {
+                throw new ServerConfigurationException($"{field}.handler: FilesystemHttpMiddleware has been removed. Use DProjects.XShell.Endpoints.FilesystemEndpoint under endpoints.");
+            }
             if (!RequestPaths.IsMountPath(path) || (routeGroup && path.IndexOfAny(['{', '}']) >= 0)) {
                 var mountKind = routeGroup ? "literal HTTP mount path" : "HTTP mount path";
                 throw new ServerConfigurationException($"{field}.path: Expected a valid {mountKind}.");

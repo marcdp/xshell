@@ -20,7 +20,7 @@
                 "required": ["handler"],
                 "properties": {
                     "path": { "type": "string", "default": "" },
-                    "handler": { "$ref": "#/$defs/nonempty" },
+                    "handler": { "$ref": "#/$defs/nonempty", "not": { "$ref": "#/$defs/legacyFilesystemMiddleware" } },
                     "options": { "type": "object", "default": {} },
                     "authorization": { "$ref": "#/$defs/optionalName" }
                 }
@@ -34,7 +34,7 @@
                 "required": ["handler"],
                 "properties": {
                     "path": { "type": "string", "default": "" },
-                    "handler": { "$ref": "#/$defs/nonempty" },
+                    "handler": { "$ref": "#/$defs/nonempty", "not": { "$ref": "#/$defs/legacyFilesystemMiddleware" } },
                     "options": { "type": "object", "default": {} },
                     "authorization": { "$ref": "#/$defs/optionalName" },
                     "openApi": { "type": "boolean", "default": false, "description": "Expose this service's OpenAPI document at its mount followed by /openapi.json." }
@@ -47,6 +47,10 @@
                     {
                         "if": { "properties": { "handler": { "pattern": "^DProjects\\.XShell\\.Endpoints\\.MeEndpoint(?:\\s*,|$)" } } },
                         "then": { "properties": { "options": { "$ref": "#/$defs/meEndpoint" } } }
+                    },
+                    {
+                        "if": { "properties": { "handler": { "pattern": "^\\s*DProjects\\.XShell\\.Endpoints\\.FilesystemEndpoint\\s*(?:,|$)" } } },
+                        "then": { "required": ["options"], "properties": { "options": { "$ref": "#/$defs/filesystemEndpoint" } } }
                     }
                 ]
             }
@@ -100,6 +104,7 @@
         "name": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$" },
         "optionalName": { "anyOf": [{ "$ref": "#/$defs/name" }, { "type": "null" }] },
         "stringList": { "type": "array", "items": { "type": "string" }, "uniqueItems": true, "default": [] },
+        "legacyFilesystemMiddleware": { "pattern": "^\\s*DProjects\\.Fs\\.Http\\.FilesystemHttpMiddleware\\s*(?:,|$)" },
         "tempEndpoint": {
             "type": "object",
             "additionalProperties": false,
@@ -119,6 +124,18 @@
                     "items": { "type": "string", "pattern": "\\S" },
                     "description": "Exact claim types allowed in the Identity response's claims array."
                 }
+            }
+        },
+        "filesystemEndpoint": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["filesystemUrl"],
+            "properties": {
+                "filesystemUrl": { "$ref": "#/$defs/nonempty", "pattern": "\\S" },
+                "filesystemPath": { "type": "string", "default": "/" },
+                "mode": { "enum": ["readOnly", "readWrite", "writeOnly"], "default": "readOnly" },
+                "allowIfNotModifiedHeader": { "type": "boolean", "default": true },
+                "allowDefaultDocument": { "type": "boolean", "default": false }
             }
         },
         "claims": {

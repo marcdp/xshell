@@ -46,7 +46,7 @@ namespace DProjects.XShell.Endpoints {
         }
         internal void Map(RouteGroupBuilder group) {
             // Reserve the literal document route ahead of parameter routes and keep it out of API Explorer.
-            group.MapGet(DocumentPath, (Delegate)WriteAsync).WithOrder(int.MinValue).WithMetadata(new DocumentRoute(index)).ExcludeFromDescription();
+            group.Map(DocumentPath, (Delegate)WriteAsync).WithOrder(int.MinValue).WithMetadata(new DocumentRoute(index)).ExcludeFromDescription();
         }
         internal static bool IsDocument(HttpContext context) {
             // Recognize requests routed to this service's OpenAPI document.
@@ -67,6 +67,12 @@ namespace DProjects.XShell.Endpoints {
 
         // methods private
         private async Task<IResult> WriteAsync(HttpContext context) {
+            // Reserve the document path for every method while serving the document through GET only.
+            if (!HttpMethods.IsGet(context.Request.Method)) {
+                context.Response.Headers.Allow = HttpMethods.Get;
+                return TypedResults.StatusCode(StatusCodes.Status405MethodNotAllowed);
+            }
+
             // Resolve the fixed document for this route and publish an origin-relative URL with the current path base.
             var provider = context.RequestServices.GetRequiredKeyedService<IOpenApiDocumentProvider>(mName);
             var document = await provider.GetOpenApiDocumentAsync(context.RequestAborted);

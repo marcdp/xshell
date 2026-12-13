@@ -92,17 +92,6 @@ namespace DProjects.XShell.Services.Auth {
                 ValidatePolicySchemes(schemes, policy, $"auth.authorization.policies.{name}");
                 resolved.Add(name, policy);
             }
-            // Hosted filesystems can also reference a native policy evaluated by that handler against the current principal.
-            foreach (var registration in registrations) {
-                if (registration.FilesystemPolicy is not { } name) continue;
-                var policy = provider?.GetPolicyAsync(name).GetAwaiter().GetResult();
-                if (policy == null) {
-                    throw new ServerConfigurationException("A hosted filesystem references an unregistered authorization policy.");
-                }
-                if (policy.AuthenticationSchemes.Count != 0 && !name.Equals(registration.Authorization, StringComparison.OrdinalIgnoreCase)) {
-                    throw new ServerConfigurationException("Declare a filesystem policy with explicit schemes in the middleware's authorization field.");
-                }
-            }
             for (var index = 0; index < result.Length; index++) {
                 if (registrations[index].Authorization is { } name) result[index] = resolved[name];
             }

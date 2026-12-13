@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
-using DProjects.Fs.Http;
 using DProjects.XShell.Configuration;
 using DProjects.XShell.Services.Auth.Authorization;
 using Microsoft.AspNetCore.Authorization;
@@ -20,8 +19,6 @@ namespace DProjects.XShell.Services {
         // props
         internal string? Authorization => authorization;
         internal object? Options => arguments.FirstOrDefault();
-        internal string? FilesystemPolicy => Options is FilesystemHttpMiddleware.Options { AllowAnonymous: false } options &&
-            !string.IsNullOrEmpty(options.AuthorizationPolicy) ? options.AuthorizationPolicy : null;
 
         // methods
         internal static Prepared Prepare(ServerConfiguration.Middleware[] declarations) {

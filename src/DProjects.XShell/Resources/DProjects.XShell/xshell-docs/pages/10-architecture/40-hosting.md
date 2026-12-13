@@ -202,7 +202,8 @@ xshell server --config config/server.demo.jsonc
 ```
 
 The demo serves the application at `/`, the development repository at `/_repositories/xshell`, temporary files at `/api/temp`, and an in-memory
-filesystem at `/api/filesystems/documents`. The Temp endpoint publishes its configured URL to the browser.
+filesystem at `/api/filesystems/documents` with an OpenAPI document at `/api/filesystems/documents/openapi.json`.
+The Temp endpoint publishes its configured URL to the browser.
 
 The `server` section can set the host `environment` and trusted proxy addresses. `middlewares` lists handlers in declaration order.
 `endpoints` lists native HTTP route groups. Both arrays default to empty. Include `AppMiddleware` when the server hosts a browser application. The optional `auth` section groups
@@ -286,11 +287,10 @@ path. Matching handlers run in declaration order, and each handler must pass the
 ```jsonc
 "middlewares": [
     {
-        "handler": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
-        "path": "/memory",
+        "handler": "DProjects.XShell.Middlewares.StaticFilesMiddleware",
+        "path": "/downloads",
         "options": {
-            "filesystemUrl": "mem:",
-            "allowAnonymous": true
+            "directory": "./downloads"
         }
     }
 ]
@@ -342,8 +342,8 @@ If an embedding host rewrites the request path or sets a path base, place that m
 
 Set `"openApi": true` on an endpoint declaration to expose its OpenAPI 3.0 JSON at its mount followed by `/openapi.json`. For example,
 a service at `/api/temp` serves its document at `/api/temp/openapi.json`, while an empty or root mount serves it at `/openapi.json`.
-Exposure defaults to disabled in every environment. XShell reserves this route for the document while exposure is enabled and rejects conflicting
-literal routes at startup.
+Exposure defaults to disabled in every environment. Enabling it reserves the document route for every HTTP method and rejects conflicting
+literal routes at startup. The document is served by GET. Other methods receive `405 Method Not Allowed` with `Allow: GET` after any access checks.
 
 The document route is a native ASP.NET Core endpoint owned by the service declaration. A selected document takes precedence over XShell's
 configured functional middleware, including static resources and the SPA fallback. Trusted proxy processing, CORS, authentication, and both
@@ -362,37 +362,41 @@ for every mount of that class. By default XShell uses the class name, API versio
 
 ## Hosted filesystems
 
-Hosted filesystems are optional. Declare `DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http` once per filesystem. Set `path` to the
-full HTTP mount, including any XShell application prefix that should be part of the filesystem URL.
+Declare `DProjects.XShell.Endpoints.FilesystemEndpoint` under `endpoints` once per hosted filesystem. Set `path` to the full HTTP mount, including
+any XShell application prefix that should be part of the filesystem URL. When migrating from `FilesystemHttpMiddleware`, keep that mount and move
+the policy to the endpoint's `authorization` field. Remove `allowAnonymous` and `authorizationPolicy` from `options`.
 
 ```jsonc
-"middlewares": [
+"endpoints": [
     {
-        "handler": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
+        "handler": "DProjects.XShell.Endpoints.FilesystemEndpoint",
         "path": "/api/filesystems/documents",
+        "authorization": null,
+        "openApi": true,
         "options": {
             "filesystemUrl": "file:///data/documents",
             "filesystemPath": "/public",
-            "mode": "readOnly",
-            "allowAnonymous": true
+            "mode": "readOnly"
         }
     }
 ]
 ```
 
-The middleware uses `Request.Path` to address entries within the filesystem. The prefix header and default-document redirects use the public mount
-from `Request.PathBase`, including any upstream ASP.NET Core path base. Redirects preserve the query string. Copy, move and sync source paths
-use the complete public HTTP path within the same mount.
+The endpoint addresses entries relative to its mount. The `X-DPROJECTS-FS-PATH-PREFIX` header and default-document redirects include any upstream
+ASP.NET Core path base. Redirects preserve the query string. Copy, move and sync source paths use the complete public HTTP path within the same mount.
 
 Each mount binds its own options. `filesystemUrl` is a required provider reference such as `mem:` or `file:///data/documents`.
-`filesystemPath` is a rooted path within the provider and defaults to `/`. The mode names are `readOnly` (the default), `readWrite`, and
-`writeOnly`. The current dependency blocks mutations in `readOnly` and permits reads in all three modes. `allowAnonymous` defaults to `false`.
-When authentication is required, `authorizationPolicy` names a policy registered by the host and defaults to empty.
-Declare a policy with explicit authentication schemes in the middleware declaration’s `authorization` field so ASP.NET Core authenticates
-the request using those schemes before it reaches the filesystem handler.
-`allowIfNotModifiedHeader` defaults to `true` and `allowDefaultDocument` defaults to `false`.
+`filesystemPath` is a rooted path within the provider and defaults to `/`. `mode` accepts `readOnly` (the default), `readWrite` and `writeOnly`.
+`readOnly` rejects mutations, and `writeOnly` rejects GET and HEAD. A read-only provider also prevents mutations in `readWrite` and `writeOnly`.
+Denied operations return `405`. OPTIONS reports the available methods for an existing entry. ASP.NET Core handles unregistered methods through
+its normal routing rules. `allowIfNotModifiedHeader` defaults to `true` and `allowDefaultDocument` defaults to `false`.
 
-The server already registers filesystem factories through native DI. Hosted filesystems publish no client configuration. Keep the private config outside
+A named `authorization` policy covers all six filesystem operations and the OpenAPI document. Set `authorization` to `null` or omit it for the
+demo's anonymous access. With OpenAPI disabled, `/openapi.json` remains available as an ordinary filesystem path. See the
+[HTTP filesystem protocol](../30-subsystems/130-filesystems.md#hosted-http-filesystems).
+
+The server registers filesystem factories through native DI and disposes each endpoint's provider when it disposes the endpoint. Hosted filesystems
+publish no client configuration. Keep the private config outside
 all shared folders and any storage reachable through symbolic links, hard links, or composite providers. Filesystem providers control how links
 are followed during file operations.
 

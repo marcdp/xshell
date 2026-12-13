@@ -2,6 +2,7 @@ using DProjects.XShell.Middlewares;
 using System.Text.Json;
 using DProjects.Fs.Http;
 using DProjects.XShell.Configuration;
+using DProjects.XShell.Endpoints;
 using DProjects.XShell.Services;
 
 namespace DProjects.XShell.Test {
@@ -99,12 +100,14 @@ namespace DProjects.XShell.Test {
                             "contentSecurityPolicy": "default-src 'none'", "unhandledPrefixes": ["/external/"],
                             "client": { "services.navigation.options.mode": "hash", "services.temp.options.url": "/custom-uploads" }
                         }
-                    }, {
-                        "handler": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
+                    }],
+                    "endpoints": [{
+                        "handler": "DProjects.XShell.Endpoints.FilesystemEndpoint",
                         "path": "/demo/documents",
+                        "authorization": "Docs", "openApi": true,
                         "options": {
                             "filesystemUrl": "file:///data/documents", "filesystemPath": "/public/", "mode": "readWrite",
-                            "authorizationPolicy": "Docs", "allowAnonymous": true, "allowIfNotModifiedHeader": false, "allowDefaultDocument": true
+                            "allowIfNotModifiedHeader": false, "allowDefaultDocument": true
                         }
                     }],
                 }
@@ -122,14 +125,14 @@ namespace DProjects.XShell.Test {
             Assert.Equal("Custom", config.Server.Environment);
             Assert.Equal("default-src 'none'", app.ContentSecurityPolicy);
             Assert.Equal(["/external/"], app.UnhandledPrefixes);
-            var declaration = config.Middlewares[1];
-            var filesystemOptions = (FilesystemHttpMiddleware.Options)ServerConfigurationLoader.Deserialize(declaration.Options, typeof(FilesystemHttpMiddleware.Options));
+            var declaration = Assert.Single(config.Endpoints);
+            var filesystemOptions = (FilesystemEndpoint.Options)ServerConfigurationLoader.Deserialize(declaration.Options, typeof(FilesystemEndpoint.Options));
             Assert.Equal("file:///data/documents", filesystemOptions.FilesystemUrl);
             Assert.Equal("/public/", filesystemOptions.FilesystemPath);
             Assert.Equal("/demo/documents", declaration.Path);
-            Assert.Equal(FilesystemHttpMiddleware.Modes.ReadWrite, filesystemOptions.Mode);
-            Assert.Equal("Docs", filesystemOptions.AuthorizationPolicy);
-            Assert.True(filesystemOptions.AllowAnonymous);
+            Assert.Equal(FilesystemHttpEndpoint.Modes.ReadWrite, filesystemOptions.Mode);
+            Assert.Equal("Docs", declaration.Authorization);
+            Assert.True(declaration.OpenApi);
             Assert.False(filesystemOptions.AllowIfNotModifiedHeader);
             Assert.True(filesystemOptions.AllowDefaultDocument);
             Assert.Equal("hash", app.Client["services.navigation.options.mode"].GetString());
@@ -153,18 +156,18 @@ namespace DProjects.XShell.Test {
                 using var file = new ConfigFile($$"""
                     {
 
-                        "middlewares": [{ "handler": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http", "path": "/filesystems",
+                        "endpoints": [{ "handler": "DProjects.XShell.Endpoints.FilesystemEndpoint", "path": "/filesystems",
                             "options": { "filesystemUrl": "provider:${env:{{name}}}", "filesystemPath": "/" } }]
                     }
                     """);
 
                 var config = await file.LoadAsync();
 
-                var declaration = Assert.Single(config.Middlewares);
-                var filesystemOptions = (FilesystemHttpMiddleware.Options)ServerConfigurationLoader.Deserialize(declaration.Options, typeof(FilesystemHttpMiddleware.Options));
+                var declaration = Assert.Single(config.Endpoints);
+                var filesystemOptions = (FilesystemEndpoint.Options)ServerConfigurationLoader.Deserialize(declaration.Options, typeof(FilesystemEndpoint.Options));
                 Assert.Equal("provider:" + value, filesystemOptions.FilesystemUrl);
-                Assert.Equal(FilesystemHttpMiddleware.Modes.ReadOnly, filesystemOptions.Mode);
-                Assert.False(filesystemOptions.AllowAnonymous);
+                Assert.Equal(FilesystemHttpEndpoint.Modes.ReadOnly, filesystemOptions.Mode);
+                Assert.Null(declaration.Authorization);
                 Assert.True(filesystemOptions.AllowIfNotModifiedHeader);
                 Assert.False(filesystemOptions.AllowDefaultDocument);
             } finally {

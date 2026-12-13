@@ -338,6 +338,10 @@ ASP.NET Core route-group authorization. Independent services must declare their 
 mapped by the embedding host can use `RequireAuthorization("policy-name")`. XShell uses `Cache-Control: private, no-store` on protected middleware
 mounts and configured route groups.
 
+For a [hosted filesystem](../10-architecture/40-hosting.md#hosted-filesystems), set the policy on the `FilesystemEndpoint` declaration. It applies
+to all six filesystem operations and the reserved OpenAPI URL when enabled. The demo filesystem omits a policy by setting `authorization` to `null`.
+Migrated configurations should remove the former filesystem options `allowAnonymous` and `authorizationPolicy`.
+
 Resources outside protected mounts preserve their declared access rules, including an embedding application’s native fallback policy and
 any access checks a handler already performs. Place XShell before terminal middleware that serves the same URL space. XShell checks for
 overlapping built-in physical resource directories, Temp storage, and local `file:` filesystem roots under different policies. Protect aliases

@@ -99,6 +99,16 @@
     // endpoints
     "endpoints": [
         {
+            "path": "/api/filesystems/documents",
+            "handler": "DProjects.XShell.Endpoints.FilesystemEndpoint",
+            "openApi": true,
+            "authorization": null,
+            "options": {
+                "filesystemUrl": "mem:",
+                "mode": "readWrite"
+            }
+        },
+        {
             "path": "/api/temp",
             "handler": "DProjects.XShell.Endpoints.TempEndpoint",
             "openApi": true,
@@ -137,15 +147,6 @@
             "handler": "DProjects.XShell.Middlewares.DevRepositoryMiddleware",
             "options": {
                 "directory": "../src/DProjects.XShell/Resources/DProjects.XShell"
-            }
-        },
-        {
-            "path": "/api/filesystems/documents",
-            "handler": "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
-            "options": {
-                "filesystemUrl": "mem:",
-                "mode": "readWrite",
-                "allowAnonymous": true
             }
         },
         {

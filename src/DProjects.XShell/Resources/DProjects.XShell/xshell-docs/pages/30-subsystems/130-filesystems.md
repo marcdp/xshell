@@ -192,6 +192,20 @@ page:x-filesystem:/pages/explorer.js?src=named%3Adocuments&path=%2F
 <x-filesystem src="named:documents" path="/"></x-filesystem>
 ~~~
 
+## Hosted HTTP filesystems
+
+Open the public URL of a [hosted `FilesystemEndpoint`](../10-architecture/40-hosting.md#hosted-filesystems) with the existing HTTP or HTTPS provider.
+For example, `filesystems.open("http://localhost:5000/api/filesystems/documents")` connects to that mount on a local server listening on port 5000.
+For an authenticated service, use a named definition with a compatible Vault Connection.
+
+The provider uses the filesystem vendor media types for entry and directory data, metadata, copy, move, and synchronization. It uses the
+public mount in `X-DPROJECTS-FS-PATH-PREFIX` for server-side transfers, including when a proxy or embedding host supplies a path base.
+Nested paths, streaming uploads and downloads, conditional and range requests, and optional default documents use the same HTTP protocol.
+
+`writeOnly` rejects GET and HEAD with `405`, including entry lookups, listings, and metadata reads. A read-only provider also returns `405`
+for mutations, even if the endpoint is configured for writes. OPTIONS remains available for existing entries and reports allowed methods.
+Unregistered methods follow normal ASP.NET Core routing, which returns `405` when only filesystem routes match the path.
+
 ## Providers
 
 `options.providers` is an object keyed by normalized URL scheme without the trailing colon. Each descriptor has a required `implementation` string

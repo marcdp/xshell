@@ -18,6 +18,11 @@ namespace DProjects.XShell.Test {
             return RunProductionRuntimeAsync("cookbook");
         }
         [Fact]
+        public Task DevelopmentCookbookUsesTheConfiguredFilesystemEndpoint() {
+            // Launch the development Cookbook and use its HTTP provider against the configured filesystem.
+            return RunProductionRuntimeAsync("development-filesystem");
+        }
+        [Fact]
         public Task PackedManifestsUseNativeFetchIntegrity() {
             // Exercise native Fetch integrity when loading production manifests.
             return RunProductionRuntimeAsync("manifest-integrity");
@@ -130,6 +135,7 @@ namespace DProjects.XShell.Test {
                         "identity-preferences" => "Verified packed Identity and Vault Preferences",
                         "identity-preferences-firefox" => "Verified packed Firefox Identity and Vault Preferences",
                         "filesystem-authentication" => "Verified packed authenticated Filesystems",
+                        "development-filesystem" => "Verified the development Cookbook against the filesystem endpoint",
                         "profiles" => "Verified concurrent packed profile compositions",
                         _ => "Verified production browser scenarios"
                     }, output);

@@ -1577,6 +1577,8 @@ async function verifyConnectionPreferences(page) {
 async function runDevelopment() {
     // Serve live sources using DevRepositoryMiddleware, the real bootstrap and mapping registry.
     const configPath = join(workspace, "development.json"), prefix = "/apps/dev";
+    const filesystemMount = "/api/filesystems/documents";
+    const filesystemScenario = scenario === "development-filesystem";
     const mixed = scenario === "manifest-integrity";
     const directory = mixed ? join(workspace, "development-resources") : resources;
     const repositories = ["/repository/index.json"];
@@ -1592,7 +1594,11 @@ async function runDevelopment() {
                 "connect-src 'self' " + productionOrigin + "; object-src 'none'; base-uri 'self'; frame-src 'self' blob:"}};
     await writeFile(configPath, JSON.stringify({
         server:{environment:"Development"},
-        endpoints:[{path:"/temp", handler:"DProjects.XShell.Endpoints.TempEndpoint", options:{directory:"./temp"}}],
+        endpoints:[
+            {path:"/temp", handler:"DProjects.XShell.Endpoints.TempEndpoint", options:{directory:"./temp"}},
+            ...(filesystemScenario ? [{path:filesystemMount, handler:"DProjects.XShell.Endpoints.FilesystemEndpoint", openApi:true,
+                options:{filesystemUrl:"mem:", mode:"readWrite"}}] : [])
+        ],
         middlewares:[
             {path:"/repository", handler:"DProjects.XShell.Middlewares.DevRepositoryMiddleware", options:{directory}},
             ...(scenario === "charts" ? [{path:prefix, ...chartApp}] : []),
@@ -1621,6 +1627,26 @@ async function runDevelopment() {
             assert.match(config.xshell.assets.path, /\.dev$/);
             assert.equal(config.xshell.assets.integrity, undefined);
             assert.equal(config.modules["x-demo"].assets.integrity, undefined);
+
+            if (filesystemScenario) {
+                // Exercise the HTTP provider loaded through the development bootstrap against the native filesystem endpoint.
+                const filesystemProvider = config.modules["x-filesystem"].assets.path + "/providers/filesystem-http.js";
+                const hosted = await page.evaluate(`(async () => {
+                    const {default: FilesystemHttp} = await import(${JSON.stringify(filesystemProvider)});
+                    const mount = ${JSON.stringify(filesystemMount)};
+                    const filesystem = new FilesystemHttp({}, FilesystemHttp.optionsDefinition.parseUrl(new URL(mount, location.origin).href));
+                    await filesystem.saveFile("/cookbook.txt", "Development Cookbook");
+                    const contents = await new Response(await filesystem.loadReadStream("/cookbook.txt")).text();
+                    await filesystem.deleteFile("/cookbook.txt");
+                    const document = await (await fetch(mount + "/openapi.json")).json();
+                    return {contents, server: document.servers[0].url};
+                })()`);
+                assert.deepEqual(hosted, {contents:"Development Cookbook", server:filesystemMount});
+                assertBrowserHealthy(page);
+                console.log("Verified the development Cookbook against the filesystem endpoint");
+                return;
+            }
+
             if (mixed) {
                 // Edit the dev root in place and verify that an ordinary reload sees the new manifest.
                 const root = config.modules["x-demo"], chart = config.modules["x-chart"];
@@ -1676,7 +1702,7 @@ async function runDevelopment() {
         await stopped;
     }
     if (mixed) console.log("Verified manifest integrity with mixed Production and Development repositories");
-    else if (scenario !== "charts") console.log("Verified development browser hosting with Vault SharedWorker");
+    else if (scenario !== "charts" && !filesystemScenario) console.log("Verified development browser hosting with Vault SharedWorker");
 }
 
 async function observeChartCsp(page) {
@@ -2754,6 +2780,17 @@ try {
     const [ready] = await once(input, "line");
     input.close();
     assert.equal(ready, "ready");
+    if (scenario === "development-filesystem") await runDevelopment();
+    else await runPackedScenarios();
+} finally {
+    for (const server of [appServer, repoServer]) {
+        server.close();
+        server.closeAllConnections();
+    }
+}
+
+async function runPackedScenarios() {
+    // Verify packaging and the scenario's browser behavior through the same repository servers.
     const first = await pack(resources);
     const {files, packages} = await verifyRepository();
     assert.deepEqual(first, [...packages.keys()].sort().map(id => packages.get(id).manifestPath));
@@ -2786,11 +2823,6 @@ try {
         await runSite(packages, "root", "");
         await runDevelopment();
         console.log("Verified production browser scenarios");
-    }
-} finally {
-    for (const server of [appServer, repoServer]) {
-        server.close();
-        server.closeAllConnections();
     }
 }
 

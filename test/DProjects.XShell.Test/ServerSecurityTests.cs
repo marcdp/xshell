@@ -283,7 +283,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"auth":{"authorization":{"policies":{"one":{"requireAuthenticatedUser":false}}}}}""", "auth.authorization.policies.one: Invalid authorization policy")]
         [InlineData("""{"middlewares":[{"handler":"DProjects.XShell.Middlewares.StaticFilesMiddleware","authorization":"absent"}]}""", "not registered")]
         [InlineData("""{"endpoints":[{"handler":"DProjects.XShell.Endpoints.MeEndpoint","authorization":"absent"}]}""", "Authorization policy 'absent' is not registered")]
-        [InlineData("""{"middlewares":[{"handler":"DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http","options":{"filesystemUrl":"mem:","authorizationPolicy":"absent"}}]}""", "unregistered authorization policy")]
+        [InlineData("""{"endpoints":[{"handler":"DProjects.XShell.Endpoints.FilesystemEndpoint","authorization":"absent","options":{"filesystemUrl":"mem:"}}]}""", "Authorization policy 'absent' is not registered")]
         [InlineData("""{"cors":{"origins":["*"],"methods":["GET"]}}""", "explicit origins")]
         [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"handler":"DProjects.XShell.Services.Auth.Authentication.JwtBearerAuthentication","options":{"authority":"http://issuer.example","audience":"xshell"}}}}}}""", "HTTPS authority")]
         [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"handler":"DProjects.XShell.Services.Auth.Authentication.HttpSignatureAuthentication","options":{"origin":"https://service.example","credentials":{"key":{"algorithm":"ml-dsa-65","key":"private-marker"}}}}}}}}""", "Unsupported HTTP Message Signature algorithm")]
@@ -384,9 +384,9 @@ namespace DProjects.XShell.Test {
                 builder = CreateBuilder();
                 builder.Services.AddSingleton(configuration);
                 builder.AddXShell(new ServerConfiguration {
-                    Middlewares = [new ServerConfiguration.Middleware {
-                        Path = "/hosted", Handler = "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http",
-                        Options = JsonSerializer.SerializeToElement(new { filesystemUrl = new Uri(workspace.FullName).AbsoluteUri, allowAnonymous = true })
+                    Endpoints = [new ServerConfiguration.Endpoint {
+                        Path = "/hosted", Handler = "DProjects.XShell.Endpoints.FilesystemEndpoint",
+                        Options = JsonSerializer.SerializeToElement(new { filesystemUrl = new Uri(workspace.FullName).AbsoluteUri })
                     }]
                 });
                 await using var hosted = builder.Build();

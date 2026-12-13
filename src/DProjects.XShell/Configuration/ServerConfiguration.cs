@@ -11,16 +11,13 @@ namespace DProjects.XShell.Configuration {
             public string? Environment { get; init; }
             public string[] TrustedProxies { get; init; } = [];
         }
-
         public sealed class Middleware {
             private static readonly JsonElement EmptyOptions = JsonSerializer.SerializeToElement(new { });
-
             public string Path { get; init; } = "";
             public string Handler { get; init; } = "";
             public JsonElement Options { get; init; } = EmptyOptions;
             public string? Authorization { get; init; }
         }
-
         public sealed class Endpoint {
             private static readonly JsonElement EmptyOptions = JsonSerializer.SerializeToElement(new { });
 
@@ -30,19 +27,16 @@ namespace DProjects.XShell.Configuration {
             public JsonElement Options { get; init; } = EmptyOptions;
             public string? Authorization { get; init; }
         }
-
         public sealed class AuthOptions {
             [DisallowNull]
             public IdentityStoreOptions? IdentityStore { get; init; }
             public AuthenticationOptions Authentication { get; init; } = new();
             public AuthorizationOptions Authorization { get; init; } = new();
         }
-
         public sealed class IdentityStoreOptions {
             public required string Handler { get; init; }
             public required JsonElement Options { get; init; }
         }
-
         public sealed class AuthenticationOptions {
             public string? DefaultScheme { get; init; }
             public string? DefaultAuthenticateScheme { get; init; }
@@ -50,28 +44,23 @@ namespace DProjects.XShell.Configuration {
             public string? DefaultForbidScheme { get; init; }
             public Dictionary<string, AuthenticationScheme> Schemes { get; init; } = new();
         }
-
         public sealed class AuthenticationScheme {
             public required string Handler { get; init; }
             public required JsonElement Options { get; init; }
         }
-
         public sealed class AuthorizationOptions {
             public Dictionary<string, AuthorizationPolicy> Policies { get; init; } = new();
         }
-
         public sealed class AuthorizationPolicy {
             public string[] Schemes { get; init; } = [];
             public bool RequireAuthenticatedUser { get; init; } = true;
             public string[] Roles { get; init; } = [];
             public ClaimRequirement[] Claims { get; init; } = [];
         }
-
         public sealed class ClaimRequirement {
             public required string Type { get; init; }
             public string[] Values { get; init; } = [];
         }
-
         public sealed class CorsOptions {
             public required string[] Origins { get; init; }
             public required string[] Methods { get; init; }

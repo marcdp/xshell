@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
@@ -10,11 +10,13 @@ import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShel
 import RepositoryIndexSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/repository-index.schema.json" with { type: "json" };
 import ServerSchema from "../../config/schemas/server.schema.json" with { type: "json" };
 import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/vendor/json-schema/4.1.1/json-schema.js";
+import FilesystemHttp from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-http.js";
 
 const projectDirectory = dirname(fileURLToPath(new URL("../../src/DProjects.XShell/DProjects.XShell.csproj", import.meta.url)));
 const assemblyPath = join(projectDirectory, "bin", "Release", "net10.0", "DProjects.XShell.dll");
 const env = { ...process.env, ASPNETCORE_URLS: "http://127.0.0.1:0", DOTNET_ENVIRONMENT: "Production" };
-const filesystemHandler = "DProjects.Fs.Http.FilesystemHttpMiddleware, DProjects.Fs.Http";
+const filesystemHandler = "DProjects.XShell.Endpoints.FilesystemEndpoint";
+const legacyFilesystemHandler = "DProjects.Fs.Http.FilesystemHttpMiddleware";
 const webHandler = "DProjects.XShell.Middlewares.AppMiddleware";
 const dynamicResourcesHandler = "DProjects.XShell.Middlewares.DevRepositoryMiddleware";
 const staticFilesHandler = "DProjects.XShell.Middlewares.StaticFilesMiddleware";
@@ -105,6 +107,28 @@ test("the server schema validates the Me endpoint claim allowlist", () => {
     assert.equal(validator.validate({ endpoints: [{ ...endpoint, options: { claims: ["name", "role"] } }] }).valid, true);
     for (const claims of [null, "name", ["name", "name"], [" "], [null]]) {
         assert.equal(validator.validate({ endpoints: [{ ...endpoint, options: { claims } }] }).valid, false);
+    }
+});
+
+test("the server schema validates filesystem options and rejects legacy filesystem middleware", () => {
+    const validator = new Validator(ServerSchema, "2020-12");
+    const endpoint = { handler: filesystemHandler, path: "/filesystems", authorization: null, openApi: true };
+    for (const mode of ["readOnly", "readWrite", "writeOnly"]) {
+        assert.equal(validator.validate({ endpoints: [{ ...endpoint, options: {
+            filesystemUrl: "mem:", filesystemPath: "/public", mode, allowIfNotModifiedHeader: false, allowDefaultDocument: true
+        } }] }).valid, true);
+    }
+    assert.equal(validator.validate({ endpoints: [endpoint] }).valid, false);
+    for (const handler of [filesystemHandler, filesystemHandler + ", DProjects.XShell"]) {
+        for (const options of [{}, { filesystemUrl: "" }, { filesystemUrl: " " }, { filesystemUrl: null },
+            ...[{ mode: "unsupported" }, { mode: 1 }, { filesystemPath: false }, { allowIfNotModifiedHeader: "true" },
+                { allowDefaultDocument: null }, { allowAnonymous: true }, { authorizationPolicy: "legacy" }, { other: true }]
+                .map(option => ({ filesystemUrl: "mem:", ...option }))]) {
+            assert.equal(validator.validate({ endpoints: [{ ...endpoint, handler, options }] }).valid, false, JSON.stringify(options));
+        }
+    }
+    for (const handler of [legacyFilesystemHandler, legacyFilesystemHandler + ", DProjects.Fs.Http"]) {
+        assert.equal(validator.validate({ middlewares: [{ handler }] }).valid, false);
     }
 });
 
@@ -220,19 +244,32 @@ test("the checked-in demo starts with its repository and API mounts", async () =
             }
         }
         const filesystemUrl = url + "/api/filesystems/documents";
-        const folderUrl = filesystemUrl + "/reports";
-        const put = await fetch(folderUrl, { method: "PUT", headers: { "content-type": "application/vnd.dprojects.fs.entry.directory+json" } });
-        assert.equal(put.status, 201, await put.text());
-        const response = await fetch(filesystemUrl + "/", { headers: { accept: "application/vnd.dprojects.fs.entries+json" } });
-        assert.equal(response.status, 200);
-        assert.equal(JSON.parse((await response.text()).trim()).path, "/reports");
-        const fileUrl = folderUrl + "/demo.txt";
-        const upload = await fetch(fileUrl, { method: "PUT", body: "demo document" });
-        assert.equal(upload.status, 201, await upload.text());
-        assert.equal(await (await fetch(fileUrl)).text(), "demo document");
-        assert.equal((await fetch(fileUrl, { method: "DELETE" })).status, 200);
-        assert.equal((await fetch(folderUrl, { method: "DELETE" })).status, 200);
-        assert.equal((await fetch(filesystemUrl + "/missing.txt")).status, 404);
+        const filesystemDocument = await (await fetch(filesystemUrl + "/openapi.json")).json();
+        assert.deepEqual(filesystemDocument.servers, [{ url: "/api/filesystems/documents" }]);
+        assert.deepEqual(Object.keys(filesystemDocument.paths), ["/{filesystemPath}"]);
+        assert.deepEqual(Object.keys(filesystemDocument.paths["/{filesystemPath}"]).sort(), ["delete", "get", "head", "options", "patch", "put"]);
+
+        // Use the ordinary JavaScript provider against the configured server and exercise its Fetch streaming transport.
+        const filesystem = new FilesystemHttp({}, FilesystemHttp.optionsDefinition.parseUrl(filesystemUrl));
+        await filesystem.createDirectory("/reports");
+        const entries = [];
+        for await (const entry of filesystem.getEntries("/")) entries.push(entry.path);
+        assert.deepEqual(entries, ["/reports"]);
+        const file = "/reports/demo.txt";
+        await filesystem.saveFile(file, new Blob(["demo document"]).stream());
+        assert.equal(await filesystem.exists(file), true);
+        assert.equal(await new Response(await filesystem.loadReadStream(file)).text(), "demo document");
+        assert.equal(await new Response(await filesystem.loadReadStream(file, { offset: 5, length: 8 })).text(), "document");
+        await filesystem.setMetadata(file, { source: "cookbook" });
+        assert.deepEqual(await filesystem.getMetadata(file), { source: "cookbook" });
+        await filesystem.copy(file, "/reports/copy.txt");
+        await filesystem.move("/reports/copy.txt", "/reports/moved.txt");
+        await filesystem.createDirectory("/archive");
+        await filesystem.sync("/reports", "/archive");
+        assert.equal(await new Response(await filesystem.loadReadStream("/archive/moved.txt")).text(), "demo document");
+        await filesystem.deleteFile(file);
+        await filesystem.deleteDirectory("/reports");
+        assert.equal(await filesystem.getEntry(file), null);
     } finally {
         await stopServer(child);
     }
@@ -279,6 +316,14 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
             path: "/demo/api/temp",
             openApi: true,
             options: { directory: "./${env:XSHELL_TEST_TEMP_DIR}", fileSizeLimit: 100 }
+        }, {
+            handler: filesystemHandler,
+            path: "/demo/api/filesystems/documents",
+            options: { filesystemUrl: "${env:XSHELL_TEST_FILESYSTEM_DIR}", filesystemPath: "/public", mode: "readOnly", allowDefaultDocument: true }
+        }, {
+            handler: filesystemHandler,
+            path: "/filesystems",
+            options: { filesystemUrl: pathToFileURL(uploadsPath).href, mode: "readWrite" }
         }],
         middlewares: [{
             handler: dynamicResourcesHandler,
@@ -288,14 +333,6 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
             handler: staticFilesHandler,
             path: "/demo/published",
             options: { directory: "./published-repository" }
-        }, {
-            handler: filesystemHandler,
-            path: "/demo/api/filesystems/documents",
-            options: { filesystemUrl: "${env:XSHELL_TEST_FILESYSTEM_DIR}", filesystemPath: "/public", mode: "ReadOnly", allowAnonymous: true, allowDefaultDocument: true }
-        }, {
-            handler: filesystemHandler,
-            path: "/filesystems",
-            options: { filesystemUrl: pathToFileURL(uploadsPath).href, mode: "readWrite", allowAnonymous: true }
         }, {
             handler: webHandler, path: "/demo",
             options: {
@@ -451,15 +488,15 @@ test("standalone servers serve only their configured capabilities", async () => 
     const root = join(directory, "standalone");
     mkdirSync(root);
     writeFileSync(join(root, "welcome.txt"), "static only");
-    for (const [name, middlewares, path, status, content] of [
-        ["empty", [], "/", 404, ""],
-        ["static", [{ handler: staticFilesHandler, path: "/", options: { directory: "./standalone" } }], "/welcome.txt", 200, "static only"],
-        ["repository", [{ handler: dynamicResourcesHandler, path: "/repository", options: { directory: "./standalone" } }],
+    for (const [name, configuration, path, status, content] of [
+        ["empty", {}, "/", 404, ""],
+        ["static", { middlewares: [{ handler: staticFilesHandler, path: "/", options: { directory: "./standalone" } }] }, "/welcome.txt", 200, "static only"],
+        ["repository", { middlewares: [{ handler: dynamicResourcesHandler, path: "/repository", options: { directory: "./standalone" } }] },
             "/repository/index.json", 200, { id: "", label: "", description: "", author: "", website: "", icon: "", tags: [], modules: {} }],
-        ["filesystem", [{ handler: filesystemHandler, path: "/filesystems/documents", options: { filesystemUrl: "mem:", allowAnonymous: true } }],
+        ["filesystem", { endpoints: [{ handler: filesystemHandler, path: "/filesystems/documents", options: { filesystemUrl: "mem:" } }] },
             "/filesystems/documents/", 200, ""]
     ]) {
-        const config = writeConfig(`standalone-${name}.jsonc`, { middlewares });
+        const config = writeConfig(`standalone-${name}.jsonc`, configuration);
         const { child, url } = await startServer(config);
         try {
             const response = await fetch(url + path);
@@ -560,10 +597,10 @@ test("server rejects invalid mount paths before listening", () => {
     assert.doesNotMatch(result.stdout + result.stderr, /private-options-marker|Now listening on:/);
 });
 
-test("server redacts invalid provider references during declarative middleware activation", () => {
-    const config = writeConfig("invalid-middleware-options.jsonc", {
+test("server redacts invalid provider references during declarative endpoint activation", () => {
+    const config = writeConfig("invalid-filesystem-options.jsonc", {
 
-        middlewares: [{
+        endpoints: [{
             handler: filesystemHandler,
             path: "/filesystem",
             options: { filesystemUrl: "${env:XSHELL_TEST_FILESYSTEM_URL}" }
@@ -571,7 +608,7 @@ test("server redacts invalid provider references during declarative middleware a
     });
     const result = command(["--config", config], { env: { ...env, XSHELL_TEST_FILESYSTEM_URL: "private-provider-marker:user:password" } });
     assert.equal(result.status, 126, result.error ?? result.stderr);
-    assert.match(result.stderr, /middlewares\[0\]\.handler: Middleware initialization failed/);
+    assert.match(result.stderr, /endpoints\[0\]\.handler: Endpoint initialization failed/);
     assert.doesNotMatch(result.stdout + result.stderr, /private-provider-marker|password|Now listening on:/);
 });
 
@@ -606,18 +643,18 @@ test("server rejects unknown and obsolete Temp options without echoing their val
     }
 });
 
-test("direct filesystem registration rejects the removed urlPath option", () => {
-    const config = writeConfig("legacy-url-path.jsonc", {
-
-        middlewares: [{
-            handler: filesystemHandler, path: "/filesystems",
-            options: { filesystemUrl: "mem:", urlPath: "/private-duplicate-mount" }
-        }]
-    });
-    const result = command(["--config", config]);
-    assert.equal(result.status, 126, result.error ?? result.stderr);
-    assert.match(result.stderr, /middlewares\[0\]\.options\.urlPath/);
-    assert.doesNotMatch(result.stdout + result.stderr, /private-duplicate-mount|Now listening on:/);
+test("the server rejects legacy filesystem middleware handler names before listening", () => {
+    const handlers = [legacyFilesystemHandler, legacyFilesystemHandler + ", DProjects.Fs.Http",
+        legacyFilesystemHandler + ", DProjects.Fs.Http, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"];
+    for (const declarations of ["middlewares", "endpoints"]) {
+        for (const [index, handler] of handlers.entries()) {
+            const config = writeConfig(`legacy-${declarations}-${index}.jsonc`, { [declarations]: [{ handler, path: "/filesystems" }] });
+            const result = command(["--config", config]);
+            assert.equal(result.status, 126, result.error ?? result.stderr);
+            assert.match(result.stderr, /Use DProjects\.XShell\.Endpoints\.FilesystemEndpoint under endpoints/);
+            assert.doesNotMatch(result.stdout + result.stderr, /Now listening on:/);
+        }
+    }
 });
 
 test("the removed filesystem adapter no longer resolves", () => {
@@ -631,19 +668,68 @@ test("the removed filesystem adapter no longer resolves", () => {
     assert.doesNotMatch(result.stdout + result.stderr, /FilesystemShareMiddleware|Now listening on:/);
 });
 
-test("root-mounted filesystems preserve the provider's writeOnly behavior", async () => {
+test("a root-mounted writeOnly filesystem rejects reads and routes unknown methods to 405", async () => {
     const filesystemDirectory = join(directory, "root-filesystem");
     mkdirSync(filesystemDirectory);
     const config = writeConfig("root-filesystem.jsonc", {
 
-        middlewares: [{ handler: filesystemHandler, path: "/", options: { filesystemUrl: pathToFileURL(filesystemDirectory).href, mode: "writeOnly", allowAnonymous: true } }]
+        endpoints: [{ handler: filesystemHandler, path: "/", options: { filesystemUrl: pathToFileURL(filesystemDirectory).href, mode: "writeOnly" } }]
     });
     const { child, url } = await startServer(config);
     try {
         const put = await fetch(url + "/draft.txt", { method: "PUT", body: "draft" });
         assert.equal(put.status, 201, await put.text());
-        assert.equal(await (await fetch(url + "/draft.txt")).text(), "draft");
+        assert.equal(readFileSync(join(filesystemDirectory, "draft.txt"), "utf8"), "draft");
+        for (const method of ["GET", "HEAD"]) {
+            const response = await fetch(url + "/draft.txt", { method });
+            assert.equal(response.status, 405);
+            assert.deepEqual(response.headers.get("allow").split(/,\s*/).sort(), ["DELETE", "OPTIONS", "PATCH", "PUT"]);
+        }
+        const options = await fetch(url + "/draft.txt", { method: "OPTIONS" });
+        assert.equal(options.status, 204);
+        assert.equal((await fetch(url + "/draft.txt", { method: "POST" })).status, 405);
     } finally {
         await stopServer(child);
     }
 });
+
+for (const linked of [false, true]) {
+    test(`filesystem storage protects private configuration and policy boundaries${linked ? " through links" : ""}`, t => {
+        const label = linked ? "linked" : "direct";
+        const storage = join(directory, `${label}-storage`);
+        const alias = linked ? join(directory, "storage-alias") : storage;
+        mkdirSync(join(storage, "public"), { recursive: true });
+        if (linked) {
+            try {
+                symlinkSync(storage, alias, process.platform === "win32" ? "junction" : "dir");
+            } catch (error) {
+                if (!["EACCES", "ENOTSUP", "EPERM"].includes(error.code)) throw error;
+                return t.skip("Creating directory links requires privileges on this host");
+            }
+        }
+        const mount = (path, folder, authorization, filesystemPath = "/") => ({ handler: filesystemHandler, path, authorization,
+            options: { filesystemUrl: pathToFileURL(folder).href, filesystemPath } });
+
+        // Check the mounted directory against the private configuration even when no mount has a policy.
+        const privateConfig = join(storage, "server.jsonc");
+        writeFileSync(privateConfig, JSON.stringify({ endpoints: [mount("/hosted", alias, null)] }));
+        const exposure = command(["--config", privateConfig]);
+        assert.equal(exposure.status, 126, exposure.error ?? exposure.stderr);
+        assert.match(exposure.stderr, /must not contain the private server configuration file/);
+
+        // Compare the resolved subtree against both other endpoints and middleware storage.
+        const auth = { authentication: { schemes: { key: { handler: apiKeyHandler, options: { credentials: {
+            writer: { secretHash: createHash("sha256").update("writer-key").digest("base64") }
+        } } } } }, authorization: { policies: { private: { schemes: ["key"] } } } };
+        const protectedMount = mount("/private", storage, "private", "/public");
+        const aliasDirectory = join(alias, "public");
+        for (const [index, declaration] of [
+            { endpoints: [protectedMount, mount("/alias", aliasDirectory, null)] },
+            { endpoints: [protectedMount], middlewares: [{ handler: staticFilesHandler, path: "/alias", options: { directory: aliasDirectory } }] }
+        ].entries()) {
+            const result = command(["--config", writeConfig(`${label}-physical-alias-${index}.jsonc`, { auth, ...declaration })]);
+            assert.equal(result.status, 126, result.error ?? result.stderr);
+            assert.match(result.stderr, /Overlapping middleware resource directories and endpoint storage must use the same authorization policy/);
+        }
+    });
+}
