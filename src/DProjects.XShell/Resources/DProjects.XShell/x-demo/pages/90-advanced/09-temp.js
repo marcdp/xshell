@@ -41,7 +41,7 @@ const absoluteUrl = temp.getAbsoluteUrl(results[0]);</x-code>
         </ul>
 
         <h2>Temporary identifiers</h2>
-        <p>A successful upload returns a logical <code>temp:/</code> identifier. <code>temp.getAbsoluteUrl()</code> converts that identifier to the middleware
+        <p>A successful upload returns a logical <code>temp:/</code> identifier. <code>temp.getAbsoluteUrl()</code> converts that identifier to the endpoint
         URL for opening or downloading it. Upload failures are returned in the corresponding result slot with an <code>error: </code> prefix.</p>
         <p>The Temp API has no cancellation argument. If this Page unloads during an upload, the request may finish, but its progress and result callbacks
         are ignored so they cannot update stale Page state.</p>
@@ -96,7 +96,7 @@ const absoluteUrl = temp.getAbsoluteUrl(results[0]);</x-code>
                 try {
                     const results = await temp.upload(selectedFiles, progress => {
                         if (!alive || revision !== uploadRevision) return;
-                        updateItem(progress.name, {status:"Uploading", progress:Math.round(progress.percent)});
+                        updateItem(progress.name, {status:"Uploading", progress:Math.floor(progress.percent)});
                     });
                     if (!alive || revision !== uploadRevision) return;
 

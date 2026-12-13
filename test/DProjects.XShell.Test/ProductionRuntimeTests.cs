@@ -23,6 +23,11 @@ namespace DProjects.XShell.Test {
             return RunProductionRuntimeAsync("development-filesystem");
         }
         [Fact]
+        public Task DevelopmentCookbookUsesTheDefaultTempService() {
+            // Upload and download files through the registered Temp service in the development Cookbook.
+            return RunProductionRuntimeAsync("development-temp");
+        }
+        [Fact]
         public Task PackedManifestsUseNativeFetchIntegrity() {
             // Exercise native Fetch integrity when loading production manifests.
             return RunProductionRuntimeAsync("manifest-integrity");
@@ -136,6 +141,7 @@ namespace DProjects.XShell.Test {
                         "identity-preferences-firefox" => "Verified packed Firefox Identity and Vault Preferences",
                         "filesystem-authentication" => "Verified packed authenticated Filesystems",
                         "development-filesystem" => "Verified the development Cookbook against the filesystem endpoint",
+                        "development-temp" => "Verified the development Cookbook against the Temp endpoint",
                         "profiles" => "Verified concurrent packed profile compositions",
                         _ => "Verified production browser scenarios"
                     }, output);

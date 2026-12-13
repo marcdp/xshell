@@ -402,8 +402,8 @@ are followed during file operations.
 
 ## Temporary storage
 
-Temporary storage is optional. Migrate an existing Temp declaration to `endpoints` and use the handler below with the same mount, options, and
-authorization policy. For an application hosted at `/demo`, configure the full HTTP endpoint. Temp publishes that mount as `services.temp.options.url`.
+Temporary storage is optional. Declare Temp under `endpoints` with its mount and authorization policy. For an application hosted at `/demo`,
+configure the full HTTP endpoint. Temp publishes that mount as `services.temp.options.url`.
 
 ```jsonc
 "endpoints": [
@@ -417,8 +417,21 @@ authorization policy. For an application hosted at `/demo`, configure the full H
 
 `options.directory` is a required writable physical directory. Relative directories resolve against the configuration file's directory through the
 DI-provided `ServerConfigurationContext.DirectoryPath`. Programmatic hosting uses the host content root as the fallback.
-`path` controls the HTTP mount independently of the application handler’s mount. `expirationTime` defaults to `"01:00:00"` and
-`fileSizeLimit` to `104857600` bytes. Both limits must be positive.
+`path` controls the HTTP mount independently of the application handler’s mount. `expirationTime` defaults to `"01:00:00"` and must be positive
+and at most 3,650 days. `fileSizeLimit` defaults to 100 MiB and `partSizeLimit` to 4 MiB. Both must be positive. The maximum file size must
+fit within 10,000 parts at the configured part limit. The part limit can exceed the file limit.
+
+Temp applies native request-size metadata before request bodies are read. Initialization accepts up to 8 KiB of JSON. The binary request ceiling
+uses the greater of `partSizeLimit` and the size negotiated by any pending session recovered at startup. It adds 4 KiB or one sixty-fourth of
+that size, whichever is greater, for HTTP/1.1 chunk framing. The endpoint enforces the exact decoded part length while streaming.
+Status, completion, and cancellation are bodyless.
+The default 4 MiB parts fit within the 8 MiB maximum for HTTP Message Signature authentication. Host policies and external proxies can impose
+stricter limits.
+
+Serve production Temp traffic over HTTPS. For cross-origin use, configure CORS to permit the application's origin, the upload methods, and the
+`Content-Type` and `X-Upload-Id` request headers. Clients use the upload ID as a sensitive session capability. Exclude that header and initialization
+responses from HTTP and proxy logs.
+
 An empty or root mount publishes `/`, relative to the origin. A root-mounted Temp can take precedence over XShell's bootstrap and SPA fallback.
 Each Temp registration publishes its endpoint. Registrations that publish different endpoints conflict at startup.
 An explicit `services.temp.options.url` override can replace the published endpoint.

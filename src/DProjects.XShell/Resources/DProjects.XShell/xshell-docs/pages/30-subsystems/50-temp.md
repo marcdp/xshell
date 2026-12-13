@@ -47,45 +47,69 @@ if (!resource.startsWith("error: ")) {
 }
 ```
 
-`upload(files, onProgress)` accepts a File or an iterable file collection such as an array/FileList. It always resolves to an array in input order,
-including single
-uploads. Each file uses its own XMLHttpRequest POST with a FormData field `file`; requests run concurrently through `Promise.all`.
-Success entries contain unchanged response text. Each rejected upload becomes `"error: " + message` rather than rejecting the whole batch.
+`upload(files, onProgress)` accepts a File or an iterable file collection such as an array or FileList. It resolves to an array in input order,
+including single uploads. Files upload concurrently and each file sends its parts sequentially. Successful entries contain unchanged server
+response text. Individual failures become `"error: " + message`.
 
-Progress receives `{ name, loaded, total, percent }` only for length-computable events. `name` is the input file name; each concurrent request
-reports independently. There is no cancellation argument.
+Progress receives `{ name, loaded, total, percent }` independently for each file. `loaded` counts cumulative file bytes without counting a
+retried part twice, `total` is the original file size, and `percent` reaches 100 only after successful consolidation. Empty files report
+`{ name, loaded: 0, total: 0, percent: 100 }` after completion. The public Temp service contract, registration, and client configuration are unchanged.
 
-`getAbsoluteUrl(resource)` replaces leading `temp:/` with `xshell.services.temp.options.url`, preserving path/query. It performs string conversion
-rather than validation or Resolver/Loader processing; call it only on a successful identifier. The optional
-[TempEndpoint](../10-architecture/40-hosting.md#temporary-storage) publishes its mount as `services.temp.options.url`.
-Registrations with different endpoints conflict at startup. An explicit host override can replace the published URL after contributions compose.
+`getAbsoluteUrl(resource)` replaces the leading `temp:/` with the configured Temp endpoint and preserves the path and query.
+[TempEndpoint](../10-architecture/40-hosting.md#temporary-storage) publishes its mount as `services.temp.options.url`. An explicit host override
+can replace the published URL after contributions compose.
 
 ## HTTP contract
 
 Enable `openApi` on the Temp endpoint declaration to serve the [service document](../10-architecture/40-hosting.md#openapi)
-at the Temp mount followed by `/openapi.json`.
+at the Temp mount followed by `/openapi.json`. Paths below are relative to that mount.
 
-POST is accepted at the configured mount, with or without a trailing slash, with form content and exactly one file.
-No particular field name is required by the server.
-Success creates a GUID directory and returns **201**, `text/plain`, without a JSON wrapper or Location header:
+| Method and path | Request | Success |
+| --- | --- | --- |
+| `POST /uploads` | JSON with `filename`, `size` in bytes, and the preferred `partSize` in bytes | **201** with JSON `{ id, partSize, partCount, expiration }` |
+| `GET /uploads` | Capability header | **200** with JSON `{ filename, size, partSize, partCount, acceptedParts, acceptedBytes, expiration, state }` |
+| `PUT /uploads/parts/{number}` | Capability header and raw `application/octet-stream` bytes | **204** once the part has been committed |
+| `POST /uploads/complete` | Capability header | **201** with the logical `temp:/` URI as `text/plain` |
+| `DELETE /uploads` | Capability header | **204** after removing the pending session |
+| `GET /{id}/{filename}` | Finalized file GUID and escaped filename | **200** with the file |
+
+The server chooses the smaller of the client's proposed part size and the configured maximum. The negotiated size stays fixed for the session
+across restarts and configuration changes. All parts except the final one must have exactly the negotiated length. The final part contains the
+remaining bytes, which may be a full part. Numbering starts at 1. Empty files use zero parts and can be completed immediately. The old
+`POST /` with `multipart/form-data` has been removed. Direct HTTP clients must use the session protocol for every file size.
+
+Send the ID returned by initialization in `X-Upload-Id` for status, part, completion, and cancellation requests. It is a sensitive capability
+encoded as 64 lowercase hexadecimal characters. Anyone who possesses it and satisfies the native service authorization policy can manage the
+session. Session access is capability-based, without identity ownership. Keep the ID out of URLs, logs, and diagnostics. Session responses use
+`Cache-Control: no-store`, and protected responses use `private, no-store`. Serve production traffic over HTTPS. For cross-origin clients, configure
+CORS to permit the application's origin, `GET`, `POST`, `PUT`, `DELETE`, and request headers `Content-Type` and `X-Upload-Id`, plus any headers required by
+the host policy. Use the endpoint's direct URL, including for binary part uploads, and configure proxies and request logging to redact the capability.
+
+Status reports the original filename, declared size, negotiated part size and count, accepted part numbers and bytes, and expiration as UTC Unix
+seconds. The state is `pending` or `completed`. An accepted part can be retried or replaced. An invalid replacement leaves the accepted part intact.
+Completion verifies all part lengths and the total size, streams the parts in order, and calculates SHA-256. A repeated completion returns the
+same URI during finalized file retention. Cancellation removes only the pending session. Repeating it after removal returns **404**.
+
+Invalid input or a missing, malformed, or repeated ID returns **400**. Unknown, canceled, or expired sessions and invalid download paths return
+**404**. Incomplete completion and attempts to write or cancel a completed session return **409**. Oversized files or bodies return **413**,
+unsupported request media types return **415**, and unavailable storage or exhausted admission limits return **503**. Unsupported methods may
+return **405**. The host policy can challenge or forbid access to any operation, including the OpenAPI document.
+
+The default client requests 4 MiB parts. It uses up to three attempts for parts and completion on transient transport or HTTP failures. When a
+part response is ambiguous, it checks status for acceptance before resending. Initialization runs once because a lost response may have already
+created a session. If a known session fails, the client attempts cancellation and preserves the original error. An abandoned session expires
+automatically. Applications cannot pause or resume a default-client upload across reloads. Direct HTTP clients can recover with a saved capability.
+
+Completion returns the same URI format as before, with an independent file GUID, no JSON wrapper and no Location header.
 
 ```text
 temp:/<guid-N>/<escaped-file-name>?size=<bytes>&type=<extension-mime-type>&hash=<lowercase-sha256>&expiration=<unix-seconds>
 ```
 
-`size` is stored length, `type` is inferred from the filename extension, `hash` covers stored bytes, and `expiration` is a UTC Unix timestamp.
-
-GET uses the endpoint declaration's `path` followed by `/<guid>/<escaped-file-name>`. The server does not check metadata query parameters.
-The endpoint validates the GUID, normalizes filenames to their basename, rejects empty/`.`/`..` names, and checks containment inside the root.
-It streams the stored file with content length and extension-based content type, falling back to `application/octet-stream`.
-Only `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`, `text/plain`, and `application/pdf` are served with
-`Content-Disposition: inline`. All other content types are served with `Content-Disposition: attachment` and the sanitized filename;
-`image/svg+xml` is intentionally not inline. Every successful GET includes `X-Content-Type-Options: nosniff`.
-The `type` metadata in a `temp:/...` identifier does not control the HTTP content type or disposition.
-
-Non-form uploads return **415**, malformed forms and invalid file counts or names return **400**, and oversized files return **413**.
-Invalid or missing GET paths or files return **404**.
-Unsupported methods, including HEAD/DELETE, and POST to child paths return **405**. There is no delete API.
+Downloads ignore the query parameters. The endpoint validates the GUID, normalizes filenames to their base name, checks path containment and
+rejects links. It streams the file with content length and extension-based content type, falling back to `application/octet-stream`.
+`image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`, `text/plain`, and `application/pdf` use `Content-Disposition: inline`. Other types use
+`Content-Disposition: attachment` with the filename. Every successful download includes `X-Content-Type-Options: nosniff`.
 
 ## Storage and expiration
 
@@ -94,15 +118,22 @@ Unsupported methods, including HEAD/DELETE, and POST to child paths return **405
 | `directory` | Required physical storage directory |
 | `expirationTime` | One hour |
 | `fileSizeLimit` | `104857600` bytes (100 MiB) |
+| `partSizeLimit` | `4194304` bytes (4 MiB) |
 
-The storage root is created when XShell activates the endpoint. Cleanup first runs after five minutes and then every five minutes until the host stops.
-It deletes GUID directories whose creation time plus retention has passed; errors are swallowed.
-Expiration is eventual cleanup, not a hard GET deadline: GET does not check expiration. Response expiration and directory creation-based
-cleanup timestamps can differ slightly.
+One host manages the storage root. Pending sessions live in `.uploads/<upload-id>/` with an atomic `manifest.json` and numbered part files.
+Completion stages a private directory, writes the completion receipt, and atomically moves the directory into the root under the file GUID.
+The file lives in `<guid>/content/<filename>` and retention is stored alongside the content directory. Legacy `<guid>/<filename>` downloads continue
+to work. The download route serves neither staging files nor metadata. Keep the storage directory private and outside any separately served
+file tree. On restart, published files keep their receipts and unused parts are removed. A consolidation interrupted before publication is
+discarded while accepted parts remain available for retry.
 
-Configure a named policy with the endpoint declaration's `authorization` field to control access to uploads and downloads.
-Access is granted at the mount level and applies to all files served there. The endpoint accepts ordinary multipart requests without an
-antiforgery token, so configure an appropriate host policy if the browser supplies credentials automatically.
-MIME and hash metadata are not content trust checks.
+A store admits up to 128 pending sessions, 1,024 session records including completion receipts, and 10,000 parts per file. Active sessions
+reserve their declared sizes up to the larger of 1 GiB and the configured file limit. Reservations do not preallocate disk space. Budget disk
+space for accepted parts, a staged replacement per session, and consolidation. The endpoint admits up to 32 session requests at once and
+runs one consolidation at a time. Finalized files remain on disk until their retention expires.
 
-See [Hosting](../10-architecture/40-hosting.md) and [Components](../20-components/index.md).
+Pending retention starts at initialization. Finalized file and receipt retention starts at publication. Cleanup runs at startup and every five
+minutes. It removes expired sessions, receipts and abandoned staging, and moves expired finalized directories out of the download namespace
+before deleting them. A download can remain available until cleanup runs.
+
+See [Hosting](../10-architecture/40-hosting.md#temporary-storage) for host and proxy request limits.

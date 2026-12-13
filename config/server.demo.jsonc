@@ -104,7 +104,7 @@
             "openApi": true,
             "authorization": null,
             "options": {
-                "filesystemUrl": "mem:",
+                "filesystemUrl": "file:///D/Reps/zzzz",
                 "mode": "readWrite"
             }
         },

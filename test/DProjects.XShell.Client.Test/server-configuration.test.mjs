@@ -86,6 +86,28 @@ async function stopServer(child) {
     });
 }
 
+function initializeUpload(url, filename, size, partSize = 4) {
+    return fetch(url + "/uploads", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename, size, partSize })
+    });
+}
+
+async function uploadTemp(url, filename, text) {
+    const bytes = new TextEncoder().encode(text);
+    const initialized = await initializeUpload(url, filename, bytes.length);
+    assert.equal(initialized.status, 201);
+    const { id, partSize, partCount } = await initialized.json();
+    const headers = { "X-Upload-Id": id };
+    for (let index = 0; index < partCount; index++) {
+        const part = await fetch(url + "/uploads/parts/" + (index + 1), {
+            method: "PUT", headers: { ...headers, "Content-Type": "application/octet-stream" },
+            body: bytes.slice(index * partSize, (index + 1) * partSize)
+        });
+        assert.equal(part.status, 204);
+    }
+    return fetch(url + "/uploads/complete", { method: "POST", headers });
+}
+
 test("the server schema places boolean OpenAPI exposure on endpoint declarations", () => {
     const validator = new Validator(ServerSchema, "2020-12");
     const endpoint = { handler: "DProjects.XShell.Endpoints.TempEndpoint", path: "/api/temp", options: { directory: "./temp" } };
@@ -98,6 +120,21 @@ test("the server schema places boolean OpenAPI exposure on endpoint declarations
     const rejected = command(["--config", writeConfig("legacy-openapi.jsonc", { server: { openApi: true } })]);
     assert.equal(rejected.status, 126, rejected.error ?? rejected.stderr);
     assert.match(rejected.stderr, /\$\.server\.openApi/);
+});
+
+test("the server schema validates the Temp part-size limit and the host rejects impossible limits", () => {
+    const validator = new Validator(ServerSchema, "2020-12");
+    const settings = { handler: "DProjects.XShell.Endpoints.TempEndpoint", path: "/temp" };
+    const config = partSizeLimit => ({ endpoints: [{ ...settings, options: {
+        directory: "./temp", fileSizeLimit: 100, ...(partSizeLimit === undefined ? {} : { partSizeLimit })
+    } }] });
+    for (const limit of [undefined, 1, 100, 4194304, 2147483647]) assert.equal(validator.validate(config(limit)).valid, true);
+    for (const limit of [0, -1, 1.5, 2147483648, "4194304", null]) assert.equal(validator.validate(config(limit)).valid, false);
+    const impossible = config(1);
+    impossible.endpoints[0].options.fileSizeLimit = 10001;
+    const rejected = command(["--config", writeConfig("invalid-temp-limits.json", impossible)]);
+    assert.equal(rejected.status, 126, rejected.error ?? rejected.stderr);
+    assert.match(rejected.stderr, /Endpoint initialization failed/);
 });
 
 test("the server schema validates the Me endpoint claim allowlist", () => {
@@ -234,7 +271,7 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         assert.equal((await fetch(url + "/api/temp/missing.txt")).status, 404);
         const document = await (await fetch(url + "/api/temp/openapi.json")).json();
         assert.deepEqual(document.servers, [{ url: "/api/temp" }]);
-        assert.deepEqual(Object.keys(document.paths).sort(), ["/", "/{id}/{filename}"]);
+        assert.deepEqual(Object.keys(document.paths).sort(), ["/uploads", "/uploads/complete", "/uploads/parts/{number}", "/{id}/{filename}"]);
         for (const path of ["/api/auth/me", "/api/auth/basic/me", "/api/auth/signature/me"]) {
             for (const suffix of ["", "/openapi.json"]) {
                 const denied = await fetch(url + path + suffix);
@@ -315,7 +352,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
             handler: "DProjects.XShell.Endpoints.TempEndpoint",
             path: "/demo/api/temp",
             openApi: true,
-            options: { directory: "./${env:XSHELL_TEST_TEMP_DIR}", fileSizeLimit: 100 }
+            options: { directory: "./${env:XSHELL_TEST_TEMP_DIR}", fileSizeLimit: 100, partSizeLimit: 3 }
         }, {
             handler: filesystemHandler,
             path: "/demo/api/filesystems/documents",
@@ -365,7 +402,8 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.equal(await (await fetch(base + "/cookbook/route")).text(), html);
         const document = await (await fetch(base + "/api/temp/openapi.json")).json();
         assert.deepEqual(document.servers, [{ url: "/demo/api/temp" }]);
-        assert.ok(document.paths["/"].post.requestBody.content["multipart/form-data"]);
+        assert.ok(document.paths["/uploads"].post.requestBody.content["application/json"]);
+        assert.equal(document.paths["/uploads/parts/{number}"].put.requestBody.content["application/octet-stream"].schema.format, "binary");
         assert.ok(document.paths["/{id}/{filename}"].get.responses["200"]);
         assert.equal((await fetch(url + "/openapi/v1.json")).status, 404);
         assert.equal((await fetch(base + "/private-api/missing")).status, 404);
@@ -385,17 +423,13 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
             assert.ok(!body.includes(signatureVerifier));
         }
 
-        const payload = new FormData();
-        payload.set("file", new Blob(["temporary content"]), "test.txt");
-        const uploaded = await fetch(base + "/api/temp", { method: "POST", body: payload });
+        const uploaded = await uploadTemp(base + "/api/temp", "test.txt", "temporary content");
         assert.equal(uploaded.status, 201);
         const temp = new URL(await uploaded.text());
         assert.match(temp.pathname, /^\/[a-f0-9]{32}\/test\.txt$/);
         assert.equal(await (await fetch(base + "/api/temp" + temp.pathname)).text(), "temporary content");
-        assert.equal(readFileSync(join(directory, "private-storage-location", temp.pathname.slice(1)), "utf8"), "temporary content");
-        const large = new FormData();
-        large.set("file", new Blob([new Uint8Array(101)]), "large.bin");
-        assert.equal((await fetch(base + "/api/temp", { method: "POST", body: large })).status, 413);
+        assert.equal((await initializeUpload(base + "/api/temp", "large.bin", 101)).status, 413);
+        assert.equal((await fetch(base + "/api/temp", { method: "POST", body: new FormData() })).status, 405);
         assert.equal((await fetch(base + "/api/temp/missing.txt")).status, 404);
         const filesystemUrl = base + "/api/filesystems/documents";
         const fileResponse = await fetch(filesystemUrl + "/nested/sample.txt");
@@ -573,9 +607,7 @@ test("root-mounted Temp accepts uploads and serves their downloads at the origin
     });
     const { child, url } = await startServer(config);
     try {
-        const payload = new FormData();
-        payload.set("file", new Blob(["root-mounted content"]), "literal%20name.txt");
-        const uploaded = await fetch(url + "/", { method: "POST", body: payload });
+        const uploaded = await uploadTemp(url, "literal%20name.txt", "root-mounted content");
         assert.equal(uploaded.status, 201);
         const file = new URL(await uploaded.text());
         assert.match(file.pathname, /literal%2520name\.txt$/);

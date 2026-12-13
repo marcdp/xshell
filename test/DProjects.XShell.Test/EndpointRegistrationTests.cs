@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -335,15 +336,35 @@ namespace DProjects.XShell.Test {
                 client.BaseAddress = new Uri("https://localhost");
 
                 // Native authorization challenges anonymous uploads and forbids a key without the required role.
-                using var anonymous = await Request(client, HttpMethod.Post, "/demo/uploads");
-                using var forbidden = await Request(client, HttpMethod.Post, "/demo/uploads", "reader-key");
+                const string uploads = "/demo/uploads/uploads";
+                using var anonymous = await Request(client, HttpMethod.Post, uploads);
+                using var forbidden = await Request(client, HttpMethod.Post, uploads, "reader-key");
                 Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
                 Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
                 AssertPrivate(anonymous);
                 AssertPrivate(forbidden);
-                Assert.Empty(directory.GetFileSystemInfos());
+                Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(directory.FullName, ".uploads")));
 
-                using var upload = await Request(client, HttpMethod.Post, "/demo/uploads/", "writer-key");
+                var bytes = Encoding.UTF8.GetBytes("temporary contents");
+                using var initialized = await Request(client, HttpMethod.Post, uploads, "writer-key",
+                    content: JsonContent.Create(new { filename = "report.txt", size = bytes.Length, partSize = bytes.Length }));
+                Assert.Equal(HttpStatusCode.Created, initialized.StatusCode);
+                AssertPrivate(initialized);
+                using var session = JsonDocument.Parse(await initialized.Content.ReadAsStringAsync(Cancellation));
+                var capability = session.RootElement.GetProperty("id").GetString();
+                foreach (var (method, path) in new[] {
+                    (HttpMethod.Get, uploads), (HttpMethod.Put, uploads + "/parts/1"),
+                    (HttpMethod.Post, uploads + "/complete"), (HttpMethod.Delete, uploads)
+                }) {
+                    using var denied = await Request(client, method, path, "reader-key", capability);
+                    Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+                    AssertPrivate(denied);
+                }
+                var part = new ByteArrayContent(bytes);
+                part.Headers.ContentType = new("application/octet-stream");
+                using var accepted = await Request(client, HttpMethod.Put, uploads + "/parts/1", "writer-key", capability, part);
+                Assert.Equal(HttpStatusCode.NoContent, accepted.StatusCode);
+                using var upload = await Request(client, HttpMethod.Post, uploads + "/complete", "writer-key", capability);
                 Assert.Equal(HttpStatusCode.Created, upload.StatusCode);
                 Assert.Null(upload.Headers.Location);
                 var id = new Uri(await upload.Content.ReadAsStringAsync(Cancellation));
@@ -376,15 +397,26 @@ namespace DProjects.XShell.Test {
                 var info = root.GetProperty("info");
                 Assert.Equal("Temporary Files API", info.GetProperty("title").GetString());
                 Assert.Contains("Upload temporary files", info.GetProperty("description").GetString());
-                Assert.Equal("1.0.0", info.GetProperty("version").GetString());
-                Assert.Equal(2, paths.EnumerateObject().Count());
-                var post = paths.GetProperty("/").GetProperty("post");
+                Assert.Equal("2.0.0", info.GetProperty("version").GetString());
+                Assert.Equal(4, paths.EnumerateObject().Count());
+                Assert.False(paths.TryGetProperty("/", out _));
+                var sessionPath = paths.GetProperty("/uploads");
+                var post = sessionPath.GetProperty("post");
+                var status = sessionPath.GetProperty("get");
+                var cancel = sessionPath.GetProperty("delete");
+                var put = paths.GetProperty("/uploads/parts/{number}").GetProperty("put");
+                var complete = paths.GetProperty("/uploads/complete").GetProperty("post");
                 var get = paths.GetProperty("/{id}/{filename}").GetProperty("get");
                 var body = post.GetProperty("requestBody");
                 Assert.True(body.GetProperty("required").GetBoolean());
-                var file = body.GetProperty("content").GetProperty("multipart/form-data").GetProperty("schema").GetProperty("properties").GetProperty("file");
-                Assert.Equal("binary", file.GetProperty("format").GetString());
-                Assert.Equal("string", post.GetProperty("responses").GetProperty("201").GetProperty("content")
+                Assert.True(body.GetProperty("content").GetProperty("application/json").TryGetProperty("schema", out _));
+                Assert.True(post.GetProperty("responses").GetProperty("201").GetProperty("content").GetProperty("application/json").TryGetProperty("schema", out _));
+                Assert.True(status.GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json").TryGetProperty("schema", out _));
+                var binary = put.GetProperty("requestBody").GetProperty("content").GetProperty("application/octet-stream").GetProperty("schema");
+                Assert.Equal("binary", binary.GetProperty("format").GetString());
+                Assert.Contains(put.GetProperty("parameters").EnumerateArray(), parameter => parameter.GetProperty("name").GetString() == "number" &&
+                    parameter.GetProperty("schema").GetProperty("type").GetString() == "integer");
+                Assert.Equal("string", complete.GetProperty("responses").GetProperty("201").GetProperty("content")
                     .GetProperty("text/plain").GetProperty("schema").GetProperty("type").GetString());
                 Assert.Equal("binary", get.GetProperty("responses").GetProperty("200").GetProperty("content")
                     .GetProperty("application/octet-stream").GetProperty("schema").GetProperty("format").GetString());
@@ -393,10 +425,15 @@ namespace DProjects.XShell.Test {
                     Assert.True(parameter.GetProperty("required").GetBoolean());
                     return parameter.GetProperty("name").GetString();
                 }).Order(StringComparer.Ordinal));
-                Assert.Equal(["201", "400", "401", "403", "413", "415"], post.GetProperty("responses").EnumerateObject().Select(response => response.Name).Order());
+                Assert.Equal(["201", "400", "401", "403", "413", "415", "503"], post.GetProperty("responses").EnumerateObject().Select(response => response.Name).Order());
                 Assert.Equal(["200", "401", "403", "404"], get.GetProperty("responses").EnumerateObject().Select(response => response.Name).Order());
-                Assert.Contains("uploads", post.GetProperty("description").GetString());
-                foreach (var operation in new[] { get, post }) {
+                foreach (var operation in new[] { status, cancel, put, complete }) {
+                    var header = Assert.Single(operation.GetProperty("parameters").EnumerateArray(), parameter =>
+                        parameter.GetProperty("name").GetString() == "X-Upload-Id");
+                    Assert.Equal("header", header.GetProperty("in").GetString());
+                    Assert.True(header.GetProperty("required").GetBoolean());
+                }
+                foreach (var operation in new[] { get, post, status, cancel, put, complete }) {
                     Assert.True(Assert.Single(operation.GetProperty("security").EnumerateArray()).TryGetProperty("key", out _));
                 }
                 var scheme = root.GetProperty("components").GetProperty("securitySchemes").GetProperty("key");
@@ -473,15 +510,12 @@ namespace DProjects.XShell.Test {
             // Compute the fixture key verifier in the format expected by authentication registration.
             return Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
         }
-        private static async Task<HttpResponseMessage> Request(HttpClient client, HttpMethod method, string path, string? key = null) {
+        private static async Task<HttpResponseMessage> Request(HttpClient client, HttpMethod method, string path, string? key = null,
+            string? capability = null, HttpContent? content = null) {
             // Send the request through the test host with the headers and body needed by the endpoint fixture.
-            using var request = new HttpRequestMessage(method, path);
+            using var request = new HttpRequestMessage(method, path) { Content = content };
             if (key != null) request.Headers.Add("X-Temp-Key", key);
-            if (method == HttpMethod.Post) {
-                var multipart = new MultipartFormDataContent();
-                multipart.Add(new StringContent("temporary contents"), "upload", "report.txt");
-                request.Content = multipart;
-            }
+            if (capability != null) request.Headers.Add("X-Upload-Id", capability);
             return await client.SendAsync(request, Cancellation);
         }
     }

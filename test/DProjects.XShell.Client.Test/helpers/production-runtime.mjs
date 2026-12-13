@@ -1574,6 +1574,48 @@ async function verifyConnectionPreferences(page) {
     await waitFor(page, `!${password} && !${mode}`, "Cancel did not close the editor");
 }
 
+async function verifyDevelopmentTemp(page, xshellUrl) {
+    // Resolve the registered default Service from the live Cookbook and exercise the real HTTP transport.
+    const prototype = await page.send("Runtime.evaluate", {
+        expression:`import(${JSON.stringify(xshellUrl)}).then(module => module.default.prototype)`, awaitPromise:true
+    });
+    const {objects} = await page.send("Runtime.queryObjects", {prototypeObjectId:prototype.result.objectId});
+    const offset = page.events.length;
+    const result = await page.send("Runtime.callFunctionOn", {
+        objectId:objects.objectId, awaitPromise:true, returnByValue:true,
+        functionDeclaration:`async function () {
+            const temp = this.find(instance => instance._servicesInitialized)._services.resolve("temp");
+            const bytes = Uint8Array.from({length: 131075}, (_, index) => index % 251);
+            const inputs = [
+                new File([bytes], "multipart.bin"), new File(["Cookbook"], "small.txt"), new File([], "empty.txt")
+            ];
+            const progress = [];
+            const results = await temp.upload(inputs, event => progress.push(event));
+            const downloads = await Promise.all(results.map(async (reference, index) => {
+                if (!reference.startsWith("temp:/")) throw new Error(reference);
+                const url = new URL(temp.getAbsoluteUrl(reference));
+                const response = await fetch(url);
+                const received = new Uint8Array(await response.arrayBuffer());
+                const expected = new Uint8Array(await inputs[index].arrayBuffer());
+                const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", received));
+                const hash = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+                const events = progress.filter(event => event.name === inputs[index].name);
+                return {status: response.status, size: received.byteLength, hash: hash === url.searchParams.get("hash"),
+                    bytes: received.every((byte, position) => byte === expected[position]),
+                    progress: events.at(-1), completions: events.filter(event => event.percent === 100).length};
+            }));
+            return downloads;
+        }`
+    });
+    assert.equal(result.exceptionDetails, undefined, result.exceptionDetails?.exception?.description);
+    assert.deepEqual(result.result.value, [["multipart.bin", 131075], ["small.txt", 8], ["empty.txt", 0]].map(([name, size]) => ({
+        status: 200, size, hash: true, bytes: true, progress: {name, loaded: size, total: size, percent: 100}, completions: 1
+    })));
+    const parts = page.events.slice(offset).filter(({method, params}) =>
+        method === "Network.requestWillBeSent" && params.request.method === "PUT" && params.request.url.includes("/temp/uploads/parts/"));
+    assert.deepEqual(parts.map(({params}) => Number(new URL(params.request.url).pathname.split("/").at(-1))).sort(), [1, 1, 2, 3]);
+}
+
 async function runDevelopment() {
     // Serve live sources using DevRepositoryMiddleware, the real bootstrap and mapping registry.
     const configPath = join(workspace, "development.json"), prefix = "/apps/dev";
@@ -1595,7 +1637,8 @@ async function runDevelopment() {
     await writeFile(configPath, JSON.stringify({
         server:{environment:"Development"},
         endpoints:[
-            {path:"/temp", handler:"DProjects.XShell.Endpoints.TempEndpoint", options:{directory:"./temp"}},
+            {path:"/temp", handler:"DProjects.XShell.Endpoints.TempEndpoint", options:{directory:"./temp",
+                ...(scenario === "development-temp" ? {partSizeLimit:65536} : {})}},
             ...(filesystemScenario ? [{path:filesystemMount, handler:"DProjects.XShell.Endpoints.FilesystemEndpoint", openApi:true,
                 options:{filesystemUrl:"mem:", mode:"readWrite"}}] : [])
         ],
@@ -1627,6 +1670,13 @@ async function runDevelopment() {
             assert.match(config.xshell.assets.path, /\.dev$/);
             assert.equal(config.xshell.assets.integrity, undefined);
             assert.equal(config.modules["x-demo"].assets.integrity, undefined);
+
+            if (scenario === "development-temp") {
+                await verifyDevelopmentTemp(page, address + config.xshell.assets.path + "/xshell.js");
+                assertBrowserHealthy(page);
+                console.log("Verified the development Cookbook against the Temp endpoint");
+                return;
+            }
 
             if (filesystemScenario) {
                 // Exercise the HTTP provider loaded through the development bootstrap against the native filesystem endpoint.
@@ -2780,7 +2830,7 @@ try {
     const [ready] = await once(input, "line");
     input.close();
     assert.equal(ready, "ready");
-    if (scenario === "development-filesystem") await runDevelopment();
+    if (scenario === "development-filesystem" || scenario === "development-temp") await runDevelopment();
     else await runPackedScenarios();
 } finally {
     for (const server of [appServer, repoServer]) {
