@@ -97,7 +97,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal("Tiny module", module.GetProperty("label").GetString());
             Assert.False(module.TryGetProperty("defaults", out _));
             Assert.Equal(["sample", "packaging"], module.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()).ToArray());
-            Assert.Equal("url:./module.zip", module.GetProperty("assets").GetProperty("url").GetString());
+            Assert.False(module.TryGetProperty("assets", out _));
             AssertInventoryMatchesFiles(ReadInventory(module.GetProperty("files")), files);
             var page = module.GetProperty("files").EnumerateArray().Single(file => file.GetProperty("path").GetString() == "/pages/page.js").GetProperty("resource");
             Assert.Equal("page", page.GetProperty("type").GetString());
@@ -242,7 +242,7 @@ namespace DProjects.XShell.Test {
                 File.WriteAllText(Path.Combine(source, "manifest.jsonc"), $$"""
                     { "xshell": {
                         "version": "{{XShellVersion}}", "label": "XShell", "description": "Core runtime.",
-                        "tags": ["framework", "runtime"], "icon": "x-xshell"
+                        "tags": ["framework", "runtime"], "icon": "x-xshell", "assets": { "basePath": "app:/_assets" }
                     } }
                     """);
             }
@@ -256,7 +256,9 @@ namespace DProjects.XShell.Test {
             Assert.Equal("runtime", Encoding.UTF8.GetString(files["assets/runtime.txt"]));
             using var descriptor = JsonDocument.Parse(File.ReadAllText(Path.Combine(package, "manifest.json")));
             var xshell = descriptor.RootElement.GetProperty("xshell");
-            Assert.Equal("url:./module.zip", xshell.GetProperty("assets").GetProperty("url").GetString());
+            Assert.Equal("app:/_assets", xshell.GetProperty("assets").GetProperty("basePath").GetString());
+            Assert.False(xshell.GetProperty("assets").TryGetProperty("url", out _));
+            Assert.False(xshell.GetProperty("assets").TryGetProperty("integrity", out _));
             AssertInventoryMatchesFiles(ReadInventory(xshell.GetProperty("files")), files);
 
             // Verify the published and archived descriptors preserve the authored metadata.
@@ -560,7 +562,7 @@ namespace DProjects.XShell.Test {
             // Construct the XShell source for use by the fixture.
             Directory.CreateDirectory(Path.Combine(path, "assets"));
             File.WriteAllText(Path.Combine(path, "manifest.jsonc"), $$"""
-                { "xshell": { "version": "{{XShellVersion}}" } }
+                { "xshell": { "version": "{{XShellVersion}}", "assets": { "basePath": "app:/_assets" } } }
                 """);
             File.WriteAllText(Path.Combine(path, "assets", "runtime.txt"), "runtime");
             return path;

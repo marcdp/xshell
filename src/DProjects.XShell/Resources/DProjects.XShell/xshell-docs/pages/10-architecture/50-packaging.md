@@ -65,7 +65,7 @@ repository/
             └── logo.svg
 ```
 
-The published descriptor sets the owning definition's `assets.url` to `url:./module.zip`. Each module keeps its authored dependency requirements
+The repository inventory records the physical manifest and ZIP. Each published manifest keeps its authored dependency requirements
 and configuration contributions. Pack builds only the discovered sources, so including XShell requires an explicit XShell source. Pack manages
 staging and reports each resulting manifest path. The destination-independent builder produces complete staged packages, and the repository
 publisher installs packages and commits the catalog.
@@ -101,23 +101,11 @@ canonical manifest. Resource content changes affect it through the canonical fil
 Each `files[].hash` still describes a single resource.
 
 Pack stages and compiles the resources, writes the canonical manifest and inventory, computes the generation hash, then creates the ZIP and validates
-its canonical content. It hashes the exact ZIP bytes and writes that digest as `assets.integrity` in the external manifest alongside `assets.url`.
-It then hashes the exact external manifest bytes for the version entry's `integrity` in the root catalog. Keeping ZIP integrity in the external
-manifest avoids a circular digest because the ZIP already contains the canonical manifest.
+its canonical content. It records the exact sizes and hashes of the physical ZIP and external manifest in the root catalog. The manifest describes
+configuration and canonical resources. It carries no physical package URL or digest.
 
-For example, the published asset fields for the demo package shown in the catalog below are:
-
-```json
-{
-    "url": "url:./module.zip",
-    "integrity": "sha256-4ft2mLWXrYDsvDUO1jy9Q4D5OKKxqBgOiDzFA9eXsbQ="
-}
-```
-
-Repository `files[].hash`, manifest `files[].hash`, and canonical generation identities use complete lowercase hexadecimal SHA-256.
-Manifest `assets.integrity`, Service Worker mapping integrity, and native browser integrity parameters use SHA-256 SRI, with `sha256-`
-followed by all 32 digest bytes in canonical padded Base64. Browser consumers convert the catalog's hexadecimal file hash to SRI when
-calling native integrity APIs.
+All XShell-owned SHA-256 fields use 64 lowercase hexadecimal characters. Browser consumers convert the digest bytes to padded Base64 with the
+`sha256-` prefix only when calling native integrity APIs.
 
 A trusted catalog anchors verification of the published manifest and ZIP. Bootstrap verifies the external production manifest with native Fetch before
 parsing it. It passes the selected ZIP URL and expected digest to the Service Worker, which verifies network ZIP responses with Fetch and cached
@@ -126,8 +114,7 @@ repository operator, package publisher, host bootstrap scripts and arbitrary sam
 See [Service Worker package verification](110-service-worker.md#zip-package-verification).
 
 Pack checks individually published copies against their ZIP entries and uses the canonical inventory's path, size, and hash for each copy.
-Production Bootstrap module preloading checks the advertised script digest before evaluation. Bootstrap checks that the catalog's ZIP hash and
-the manifest's `assets.integrity` represent the same digest.
+Production Bootstrap module preloading checks the advertised script digest before evaluation.
 See [Bootstrap](10-bootstrap.md#host-to-framework-handoff).
 
 Both environments publish dependencies in declaration order. Bootstrap traverses that order when composing configuration, so the owning
@@ -168,8 +155,8 @@ For example, a Production framework entry can look like this:
 ```
 
 Production advertises every independently accessible artifact in the generation directory. The catalog automatically includes
-`/manifest.json` and `/module.zip`, plus any files from the owning descriptor's `package.publish`. The catalog and the manifest's
-`assets.integrity` carry the same digest of the installed ZIP. Pack reuses the already computed archive digest and checks the installed
+`/manifest.json` and `/module.zip`, plus any files from the owning descriptor's `package.publish`. The catalog carries the digest of the installed ZIP. Pack reuses the already
+computed archive digest and checks the installed
 bytes before reusing a generation or retaining a selection in a new catalog.
 
 The same Development entry uses `"baseUrl": "xshell/1.0.0.dev/"` and lists the manifest and Bootstrap with null sizes and hashes.
@@ -202,11 +189,12 @@ the catalog write when the serialized contents match. Pack rejects duplicate inc
 
 Pack holds an exclusive lock on a stable sibling file such as `.repository.pack.lock` from catalog read through cleanup. It validates the existing
 index and builds incoming packages. For an incoming generation already on disk, Pack checks the published manifest against any indexed digest
-for that generation and compares its logical metadata with the staged manifest. It verifies the published ZIP digest and the canonical archive
-content. The merged catalog uses the digest of the manifest that stays on disk, preserving its original bytes and build timestamp.
+for that generation and compares its logical metadata with the staged manifest. It checks indexed ZIP bytes and the canonical archive identity.
+For unindexed generations it validates the layout, manifest, archive, and individual copies before adopting their physical sizes and hashes. The merged
+catalog uses the metadata of the artifacts that stay on disk, preserving their bytes and the manifest build timestamp.
 
-Before installation, Pack checks previously indexed manifests against their catalog digests and validates their package layout and ZIP integrity
-field. It also verifies the ZIP digest and compares separately published bytes for any selected generation that declares external files.
+Before installation, Pack checks previously indexed manifests and ZIPs against the catalog sizes and hashes. It verifies the canonical archive
+identity independently and compares separately published bytes for any selected generation that declares external files.
 Pack rejects missing or undeclared artifacts, unexpected directories, redirections, and mismatched copies. It leaves damaged generations in place.
 
 After installing every required generation directory, Pack writes the new catalog to `.<repository>.pack.tmp/index.json` and atomically publishes
@@ -235,6 +223,11 @@ through that mapping may fail. Cached ZIPs may still serve requests, but continu
 
 ### Migrating an existing repository
 
+Manifests that embed physical asset URLs or ZIP digests are incompatible with repository-owned physical assets. Repack from the original sources into a
+fresh destination. Remove authored physical asset overrides and deploy the new repository at a fresh URL or mount. An unchanged canonical package can
+keep the same generation name while its external manifest bytes and catalog digest change. Reusing the old immutable URL can therefore return stale
+manifest bytes from browser or intermediary caches. Deploy the matching host and framework together and reload after the new worker activates.
+
 Repositories with the legacy `published` dictionary or older `url`, `hash`, or `integrity` version-entry properties require a new catalog. Pack rejects incompatible catalogs
 and preserves their selections and artifacts. Build into a fresh destination and pack every required version from its corresponding source
 revision. For source that already produces a complete package, the format change leaves the canonical generation hashing algorithm intact. To preserve repository metadata, copy the previous catalog's metadata fields into the
@@ -242,8 +235,8 @@ revision. For source that already produces a complete package, the format change
 the same file and remove the metadata arguments.
 
 Deploy the stable host Bootstrap with a catalog selecting framework generations that publish the compatible versioned Bootstrap. Republish
-older framework generations before deploying them with this host. The full digest gives regenerated
-packages distinct manifest URLs and virtual asset paths. Reload existing tabs after an incompatible Service Worker update.
+older framework generations before deploying them with this host. Legacy 16-character generation directories acquire a different name when
+regenerated with full digests. Reload existing tabs after an incompatible Service Worker update.
 See [Service Worker mappings](110-service-worker.md).
 
 ## Production startup validation
@@ -265,7 +258,7 @@ endpoints, including Temp uploads and hosted filesystems.
 ## Authoring rules that remain valid
 
 Modules and the framework may be authored as `manifest.json` or `manifest.jsonc`. The host or Pack supplies the generated `files`, `hash`,
-`builtAt`, `configUrl`, `assets.path`, and `assets.integrity` fields. Pack strips authored ZIP integrity before hashing canonical content, and Development
-omits it from generated descriptors. A module inventory belongs to its local `modules.<id>` definition. Framework inventory belongs to `xshell.files`.
+`builtAt`, `configUrl`, and `assets.path` fields as applicable. Physical manifests disallow `assets.url`, `assets.integrity`, and `assets.hash`. Bootstrap
+generates the effective `assets.url` and Production `assets.hash` from repository discovery. A module inventory belongs to its local `modules.<id>` definition. Framework inventory belongs to `xshell.files`.
 
 See [Bootstrap](10-bootstrap.md), [Hosting](40-hosting.md), [Modules](30-modules.md), and [Service Worker](110-service-worker.md).

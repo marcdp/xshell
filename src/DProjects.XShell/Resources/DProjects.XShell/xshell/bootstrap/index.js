@@ -1,5 +1,5 @@
 // The host and the framework negotiate this interface before Profile admission.
-export const bootstrapVersion = 3;
+export const bootstrapVersion = 4;
 
 function showBootstrapError(error, safeMode, rolledBack, appBasePath) {
     const render = () => {
@@ -118,18 +118,6 @@ function fillXShellOverrides(config, elements) {
 const moduleIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const stableVersionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const generationHashPattern = /^[0-9a-f]{64}(?![\s\S])/;
-// The final Base64 data character has two zero padding bits for a 32-byte digest.
-const artifactIntegrityPattern = /^sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=(?![\s\S])/;
-
-function validateArtifactIntegrity(descriptor, hash, context) {
-    // Validate the canonical encoding required for each published artifact digest.
-    if (hash === "dev") {
-        if (Object.hasOwn(descriptor, "integrity")) throw new Error(`Development artifacts must omit integrity: ${context}`);
-    } else if (typeof descriptor.integrity !== "string" || !artifactIntegrityPattern.test(descriptor.integrity)) {
-        throw new Error(`Invalid or missing SHA-256 integrity: ${context}`);
-    }
-}
-
 function parseModuleReference(reference) {
     // Parse the reference shape shared by repository resolution and module selection.
     const match = typeof reference === "string" && /^module:([^:]+):(.+)$/.exec(reference);
@@ -815,7 +803,7 @@ function createModuleSelection({ app, modules }, profileId) {
             checkInstallableModuleId(id, rootId);
             const { version, repositoryPosition, manifestUrl, hash, files } = await resolveRepositoryVersion(`module:${id}:latest`, signal);
             return { id, reference: `module:${id}:${version}`, version, repository: repositories[repositoryPosition], configUrl: manifestUrl, hash,
-                ...(hash === "dev" ? {} : { integrity: toIntegrity(files.get("/manifest.json").hash) }) };
+                ...(hash === "dev" ? {} : { manifestHash: files.get("/manifest.json").hash }) };
         },
 
         async install(reference, candidate) {
@@ -832,9 +820,9 @@ function createModuleSelection({ app, modules }, profileId) {
                 throw error;
             });
             const repository = repositories[repositoryPosition];
-            const integrity = hash === "dev" ? undefined : toIntegrity(files.get("/manifest.json").hash);
+            const manifestHash = files.get("/manifest.json").hash ?? undefined;
             if (candidate && (candidate.id !== id || candidate.version !== version || candidate.reference !== reference ||
-                candidate.configUrl !== manifestUrl || candidate.hash !== hash || candidate.integrity !== integrity ||
+                candidate.configUrl !== manifestUrl || candidate.hash !== hash || candidate.manifestHash !== manifestHash ||
                 candidate.repository?.url !== repository.url || candidate.repository?.id !== repository.id)) throw new Error(changed);
 
             // Read the latest selection after the asynchronous lookup.
@@ -885,7 +873,13 @@ async function loadModuleManifest(module, signal) {
     const definition = module.name === "xshell" ? manifest.xshell : manifest.modules?.[module.name];
     if (!definition || definition.version !== module.version) throw new Error(`Invalid manifest: ${module.manifestUrl}`);
     if (module.hash !== "dev" && definition.hash !== module.hash) throw new Error(`Manifest hash does not match the repository index: ${module.manifestUrl}`);
-    // Check publication metadata before using the manifest's asset container.
+    // Physical asset locations and hashes belong exclusively to the selected repository generation.
+    for (const contribution of [manifest.xshell, ...Object.values(manifest.modules ?? {})]) {
+        const obsolete = ["url", "integrity", "hash"].find(key => Object.hasOwn(contribution?.assets ?? {}, key));
+        if (obsolete) throw new Error(`Manifest must not define assets.${obsolete}; physical assets are repository-derived: ${module.manifestUrl}`);
+    }
+
+    // Check the physical artifact declarations against the canonical inventory.
     const declaration = definition.package;
     if (Object.hasOwn(definition, "package") && (!declaration || typeof declaration !== "object" ||
         Array.isArray(declaration) || Object.keys(declaration).some(key => key !== "publish"))) {
@@ -906,16 +900,10 @@ async function loadModuleManifest(module, signal) {
             }
         }
     }
-    const value = definition.assets?.url ?? "url:./";
-    if (typeof value !== "string" || !value.startsWith("url:")) throw new Error(`Invalid assets.url: ${module.name}`);
-    const assetsUrl = new URL(value.slice(4).trim(), module.manifestUrl);
-    if (!["http:", "https:"].includes(assetsUrl.protocol) || assetsUrl.search || assetsUrl.hash) throw new Error(`Invalid assets URL: ${value}`);
-    validateArtifactIntegrity(definition.assets ?? {}, module.hash, assetsUrl.href);
-    if (module.hash !== "dev" && definition.assets.integrity !== toIntegrity(module.files.get("/module.zip").hash)) {
-        throw new Error(`Manifest ZIP integrity does not match the repository index: ${module.manifestUrl}`);
-    }
+    const zip = module.files.get("/module.zip");
     module.manifest = manifest;
-    module.assetsUrl = assetsUrl.href;
+    module.assetsUrl = zip ? resolvePublishedUrl(module.baseUrl, zip.path) : module.baseUrl;
+    module.assetsHash = zip?.hash;
     return definition;
 }
 
@@ -1033,8 +1021,8 @@ function mergeManifests(order) {
     config.xshell.assets.url = framework.assetsUrl;
     config.xshell.assets.path = framework.assetsPath;
     if (framework.hash !== "dev") config.xshell.hash = framework.hash;
-    if (frameworkDefinition.assets?.integrity === undefined) delete config.xshell.assets.integrity;
-    else config.xshell.assets.integrity = frameworkDefinition.assets.integrity;
+    if (framework.assetsHash === undefined) delete config.xshell.assets.hash;
+    else config.xshell.assets.hash = framework.assetsHash;
     config.xshell.configUrl = framework.manifestUrl;
     // Restore generation-owned Module metadata, including optional defaults.
     for (const module of order) {
@@ -1048,8 +1036,8 @@ function mergeManifests(order) {
         definition.assets.url = module.assetsUrl;
         definition.assets.path = module.assetsPath;
         if (module.hash !== "dev") definition.hash = module.hash;
-        if (ownedDefinition.assets?.integrity === undefined) delete definition.assets.integrity;
-        else definition.assets.integrity = ownedDefinition.assets.integrity;
+        if (module.assetsHash === undefined) delete definition.assets.hash;
+        else definition.assets.hash = module.assetsHash;
         definition.configUrl = module.manifestUrl;
     }
     return config;
@@ -1555,12 +1543,13 @@ export async function start({ appBasePath, appBaseUrl, environment, params, over
         config = fillXShell(config);
         config = fillModuleDefaults(config);
         config = fillXShellResolverRules(config);
-        const { url, path, integrity } = config.xshell.assets;
+        const { url, path, hash } = config.xshell.assets;
         config = fillXShellOverrides(config, overrides);
 
         // Keep host overrides from replacing the verified framework's physical container or its digest.
-        if (integrity === undefined) delete config.xshell.assets.integrity;
-        else Object.assign(config.xshell.assets, { url, path, integrity });
+        Object.assign(config.xshell.assets, { url, path });
+        if (hash === undefined) delete config.xshell.assets.hash;
+        else config.xshell.assets.hash = hash;
 
         // Keep the repository selected by resolution even when it points to an externally hosted manifest.
         for (const module of order) {
@@ -1577,7 +1566,7 @@ export async function start({ appBasePath, appBaseUrl, environment, params, over
             config.xshell.serviceWorker.mappings = [["xshell", config.xshell], ...Object.entries(config.modules)].map(([moduleId, module]) => ({
                 src: new URL(module.assets.path.substring(1), appBaseUrl).href,
                 dst: module.assets.url,
-                ...(module.assets.integrity === undefined ? {} : { integrity: module.assets.integrity }),
+                ...(module.assets.hash === undefined ? {} : { hash: module.assets.hash }),
                 version: module.version,
                 name: moduleId,
                 exceptions: [module.configUrl]
@@ -1611,12 +1600,12 @@ export async function start({ appBasePath, appBaseUrl, environment, params, over
                 channel.port1.onmessage = event => {
                     clearTimeout(timeoutId);
                     channel.port1.close();
-                    if (event.data?.type === "registered") {
-                        // A previous worker may still control this tab during a rolling update.
-                        if (event.data.zipIntegrity !== true) {
-                            reject(new Error("The active Service Worker does not verify ZIP integrity. Reload the application after the worker updates."));
-                        } else resolve();
-                    } else if (event.data?.type === "error") {
+                    // An older worker can still control this tab until the update activates.
+                    if (event.data?.mappingVersion !== 2) {
+                        reject(new Error("The active Service Worker uses an incompatible mapping protocol. Reload the application after the worker updates."));
+                    } else if (event.data.type === "registered") {
+                        resolve();
+                    } else if (event.data.type === "error") {
                         debugger;
                         reject(new Error(event.data.message || "Service Worker mapping registration failed."));
                     } else {
@@ -1627,7 +1616,7 @@ export async function start({ appBasePath, appBaseUrl, environment, params, over
                     reject(new Error("Service Worker did not reply in time"));
                     channel.port1.close();
                 }, 5000);
-                worker.postMessage({ type: "registerMappings", payload: { rules: config.xshell.serviceWorker.mappings } }, [channel.port2]);
+                worker.postMessage({ type: "registerMappings", mappingVersion: 2, payload: { rules: config.xshell.serviceWorker.mappings } }, [channel.port2]);
             });
             console.log("bootstrap: service worker: ready");
             return true;

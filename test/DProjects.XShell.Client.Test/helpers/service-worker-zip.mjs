@@ -6,6 +6,7 @@ const workerPath = new URL("../../../src/DProjects.XShell/Resources/DProjects.XS
 const workerSource = readFileSync(workerPath, "utf8");
 export const packageUrl = "https://cdn.test/orders/1.0.0.hash/module.zip";
 export const virtualRoot = "https://example.test/app/_assets/orders/1.0.0.hash";
+export const zipHash = bytes => createHash("sha256").update(bytes).digest("hex");
 export const zipIntegrity = bytes => "sha256-" + createHash("sha256").update(bytes).digest("base64");
 export const obsoleteCacheName = "xshell-sw-packages-app";
 export const verifiedCacheName = "xshell-sw-verified-packages-app";
@@ -138,11 +139,11 @@ export function createZipWorker({ archive, cacheStorage = createCacheStorage(), 
             return waiting;
         },
         normalizePath(path) { return new vm.Script(`assetHandlers[0]._normalizeEntryPath(${JSON.stringify(path)})`).runInContext(context); },
-        async register(rules = [{ src: virtualRoot, dst: packageUrl, integrity: zipIntegrity(archive) }]) {
+        async register(rules = [{ src: virtualRoot, dst: packageUrl, hash: zipHash(archive) }]) {
             let waiting;
             let reply;
             listeners.get("message")({
-                data: { type: "registerMappings", payload: { rules } },
+                data: { type: "registerMappings", mappingVersion: 2, payload: { rules } },
                 ports: [{ postMessage(message) { reply = clone(message); } }],
                 waitUntil(promise) { waiting = promise; }
             });

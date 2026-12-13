@@ -119,7 +119,8 @@ A selected module becomes a complete effective `config.modules.<id>` definition.
 | Property | Meaning |
 | --- | --- |
 | `configUrl` | Absolute URL of the selected manifest document. |
-| `assets.url` | Absolute physical directory or ZIP container URL. |
+| `assets.url` | Repository-derived absolute directory or ZIP URL. |
+| `assets.hash` | Repository-derived hexadecimal SHA-256 of the physical ZIP. Omitted in Development. |
 | `assets.path` | Application-root-relative generation-qualified virtual asset path. |
 
 For example:

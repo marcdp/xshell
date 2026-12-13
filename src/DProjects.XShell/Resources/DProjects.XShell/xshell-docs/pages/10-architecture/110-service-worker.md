@@ -25,13 +25,10 @@ references to a definition share one mapping; they do not create additional live
 Bootstrap generates the mappings in `config.xshell.serviceWorker.mappings` after resolving the effective XShell and module configuration and
 finalizing each `assets.path`, `assets.url`, and `configUrl`. The array contains one XShell rule followed by one rule per effective module. Each rule has
 an absolute virtual `src` URL under the application base URL, a normalized physical `dst` URL, and `version`, `name`, and `exceptions` metadata.
-ZIP destinations also require the selected manifest's `assets.integrity`. The manifest value and the worker mapping both use SHA-256 SRI
-with canonical padded Base64 and the `sha256-` prefix. The repository ZIP file hash encodes the same digest in lowercase hexadecimal.
-Directory destinations omit `integrity`.
-Bootstrap then registers the application-level `/sw.js` and sends this array directly in `registerMappings`. The worker validates the whole
-registration batch and persists its routing fields in IndexedDB. After resolver generation from the embedded inventories, bootstrap freezes the
-effective configuration and passes it to `xshell.init()`, which performs configuration validation. Bootstrap requires the controlling worker's
-`registered` acknowledgement to include `zipIntegrity: true` before importing the runtime. `xshell.serviceWorker` is normal
+ZIP destinations require a lowercase hexadecimal SHA-256 `hash` from the ZIP entry in the selected repository generation. Directory destinations
+omit `hash`. Bootstrap registers application-level `/sw.js` and sends the rules with `registerMappings` and `mappingVersion: 2`. The worker validates
+the whole batch and persists its routing fields in IndexedDB. Bootstrap requires the same protocol version in the controlling worker's `registered`
+acknowledgement before importing the runtime. `xshell.serviceWorker` is normal
 authored configuration and participates in the ordinary merge
 order, allowing framework defaults and module/root contributions. Its `mappings` property is different: bootstrap replaces any merged authored
 value with the generated mappings for this effective application generation, so authored mappings are not runtime mapping inputs.
@@ -70,14 +67,14 @@ The worker reads only the integrity-aware cache. On activation it removes the ob
 single-segment mount without hyphens. The previous naming scheme flattened slashes into hyphens, so names such as
 `xshell-sw-packages-apps-demo` could belong to either `/apps/demo/` or `/apps-demo/`. Ambiguous names and nonstandard script locations are left alone.
 
-The trusted repository index supplies the hexadecimal manifest file hash. Framework Bootstrap converts it to SRI for native Fetch and checks that
-the repository ZIP file hash agrees with the verified manifest's SRI digest before registering mappings. This chain establishes artifact
-consistency with the index. The index, repository operator, publisher, host bootstrap scripts and other same-origin JavaScript are outside that
+The trusted repository index supplies the manifest and ZIP hashes independently. Framework Bootstrap converts the manifest hash to SRI for native Fetch
+and passes the ZIP hash to the worker in hexadecimal. The worker converts it to SRI only for network Fetch and compares cached Web Crypto digests
+in hexadecimal. These checks establish artifact consistency with the index. The index, repository operator, publisher, host bootstrap scripts and other same-origin JavaScript are outside that
 verification. The registry shares the origin's trust boundary with same-origin code.
 
 ## Mapping persistence
 
-The worker owns one application-scope mapping registry and persists it in a scope-specific version-two IndexedDB database, in the fixed `state`
+The worker owns one application-scope mapping registry and persists it in a scope-specific version-three IndexedDB database, in the fixed `state`
 object store. It derives the prefix independently from the pathname of `self.registration.scope`, normalizes it to leading and trailing slashes,
 and places its encoded path segments before `xshell-sw`. URL path separators become `-`, literal hyphens remain escaped, and empty segments remain
 encoded so names never start with `-` or contain `--`. It does not use the worker script URL, application initialization, messages, or configuration
@@ -108,13 +105,14 @@ See [Asset URL Namespace ADR](../60-adr/0001-asset-url-namespace.md) and [Module
 ## Immutable mapping registry
 
 Mapping registration is additive. A canonical `src` identifies its immutable physical `dst` and, for ZIP packages, its immutable expected
-`integrity`. ZIP mappings require a valid digest from their first registration. Directory mappings omit integrity. Identical registrations are
+`hash`. ZIP mappings require a valid digest from their first registration. Directory mappings omit the hash. Identical registrations are
 idempotent. Changing a destination or digest rejects the complete batch. Concurrent registrations are serialized, and the worker acknowledges
 success after committing the batch to IndexedDB. It validates restored mappings using the same rules as new registrations.
 
-XShell is alpha software and does not guarantee compatibility with obsolete browser storage. The version-two upgrade clears only this deployment's
-previous mapping record once. Reload existing tabs after activation so bootstrap can register their selected mappings again, including mappings
-for historical generations. Valid version-two mappings survive ordinary worker restarts.
+The version-three upgrade clears only this deployment's previous mapping record. Reload after the updated worker activates so Bootstrap can
+register its selected mappings again. The verified ZIP cache uses keys containing the physical URL and hexadecimal hash within the application scope.
+Legacy SRI-keyed entries are ignored. Current mappings and verified ZIP responses survive ordinary worker restarts. Profile storage is independent of
+this migration.
 
 Mappings absent from a later registration remain stored. There is no per-tab mapping state, active generation, expiration, reference count, or
 automatic garbage collection in V0. Old generations accumulate because the worker cannot determine whether a suspended or restored tab still
@@ -127,7 +125,7 @@ See [Generation retention](50-packaging.md#generation-retention) for the Pack op
 
 ## Development generations
 
-Development generation identity is `<version>.dev`, for example `/_assets/orders/1.4.0.dev/...`. Its directory mapping omits package integrity and
+Development generation identity is `<version>.dev`, for example `/_assets/orders/1.4.0.dev/...`. Its directory mapping omits the package hash and
 loads current resource bytes through URL rewriting. Published `<version>.<hash>` generations use verified ZIP packages with immutable contents.
 
 A development mapping is immutable once registered, but the files behind its physical development destination are mutable. For example,

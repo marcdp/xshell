@@ -113,7 +113,9 @@ function assertCatalog(output, ids) {
             for (const file of entry.files) {
                 assert.deepEqual(file, fileMetadata(file.path, readFileSync(join(dirname(manifestPath), file.path.slice(1)))));
             }
-            assert.equal(owner.assets.integrity, sri(readFileSync(join(dirname(manifestPath), "module.zip"))));
+            assert.equal(owner.assets?.url, undefined);
+            assert.equal(owner.assets?.integrity, undefined);
+            assert.equal(owner.assets?.hash, undefined);
             assert.deepEqual(Object.entries(entry.dependencies), Object.entries(owner.dependencies ?? {}));
         }
     }
@@ -188,10 +190,11 @@ function assertPackage(path, id, version = "1.0.0") {
     const hash = contentHash(archive);
     assert.equal(publishedOwner.hash, hash);
     assert.equal(basename(directory), version + "." + hash);
-    assert.equal(publishedOwner.assets.url, "url:./module.zip");
-    assert.equal(publishedOwner.assets.path, undefined);
-    assert.equal(publishedOwner.assets.integrity, sri(readFileSync(join(directory, "module.zip"))));
-    assert.equal(canonicalOwner.assets?.integrity, undefined);
+    assert.deepEqual(publishedOwner.assets, canonicalOwner.assets);
+    assert.equal(publishedOwner.assets?.url, undefined);
+    assert.equal(publishedOwner.assets?.integrity, undefined);
+    assert.equal(publishedOwner.assets?.hash, undefined);
+    if (id !== "xshell") assert.equal(publishedOwner.assets, undefined);
     assert.equal(canonicalOwner.hash, "");
     assert.equal(canonicalOwner.builtAt, undefined);
     assert.match(publishedOwner.builtAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
@@ -377,13 +380,10 @@ test("full canonical hashes retain the baseline module and framework prefixes", 
     // These prefixes were captured by packing the same sources before full hashes and artifact integrity.
     const paths = successfulPack(source, output);
     const original = readFileSync(join(output, "index.json"));
-    for (const [index, [id, descriptor, , prefix]] of baseline.entries()) {
-        const owner = id === "xshell" ? descriptor.xshell : descriptor.modules[id];
+    for (const [index, [id, , , prefix]] of baseline.entries()) {
         const { published } = assertPackage(paths[index], id);
         const publishedOwner = id === "xshell" ? published.xshell : published.modules[id];
         assert.equal(publishedOwner.hash.slice(0, 16), prefix);
-        owner.assets = { integrity: "stale-authored-value" };
-        writeFileSync(join(source, id, "manifest.json"), JSON.stringify(descriptor));
     }
     assert.deepEqual(successfulPack(source, output), paths);
     assert.deepEqual(readFileSync(join(output, "index.json")), original);
@@ -603,31 +603,23 @@ test("immutable validation rejects unexpected files, changed metadata and damage
     assertPackFails(source, output, /invalid builtAt timestamp/);
 
     published.modules["z-existing"].builtAt = JSON.parse(original).modules["z-existing"].builtAt;
-    published.modules["z-existing"].assets.url = "url:./other.zip";
-    pinManifest(output, "z-existing", "1.0.0", path, JSON.stringify(published));
-    assertPackFails(source, output, /collides with different or damaged content/);
-
-    writeFileSync(path, original);
-    writeFileSync(catalogPath, originalCatalog);
-    const assets = published.modules["z-existing"].assets;
-    assets.url = "url:./module.zip";
-    for (const [value, message] of [
-        [undefined, /lacks ZIP integrity metadata/],
-        ["sha256-AA==", /invalid SHA-256 ZIP integrity/],
-        ["sha256-" + "A".repeat(43) + "=", /ZIP integrity does not match/]
-    ]) {
-        assets.integrity = value;
+    for (const [key, value] of [["url", "url:./module.zip"], ["integrity", sri(archive)], ["hash", "a".repeat(64)]]) {
+        writeFileSync(catalogPath, originalCatalog);
+        published.modules["z-existing"].assets = { [key]: value };
         const bytes = JSON.stringify(published);
         pinManifest(output, "z-existing", "1.0.0", path, bytes);
-        assertPackFails(source, output, message);
+        assertPackFails(source, output, /incompatible manifest representation.*fresh destination.*fresh URL/);
+        assert.equal(readFileSync(path, "utf8"), bytes);
+        writeFileSync(catalogPath, '{"modules":{}}');
+        assertPackFails(source, output, /incompatible manifest representation/);
         assert.equal(readFileSync(path, "utf8"), bytes);
     }
     writeFileSync(path, original);
     writeFileSync(catalogPath, originalCatalog);
     writeFileSync(archivePath, archive.subarray(0, archive.length - 1));
-    assertPackFails(source, output, /ZIP integrity does not match the published manifest/);
-    assets.integrity = sri(readFileSync(archivePath));
-    pinManifest(output, "z-existing", "1.0.0", path, JSON.stringify(published));
+    assertPackFails(source, output, /ZIP integrity or size does not match the repository index/);
+    const badZip = readFileSync(archivePath);
+    pinManifest(output, "z-existing", "1.0.0", path, original, badZip);
     assertPackFails(source, output, /damaged archive/);
     assert.deepEqual(readdirSync(output).sort(), ["index.json", "z-existing"]);
 });
@@ -669,7 +661,6 @@ for (const indexed of [true, false]) {
         assert.notEqual(sri(zip), stagedZipIntegrity);
 
         const manifest = readDescriptor(manifestPath);
-        manifest.modules.app.assets.integrity = sri(zip);
         manifest.modules.app.builtAt = "2001-02-03T00:00:00Z";
         const publishedBytes = JSON.stringify(manifest) + "\n";
         pinManifest(output, "app", "1.0.0", manifestPath, publishedBytes, zip);
@@ -869,7 +860,7 @@ test("Pack validates the catalog ZIP and installed bytes for a generation with n
     for (const [inventory, expected] of [
         [files.filter(file => file.path !== "/module.zip"), /must list \/module.zip/],
         [files.map(file => file.path === "/module.zip" ? { ...file, hash: "bad" } : file), /invalid published file metadata/],
-        [files.map(file => file.path === "/module.zip" ? { ...file, hash: "a".repeat(64) } : file), /ZIP integrity does not match the repository index/],
+        [files.map(file => file.path === "/module.zip" ? { ...file, hash: "a".repeat(64) } : file), /ZIP integrity or size does not match the repository index/],
         [files.map(file => file.path === "/module.zip" ? { ...file, size: file.size + 1 } : file), /ZIP integrity or size does not match/]
     ]) {
         entry.files = inventory;
@@ -882,7 +873,7 @@ test("Pack validates the catalog ZIP and installed bytes for a generation with n
 
     writeFileSync(catalogPath, original);
     writeFileSync(archivePath, Buffer.concat([readFileSync(archivePath), Buffer.from("modified")]));
-    assertPackFails(incoming, output, /ZIP integrity or size does not match the published manifest/);
+    assertPackFails(incoming, output, /ZIP integrity or size does not match the repository index/);
     assert.deepEqual(readFileSync(catalogPath), original);
     assert.equal(existsSync(join(output, "incoming")), false);
 });

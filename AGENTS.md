@@ -99,17 +99,13 @@ In particular:
   `.<repository>.pack.tmp`, copy and validate only completed package artifacts there, and install with same-filesystem directory moves.
   Prepare the catalog at `.<repository>.pack.tmp/index.json` and atomically publish it as the root `index.json` under the lock.
   Production generation names use the complete SHA-256 digest of canonical content as 64 lowercase hexadecimal characters. Development uses
-  `<version>.dev`. Pack leaves legacy 16-character directories alone. Keep generation identity independent of publication integrity. Production index
-  entries digest all published artifacts, including the generated manifest and ZIP. The catalog ZIP digest must match the owning manifest's
-  `assets.integrity`. Repository and manifest file hashes and canonical generation identities use complete lowercase hexadecimal SHA-256.
-  Manifest `assets.integrity`, worker mapping integrity, and browser integrity parameters use SHA-256 SRI with canonical padded Base64.
-  Development catalogs omit the ZIP and use null sizes and hashes for other files. Development descriptors omit integrity. Framework Bootstrap and
-  module inspection use the selected manifest artifact's digest as native Fetch `integrity` before parsing it. Bootstrap pairs the verified
-  manifest's ZIP digest with its physical package URL in worker mappings. The worker
-  requires this digest for ZIPs, verifies network responses through Fetch and cached bytes through Web Crypto, then runs the existing ZIP checks.
-  The worker keys verified packages by deployment scope, physical URL and digest. ZIP mappings require immutable integrity from initial
-  registration. Development manifests and directory mappings omit integrity. Keep the Chromium integrity and Cookbook startup coverage on the
-  existing host bootstrap.
+  `<version>.dev`. Pack leaves legacy 16-character directories alone. Keep generation identity independent of physical artifact verification.
+  Repository generation inventories own physical artifact locations, sizes and hashes. Module and framework manifests describe configuration and
+  canonical resources. Effective asset URLs and Production ZIP hashes come from the selected repository generation. All XShell-owned SHA-256 fields
+  use complete lowercase hexadecimal strings. Convert digest bytes to SRI only for native browser integrity APIs. Bootstrap and module inspection
+  verify selected manifests through native Fetch. The worker verifies ZIP network responses through Fetch and cached bytes through Web Crypto,
+  then runs the existing ZIP checks. Worker package keys use deployment scope, physical URL and ZIP hash. ZIP mappings require the hash from initial
+  registration. Development directory mappings omit it. Preserve Chromium and Firefox executable Bootstrap integrity and Cookbook startup coverage.
 - modules and the XShell framework may declare individually published resources through the same `package.publish` contract. Published files
   remain part of the complete canonical ZIP and must be identical to their corresponding ZIP entries. Packaging metadata belongs exclusively
   to the owning descriptor and does not participate in effective runtime configuration.

@@ -31,7 +31,7 @@
       "properties": {
         "path": {"type": "string", "pattern": "^/", "description": "Application-root-relative generation-qualified virtual path for the module assets."},
         "url": {"type": "string", "format": "uri", "description": "Fully qualified absolute physical URL of the directory or package containing the module assets."},
-        "integrity": {"type": "string", "pattern": "^sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$", "description": "Full SHA-256 integrity of the published ZIP in canonical padded Base64. Omitted in Development."}
+        "hash": {"type": "string", "pattern": "^[a-f0-9]{64}(?![\\s\\S])", "description": "Repository-derived lowercase hexadecimal SHA-256 hash of the physical ZIP. Omitted in Development."}
       },
       "additionalProperties": false,
       "description": "Effective module asset addressing."

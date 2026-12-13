@@ -269,7 +269,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal("text/javascript", get.Content.Headers.ContentType?.MediaType);
             Assert.Equal(get.Content.Headers.ContentType, head.Content.Headers.ContentType);
             Assert.True(get.Headers.CacheControl?.NoStore);
-            Assert.Contains("export const bootstrapVersion = 3", await get.Content.ReadAsStringAsync(token));
+            Assert.Contains("export const bootstrapVersion = 4", await get.Content.ReadAsStringAsync(token));
             Assert.Empty(await head.Content.ReadAsByteArrayAsync(token));
         }
         [Fact]

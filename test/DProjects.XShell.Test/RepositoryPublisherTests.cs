@@ -139,7 +139,6 @@ namespace DProjects.XShell.Test {
             var manifestPath = Path.Combine(generation, "manifest.json");
             var manifest = JsonNode.Parse(File.ReadAllText(manifestPath))!;
             var zipFile = await FilesIndexer.ReadFileAsync(archivePath, "/module.zip", token);
-            manifest["modules"]!["demo"]!["assets"]!["integrity"] = ArtifactIntegrity.FromInventoryHash(zipFile.Hash);
             File.WriteAllText(manifestPath, manifest.ToJsonString());
             var catalogPath = Path.Combine(repository, "index.json");
             var catalog = JsonNode.Parse(File.ReadAllText(catalogPath))!;

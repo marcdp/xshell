@@ -354,8 +354,8 @@ async function main() {
             if (development) throw new Error(`Development generation in Production: ${development.name}@${development.version}`);
         }
         const bootstrap = await loadPublishedModule(graph.framework, "/bootstrap/index.js");
-        if (bootstrap.bootstrapVersion !== 3 || typeof bootstrap.start !== "function") {
-            throw new Error(`Incompatible XShell Bootstrap: ${graph.framework.baseUrl}. Expected bootstrapVersion 3 and a start function.`);
+        if (bootstrap.bootstrapVersion !== 4 || typeof bootstrap.start !== "function") {
+            throw new Error(`Incompatible XShell Bootstrap: ${graph.framework.baseUrl}. Expected bootstrapVersion 4 and a start function.`);
         }
         timings.record("framework bootstrap imported");
         await bootstrap.start({ appBasePath, appBaseUrl, environment, params, overrides, repositories, graph, resolveVersion, timings });

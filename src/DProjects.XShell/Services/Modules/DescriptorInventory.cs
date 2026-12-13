@@ -57,24 +57,29 @@ namespace DProjects.XShell.Services.Modules {
                 owner = root["xshell"] as JsonObject ?? throw new InvalidOperationException($"XShell configuration '{descriptorPath}' must contain xshell.");
             }
             PackagePublication.Read(root, kind, id, descriptorPath);
+            ValidatePhysicalAssetInputs(root, descriptorPath);
+            if (kind == DescriptorKind.Module && owner["assets"] is JsonObject { Count: 0 }) owner.Remove("assets");
 
             // Replace authored inventory metadata with the current physical inventory.
             var physicalInventory = await new FilesIndexer().CreateAsync(directory, cancellationToken, null, skipLinks: true);
             owner["files"] = CreateJsonArray(await new ResourceMetadataBuilder().EnrichAsync(directory, physicalInventory, cancellationToken));
-            RemovePublicationIntegrity(root);
             return root.ToJsonString(JsonOptions);
         }
-        internal static void RemovePublicationIntegrity(JsonObject root) {
-            // Strip publication fields at asset ownership sites, including authored contributions.
-            RemoveIntegrity(root["xshell"] as JsonObject);
+        internal static void ValidatePhysicalAssetInputs(JsonObject root, string descriptorPath, bool published = false) {
+            // Enforce repository ownership in framework contributions and module definitions.
+            Validate(root["xshell"] as JsonObject);
             if (root["modules"] is JsonObject modules) {
-                foreach (var item in modules) RemoveIntegrity(item.Value as JsonObject);
+                foreach (var item in modules) Validate(item.Value as JsonObject);
             }
 
-            static void RemoveIntegrity(JsonObject? definition) {
-                // Remove production-only integrity metadata from the descriptor copy.
-                if (definition?["assets"] is JsonObject assets && assets.Remove("integrity") && assets.Count == 0) {
-                    definition.Remove("assets");
+            void Validate(JsonObject? definition) {
+                // Diagnose obsolete persisted manifests separately from invalid authored inputs.
+                if (definition?["assets"] is not JsonObject assets) return;
+                foreach (var key in new[] { "url", "integrity", "hash" }) {
+                    if (!assets.ContainsKey(key)) continue;
+                    throw new InvalidOperationException(published
+                        ? $"Existing immutable package has an incompatible manifest representation (assets.{key}): {descriptorPath}. Regenerate the Production repository from its source versions into a fresh destination and deploy it at a fresh URL."
+                        : $"Configuration '{descriptorPath}' cannot define assets.{key}; physical asset metadata is derived from the repository.");
                 }
             }
         }

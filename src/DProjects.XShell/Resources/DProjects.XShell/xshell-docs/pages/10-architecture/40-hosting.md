@@ -71,6 +71,10 @@ above. The repository serves the self-contained framework Bootstrap.
 
 ## Static production hosting
 
+For the repository-owned physical asset contract, regenerate legacy packages into a fresh destination and publish them at a new repository URL.
+Deploy stable host Bootstrap 4, the matching framework, and the host worker together. Reload open application tabs after the worker activates.
+See [repository migration](50-packaging.md#migrating-an-existing-repository) and [mapping persistence](110-service-worker.md#mapping-persistence).
+
 From the repository root, build the local production repository and copy the existing host assets.
 
 ```bash

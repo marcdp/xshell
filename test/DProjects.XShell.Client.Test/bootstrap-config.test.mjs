@@ -55,11 +55,7 @@ function repository(modules, repositoryIndexUrl = repositoryUrl) {
             if (hash !== "dev") {
                 if (owner) {
                     owner.hash ??= hash;
-                    owner.assets ??= {};
-                    if (owner.assets.url === "url:./") owner.assets.url = "url:./module.zip";
-                    owner.assets.url ??= "url:./module.zip";
-                    owner.assets.integrity ??= zipIntegrity;
-                    files.push(fileEntry("/module.zip", owner.assets.integrity));
+                    files.push(fileEntry("/module.zip", zipIntegrity));
                 }
             }
             documents.set(manifestHref(id, version, repositoryIndexUrl, hash), manifest);
@@ -84,8 +80,8 @@ function application(root = {}, modules = {}) {
 }
 
 async function start(documents, { repositories = [repositoryUrl], root = "module:app:latest", basePath = "/app", environment = "Development",
-    controller = true, reply = { type: "registered", zipIntegrity: true }, storage = new Map(), history = { state: null }, unavailable = false,
-    href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {}, fetchFailure, overrides, bootstrapError, bootstrapVersion = 3, missingStart = false, preserveManifestSize = false } = {}) {
+    controller = true, reply = { type: "registered", mappingVersion: 2 }, storage = new Map(), history = { state: null }, unavailable = false,
+    href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {}, fetchFailure, overrides, bootstrapError, bootstrapVersion = 4, missingStart = false, preserveManifestSize = false } = {}) {
     const calls = [], requests = [], errors = [], warnings = [], worker = { reloads: 0 };
     const metadata = {
         "xshell:app.module": root, "xshell:app.basePath": basePath,
@@ -350,20 +346,22 @@ test("framework Bootstrap checks advertised paths and inventory digests before w
     }
 });
 
-test("the framework rejects mismatched catalog ZIP integrity and manually declared ZIP publication", async () => {
+test("the framework derives the ZIP hash from the catalog and rejects authored ZIP publication", async () => {
     for (const id of ["app", "xshell"]) {
-        for (const authored of [false, true]) {
-            const docs = application();
-            const version = id === "xshell" ? "0.9.0" : "1.0.0";
-            const manifest = docs.get(manifestHref(id, version));
-            const definition = id === "xshell" ? manifest.xshell : manifest.modules.app;
-            if (authored) (definition.package ??= { publish: [] }).publish.push("/module.zip");
-            else docs.get(repositoryUrl).modules[id].versions[version].files.find(file => file.path === "/module.zip").hash = rawHash(manifestIntegrity);
-            const result = await start(docs);
-            assert.match(result.errors[0]?.message, authored ? /Published artifacts do not match the manifest declaration/ :
-                /Manifest ZIP integrity does not match the repository index/);
-            assert.equal(result.worker.registration, undefined);
-        }
+        const docs = application();
+        const version = id === "xshell" ? "0.9.0" : "1.0.0";
+        const selected = docs.get(repositoryUrl).modules[id].versions[version];
+        selected.files.find(file => file.path === "/module.zip").hash = rawHash(manifestIntegrity);
+        const { config, errors } = await start(docs);
+        assert.deepEqual(errors, []);
+        const effective = id === "xshell" ? config.xshell : config.modules.app;
+        assert.equal(effective.assets.hash, rawHash(manifestIntegrity));
+        const manifest = docs.get(manifestHref(id, version));
+        const definition = id === "xshell" ? manifest.xshell : manifest.modules.app;
+        (definition.package ??= { publish: [] }).publish.push("/module.zip");
+        const rejected = await start(docs);
+        assert.match(rejected.errors[0]?.message, /Published artifacts do not match the manifest declaration/);
+        assert.equal(rejected.worker.registration, undefined);
     }
 });
 
@@ -389,7 +387,7 @@ test("the framework Bootstrap has only the final runtime import", async () => {
     assert.doesNotMatch(source, /^\s*import\b(?!\s*\()/m);
     assert.doesNotMatch(source, /^\s*export\s+(?:\*[^\n]*|\{[^}]*\})\s+from\b/m);
     assert.deepEqual(source.match(/\bimport\s*\([^)]*\)/g), ["import(xshellUrl)"]);
-    assert.equal((await import(frameworkPath.href)).bootstrapVersion, 3);
+    assert.equal((await import(frameworkPath.href)).bootstrapVersion, 4);
 });
 
 const standardEngines = {renderEngine: "x", stateEngine: "proxy"};
@@ -885,35 +883,35 @@ test("malformed or inaccessible storage cannot prevent root startup", async () =
 });
 
 test("production uses indexed hashes and sends the generated application-relative mappings", async () => {
-    const docs = application({ assets: { url: "url:./app.zip" } });
+    const docs = application();
     const rootUrl = manifestHref("app", "1.0.0");
     const frameworkUrl = manifestHref("xshell", "0.9.0");
     for (const basePath of ["", "/app"]) {
         const { config, worker, errors } = await start(docs, { basePath, environment: "Production", overrides: {
-            "xshell:assets.url": "https://override.test/other.zip", "xshell:assets.integrity": manifestIntegrity
+            "xshell:assets.url": "https://override.test/other.zip", "xshell:assets.hash": rawHash(manifestIntegrity)
         } });
         assert.deepEqual(errors, []);
         assert.deepEqual(worker.registration, [basePath + "/sw.js", { scope: basePath + "/" }]);
         const rules = [
             { src: origin + basePath + "/_assets/xshell/0.9.0." + generationHash("xshell", "0.9.0"), dst: new URL("module.zip", frameworkUrl).href,
-                integrity: zipIntegrity, version: "0.9.0", name: "xshell", exceptions: [frameworkUrl] },
-            { src: origin + basePath + "/_assets/app/1.0.0." + generationHash("app", "1.0.0"), dst: new URL("app.zip", rootUrl).href,
-                integrity: zipIntegrity, version: "1.0.0", name: "app", exceptions: [rootUrl] }
+                hash: rawHash(zipIntegrity), version: "0.9.0", name: "xshell", exceptions: [frameworkUrl] },
+            { src: origin + basePath + "/_assets/app/1.0.0." + generationHash("app", "1.0.0"), dst: new URL("module.zip", rootUrl).href,
+                hash: rawHash(zipIntegrity), version: "1.0.0", name: "app", exceptions: [rootUrl] }
         ];
-        assert.deepEqual(worker.message, { type: "registerMappings", payload: { rules } });
+        assert.deepEqual(worker.message, { type: "registerMappings", mappingVersion: 2, payload: { rules } });
         assert.deepEqual(plain(config.xshell.serviceWorker.mappings), rules);
         assert.equal(config.xshell.hash, generationHash("xshell", "0.9.0"));
         assert.equal(config.modules.app.hash, generationHash("app", "1.0.0"));
-        assert.equal(config.modules.app.assets.url, new URL("app.zip", rootUrl).href);
-        assert.equal(config.modules.app.assets.integrity, zipIntegrity);
-        assert.equal(config.xshell.assets.integrity, zipIntegrity);
+        assert.equal(config.modules.app.assets.url, new URL("module.zip", rootUrl).href);
+        assert.equal(config.modules.app.assets.hash, rawHash(zipIntegrity));
+        assert.equal(config.xshell.assets.hash, rawHash(zipIntegrity));
     }
 });
 
 test("startup requires an integrity-aware controlling worker before importing the runtime", async () => {
     const reply = { type: "registered" };
     const production = await start(application(), { reply, environment: "Production" });
-    assert.match(production.errors[0]?.message, /active Service Worker does not verify ZIP integrity/);
+    assert.match(production.errors[0]?.message, /active Service Worker uses an incompatible mapping protocol/);
     assert.equal(production.imported, undefined);
 
     const development = application({ hash: "dev" }, { xshell: { "0.9.0": { hash: "dev", manifest: readManifest("xshell") } } });
@@ -957,12 +955,13 @@ test("bootstrap enforces integrity structure and keeps Development free of publi
         assert.match(badCatalog.errors[0]?.message, /Invalid published file size or SHA-256 hash|must list \/manifest.json/);
         assert.ok(!badCatalog.calls.includes(rootUrl));
 
+    }
+
+    for (const key of ["url", "integrity", "hash"]) {
         const manifests = application();
-        const assets = manifests.get(rootUrl).modules.app.assets;
-        if (invalid === undefined) delete assets.integrity;
-        else assets.integrity = invalid;
+        manifests.get(rootUrl).modules.app.assets = { [key]: "obsolete" };
         const badManifest = await start(manifests);
-        assert.match(badManifest.errors[0]?.message, /Invalid or missing SHA-256 integrity/);
+        assert.match(badManifest.errors[0]?.message, new RegExp(`Manifest must not define assets\.${key}`));
         assert.equal(badManifest.imported, undefined);
     }
 
@@ -971,11 +970,11 @@ test("bootstrap enforces integrity structure and keeps Development free of publi
     });
     const result = await start(development);
     assert.deepEqual(result.errors, []);
-    assert.equal(result.config.modules.app.assets.integrity, undefined);
-    assert.equal(result.config.xshell.assets.integrity, undefined);
-    assert.ok(result.worker.message.payload.rules.every(rule => !Object.hasOwn(rule, "integrity")));
+    assert.equal(result.config.modules.app.assets.hash, undefined);
+    assert.equal(result.config.xshell.assets.hash, undefined);
+    assert.ok(result.worker.message.payload.rules.every(rule => !Object.hasOwn(rule, "hash")));
     development.get(manifestHref("app", "1.0.0", repositoryUrl, "dev")).modules.app.assets = { integrity: zipIntegrity };
-    assert.match((await start(development)).errors[0]?.message, /Development artifacts must omit integrity/);
+    assert.match((await start(development)).errors[0]?.message, /Manifest must not define assets\.integrity/);
     development.get(repositoryUrl).modules.app.versions["1.0.0"].files[0].hash = rawHash(manifestIntegrity);
     assert.match((await start(development)).errors[0]?.message, /Invalid published file size or SHA-256 hash/);
 });
@@ -983,7 +982,7 @@ test("bootstrap enforces integrity structure and keeps Development free of publi
 test("the shared manifest loader validates selected integrity before calling Fetch", async t => {
     const manifestUrl = manifestHref("app", "1.0.0");
     const hash = generationHash("app", "1.0.0");
-    const module = { name: "app", version: "1.0.0", hash, manifestUrl };
+    const module = { name: "app", version: "1.0.0", hash, manifestUrl, baseUrl: new URL("./", manifestUrl).href };
     const documents = application();
     const fetch = t.mock.method(globalThis, "fetch", async url => new Response(JSON.stringify(documents.get(url))));
     for (const invalid of [module, { ...module, files: fixtureFiles(fileEntry("/manifest.json", "sha256-AA==")) }]) {
@@ -1036,7 +1035,7 @@ test("bootstrap reports malformed roots, invalid assets and unresolved dependenc
     const cases = [
         [application(), { root: "module:bad/id:latest" }, /Invalid module reference/],
         [application({ dependencies: { missing: "module:missing:latest" } }), {}, /Cannot resolve module: module:missing:latest/],
-        [application({ assets: { url: "app:/assets" } }), {}, /Invalid assets\.url: app/],
+        [application({ assets: { url: "app:/assets" } }), {}, /Manifest must not define assets\.url/],
         [application({ assets: { path: "/forged" } }), {}, /must not define generated assets\.path/],
         [application({ hash: "" }), { environment: "Production" }, /Invalid generation directory: app@1.0.0/],
         [application({ controller: "../outside.js" }), {}, /Module URL escapes asset root/],
@@ -1061,8 +1060,8 @@ test("bootstrap reports malformed roots, invalid assets and unresolved dependenc
 test("mapping registration prevents startup on worker errors and reloads an uncontrolled page", async () => {
     const docs = application();
     for (const [reply, expected] of [
-        [{ type: "error", message: "Invalid mapping" }, /Invalid mapping/],
-        [{ type: "unexpected" }, /Unexpected Service Worker mapping registration response/],
+        [{ type: "error", mappingVersion: 2, message: "Invalid mapping" }, /Invalid mapping/],
+        [{ type: "unexpected", mappingVersion: 2 }, /Unexpected Service Worker mapping registration response/],
         [null, /Service Worker did not reply in time/]
     ]) {
         const { errors, imported, worker } = await start(docs, { reply });

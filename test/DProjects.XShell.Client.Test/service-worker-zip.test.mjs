@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { deflateRawSync } from "node:zlib";
 
-import { createZipWorker, obsoleteCacheName, packageUrl, verifiedCacheName, virtualRoot, zipIntegrity } from "./helpers/service-worker-zip.mjs";
+import { createZipWorker, obsoleteCacheName, packageUrl, verifiedCacheName, virtualRoot, zipHash, zipIntegrity } from "./helpers/service-worker-zip.mjs";
 
 function createWorker(options) {
     return createZipWorker({ archive: createArchive(), ...options });
@@ -228,7 +228,7 @@ test("concurrent requests isolate cache and loading promises for different diges
     let available = archive;
     const worker = createWorker({ async networkFetch() { return new Response(available); } });
     const other = virtualRoot + "-other";
-    await worker.register([{ src: virtualRoot, dst: packageUrl, integrity: firstDigest }, { src: other, dst: packageUrl, integrity: secondDigest }]);
+    await worker.register([{ src: virtualRoot, dst: packageUrl, hash: zipHash(archive) }, { src: other, dst: packageUrl, hash: zipHash(second) }]);
     const first = worker.request("pages/index.js"), mismatch = worker.request(other + "/pages/index.js");
     assert.deepEqual((await Promise.all([first, mismatch])).map(response => response.status), [200, 502]);
     assert.deepEqual(worker.requests.map(request => request.init.integrity).sort(), [firstDigest, secondDigest].sort());
@@ -297,7 +297,7 @@ test("the longest matching mapping remains authoritative when it is ZIP-backed",
     const worker = createWorker();
     await worker.register([
         { src: "https://example.test/app/_assets/orders", dst: "https://cdn.test/legacy/" },
-        { src: virtualRoot, dst: packageUrl, integrity: zipIntegrity(createArchive()) }
+        { src: virtualRoot, dst: packageUrl, hash: zipHash(createArchive()) }
     ]);
     const response = await worker.request("pages/index.js");
     assert.equal(await response.text(), "export default 'orders';");

@@ -46,7 +46,7 @@ repository can satisfy the request. The framework Bootstrap owns startup notices
 ## Host-to-framework handoff
 
 The host requires the selected framework's catalog entry to advertise `/bootstrap/index.js` in `files[]`. It loads that file relative to
-the generation's `baseUrl` and requires `bootstrapVersion = 3` and an async `start(context)` function. A missing artifact, failed load, or
+the generation's `baseUrl` and requires `bootstrapVersion = 4` and an async `start(context)` function. A missing artifact, failed load, or
 incompatible interface stops startup.
 
 The context carries application base path and URL, environment, parameters, host overrides, ordered repository metadata,
@@ -141,15 +141,15 @@ See [Artifact integrity](50-packaging.md#artifact-integrity) and [Hosting](40-ho
 For each selected generation, bootstrap adds effective metadata:
 
 - `configUrl`: the absolute selected manifest URL;
-- `assets.url`: the absolute physical directory or ZIP URL, resolved from authored `url:...` and defaulting to `url:./`;
-- `assets.integrity`: the production ZIP digest from the selected owning manifest, retained through composition;
+- `assets.url`: the physical directory from `baseUrl` in Development or the repository-advertised ZIP URL in Production;
+- `assets.hash`: the Production ZIP's lowercase hexadecimal SHA-256 from the selected repository file entry;
 - `assets.path`: `/_assets/<id>/<version>.dev` in Development or `/_assets/<id>/<version>.<hash>` otherwise; and
 - `files`: inventory paths normalized into that generation-qualified virtual namespace.
 
 The framework Bootstrap enforces the host-fixed effective virtual base `/_assets`. Production
 generations use the full 64-character lowercase hexadecimal SHA-256 hash from the selected version entry in the repository index. The published
 manifest must carry the same hash. The framework checks the advertised paths against the automatically published manifest, the Production ZIP,
-and the owning `package.publish` declaration. The catalog ZIP digest must match the verified manifest's `assets.integrity`. Development
+and the owning `package.publish` declaration. The repository is authoritative for the ZIP location and hash. Development
 generations advertise a directory with no ZIP. Each individually published Production file must match its canonical inventory size and hash.
 
 Before normalization and composition, Bootstrap excludes descriptor `package` metadata from its configuration copy.
@@ -188,7 +188,7 @@ or its tags are missing or invalid. Host parameters replace the effective root m
 After filling resolver rules, bootstrap generates one `xshell.serviceWorker.mappings` entry for the framework and one for every effective module.
 Production entries pair the physical `dst` URL with `integrity` from the verified owning manifest. Development directory entries omit `integrity`.
 It registers `<app.basePath>/sw.js`, waits for the worker to control the page, sends `registerMappings`, and waits up to five seconds for the
-acknowledgement from the controlling worker. Bootstrap requires `zipIntegrity: true` in the acknowledgement before runtime import.
+acknowledgement from the controlling worker. Bootstrap requires `mappingVersion: 2` in the acknowledgement before runtime import.
 A newly installed worker that does not yet control the page causes a reload. Reload after activation if an earlier worker is still controlling the tab.
 
 Immediately before generating those mappings, bootstrap applies the non-`app.*` `xshell:<path>` metadata to `config.xshell`. This occurs after the

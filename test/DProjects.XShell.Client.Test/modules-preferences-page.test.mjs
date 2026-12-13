@@ -333,13 +333,13 @@ test("Modules Preferences confirms installation once, stages the selected versio
     assert.equal(modules.resolveInstallation.mock.callCount(), 1);
     const candidate = { id: "addon", reference: exact, version: "1.0.0", repository: second,
         configUrl: new URL("addon/1.0.0/manifest.json", second.url).href, hash: "a".repeat(64),
-        integrity: "sha256-" + Buffer.alloc(32, 1).toString("base64") };
+        manifestHash: "01".repeat(32) };
     loaded.resolve(candidate);
     await installing;
     const { message } = confirm.mock.calls[0].arguments[0];
     assert.match(message, /addon 1\.0\.0 from second.*second\/index\.json.*execute.*reload/is);
     assert.ok(message.includes(candidate.hash));
-    assert.ok(message.includes(candidate.integrity));
+    assert.ok(message.includes(candidate.manifestHash));
     assert.ok(modules.resolveInstallation.mock.calls[0].arguments[1].signal instanceof AbortSignal);
     assert.deepEqual(modules.install.mock.calls[0].arguments, [exact, candidate]);
     assert.equal(globalThis.location.reload.mock.callCount(), 1);
@@ -408,7 +408,7 @@ test("Modules Preferences distinguishes root dependencies, explicit selections a
     assert.equal(confirm.mock.callCount(), 0);
     assert.equal(modules.uninstall.mock.callCount(), 0);
     await controller.changeSelection("required", false);
-    assert.match(confirm.mock.calls[0].arguments[0].message, /required 1\.0\.0.*continue loading.*exit safe mode/i);
+    assert.match(confirm.mock.calls[0].arguments[0].message, /required 1\.0\.0.*continue loading.*exit safe mode/is);
     assert.deepEqual(state.modules.find(module => module.id === "required").statuses, ["Required by application", "Active"]);
     await controller.changeSelection("missing", false);
     assert.match(confirm.mock.calls[1].arguments[0].message, /exit safe mode/i);

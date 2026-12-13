@@ -78,8 +78,8 @@ namespace DProjects.XShell.Services.Packaging {
                     var target = Path.Combine(repositoryPath, package.RelativeDirectory);
                     if (Directory.Exists(target)) {
                         var selected = previous?.Modules.GetValueOrDefault(package.Id)?.GetValueOrDefault(package.Version);
-                        var indexedManifest = selected != null && selected.Hash == package.Hash ? selected.Files[RepositoryIndexBuilder.ManifestPath] : null;
-                        var (manifestFile, zipFile) = await builder.ValidateExistingPackageAsync(target, package, indexedManifest, cancellationToken);
+                        var indexedEntry = selected?.Hash == package.Hash ? selected : null;
+                        var (manifestFile, zipFile) = await builder.ValidateExistingPackageAsync(target, package, indexedEntry, cancellationToken);
                         publishedPackages.Add(package with { ManifestFile = manifestFile, ZipFile = zipFile });
                         validatedPackages.Add(package.RelativeDirectory);
                         continue;

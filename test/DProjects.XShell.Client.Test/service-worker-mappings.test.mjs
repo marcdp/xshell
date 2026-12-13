@@ -142,7 +142,7 @@ function createWorker(storage = new Map(), options = {}) {
             let waiting;
             let reply;
             listeners.get("message")({
-                data: { type: "registerMappings", payload: { rules } },
+                data: { type: "registerMappings", mappingVersion: 2, payload: { rules } },
                 ports: [{ postMessage(message) { reply = clone(message); events.push(`reply:${message.type}`); } }],
                 waitUntil(promise) { waiting = promise; }
             });
@@ -168,14 +168,14 @@ function persistedRules(worker) {
     return worker.storage.get("state")?.rules || [];
 }
 
-test("ZIP mapping validation requires a canonical digest and forbids directory integrity", async () => {
+test("ZIP mapping validation requires a canonical digest and forbids directory package hashes", async () => {
     const worker = createWorker();
-    const integrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
-    const zip = rule("/_assets/orders/1.0.0.hash", "https://cdn.test/module.ZIP?version=1", { integrity });
+    const hash = "01".repeat(32);
+    const zip = rule("/_assets/orders/1.0.0.hash", "https://cdn.test/module.ZIP?version=1", { hash });
     const missing = { ...zip };
-    delete missing.integrity;
-    for (const invalid of [missing, { ...zip, integrity: null }, { ...zip, integrity: integrity.replace("sha256", "sha384") },
-        { ...zip, integrity: integrity.slice(0, -2) + "B=" }, { ...zip, integrity: "sha256-AA==" },
+    delete missing.hash;
+    for (const invalid of [missing, { ...zip, hash: null }, { ...zip, hash: "AB".repeat(32) },
+        { ...zip, hash: hash + "\n" }, { ...zip, hash: "sha256-AA==" },
         { ...zip, dst: "https://cdn.test/module/" }]) {
         assert.equal((await worker.register([invalid])).type, "error");
     }
@@ -186,13 +186,13 @@ test("ZIP mapping validation requires a canonical digest and forbids directory i
 });
 
 test("the schema upgrade clears only this worker's obsolete mapping record once", async () => {
-    const integrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
-    const obsolete = rule("/_assets/orders/1.0.0.hash", "https://cdn.test/obsolete.zip");
+    const hash = "01".repeat(32);
+    const obsolete = rule("/_assets/orders/1.0.0.hash", "https://cdn.test/obsolete.zip", { integrity: "sha256-" + Buffer.alloc(32, 1).toString("base64") });
     const directory = rule("/_assets/reports/1.0.0.dev", "https://cdn.test/reports/");
     const shared = createNamespacedIndexedDB();
     const state = { rules: [obsolete, directory] };
     const storage = new Map([["state", state], ["other", "preserve"]]);
-    shared.databases.set("app-xshell-sw", {version:1, stores:new Set(["state", "unrelated"]), records:storage});
+    shared.databases.set("app-xshell-sw", {version:2, stores:new Set(["state", "unrelated"]), records:storage});
     const otherStorage = new Map([["state", state]]);
     shared.databases.set("other-xshell-sw", {version:1, stores:new Set(["state"]), records:otherStorage});
 
@@ -202,10 +202,10 @@ test("the schema upgrade clears only this worker's obsolete mapping record once"
     assert.deepEqual([...storage], [["other", "preserve"]]);
     assert.equal(otherStorage.get("state"), state);
     assert.deepEqual([...shared.databases.get("app-xshell-sw").stores], ["state", "unrelated"]);
-    assert.deepEqual(shared.opens[0], {name:"app-xshell-sw", version:2});
+    assert.deepEqual(shared.opens[0], {name:"app-xshell-sw", version:3});
     assert.equal((await worker.register([obsolete])).type, "error");
 
-    const zip = { ...obsolete, dst: "https://cdn.test/module.zip", integrity };
+    const zip = rule(new URL(obsolete.src).pathname, "https://cdn.test/module.zip", { hash });
     assert.equal((await worker.register([zip, directory])).type, "registered");
     const restarted = createWorker(storage, shared);
     await restarted.fetch(directory.src + "/index.js");
@@ -215,14 +215,14 @@ test("the schema upgrade clears only this worker's obsolete mapping record once"
 });
 
 test("invalid persisted mappings cannot be used or repaired by registration", async () => {
-    const integrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
-    const zip = rule("/_assets/orders/1.0.0.hash", "https://cdn.test/module.zip", { integrity });
-    const directory = rule("/_assets/orders/1.0.0.dev", "https://cdn.test/orders/", { integrity });
+    const hash = "01".repeat(32);
+    const zip = rule("/_assets/orders/1.0.0.hash", "https://cdn.test/module.zip", { hash });
+    const directory = rule("/_assets/orders/1.0.0.dev", "https://cdn.test/orders/", { hash });
     for (const [invalid, error] of [
-        [[rule("/_assets/orders/1.0.0.hash", zip.dst)], /requires canonical SHA-256 integrity/],
-        [[{ ...zip, integrity: "sha256-invalid" }], /requires canonical SHA-256 integrity/],
-        [[directory], /must omit ZIP integrity/],
-        [[zip, { ...zip, integrity: "sha256-" + Buffer.alloc(32, 2).toString("base64") }], /different integrity/],
+        [[rule("/_assets/orders/1.0.0.hash", zip.dst)], /requires a lowercase hexadecimal SHA-256 hash/],
+        [[{ ...zip, hash: "sha256-invalid" }], /requires a lowercase hexadecimal SHA-256 hash/],
+        [[directory], /must omit the ZIP hash/],
+        [[zip, { ...zip, hash: "02".repeat(32) }], /different ZIP hash/],
         [[zip, { ...zip, dst: "https://cdn.test/other.zip" }], /cannot be remapped/]
     ]) {
         const worker = createWorker(new Map([["state", { rules: invalid }]]));
@@ -234,14 +234,14 @@ test("invalid persisted mappings cannot be used or repaired by registration", as
 });
 
 test("an integrity conflict after restart rejects the complete batch", async () => {
-    const integrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
-    const other = "sha256-" + Buffer.alloc(32, 2).toString("base64");
-    const zip = rule("/_assets/orders/1.0.0.hash", "https://cdn.test/module.zip", { integrity });
+    const hash = "01".repeat(32);
+    const other = "02".repeat(32);
+    const zip = rule("/_assets/orders/1.0.0.hash", "https://cdn.test/module.zip", { hash });
     const worker = createWorker();
     await worker.register([zip]);
     const restarted = createWorker(worker.storage);
-    const added = rule("/_assets/new/1.0.0.hash", zip.dst, { integrity });
-    assert.match((await restarted.register([added, { ...zip, integrity: other }])).message, /different integrity/);
+    const added = rule("/_assets/new/1.0.0.hash", zip.dst, { hash });
+    assert.match((await restarted.register([added, { ...zip, hash: other }])).message, /different ZIP hash/);
     assert.deepEqual(persistedRules(restarted), [zip]);
 });
 
@@ -250,12 +250,12 @@ test("mapping registration is additive, durable before acknowledgement, and idem
     const a = rule("/_assets/orders/1.4.0.aaa", "https://cdn.test/orders/1.4.0/");
     const b = rule("/_assets/orders/1.5.0.bbb", "https://cdn.test/orders/1.5.0/");
 
-    assert.deepEqual(await worker.register([a]), { type: "registered", zipIntegrity: true });
+    assert.deepEqual(await worker.register([a]), { type: "registered", mappingVersion: 2 });
     assert.deepEqual(worker.events, ["persist:1", "reply:registered"]);
-    assert.deepEqual(await worker.register([b]), { type: "registered", zipIntegrity: true });
+    assert.deepEqual(await worker.register([b]), { type: "registered", mappingVersion: 2 });
     assert.deepEqual(persistedRules(worker).map(item => item.src), [a.src, b.src]);
 
-    assert.deepEqual(await worker.register([{ ...a, src: a.src + "/", name: "different diagnostics" }]), { type: "registered", zipIntegrity: true });
+    assert.deepEqual(await worker.register([{ ...a, src: a.src + "/", name: "different diagnostics" }]), { type: "registered", mappingVersion: 2 });
     assert.equal(persistedRules(worker).length, 2);
     assert.equal(persistedRules(worker)[0].name, undefined);
 });
@@ -358,8 +358,8 @@ test("concurrent registrations are serialized and persist their union", async ()
     const b = rule("/_assets/reports/2.0.0.bbb", "https://cdn.test/reports/2.0.0/");
 
     const [aReply, bReply] = await Promise.all([worker.register([a]), worker.register([b])]);
-    assert.deepEqual(aReply, { type: "registered", zipIntegrity: true });
-    assert.deepEqual(bReply, { type: "registered", zipIntegrity: true });
+    assert.deepEqual(aReply, { type: "registered", mappingVersion: 2 });
+    assert.deepEqual(bReply, { type: "registered", mappingVersion: 2 });
     assert.deepEqual(new Set(persistedRules(worker).map(item => item.src)), new Set([a.src, b.src]));
 });
 

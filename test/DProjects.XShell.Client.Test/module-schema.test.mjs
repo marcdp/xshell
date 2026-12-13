@@ -86,16 +86,16 @@ test("effective configuration rejects descriptor package metadata at both owners
 
 test("effective configuration validates optional ZIP integrity for modules and the framework", () => {
     const config = configuration(moduleDefinition());
-    const integrity = "sha256-" + "A".repeat(43) + "=";
+    const hash = "a".repeat(64);
     for (const assets of [config.xshell.assets, config.modules.test.assets]) {
-        assets.integrity = integrity;
+        assets.hash = hash;
         const valid = validator.validate(config);
         assert.equal(valid.valid, true, JSON.stringify(valid.errors));
-        for (const invalid of ["sha256-AA==", integrity.slice(0, -2) + "B=", "", null]) {
-            assets.integrity = invalid;
+        for (const invalid of ["sha256-AA==", "A".repeat(64), "", null]) {
+            assets.hash = invalid;
             assert.equal(validator.validate(config).valid, false, JSON.stringify(invalid));
         }
-        delete assets.integrity;
+        delete assets.hash;
     }
 });
 
@@ -491,13 +491,13 @@ test("effective schema requires generated serviceWorker mappings and validates t
 
     // Expanded directories omit integrity, while ZIP destinations require the complete digest.
     const mapping = config.xshell.serviceWorker.mappings[0];
-    mapping.integrity = "sha256-" + Buffer.alloc(32).toString("base64");
+    mapping.hash = "0".repeat(64);
     assert.equal(validator.validate(config).valid, false);
     mapping.dst = "https://cdn.test/module.ZIP";
     assert.equal(validator.validate(config).valid, true);
-    mapping.integrity = "sha256-AA==";
+    mapping.hash = "sha256-AA==";
     assert.equal(validator.validate(config).valid, false);
-    delete mapping.integrity;
+    delete mapping.hash;
     assert.equal(validator.validate(config).valid, false);
 });
 

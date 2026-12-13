@@ -41,7 +41,7 @@ Production sizes are non-negative safe integers and hashes are complete lowercas
 metadata values. Paths are unique and resolve within the selected generation directory.
 
 Every entry lists `/manifest.json` and the files declared by the owning manifest's `package.publish`. Production also lists
-`/module.zip`, whose hash represents the same digest as the manifest's `assets.integrity`. The repository inventory describes directly
+`/module.zip`, whose location, size, and hash are supplied by the catalog. The repository inventory describes directly
 accessible files. The [manifest inventory](module.md) describes canonical resources. Browser consumers convert individual file hashes
 to padded Base64 SRI when calling native integrity APIs.
 

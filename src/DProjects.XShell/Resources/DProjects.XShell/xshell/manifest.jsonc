@@ -16,8 +16,7 @@
             "publish": ["/bootstrap/index.js"]
         },
         "assets": {
-            "basePath": "app:/_assets",
-            "url": "url:./"
+            "basePath": "app:/_assets"
         },
         
         // resolver

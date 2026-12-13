@@ -123,7 +123,7 @@
         "basePath": {"type": "string", "pattern": "^/", "description": "Normalized application-relative root of the virtual asset namespace. (e.g. /_assets)"},
         "path": {"type": "string", "pattern": "^/", "description": "Application-root-relative generation-qualified virtual path for XShell assets."},
         "url": {"type": "string", "format": "uri", "description": "Fully qualified absolute physical URL of the directory or package containing XShell assets."},
-        "integrity": {"$ref": "./module.schema.json#/$defs/moduleAssets/properties/integrity"}
+        "hash": {"$ref": "./module.schema.json#/$defs/moduleAssets/properties/hash"}
       },
       "additionalProperties": false,
       "description": "Effective XShell asset addressing."
@@ -143,14 +143,14 @@
       "properties": {
         "src": {"type": "string", "format": "uri", "minLength": 1, "description": "Absolute browser URL of a virtual generation path."},
         "dst": {"type": "string", "format": "uri", "minLength": 1, "description": "Normalized physical assets URL."},
-        "integrity": {"$ref": "./module.schema.json#/$defs/moduleAssets/properties/integrity"},
+        "hash": {"$ref": "./module.schema.json#/$defs/moduleAssets/properties/hash"},
         "version": {"type": "string", "description": "Version of the XShell framework or module."},
         "name": {"type": "string", "description": "XShell framework or module identifier."},
         "exceptions": {"type": "array", "items": {"type": "string", "format": "uri"}, "description": "Configuration document URLs retained as mapping metadata."}
       },
       "if": {"properties": {"dst": {"pattern": "^https?://[^/?#]+/[^?#]*\\.[zZ][iI][pP](?:[?#]|$)"}}},
-      "then": {"required": ["integrity"]},
-      "else": {"not": {"required": ["integrity"]}},
+      "then": {"required": ["hash"]},
+      "else": {"not": {"required": ["hash"]}},
       "additionalProperties": false
     },
     "xshellUi": {

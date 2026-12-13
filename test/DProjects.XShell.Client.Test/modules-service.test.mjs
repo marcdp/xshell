@@ -116,7 +116,7 @@ test("Modules requires fresh confirmation when the generation directory or manif
     const modules = new Modules({ config, moduleSelection: createModuleSelection(config) });
     const candidate = await modules.resolveInstallation("addon");
     assert.equal(candidate.hash, hash);
-    assert.equal(candidate.integrity, integrity);
+    assert.equal(candidate.manifestHash, rawHash(integrity));
 
     for (const change of [{ baseUrl: `addon/1.0.0.${"b".repeat(64)}/` }, { files: [physicalFile("/manifest.json", "sha256-" + Buffer.alloc(32, 2).toString("base64")), current.files[1]] }]) {
         versions["1.0.0"] = { ...current, ...change };
@@ -154,7 +154,7 @@ test("Modules inspects only the requested repository descriptor and its indexed 
     const repository = { id: "packages", url: "https://packages.test/index.json" };
     const manifestUrl = "https://packages.test/addon/1.0.0.dev/manifest.json";
     const dependencies = { x: "module:x:latest" };
-    const definition = { label: "Add-on", version: "1.0.0", assets: { url: "url:./module.zip" }, files: [{ path: "/index.js", size: 12 }] };
+    const definition = { label: "Add-on", version: "1.0.0", files: [{ path: "/index.js", size: 12 }] };
     const responses = new Map([
         [repository.url, { modules: { addon: { versions: {
             "1.0.0": generation("addon/1.0.0", dependencies), "2.0.0": generation("addon/2.0.0")
@@ -171,7 +171,7 @@ test("Modules inspects only the requested repository descriptor and its indexed 
     const modules = services.resolve("modules");
     const request = new AbortController();
     assert.deepEqual(await modules.getRepositoryModule("addon", { version: "1.0.0", signal: request.signal }), {
-        definition, dependencies, repository, repositoryPosition: 0, assetsUrl: "https://packages.test/addon/1.0.0.dev/module.zip", configUrl: manifestUrl
+        definition, dependencies, repository, repositoryPosition: 0, assetsUrl: "https://packages.test/addon/1.0.0.dev/", configUrl: manifestUrl
     });
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [repository.url, manifestUrl]);
     assert.ok(fetch.mock.calls.every(call => call.arguments[1].signal === request.signal));
@@ -269,7 +269,7 @@ test("Modules inspects the chosen repository generation without fallback and kee
             missing: { versions: { "1.0.0": generation("missing/1.0.0") } } } }],
         [second.url, { id: first.id, label: "Secondary now", modules: { addon: { versions: { "1.0.0": production } } } }],
         [firstManifest, { modules: { addon: { version: "2.0.0" } } }],
-        [secondManifest, { modules: { addon: { version: "1.0.0", hash, label: "Alternate add-on", assets: { integrity } } } }]
+        [secondManifest, { modules: { addon: { version: "1.0.0", hash, label: "Alternate add-on" } } }]
     ]);
     production.files[0].size = Buffer.byteLength(JSON.stringify(responses.get(secondManifest)));
     const fetch = t.mock.method(globalThis, "fetch", async url => {

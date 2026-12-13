@@ -9,13 +9,14 @@ const scopeInnerPath = scopePathname.replace(/^\/+|\/+$/g, "");
 const SCOPE_PREFIX = scopeInnerPath ? `/${scopeInnerPath}/` : "/";
 const DB_PREFIX = scopeInnerPath ? scopeInnerPath.split("/").map(segment => segment ? encodeURIComponent(segment).replaceAll("-", "%2D") : "%2F").join("-") : "";
 const DB_NAME = DB_PREFIX ? `${DB_PREFIX}-xshell-sw` : "xshell-sw";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
+const MAPPING_VERSION = 2;
 const STORE_NAME = "state";
-// Match the complete SHA-256 digest and the canonical Base64 padding bits.
-const PACKAGE_INTEGRITY_PATTERN = /^sha256-[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
+// Match the complete lowercase hexadecimal SHA-256 digest.
+const PACKAGE_HASH_PATTERN = /^[0-9a-f]{64}(?![\s\S])/;
 
-function hasPackageIntegrity(value) {
-    return typeof value === "string" && PACKAGE_INTEGRITY_PATTERN.test(value);
+function hasPackageHash(value) {
+    return typeof value === "string" && PACKAGE_HASH_PATTERN.test(value);
 }
 
 // resolve MIME type from a resource path
@@ -94,7 +95,7 @@ class ZipHandler {
             const zipUrl = new URL(rule.dst, self.location.origin);
             zipUrl.hash = "";
 
-            const zip = await this._load(zipUrl.href, rule.integrity, rule.src);
+            const zip = await this._load(zipUrl.href, rule.hash, rule.src);
             const entry = zip.entries.get(entryName);
             if (!entry) return new Response(null, { status: 404, statusText: "Not Found" });
 
@@ -112,10 +113,10 @@ class ZipHandler {
     }
 
     // methods private
-    async _load(url, integrity, src) {
+    async _load(url, hash, src) {
         // Share one verified package load per physical URL and expected digest.
-        if (!hasPackageIntegrity(integrity)) throw new Error("ZIP mapping requires canonical SHA-256 integrity.");
-        const key = new URL("?" + new URLSearchParams({ url, integrity }), self.registration.scope).href;
+        if (!hasPackageHash(hash)) throw new Error("ZIP mapping requires a lowercase hexadecimal SHA-256 hash.");
+        const key = new URL("?" + new URLSearchParams({ url, hash }), self.registration.scope).href;
         if (this._promises.has(key)) return this._promises.get(key);
 
         const promise = (async () => {
@@ -126,7 +127,7 @@ class ZipHandler {
                 const cached = await cache.match(key);
                 if (cached) {
                     try {
-                        return await this._readCachedPackage(cached, integrity);
+                        return await this._readCachedPackage(cached, hash);
                     } catch (error) {
                         console.warn(`sw: Cached ZIP rejected for '${src}' at '${url}'`, error);
                         await cache.delete(key);
@@ -139,7 +140,8 @@ class ZipHandler {
             // Native Fetch verifies network and HTTP-cache responses before ZIP parsing or Cache Storage writes.
             let downloaded;
             try {
-                downloaded = await fetch(url, { integrity });
+                const digest = hash.match(/../g).map(byte => parseInt(byte, 16));
+                downloaded = await fetch(url, { integrity: "sha256-" + btoa(String.fromCharCode(...digest)) });
             } catch (error) {
                 throw new Error("Integrity-protected ZIP fetch failed.", { cause: error });
             }
@@ -165,12 +167,12 @@ class ZipHandler {
         }
     }
 
-    async _readCachedPackage(response, integrity) {
+    async _readCachedPackage(response, hash) {
         // Cache Storage does not enforce Fetch integrity on a stored response.
         if (!response.ok) throw new Error(`Cached ZIP response was unsuccessful (HTTP ${response.status}).`);
         const bytes = new Uint8Array(await response.arrayBuffer());
         const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-        if (`sha256-${btoa(String.fromCharCode(...digest))}` !== integrity) throw new Error("Cached ZIP bytes do not match the expected SHA-256 digest.");
+        if (Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("") !== hash) throw new Error("Cached ZIP bytes do not match the expected SHA-256 digest.");
         return this._parse(bytes);
     }
 
@@ -581,15 +583,18 @@ function normalizeRule(rule) {
     src.hash = "";
     src.pathname = src.pathname.replace(/\/+$/, "") || "/";
 
-    // Keep only the routing fields and require integrity for every ZIP.
+    // Keep only the routing fields and require a hash for every ZIP.
     const zip = assetHandlers.some(handler => handler.canHandle(rule.dst));
-    if (zip && !hasPackageIntegrity(rule.integrity)) {
-        throw new Error(`ZIP mapping '${src.href}' requires canonical SHA-256 integrity.`);
+    if (zip && !hasPackageHash(rule.hash)) {
+        throw new Error(`ZIP mapping '${src.href}' requires a lowercase hexadecimal SHA-256 hash.`);
     }
-    if (!zip && Object.hasOwn(rule, "integrity")) {
-        throw new Error(`Directory mapping '${src.href}' must omit ZIP integrity.`);
+    if (Object.hasOwn(rule, "integrity")) {
+        throw new Error(`Mapping '${src.href}' uses obsolete SRI integrity metadata.`);
     }
-    return zip ? { src: src.href, dst: rule.dst, integrity: rule.integrity } : { src: src.href, dst: rule.dst };
+    if (!zip && Object.hasOwn(rule, "hash")) {
+        throw new Error(`Directory mapping '${src.href}' must omit the ZIP hash.`);
+    }
+    return zip ? { src: src.href, dst: rule.dst, hash: rule.hash } : { src: src.href, dst: rule.dst };
 }
 
 // validate both restored and incoming mappings with the same immutable ownership rules
@@ -604,8 +609,8 @@ function mergeMappings(rulesBySrc, rules) {
             if (registeredRule.dst !== incomingRule.dst) {
                 throw new Error(`Service Worker mapping '${incomingRule.src}' is already registered to '${registeredRule.dst}' and cannot be remapped to '${incomingRule.dst}'.`);
             }
-            if (registeredRule.integrity !== incomingRule.integrity) {
-                throw new Error(`Service Worker mapping '${incomingRule.src}' already has different integrity metadata.`);
+            if (registeredRule.hash !== incomingRule.hash) {
+                throw new Error(`Service Worker mapping '${incomingRule.src}' already has a different ZIP hash.`);
             }
             continue;
         }
@@ -663,16 +668,21 @@ self.addEventListener("message", event => {
 
         // reject unsupported Service Worker message types
         if (event.data?.type !== "registerMappings") {
-            port?.postMessage({ type: "error", message: `Unsupported Service Worker message '${event.data?.type}'.` });
+            port?.postMessage({ type: "error", mappingVersion: MAPPING_VERSION, message: `Unsupported Service Worker message '${event.data?.type}'.` });
+            return;
+        }
+
+        if (event.data.mappingVersion !== MAPPING_VERSION) {
+            port?.postMessage({ type: "error", mappingVersion: MAPPING_VERSION, message: "Incompatible Service Worker mapping protocol. Reload with the matching XShell Bootstrap." });
             return;
         }
 
         // register mappings and acknowledge completion
         try {
             await enqueueMappingRegistration(event.data.payload?.rules);
-            port?.postMessage({ type: "registered", zipIntegrity: true });
+            port?.postMessage({ type: "registered", mappingVersion: MAPPING_VERSION });
         } catch (error) {
-            port?.postMessage({ type: "error", message: error?.message || String(error) });
+            port?.postMessage({ type: "error", mappingVersion: MAPPING_VERSION, message: error?.message || String(error) });
         }
     })());
 });

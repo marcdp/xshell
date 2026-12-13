@@ -24,7 +24,7 @@ const sri = bytes => "sha256-" + createHash("sha256").update(bytes).digest("base
 const rawHash = integrity => Buffer.from(integrity.slice(7), "base64").toString("hex");
 const physicalFile = (entry, path) => entry.files.find(file => file.path === path);
 const fileMetadata = (path, bytes) => ({ path, size: Buffer.byteLength(bytes), hash: sha256(bytes) });
-const packageCacheKey = (base, url, integrity) => new URL("?" + new URLSearchParams({url, integrity}), base).href;
+const packageCacheKey = (base, url, hash) => new URL("?" + new URLSearchParams({url, hash}), base).href;
 const {manifests, catalog: developmentCatalog, developmentPage} = await readJson(expectedPath);
 const chartSeries = ["area", "scatter", "bubble", "pie", "doughnut", "candlestick", "ohlc", "range-area", "boxplot", "histogram", "radar", "polar-bars", "polar-scatter", "gauge", "heatmap",
     "treemap", "sunburst", "tree", "sankey", "network"];
@@ -43,7 +43,8 @@ async function findCachedZip(page, url) {
         for (const name of (await caches.keys()).filter(name => name.startsWith("xshell-sw-verified-packages"))) {
             const cache = await caches.open(name);
             for (const key of await cache.keys()) {
-                if (new URL(key.url).searchParams.get("url") === ${JSON.stringify(url)}) return (await cache.match(key))?.ok;
+                const params = new URL(key.url).searchParams;
+                if (params.get("url") === ${JSON.stringify(url)} && params.has("hash")) return (await cache.match(key))?.ok;
             }
         }
         return false;
@@ -194,8 +195,11 @@ async function verifyRepository() {
         assert.deepEqual((await readdir(directory, {recursive: true})).map(path => path.replaceAll("\\", "/")).sort(), [...layout].sort());
         assert.equal(owner.version, module.Version);
         assert.equal(owner.hash, hash);
-        assert.equal(owner.assets.url, "url:./module.zip");
-        assert.equal(owner.assets.integrity, sri(archive));
+        assert.equal(owner.assets?.url, undefined);
+        assert.equal(owner.assets?.integrity, undefined);
+        assert.equal(owner.assets?.hash, undefined);
+        if (id === "xshell") assert.equal(owner.assets.basePath, "app:/_assets");
+        else assert.equal(owner.assets, undefined);
         assert.deepEqual(physicalFile(entry, "/module.zip"), fileMetadata("/module.zip", archive));
         assert.deepEqual(Object.entries(owner.dependencies ?? {}), dependencies);
         const worker = createZipWorker({archive});
@@ -257,7 +261,7 @@ async function verifyRepository() {
             assert.equal(manifest.xshell?.resolver?.component, undefined);
             assert.equal(owner.resolver?.component, undefined);
         }
-        packages.set(id, {entry, hash, manifestPath, archivePath, zipIntegrity: owner.assets.integrity, version: module.Version});
+        packages.set(id, {entry, hash, manifestPath, archivePath, zipHash: physicalFile(entry, "/module.zip").hash, version: module.Version});
     }
     return {files, packages};
 }
@@ -1740,7 +1744,7 @@ async function runHostedCookbook({packed = false} = {}) {
             assert.equal(config.app.environment, packed ? "Production" : "Development");
             assertPhysicalBootstrap(page, config);
             if (tempScenario) {
-                if (packed) assert.ok(config.xshell.assets.integrity);
+                if (packed) assert.ok(config.xshell.assets.hash);
                 else assert.match(config.xshell.assets.path, /\.dev$/);
                 await verifyTempProviders(page, address + config.xshell.assets.path + "/xshell.js", tempMounts);
                 assertBrowserHealthy(page);
@@ -1748,8 +1752,8 @@ async function runHostedCookbook({packed = false} = {}) {
                 return;
             }
             assert.match(config.xshell.assets.path, /\.dev$/);
-            assert.equal(config.xshell.assets.integrity, undefined);
-            assert.equal(config.modules["x-demo"].assets.integrity, undefined);
+            assert.equal(config.xshell.assets.hash, undefined);
+            assert.equal(config.modules["x-demo"].assets.hash, undefined);
 
             if (filesystemScenario) {
                 // Exercise the HTTP provider loaded through the development bootstrap against the native filesystem endpoint.
@@ -1776,7 +1780,7 @@ async function runHostedCookbook({packed = false} = {}) {
                 assert.match(root.assets.path, /\.dev$/);
                 assert.equal(new URL(chart.configUrl).origin, productionOrigin);
                 assert.match(chart.hash, /^[0-9a-f]{64}$/);
-                assert.match(chart.assets.integrity, /^sha256-/);
+                assert.match(chart.assets.hash, /^[0-9a-f]{64}$/);
                 const manifestPath = join(directory, "x-demo", "manifest.jsonc");
                 const authored = await readFile(manifestPath, "utf8");
                 const label = "Reloaded Development Cookbook";
@@ -2683,10 +2687,10 @@ async function verifyZipIntegrity(packages) {
     const asset = (mount, id, info, path) => `${mount}_assets/${id}/${info.version}.${info.hash}/${path}`;
     const status = (page, url) => page.evaluate(`fetch(${JSON.stringify(url)}).then(response => response.status)`);
     const rootZip = archiveUrl(app, root), frameworkZip = archiveUrl(app, framework);
-    const rootKey = packageCacheKey(base, rootZip, root.zipIntegrity), frameworkKey = packageCacheKey(base, frameworkZip, framework.zipIntegrity);
+    const rootKey = packageCacheKey(base, rootZip, root.zipHash), frameworkKey = packageCacheKey(base, frameworkZip, framework.zipHash);
     const rootResource = asset(base, "x-demo", root, "pages/index.js");
     const catalogPath = join(repository, "index.json"), catalogBytes = await readFile(catalogPath);
-    const wrongDigest = sri("different archive bytes");
+    const wrongDigest = fileMetadata("/module.zip", "different archive bytes").hash;
 
     // Keep manifests cryptographically valid while independently changing ZIP bytes or the expected ZIP digest.
     for (const [name, id, info, cross] of [
@@ -2697,23 +2701,19 @@ async function verifyZipIntegrity(packages) {
         const mount = `${app}${site.prefix}/`, physical = cross ? origin(repoServer) : app;
         const zipUrl = archiveUrl(physical, info);
         const resource = asset(mount, id, info, id === "xshell" ? "xshell.js" : "pages/index.js");
-        const archive = await readFile(info.archivePath), manifest = await readFile(info.manifestPath);
+        const archive = await readFile(info.archivePath);
         const before = countDownloads(zipUrl);
         try {
             if (name === "modified") await writeFile(info.archivePath, Buffer.concat([archive, Buffer.from("modified")]));
             if (name === "swapped") await writeFile(info.archivePath, await readFile(alternate.archivePath));
             if (name === "wrong-digest" || name === "invalid-structure") {
-                const document = JSON.parse(manifest), catalog = JSON.parse(catalogBytes);
+                const catalog = JSON.parse(catalogBytes);
                 const invalid = Buffer.from("This is not a ZIP file");
                 if (name === "invalid-structure") await writeFile(info.archivePath, invalid);
-                document.modules[id].assets.integrity = name === "wrong-digest" ? wrongDigest : sri(invalid);
-                const published = JSON.stringify(document);
-                await writeFile(info.manifestPath, published);
                 const entry = catalog.modules[id].versions[info.version];
-                Object.assign(physicalFile(entry, "/manifest.json"), fileMetadata("/manifest.json", published));
                 const zip = physicalFile(entry, "/module.zip");
-                zip.hash = rawHash(document.modules[id].assets.integrity);
-                if (name === "invalid-structure") zip.size = invalid.byteLength;
+                if (name === "wrong-digest") zip.hash = wrongDigest;
+                else Object.assign(zip, fileMetadata("/module.zip", invalid));
                 await writeFile(catalogPath, JSON.stringify(catalog));
             }
             await withChromiumPage(join(workspace, "profile-zip-" + name), async page => {
@@ -2730,7 +2730,6 @@ async function verifyZipIntegrity(packages) {
             });
         } finally {
             await writeFile(info.archivePath, archive);
-            await writeFile(info.manifestPath, manifest);
             await writeFile(catalogPath, catalogBytes);
         }
     }
@@ -2744,7 +2743,7 @@ async function verifyZipIntegrity(packages) {
         await cache.put(${JSON.stringify(rootKey)}, wrongArchive);
     })()`);
     const rootMapping = page => page.evaluate(`new Promise((resolve, reject) => {
-        const request = indexedDB.open("apps-demo-xshell-sw", 2);
+        const request = indexedDB.open("apps-demo-xshell-sw", 3);
         request.onerror = () => reject(request.error);
         request.onsuccess = () => {
             const db = request.result;
@@ -2760,28 +2759,55 @@ async function verifyZipIntegrity(packages) {
         assert.equal(await status(page, rootResource), 200);
     };
     await withChromiumPage(profile, async page => {
-        // Seed an obsolete registry and a valid URL-only cached ZIP before the real worker is installed.
+        // Seed obsolete SRI mappings and cache keys before installing the updated worker.
         const catalogUrl = app + "/repository/index.json";
         await page.send("Page.navigate", {url: catalogUrl});
         await waitFor(page, `location.href === ${JSON.stringify(catalogUrl)}`, "The repository fixture did not load");
+        const workerPath = join(workspace, site.name, "sw.js");
+        const workerScript = await readFile(workerPath);
+        const workerUrl = base + "sw.js";
+        const installWorker = update => page.evaluate(`(async () => {
+            const registration = await navigator.serviceWorker.register(${JSON.stringify(workerUrl)}, {scope:${JSON.stringify(base)}});
+            if (${update}) await registration.update();
+            const worker = registration.installing ?? registration.waiting ?? registration.active;
+            if (!worker) throw new Error("Missing Service Worker");
+            if (worker.state !== "activated") await new Promise((resolve, reject) => {
+                worker.addEventListener("statechange", () => {
+                    if (worker.state === "activated") resolve();
+                    if (worker.state === "redundant") reject(new Error("Service Worker failed to activate"));
+                });
+            });
+        })()`);
+        try {
+            await writeFile(workerPath,
+                'self.addEventListener("install", event => event.waitUntil(self.skipWaiting()));');
+            await installWorker(false);
+        } finally {
+            await writeFile(workerPath, workerScript);
+        }
         await page.evaluate(`(async () => {
             const obsolete = await caches.open("xshell-sw-packages-apps-demo");
-            await obsolete.put(${JSON.stringify(rootZip)}, await fetch(${JSON.stringify(rootZip)}));
+            const bytes = await fetch(${JSON.stringify(rootZip)});
+            await obsolete.put(${JSON.stringify(rootZip)}, bytes.clone());
+            const legacyKey = new URL("?" + new URLSearchParams({url:${JSON.stringify(rootZip)},
+                integrity:${JSON.stringify("sha256-" + Buffer.from(root.zipHash, "hex").toString("base64"))}}), ${JSON.stringify(base)});
+            await (await caches.open(${JSON.stringify(cacheName)})).put(legacyKey.href, bytes);
             await new Promise((resolve, reject) => {
-                const request = indexedDB.open("apps-demo-xshell-sw", 1);
+                const request = indexedDB.open("apps-demo-xshell-sw", 2);
                 request.onupgradeneeded = () => request.result.createObjectStore("state").put({
-                    rules: [{src:${JSON.stringify(rootResource.slice(0, -"/pages/index.js".length))}, dst:"https://obsolete.invalid/module.zip"}]
+                    rules: [{src:${JSON.stringify(rootResource.slice(0, -"/pages/index.js".length))}, dst:"https://obsolete.invalid/module.zip", integrity:${JSON.stringify("sha256-" + Buffer.from(root.zipHash, "hex").toString("base64"))}}]
                 }, "state");
                 request.onsuccess = () => { request.result.close(); resolve(); };
                 request.onerror = () => reject(request.error);
             });
         })()`);
+        await installWorker(true);
         const before = countDownloads(rootZip);
         const started = performance.now();
         await open(page);
         console.log(`Cold prefixed production startup: ${Math.round(performance.now() - started)} ms`);
-        assert.equal((await rootMapping(page)).integrity, root.zipIntegrity);
-        assert.equal(countDownloads(rootZip), before + 1, "The worker consulted the obsolete URL-only cache");
+        assert.equal((await rootMapping(page)).hash, root.zipHash);
+        assert.equal(countDownloads(rootZip), before + 1, "The worker reused an obsolete cache entry");
         assert.equal(await page.evaluate('caches.has("xshell-sw-packages-apps-demo")'), true, "An ambiguous cache name was removed");
     });
     const loaded = countDownloads(rootZip);
@@ -2790,7 +2816,7 @@ async function verifyZipIntegrity(packages) {
         const started = performance.now();
         await open(page);
         console.log(`Warm prefixed production startup after browser restart: ${Math.round(performance.now() - started)} ms`);
-        assert.equal((await rootMapping(page)).integrity, root.zipIntegrity);
+        assert.equal((await rootMapping(page)).hash, root.zipHash);
         assert.equal(await findCachedZip(page, rootZip), true);
         assert.equal(countDownloads(rootZip), loaded, "The valid current-format ZIP was downloaded again after restart");
         await corruptCache(page);
@@ -2800,8 +2826,8 @@ async function verifyZipIntegrity(packages) {
         assert.equal(countDownloads(rootZip), loaded + 1, "A corrupt cached ZIP was not recovered exactly once");
         const repaired = await page.evaluate(`caches.match(${JSON.stringify(rootKey)}, {cacheName: ${JSON.stringify(cacheName)}})
             .then(response => response.arrayBuffer()).then(bytes => crypto.subtle.digest("SHA-256", bytes))
-            .then(digest => "sha256-" + btoa(String.fromCharCode(...new Uint8Array(digest))))`);
-        assert.equal(repaired, root.zipIntegrity);
+            .then(digest => Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join(""))`);
+        assert.equal(repaired, root.zipHash);
         assert.equal(await findCachedZip(page, frameworkZip), true);
         await corruptCache(page);
     });
@@ -2885,14 +2911,14 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
             assert.equal(definition.hash, info.hash);
             assert.equal(definition.assets.path, assets(id, info).slice(prefix.length));
             assert.equal(definition.assets.url, zipUrl(id, info));
-            assert.equal(definition.assets.integrity, info.zipIntegrity);
+            assert.equal(definition.assets.hash, info.zipHash);
             assert.equal(definition.configUrl, `${packageOrigin}/repository/${info.entry.baseUrl}manifest.json`);
             assert.ok(countDownloads(definition.configUrl), definition.configUrl);
             assert.equal(countDownloads(`${packageOrigin}/repository/${id}/index.json`), 0, id);
             const mapping = config.xshell.serviceWorker.mappings.find(rule => rule.name === id);
             assert.equal(mapping.src, app + assets(id, info));
             assert.equal(mapping.dst, zipUrl(id, info));
-            assert.equal(mapping.integrity, info.zipIntegrity);
+            assert.equal(mapping.hash, info.zipHash);
         }
         const virtualRequests = () => page.events.filter(event => event.method === "Network.responseReceived")
             .map(event => event.params.response).filter(response => response.url.startsWith(base + "/_assets/"));

@@ -641,21 +641,16 @@ namespace DProjects.XShell.Test {
         [Theory]
         [InlineData("demo")]
         [InlineData("xshell")]
-        public async Task DevelopmentManifest_OmitsAuthoredArtifactIntegrity(string moduleId) {
-            // Verify that development manifest omits authored artifact integrity.
+        public async Task DevelopmentManifest_RejectsAuthoredPhysicalAssets(string moduleId) {
+            // Reject physical artifact overrides before generating the Development manifest.
             using var workspace = new TemporaryDirectory();
             const string definition = """{ "version": "0.9.0", "assets": { "url": "url:./", "integrity": "stale" } }""";
             var source = moduleId == "xshell" ? $$"""{ "xshell": {{definition}} }""" : $$"""{ "modules": { "demo": {{definition}} } }""";
             workspace.Write($"resources/{moduleId}/manifest.jsonc", source);
-            workspace.Write($"resources/{moduleId}/example.txt", "development resource");
 
-            var response = await SendAsync(workspace.PathFor("resources"), $"/_repositories/{moduleId}/0.9.0.dev/manifest.json");
-            Assert.Equal(200, response.StatusCode);
-            using var manifest = JsonDocument.Parse(response.Text);
-            var owner = moduleId == "xshell" ? manifest.RootElement.GetProperty("xshell") : manifest.RootElement.GetProperty("modules").GetProperty("demo");
-            Assert.Equal("url:./", owner.GetProperty("assets").GetProperty("url").GetString());
-            Assert.False(owner.GetProperty("assets").TryGetProperty("integrity", out _));
-            Assert.Contains(owner.GetProperty("files").EnumerateArray(), file => file.GetProperty("path").GetString() == "/example.txt");
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await SendAsync(workspace.PathFor("resources"), $"/_repositories/{moduleId}/0.9.0.dev/manifest.json"));
+            Assert.Contains("cannot define assets.url", exception.Message);
         }
         [Theory]
         [InlineData("/providers/logger-console.js", "LoggerConsole")]

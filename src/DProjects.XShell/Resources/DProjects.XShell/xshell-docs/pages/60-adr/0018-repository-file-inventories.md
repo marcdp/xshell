@@ -2,7 +2,8 @@
 
 ## Status
 
-Implemented. Supersedes the catalog dictionary and version 2 handoff in [ADR-0017](0017-repository-published-artifacts.md).
+Implemented. The inventory contract remains current. The handoff version and manifest ZIP metadata described here are superseded by
+[ADR-0019](0019-repository-owned-physical-assets.md). Supersedes the catalog dictionary and version 2 handoff in [ADR-0017](0017-repository-published-artifacts.md).
 
 ## Decision
 
