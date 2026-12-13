@@ -173,14 +173,14 @@ async function verifyRepository() {
             files: entry.files.filter(file => file.path !== "/module.zip").map(({path}) => ({ path, size: null, hash: null })) });
         assert.deepEqual(Object.entries(dev[module.Version].dependencies), dependencies);
         const directory = join(repository, id, `${module.Version}.${hash}`);
-        const manifestPath = join(directory, "index.json");
+        const moduleIndexPath = join(directory, "index.json");
         const archivePath = join(directory, "module.zip");
-        files.push(manifestPath, archivePath);
-        const manifestBytes = await readFile(manifestPath);
+        files.push(moduleIndexPath, archivePath);
+        const indexBytes = await readFile(moduleIndexPath);
         const archive = await readFile(archivePath);
         assert.deepEqual(Object.keys(entry), ["baseUrl", "dependencies", "files"]);
-        assert.deepEqual(physicalFile(entry, "/index.json"), fileMetadata("/index.json", manifestBytes));
-        const manifest = JSON.parse(manifestBytes);
+        assert.deepEqual(physicalFile(entry, "/index.json"), fileMetadata("/index.json", indexBytes));
+        const manifest = JSON.parse(indexBytes);
         const owner = manifest;
         assert.equal(owner.id, id);
         const published = new Set(owner.package?.publish ?? []);
@@ -262,7 +262,7 @@ async function verifyRepository() {
             assert.equal(manifest.xshell?.resolver?.component, undefined);
             assert.equal(owner.resolver?.component, undefined);
         }
-        packages.set(id, {entry, hash, manifestPath, archivePath, zipHash: physicalFile(entry, "/module.zip").hash, version: module.Version});
+        packages.set(id, {entry, hash, moduleIndexPath, archivePath, zipHash: physicalFile(entry, "/module.zip").hash, version: module.Version});
     }
     return {files, packages};
 }
@@ -1694,7 +1694,7 @@ async function runHostedCookbook({packed = false} = {}) {
     const filesystemScenario = scenario === "development-filesystem";
     const tempScenario = scenario === "development-temp" || scenario === "production-temp";
     const tempMounts = {default: "/temp", large: "/temp-large"};
-    const mixed = scenario === "manifest-integrity";
+    const mixed = scenario === "module-index-integrity";
     const directory = mixed ? join(workspace, "development-resources") : resources;
     const repositories = ["/repository/index.json"];
     const productionOrigin = mixed ? origin(repoServer) : localhostOrigin(repoServer);
@@ -1782,11 +1782,11 @@ async function runHostedCookbook({packed = false} = {}) {
                 assert.equal(new URL(chart.configUrl).origin, productionOrigin);
                 assert.match(chart.hash, /^[0-9a-f]{64}$/);
                 assert.match(chart.assets.hash, /^[0-9a-f]{64}$/);
-                const manifestPath = join(directory, "x-demo", "index.jsonc");
-                const authored = await readFile(manifestPath, "utf8");
+                const moduleIndexPath = join(directory, "x-demo", "index.jsonc");
+                const authored = await readFile(moduleIndexPath, "utf8");
                 const label = "Reloaded Development Cookbook";
                 assert.ok(authored.includes(JSON.stringify(root.label)));
-                await writeFile(manifestPath, authored.replace(JSON.stringify(root.label), JSON.stringify(label)));
+                await writeFile(moduleIndexPath, authored.replace(JSON.stringify(root.label), JSON.stringify(label)));
                 await page.evaluate("window.beforeManifestReload = true");
                 await page.send("Page.reload");
                 await waitFor(page, `!window.beforeManifestReload && (${domMatches})("p", ${JSON.stringify(home)}) && document.querySelector("x-page")?.layout === "main"`,
@@ -1829,7 +1829,7 @@ async function runHostedCookbook({packed = false} = {}) {
         if (host.exitCode === null) host.kill();
         await stopped;
     }
-    if (mixed) console.log("Verified manifest integrity with mixed Production and Development repositories");
+    if (mixed) console.log("Verified module index integrity with mixed Production and Development repositories");
     else if (scenario !== "charts" && !filesystemScenario) console.log("Verified development browser hosting with Vault SharedWorker");
 }
 
@@ -2566,7 +2566,7 @@ async function verifyBootstrapIntegrity(packages, firefox = false) {
     }
 }
 
-async function verifyManifestIntegrity(packages) {
+async function verifyModuleIndexIntegrity(packages) {
     // Exercise native Fetch with generated manifests and the real bootstrap at a prefixed mount.
     site = {name: "prefix", prefix: "/apps/demo"};
     const app = localhostOrigin(appServer), base = app + site.prefix;
@@ -2592,7 +2592,7 @@ async function verifyManifestIntegrity(packages) {
         // Advertise the same immutable URL from two catalogs with independently selected digests.
         await writeAlternate(wrongDigest);
         await writeFile(htmlPath, html.replace("</head>", `<meta name="xshell:app.repository" content="/repository/${optionalId}/index.json"></head>`));
-        cacheableManifest = optional.manifestPath;
+        cacheableManifest = optional.moduleIndexPath;
         await withChromiumPage(join(workspace, "profile-manifest-inspection"), async page => {
             await page.send("Page.navigate", {url: base + "/"});
             await waitForPage(page, home);
@@ -2632,42 +2632,42 @@ async function verifyManifestIntegrity(packages) {
             ["content", "x-demo", false], ["whitespace", "xshell", false], ["digest", "x-chart", true], ["semantic", "x-demo", false]
         ]) {
             site = cross ? {name: "cross", prefix: ""} : {name: "prefix", prefix: "/apps/demo"};
-            const {entry, manifestPath, version} = packages.get(id);
-            const original = await readFile(manifestPath);
-            const manifestUrl = `${cross ? origin(repoServer) : app}/repository/${entry.baseUrl}index.json`;
+            const {entry, moduleIndexPath, version} = packages.get(id);
+            const original = await readFile(moduleIndexPath);
+            const indexUrl = `${cross ? origin(repoServer) : app}/repository/${entry.baseUrl}index.json`;
             const navigation = app + site.prefix + `/?integrity-test=${name}`;
-            const downloads = countDownloads(manifestUrl);
+            const downloads = countDownloads(indexUrl);
             const events = page.events.length;
             try {
-                if (name === "whitespace") await writeFile(manifestPath, Buffer.concat([original, Buffer.from("\n ")]));
+                if (name === "whitespace") await writeFile(moduleIndexPath, Buffer.concat([original, Buffer.from("\n ")]));
                 else if (name === "digest") await updateDigest(id, wrongDigest);
                 else {
                     const manifest = JSON.parse(original);
                     if (name === "semantic") manifest.version = "99.0.0";
                     else manifest.label += " (changed)";
                     const bytes = JSON.stringify(manifest);
-                    await writeFile(manifestPath, bytes);
+                    await writeFile(moduleIndexPath, bytes);
                     if (name === "semantic") await updateDigest(id, sri(bytes), Buffer.byteLength(bytes));
                 }
                 await page.send("Page.navigate", {url: navigation});
                 await waitFor(page, `location.href === ${JSON.stringify(navigation)} &&
                     document.querySelector("main h1")?.textContent === "Application failed to start"`, `Bootstrap accepted ${name} fixture`);
-                const message = name === "semantic" ? `Module index identity or version does not match the repository selection: ${manifestUrl}` : `Cannot fetch module index: ${id}@${version} (${manifestUrl})`;
+                const message = name === "semantic" ? `Module index identity or version does not match the repository selection: ${indexUrl}` : `Cannot fetch module index: ${id}@${version} (${indexUrl})`;
                 assert.equal(await page.evaluate('document.querySelector("main pre").textContent'), message);
-                assert.equal(countDownloads(manifestUrl), downloads + 1, `${name} scenario retried or skipped the manifest`);
+                assert.equal(countDownloads(indexUrl), downloads + 1, `${name} scenario retried or skipped the manifest`);
                 if (id === "xshell") {
-                    const bootstrapUrl = new URL("bootstrap/index.js", manifestUrl).href;
+                    const bootstrapUrl = new URL("bootstrap/index.js", indexUrl).href;
                     const eventsSinceNavigation = page.events.slice(events);
                     const bootstrap = eventsSinceNavigation.findIndex(({method, params}) =>
                         method === "Network.responseReceived" && params.response.url === bootstrapUrl);
                     const descriptor = eventsSinceNavigation.findIndex(({method, params}) =>
-                        method === "Network.requestWillBeSent" && params.request.url === manifestUrl);
+                        method === "Network.requestWillBeSent" && params.request.url === indexUrl);
                     assert.ok(bootstrap >= 0 && descriptor > bootstrap, "The framework manifest must follow Bootstrap loading.");
                 }
                 assert.ok(!page.events.slice(events).some(({method, params}) =>
                     method === "Runtime.consoleAPICalled" && params.args[0]?.value === "bootstrap: xshell: init"));
             } finally {
-                await writeFile(manifestPath, original);
+                await writeFile(moduleIndexPath, original);
                 await writeFile(catalogPath, originalCatalog);
             }
         }
@@ -2677,7 +2677,7 @@ async function verifyManifestIntegrity(packages) {
         await waitForPage(page, home);
         assert.equal(new URL((await effectiveConfig(page)).modules["x-chart"].configUrl).origin, origin(repoServer));
     });
-    console.log("Verified native manifest integrity for startup and inspection, including cached and cross-origin responses");
+    console.log("Verified native module index integrity for startup and inspection, including cached and cross-origin responses");
 }
 
 async function verifyZipIntegrity(packages) {
@@ -2966,7 +2966,7 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
 
         if (name === "root") {
             // Publish a changed resource at the same version and reload the same Chromium profile.
-            const original = await snapshot([first.manifestPath, first.archivePath]);
+            const original = await snapshot([first.moduleIndexPath, first.archivePath]);
             const copy = join(workspace, "changed", "x-demo");
             await cp(join(resources, "x-demo"), copy, {recursive: true});
             const file = join(copy, "pages", "index.js");
@@ -2983,7 +2983,7 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
             const updated = (await readJson(join(repository, "index.json"))).modules["x-demo"].versions[first.version];
             const updatedHash = updated.baseUrl.split("/").at(-2).slice(first.version.length + 1);
             assert.notEqual(updatedHash, first.hash);
-            assert.deepEqual(await snapshot([first.manifestPath, first.archivePath]), original);
+            assert.deepEqual(await snapshot([first.moduleIndexPath, first.archivePath]), original);
             const next = {...first, entry: updated, hash: updatedHash};
             const physicalPath = "/repository/" + updated.baseUrl + compiledPath;
             publishedResources.set(physicalPath, join(repository, physicalPath.slice("/repository/".length)));
@@ -3009,12 +3009,12 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
             assert.equal(countDownloads(firstZip), 1);
 
             // Reselect the historical generation and render it from its existing cache entry.
-            assert.deepEqual(await pack(join(resources, "x-demo"), "--keep-generations"), [first.manifestPath]);
+            assert.deepEqual(await pack(join(resources, "x-demo"), "--keep-generations"), [first.moduleIndexPath]);
             await page.send("Page.reload");
             await waitForPage(page, home);
             assert.equal((await effectiveConfig(page)).modules["x-demo"].assets.path, assets("x-demo", first));
             assert.equal(countDownloads(firstZip), 1);
-            assert.deepEqual(await snapshot([first.manifestPath, first.archivePath]), original);
+            assert.deepEqual(await snapshot([first.moduleIndexPath, first.archivePath]), original);
             assertBrowserHealthy(page);
             console.log("Verified catalog replacement, historical generation reuse and reload from ZIPs");
         }
@@ -3063,7 +3063,7 @@ async function runPackedScenarios() {
     // Verify packaging and the scenario's browser behavior through the same repository servers.
     const first = await pack(resources);
     const {files, packages} = await verifyRepository();
-    assert.deepEqual(first, [...packages.keys()].sort().map(id => packages.get(id).manifestPath));
+    assert.deepEqual(first, [...packages.keys()].sort().map(id => packages.get(id).moduleIndexPath));
     const original = await snapshot(files);
     assert.deepEqual(await pack(resources), first);
     assert.deepEqual(await snapshot(files), original);
@@ -3072,8 +3072,8 @@ async function runPackedScenarios() {
         await runHostedCookbook({packed: true});
     } else if (scenario === "zip-integrity") {
         await verifyZipIntegrity(packages);
-    } else if (scenario === "manifest-integrity") {
-        await verifyManifestIntegrity(packages);
+    } else if (scenario === "module-index-integrity") {
+        await verifyModuleIndexIntegrity(packages);
         await runHostedCookbook();
     } else if (scenario === "charts") {
         await verifyPackedCharts(packages, "root", "");

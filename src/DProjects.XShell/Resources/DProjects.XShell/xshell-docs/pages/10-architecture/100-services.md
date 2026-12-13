@@ -235,7 +235,7 @@ registration nor the mere presence of `init()` triggers initialization.
 
 An implementation can optionally declare `static initializationDependencies = ["profiles"]`, using exact, case-sensitive service
 registration names without surrounding whitespace. Registration captures and checks the declaration without resolving any dependencies.
-It is not a public service contract, manifest field, or substitute for constructor injection: declare constructor dependencies separately
+It is not a public service contract, module index field, or substitute for constructor injection: declare constructor dependencies separately
 when the consumer needs their instances.
 
 An explicit `initialize(name)` checks the reachable declared graph before starting initialization, then waits for the named dependencies
@@ -394,9 +394,9 @@ registry. Calls to the selection methods reject with a host-capability error.
 | `getInstalledModules()` | Frozen exact references from browser storage. Returns the pending selection when present. |
 | `getAvailableModules(options?)` | `{ modules, loadedRepositories, failedRepositories }`. Each available entry has `id`, `repository`, and the `url` of its first catalog. Uses catalog indexes only and accepts `options.signal`. |
 | `getRepository(position, options?)` | Reads one catalog at a zero-based position in `config.app.repositories`. Returns the configured `id` and `position`, normalized index `url`, current metadata, and advertised `modules`. Each module has `id`, catalog `url`, the latest stable `version` or `null`, and its resolved `manifestUrl` or `null`. Reads only the catalog. Accepts `options.signal`. |
-| `getRepositoryModule(id, options?)` | Returns `{ definition, dependencies, repository, repositoryPosition, assetsUrl, configUrl }` after loading the selected manifest and verifying its digest for production. Accepts an exact stable `options.version` (defaults to latest) and `options.signal`. A zero-based `options.repositoryPosition` scopes the selection to that repository. Omit it to use normal precedence. |
+| `getRepositoryModule(id, options?)` | Returns `{ definition, dependencies, repository, repositoryPosition, assetsUrl, configUrl }` after loading the selected module index and verifying its digest for production. Accepts an exact stable `options.version` (defaults to latest) and `options.signal`. A zero-based `options.repositoryPosition` scopes the selection to that repository. Omit it to use normal precedence. |
 | `resolveInstallation(id, options?)` | Returns `{ id, reference, version, repository, configUrl, hash, manifestHash? }` for the highest stable version in the first configured repository that supplies one. `manifestHash` is the hexadecimal hash from the repository inventory. Development omits it. Accepts `options.signal`. |
-| `install(reference, candidate?)` | Validates an exact reference and stages its addition. A confirmed candidate must still match the module, version, repository, manifest URL, generation hash and expected manifest hash. |
+| `install(reference, candidate?)` | Validates an exact reference and stages its addition. A confirmed candidate must still match the module, version, repository, module index URL, generation hash and expected module index hash. |
 | `uninstall(id)` | Stages removal of an explicit reference by ID, including a reference to a required module. Safe mode can edit an existing pending selection. |
 
 The two changes stage browser storage for the next normal startup. The caller reloads to apply a normal change or exits safe mode after making

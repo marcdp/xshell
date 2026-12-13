@@ -9,7 +9,7 @@ import MenusContract from "../../src/DProjects.XShell/Resources/DProjects.XShell
 import Modules from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/modules.js";
 import ModulesContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/modules.json" with { type: "json" };
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
-import { mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
+import { composeModuleIndexes, normalizeConfiguration } from "./helpers/module-index-composition.mjs";
 
 function context(definitions, selections = {}, defaultArea = Object.keys(selections)[0] ?? null) {
     const config = { app: { baseUrl: "https://example.test/" }, modules: {}, xshell: { assets: { basePath: "/_assets" } } };
@@ -106,8 +106,8 @@ test("module controller startup can read global menus and register a source befo
 test("manifests extend nested named definitions and Areas contextualize reusable slots independently", () => {
     const framework = { name: "xshell", manifest: { xshell: { resolver: { esm: { xshell: { src: "/xshell.js" } } } } } };
     const contribution = (name, definitions, dependencies = {}) => {
-        const module = { name, dependencies, assetsPath: "/_assets/" + name, manifestUrl: "https://example.test/" + name + "/index.json" };
-        module.manifest = normalizeManifest({ modules: { [name]: {} }, xshell: { services: { menus: { options: { definitions } } } } }, module);
+        const module = { name, dependencies, assetsPath: "/_assets/" + name, indexUrl: "https://example.test/" + name + "/index.json" };
+        module.manifest = normalizeConfiguration({ modules: { [name]: {} }, xshell: { services: { menus: { options: { definitions } } } } }, module);
         return module;
     };
     const base = contribution("base", {
@@ -123,7 +123,7 @@ test("manifests extend nested named definitions and Areas contextualize reusable
         ] }] },
         shortcuts: { label: "Actions" }
     }, { base: "1.0.0" });
-    const effective = mergeManifests([app, framework, base], app).xshell.services.menus.options;
+    const effective = composeModuleIndexes([app, framework, base], app).xshell.services.menus.options;
     const original = structuredClone(effective.definitions);
     const { areas, menus } = context(effective.definitions, {
         main: { prefix: "main", menus: { navigation: "tools" } },

@@ -37,19 +37,23 @@ xshell pack ./resources ./repository --keep-generations
 ```
 
 When the source is a module directory with an owning `index.json` or `index.jsonc`, Pack builds that module. For a repository source, Pack checks its immediate children
-for manifests and skips directories without one, such as `bootstrap`. Pack rejects ambiguous or invalid manifests, duplicate module IDs, and empty
-sources. A manifest in a directory named `xshell` is classified as the framework descriptor.
+for module indexes and skips directories without one, such as `bootstrap`. Pack rejects ambiguous or invalid module indexes, duplicate module IDs, and empty
+sources. The framework index uses the reserved `xshell` identifier and source directory.
+
+The root reserves `/index.json` for the automatic module index and `/module.zip` for the automatic Production archive. The authored name
+`/index.jsonc` and the obsolete names `/manifest.json` and `/manifest.jsonc` are also reserved. `package.publish` cannot declare any of these names
+or use them as a root directory prefix, regardless of case. Nested paths such as `/data/index.json` and `/data/manifest.jsonc` are ordinary resources.
 
 The `PackageBuilder` service stages each source, compiles normal-module JavaScript, HTML and CSS, and preserves framework resources as authored.
 It enriches the owning descriptor's inventory and hashes the sorted canonical paths and bytes with SHA-256. The deterministic ZIP contains the
-canonical manifest and every packaged resource. The repository root holds the discovery index.
+canonical module index and every packaged resource. The repository root holds the discovery index.
 
 The optional [`package.publish` declaration](../50-specifications/module.md#package-publication) selects files to publish individually alongside
 `index.json` and `module.zip`. Pack uses the same contract for ordinary modules and XShell. Each selected file retains its exact path relative
 to the generation directory and contains the same canonical bytes as its ZIP entry. When compilation turns an HTML resource into JavaScript,
-declare the generated `.js` path. Without selected files, the immutable generation still contains exactly the manifest and ZIP.
+declare the generated `.js` path. Without selected files, the immutable generation still contains exactly the module index and ZIP.
 
-The XShell descriptor declares `xshell.package.publish: ["/bootstrap/index.js"]`. The versioned Bootstrap is published at
+The XShell descriptor declares `package.publish: ["/bootstrap/index.js"]` at its root. The versioned Bootstrap is published at
 `xshell/<version>.<hash>/bootstrap/index.js` and remains in the ZIP. Development serves the file through the ordinary
 `xshell/<version>.dev/bootstrap/index.js` repository route. The host discovers both through the selected catalog entry.
 
@@ -65,9 +69,9 @@ repository/
             └── logo.svg
 ```
 
-The repository inventory records the physical manifest and ZIP. Each published manifest keeps its authored dependency requirements
+The repository inventory records the physical module index and ZIP. Each published module index keeps its authored dependency requirements
 and configuration contributions. Pack builds only the discovered sources, so including XShell requires an explicit XShell source. Pack manages
-staging and reports each resulting manifest path. The destination-independent builder produces complete staged packages, and the repository
+staging and reports each resulting module index path. The destination-independent builder produces complete staged packages, and the repository
 publisher installs packages and commits the catalog.
 
 ### Temporary storage and recovery
@@ -78,14 +82,14 @@ After reading the catalog, it recovers the reserved `.<repository>.pack.tmp` sib
 The workspace location leaves canonical generation hashes and artifact integrity unchanged.
 
 After resolving immutable generation reuse and validating the catalog's selections, Pack copies completed packages for new generations into
-the sibling staging directory. File copying works across filesystems and drives. Pack verifies the manifest and ZIP integrity digests and
+the sibling staging directory. File copying works across filesystems and drives. Pack verifies the module index and ZIP integrity digests and
 compares each separately published file with its ZIP entry before installing any new generation. It then moves the validated directories
 into the repository on the same filesystem and atomically publishes the catalog. Use an ordinary repository directory on the same filesystem
 as its reserved sibling. Reused generations keep their original bytes.
 
-The next publication recovers partial package copies and a temporary `index.json` in the reserved sibling. Pack finishes copying the manifest
+The next publication recovers partial package copies and a temporary `index.json` in the reserved sibling. Pack finishes copying the module index
 before copying separately published files, so recovery can recognize declared files and their directories even if a copy is incomplete.
-A partial manifest is recoverable when only base artifact paths exist. Pack rejects redirected paths and unexpected entries so they can be
+A partial module index is recoverable when only base artifact paths exist. Pack rejects redirected paths and unexpected entries so they can be
 inspected safely. Earlier GUID-based temporary files and directories require manual handling. On success,
 failure, or cooperative cancellation, Pack attempts
 to remove its own temporary directories before releasing the lock. Cleanup errors are warnings and preserve the original publication outcome.
@@ -95,19 +99,19 @@ Each Pack execution owns only its current workspace.
 ### Artifact integrity
 
 The generation `hash` encodes the complete SHA-256 digest as 64 lowercase hexadecimal characters. The hashing inputs remain the sorted canonical
-package-relative paths and file contents, including the canonical manifest, with their lengths encoded before their bytes. Archive compression
+package-relative paths and file contents, including the canonical module index, with their lengths encoded before their bytes. Archive compression
 and timestamps can change ZIP bytes independently of the generation identity. Changes to `package.publish` affect the hash through the
-canonical manifest. Resource content changes affect it through the canonical files. External copies add no extra hashing inputs.
+canonical module index. Resource content changes affect it through the canonical files. External copies add no extra hashing inputs.
 Each `files[].hash` still describes a single resource.
 
-Pack stages and compiles the resources, writes the canonical manifest and inventory, computes the generation hash, then creates the ZIP and validates
-its canonical content. It records the exact sizes and hashes of the physical ZIP and external manifest in the root catalog. The manifest describes
+Pack stages and compiles the resources, writes the canonical module index and inventory, computes the generation hash, then creates the ZIP and validates
+its canonical content. It records the exact sizes and hashes of the physical ZIP and external module index in the root catalog. The module index describes
 configuration and canonical resources. It carries no physical package URL or digest.
 
 All XShell-owned SHA-256 fields use 64 lowercase hexadecimal characters. Browser consumers convert the digest bytes to padded Base64 with the
 `sha256-` prefix only when calling native integrity APIs.
 
-A trusted catalog anchors verification of the published manifest and ZIP. Bootstrap verifies the external production manifest with native Fetch before
+A trusted catalog anchors verification of the published module index and ZIP. Bootstrap verifies the external production module index with native Fetch before
 parsing it. It passes the selected ZIP URL and expected digest to the Service Worker, which verifies network ZIP responses with Fetch and cached
 ZIP bytes with Web Crypto before applying its ZIP format checks. Successful verification establishes consistency with the trusted index. The index,
 repository operator, package publisher, host bootstrap scripts and arbitrary same-origin code are outside that verification.
@@ -118,7 +122,7 @@ Production Bootstrap module preloading checks the advertised script digest befor
 See [Bootstrap](10-bootstrap.md#host-to-framework-handoff).
 
 Both environments publish dependencies in declaration order. Bootstrap traverses that order when composing configuration, so the owning
-dependency map retains its declaration order in canonical and published manifests and in the metadata returned by the package builder. Other JSON
+dependency map retains its declaration order in canonical and published module indexes and in the metadata returned by the package builder. Other JSON
 object keys are still sorted for canonical hashing. A package produced by an earlier Pack that sorted its dependency map can now have a new hash
 for the same authored source. Use `--keep-generations` to keep the earlier generation available.
 
@@ -159,7 +163,7 @@ Production advertises every independently accessible artifact in the generation 
 computed archive digest and checks the installed
 bytes before reusing a generation or retaining a selection in a new catalog.
 
-The same Development entry uses `"baseUrl": "xshell/1.0.0.dev/"` and lists the manifest and Bootstrap with null sizes and hashes.
+The same Development entry uses `"baseUrl": "xshell/1.0.0.dev/"` and lists the module index and Bootstrap with null sizes and hashes.
 Its directory-backed generation omits the ZIP. Both generated file names are reserved in `package.publish`. Canonical artifact paths
 start with `/` and resolve within the generation directory. Use decoded path names with their exact case. The validator rejects
 percent-encoded octets, traversal, and ambiguous path names.
@@ -167,7 +171,7 @@ percent-encoded octets, traversal, and ambiguous path names.
 Browser Bootstrap accepts a relative generation directory resolved against the catalog or an absolute HTTP(S) directory. Its URL must end
 in a slash and have no credentials, query, or fragment. The final segment starts with the complete version key followed by a dot and
 either `dev` or a 64-character lowercase hexadecimal hash. Pack validates the exact local layout
-`<module-id>/<version>.<hash>/`. The Production manifest's hash must match the directory hash. The generation hash also qualifies
+`<module-id>/<version>.<hash>/`. The Production module index's hash must match the directory hash. The generation hash also qualifies
 `/_assets/<module-id>/<version>.<hash>`. Each Production file records its exact byte size and hash independently of that generation identity. The catalog sorts the files by ordinal path.
 
 Generated indexes include the `id`, `label`, `description`, `author`, `website`, and `icon` strings, which default to empty strings.
@@ -188,12 +192,12 @@ versions and replaces the selection when a published version gets a new hash. Re
 the catalog write when the serialized contents match. Pack rejects duplicate incoming selections and conflicting metadata for an identical hash.
 
 Pack holds an exclusive lock on a stable sibling file such as `.repository.pack.lock` from catalog read through cleanup. It validates the existing
-index and builds incoming packages. For an incoming generation already on disk, Pack checks the published manifest against any indexed digest
-for that generation and compares its logical metadata with the staged manifest. It checks indexed ZIP bytes and the canonical archive identity.
-For unindexed generations it validates the layout, manifest, archive, and individual copies before adopting their physical sizes and hashes. The merged
-catalog uses the metadata of the artifacts that stay on disk, preserving their bytes and the manifest build timestamp.
+index and builds incoming packages. For an incoming generation already on disk, Pack checks the published module index against any indexed digest
+for that generation and compares its logical metadata with the staged module index. It checks indexed ZIP bytes and the canonical archive identity.
+For unindexed generations it validates the layout, module index, archive, and individual copies before adopting their physical sizes and hashes. The merged
+catalog uses the metadata of the artifacts that stay on disk, preserving their bytes and the module index build timestamp.
 
-Before installation, Pack checks previously indexed manifests and ZIPs against the catalog sizes and hashes. It verifies the canonical archive
+Before installation, Pack checks previously indexed module indexes and ZIPs against the catalog sizes and hashes. It verifies the canonical archive
 identity independently and compares separately published bytes for any selected generation that declares external files.
 Pack rejects missing or undeclared artifacts, unexpected directories, redirections, and mismatched copies. It leaves damaged generations in place.
 
@@ -229,10 +233,10 @@ Bootstrap version 5. The canonical rename and new bytes produce new generation i
 stay immutable. Repository catalogs advertising `/manifest.json` require regeneration.
 
 
-Manifests that embed physical asset URLs or ZIP digests are incompatible with repository-owned physical assets. Repack from the original sources into a
+Module indexes that embed physical asset URLs or ZIP digests are incompatible with repository-owned physical assets. Repack from the original sources into a
 fresh destination. Remove authored physical asset overrides and deploy the new repository at a fresh URL or mount. An unchanged canonical package can
-keep the same generation name while its external manifest bytes and catalog digest change. Reusing the old immutable URL can therefore return stale
-manifest bytes from browser or intermediary caches. Deploy the matching host and framework together and reload after the new worker activates.
+keep the same generation name while its external module index bytes and catalog digest change. Reusing the old immutable URL can therefore return stale
+module index bytes from browser or intermediary caches. Deploy the matching host and framework together and reload after the new worker activates.
 
 Repositories with the legacy `published` dictionary or older `url`, `hash`, or `integrity` version-entry properties require a new catalog. Pack rejects incompatible catalogs
 and preserves their selections and artifacts. Build into a fresh destination and pack every required version from its corresponding source
@@ -264,7 +268,7 @@ endpoints, including Temp uploads and hosted filesystems.
 ## Authoring rules that remain valid
 
 Modules and the framework may be authored as `index.json` or `index.jsonc`. The host or Pack supplies the generated `files`, `hash`,
-`builtAt`, `configUrl`, and `assets.path` fields as applicable. Physical manifests disallow `assets.url`, `assets.integrity`, and `assets.hash`. Bootstrap
+`builtAt`, `configUrl`, and `assets.path` fields as applicable. Physical module indexes disallow `assets.url`, `assets.integrity`, and `assets.hash`. Bootstrap
 generates the effective `assets.url` and Production `assets.hash` from repository discovery. The owning module index carries its inventory at the root, including for XShell.
 
 See [Bootstrap](10-bootstrap.md), [Hosting](40-hosting.md), [Modules](30-modules.md), and [Service Worker](110-service-worker.md).

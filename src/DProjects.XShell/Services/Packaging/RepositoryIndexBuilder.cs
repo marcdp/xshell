@@ -36,9 +36,9 @@ namespace DProjects.XShell.Services.Packaging {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!ModuleIds.IsValid(Path.GetFileName(directory)) || isContained?.Invoke(directory) == false) continue;
 
-                var manifest = ModuleIndex.FindIndex(directory);
-                if (manifest == null || isContained?.Invoke(manifest) == false) continue;
-                var info = await ModuleIndex.ReadIndexAsync(manifest, cancellationToken);
+                var moduleIndex = ModuleIndex.FindIndex(directory);
+                if (moduleIndex == null || isContained?.Invoke(moduleIndex) == false) continue;
+                var info = await ModuleIndex.ReadIndexAsync(moduleIndex, cancellationToken);
                 var files = info.PublishedFiles.Select(path => "/" + path).Append(ModuleIndexPath)
                     .ToDictionary(path => path, path => new RepositoryFile(path, null, null), StringComparer.Ordinal);
                 modules.Add(info.Module, new(StringComparer.Ordinal) { [info.Version] = new("dev", info.Dependencies, files) });
@@ -106,13 +106,15 @@ namespace DProjects.XShell.Services.Packaging {
                                 throw new InvalidOperationException($"{versionContext} file entries must contain only path, size and hash.");
                             }
                             var path = RequireProperty(file, "path", JsonValueKind.String, versionContext).GetString()!;
+                            if (path.StartsWith('/') && PackagePublication.IsLegacyDescriptorName(path[1..].Split('/')[0])) {
+                                throw new InvalidOperationException(LegacyIndexError);
+                            }
                             var fileHash = RequireProperty(file, "hash", JsonValueKind.String, versionContext).GetString();
                             var declaredSize = RequireProperty(file, "size", JsonValueKind.Number, versionContext);
                             if (!declaredSize.TryGetInt64(out var size) || !IsValidFileSize(size) || !IsValidGenerationHash(fileHash) ||
-                                (path != ArchivePath && !PackagePublication.IsArtifactPath(path))) {
+                                !PackagePublication.IsArtifactPath(path)) {
                                 throw new InvalidOperationException($"{versionContext} contains invalid published file metadata for '{path}'.");
                             }
-                            if (path.Equals("/manifest.json", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException(LegacyIndexError);
                             if (!files.TryAdd(path, new RepositoryFile(path, size, fileHash))) {
                                 throw new InvalidOperationException($"{versionContext} contains duplicate file path '{path}'.");
                             }
@@ -146,7 +148,7 @@ namespace DProjects.XShell.Services.Packaging {
 
                 var files = new Dictionary<string, RepositoryFile>(StringComparer.Ordinal);
                 foreach (var file in package.PublishedInventory.Append(package.ModuleIndexFile).Append(package.ZipFile)) {
-                    if ((file.Path != ArchivePath && !PackagePublication.IsArtifactPath(file.Path)) ||
+                    if (!PackagePublication.IsArtifactPath(file.Path) ||
                         !IsValidFileSize(file.Size) || !IsValidGenerationHash(file.Hash) ||
                         !files.TryAdd(file.Path, new RepositoryFile(file.Path, file.Size, file.Hash))) {
                         throw new InvalidOperationException($"{context} contains invalid or duplicate file metadata for '{file.Path}'.");

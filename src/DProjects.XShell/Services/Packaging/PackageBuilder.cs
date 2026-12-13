@@ -20,7 +20,7 @@ namespace DProjects.XShell.Services.Packaging {
         public string RelativeDirectory => Path.Combine(Id, $"{Version}.{Hash}");
     }
 
-    // Builds immutable module generations and verifies their manifests and archives.
+    // Builds immutable module generations and verifies their module indexes and archives.
     internal sealed class PackageBuilder {
 
         // fields
@@ -92,12 +92,12 @@ namespace DProjects.XShell.Services.Packaging {
                 throw new InvalidOperationException($"Generated ZIP for '{module.Id}' does not match its package hash.");
             }
 
-            // Record physical ZIP metadata and write the external manifest.
+            // Record physical ZIP metadata and write the external module index.
             var zipFile = await FilesIndexer.ReadFileAsync(zipPath, RepositoryIndexBuilder.ArchivePath, cancellationToken);
             owner["hash"] = hash;
             owner["builtAt"] = UtcTimestamp();
-            var manifestBytes = Encoding.UTF8.GetBytes(owner.ToJsonString(JsonOptions));
-            await File.WriteAllBytesAsync(Path.Combine(packageDirectory, ModuleIndexFileNames.Json), manifestBytes, cancellationToken);
+            var indexBytes = Encoding.UTF8.GetBytes(owner.ToJsonString(JsonOptions));
+            await File.WriteAllBytesAsync(Path.Combine(packageDirectory, ModuleIndexFileNames.Json), indexBytes, cancellationToken);
 
             // Publish additional physical copies of the same files that went into the ZIP.
             foreach (var file in module.PublishedFiles) {
@@ -107,13 +107,13 @@ namespace DProjects.XShell.Services.Packaging {
                 File.Copy(Path.Combine(workPath, file), target);
             }
             return new BuiltPackage(module.Id, module.Version, hash, module.Dependencies, packageDirectory,
-                new FileIndexItem(RepositoryIndexBuilder.ModuleIndexPath, manifestBytes.LongLength, Convert.ToHexStringLower(SHA256.HashData(manifestBytes))),
+                new FileIndexItem(RepositoryIndexBuilder.ModuleIndexPath, indexBytes.LongLength, Convert.ToHexStringLower(SHA256.HashData(indexBytes))),
                 zipFile, module.PublishedFiles, publishedInventory);
         }
         internal async Task<(FileIndexItem ModuleIndexFile, FileIndexItem ZipFile)> ValidateExistingPackageAsync(string target, BuiltPackage package, RepositoryVersionEntry? indexedEntry,
             CancellationToken cancellationToken) {
             // Compare logical metadata independently of the original build time and archive representation.
-            var (existing, manifestFile, files) = await ReadPublishedPackageAsync(target, package.Id, indexedEntry?.Files[RepositoryIndexBuilder.ModuleIndexPath], cancellationToken);
+            var (existing, moduleIndexFile, files) = await ReadPublishedPackageAsync(target, package.Id, indexedEntry?.Files[RepositoryIndexBuilder.ModuleIndexPath], cancellationToken);
             var publishedInventory = indexedEntry == null ? package.PublishedInventory : GetPublishedInventory(indexedEntry);
             ValidatePublishedInventory(existing, files, publishedInventory, target);
             var expected = await ReadJsonObjectAsync(Path.Combine(package.StagedDirectory, ModuleIndexFileNames.Json), cancellationToken);
@@ -137,7 +137,7 @@ namespace DProjects.XShell.Services.Packaging {
             } catch (InvalidDataException exception) {
                 throw new InvalidOperationException($"Existing immutable package has a damaged archive: {archive}", exception);
             }
-            return (manifestFile, zipFile);
+            return (moduleIndexFile, zipFile);
         }
         internal async Task ValidateSelectedPackageAsync(string target, string id, string version, RepositoryVersionEntry entry, CancellationToken cancellationToken) {
             // Validate indexed identity before checking separately published representations.
@@ -160,10 +160,10 @@ namespace DProjects.XShell.Services.Packaging {
             }
         }
         internal async Task ValidateCopiedPackageAsync(string target, BuiltPackage package, CancellationToken cancellationToken) {
-            // Verify the exact copied manifest and ZIP against the digests produced during the build.
-            var manifestFile = package.ModuleIndexFile;
+            // Verify the exact copied module index and ZIP against the digests produced during the build.
+            var moduleIndexFile = package.ModuleIndexFile;
             var (published, _, files) = await ReadPublishedPackageAsync(target, package.Id,
-                new RepositoryFile(manifestFile.Path, manifestFile.Size, manifestFile.Hash), cancellationToken);
+                new RepositoryFile(moduleIndexFile.Path, moduleIndexFile.Size, moduleIndexFile.Hash), cancellationToken);
             var archive = Path.Combine(target, ArchiveName);
             ValidatePublishedInventory(published, files, package.PublishedInventory, target);
             var zipFile = await FilesIndexer.ReadFileAsync(archive, RepositoryIndexBuilder.ArchivePath, cancellationToken);
@@ -203,53 +203,53 @@ namespace DProjects.XShell.Services.Packaging {
         }
         internal static async Task ValidateInterruptedPackageAsync(DirectoryInfo directory, string id, string version, string hash,
             CancellationToken cancellationToken) {
-            // A partial manifest is possible only before copying any non-base artifacts.
+            // A partial module index is possible only before copying any non-base artifacts.
             IReadOnlyList<string> files = [];
             if (directory.EnumerateFileSystemInfos().Any(entry => entry is not FileInfo || entry.Name is not (ModuleIndexFileNames.Json or ArchiveName))) {
                 var path = Path.Combine(directory.FullName, ModuleIndexFileNames.Json);
-                var manifest = await ReadJsonObjectAsync(path, cancellationToken);
-                if (ModuleIndex.ValidateDefinition(manifest, path) != id || !JsonNode.DeepEquals(manifest["version"], (JsonNode?)version) || !JsonNode.DeepEquals(manifest["hash"], (JsonNode?)hash)) {
-                    throw new InvalidOperationException($"Staged package manifest does not match the generation identity: {path}");
+                var moduleIndex = await ReadJsonObjectAsync(path, cancellationToken);
+                if (ModuleIndex.ValidateDefinition(moduleIndex, path) != id || !JsonNode.DeepEquals(moduleIndex["version"], (JsonNode?)version) || !JsonNode.DeepEquals(moduleIndex["hash"], (JsonNode?)hash)) {
+                    throw new InvalidOperationException($"Staged package module index does not match the generation identity: {path}");
                 }
-                files = PackagePublication.Read(manifest, path);
+                files = PackagePublication.Read(moduleIndex, path);
             }
             ValidatePackageFiles(directory.FullName, files, allowIncomplete: true);
         }
 
         // methods private
         private static async Task<(JsonObject ModuleIndex, FileIndexItem ModuleIndexFile, IReadOnlyList<string> Files)>
-            ReadPublishedPackageAsync(string target, string id, RepositoryFile? indexedManifest, CancellationToken cancellationToken) {
-            // Verify indexed manifest bytes before consuming descriptor metadata.
+            ReadPublishedPackageAsync(string target, string id, RepositoryFile? indexedModuleIndex, CancellationToken cancellationToken) {
+            // Verify indexed module index bytes before consuming descriptor metadata.
             var descriptor = Path.Combine(target, ModuleIndexFileNames.Json);
             if (!Directory.Exists(target) || PhysicalPaths.HasRedirectedPath(new DirectoryInfo(target)) || !File.Exists(descriptor) ||
                 (File.GetAttributes(descriptor) & FileAttributes.ReparsePoint) != 0) {
                 throw new InvalidOperationException($"Immutable package has an incomplete or unrecognized representation: {target}");
             }
             var bytes = await File.ReadAllBytesAsync(descriptor, cancellationToken);
-            var manifestFile = new FileIndexItem(RepositoryIndexBuilder.ModuleIndexPath, bytes.LongLength, Convert.ToHexStringLower(SHA256.HashData(bytes)));
-            if (indexedManifest != null && !MatchesFile(manifestFile, indexedManifest)) {
-                throw new InvalidOperationException($"Existing immutable package manifest integrity or size does not match the repository index: {descriptor}");
+            var moduleIndexFile = new FileIndexItem(RepositoryIndexBuilder.ModuleIndexPath, bytes.LongLength, Convert.ToHexStringLower(SHA256.HashData(bytes)));
+            if (indexedModuleIndex != null && !MatchesFile(moduleIndexFile, indexedModuleIndex)) {
+                throw new InvalidOperationException($"Existing immutable package module index integrity or size does not match the repository index: {descriptor}");
             }
-            JsonObject manifest;
+            JsonObject moduleIndex;
             try {
                 using var reader = new StreamReader(new MemoryStream(bytes, writable: false));
-                manifest = ParseJsonObject(reader.ReadToEnd(), descriptor);
+                moduleIndex = ParseJsonObject(reader.ReadToEnd(), descriptor);
             } catch (JsonException exception) {
-                throw new InvalidOperationException($"Existing immutable package has an invalid published manifest: {descriptor}", exception);
+                throw new InvalidOperationException($"Existing immutable package has an invalid published module index: {descriptor}", exception);
             }
 
-            if (ModuleIndex.ValidateDefinition(manifest, descriptor) != id) {
+            if (ModuleIndex.ValidateDefinition(moduleIndex, descriptor) != id) {
                 throw new InvalidOperationException($"Existing immutable package module index identity does not match the repository: {target}");
             }
-            if (manifest.TryGetPropertyValue("builtAt", out var builtAt) &&
+            if (moduleIndex.TryGetPropertyValue("builtAt", out var builtAt) &&
                 (builtAt is not JsonValue value || !value.TryGetValue<string>(out var timestamp) ||
                 !DateTimeOffset.TryParseExact(timestamp, "yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture,
                     DateTimeStyles.AssumeUniversal, out _))) {
                 throw new InvalidOperationException($"Existing immutable package has an invalid builtAt timestamp: {target}");
             }
-            var files = PackagePublication.Read(manifest, descriptor);
+            var files = PackagePublication.Read(moduleIndex, descriptor);
             ValidatePackageFiles(target, files);
-            return (manifest, manifestFile, files);
+            return (moduleIndex, moduleIndexFile, files);
         }
         private static IReadOnlyList<FileIndexItem> GetPublishedInventory(RepositoryVersionEntry entry) {
             // Select the repository metadata for individually published canonical resources.
@@ -261,7 +261,7 @@ namespace DProjects.XShell.Services.Packaging {
             return actual.Size == expected.Size && actual.Hash == expected.Hash;
         }
         private static bool MatchesDependencies(JsonObject owner, IReadOnlyList<KeyValuePair<string, string>> expected) {
-            // published manifests may omit an empty declaration
+            // published module indexes may omit an empty declaration
             if (!owner.TryGetPropertyValue("dependencies", out var declared)) return expected.Count == 0;
             return declared is JsonObject dependencies && dependencies.Count == expected.Count &&
                 dependencies.Zip(expected).All(pair => pair.First.Key == pair.Second.Key &&
@@ -306,7 +306,7 @@ namespace DProjects.XShell.Services.Packaging {
             normalized["hash"] = "";
             normalized.Remove("builtAt");
             if (!JsonNode.DeepEquals(canonical, normalized)) {
-                throw new InvalidOperationException($"Existing immutable package manifest does not match its canonical ZIP descriptor: {target}");
+                throw new InvalidOperationException($"Existing immutable package module index does not match its canonical ZIP descriptor: {target}");
             }
             if (files.Count == 0) return;
 

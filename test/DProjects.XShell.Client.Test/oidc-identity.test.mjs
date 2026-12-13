@@ -7,7 +7,7 @@ import {join} from "node:path";
 import test from "node:test";
 import {setTimeout as delay} from "node:timers/promises";
 import {chromiumOnly, withChromiumPage} from "./helpers/chromium.mjs";
-import {fillModuleDefaults, mergeManifests, normalizeManifest} from "./helpers/manifest-composition.mjs";
+import {fillModuleDefaults, composeModuleIndexes, normalizeConfiguration} from "./helpers/module-index-composition.mjs";
 import {oidcAuthority} from "./fixtures/oidc-authority.mjs";
 import Identities from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/identities/identities.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
@@ -24,16 +24,16 @@ test("the optional OIDC module contributes a local implementation for explicit, 
         .replace(/^\s*\/\/[^\r\n]*/gm, ""));
     const make = (name, manifest) => {
         const module = {name, version:"0.9.0", hash:"dev", assetsPath:`/_assets/${name}/0.9.0.dev`,
-            manifestUrl:`https://example.test/${name}/index.json`, assetsUrl:`https://example.test/${name}/`,
+            indexUrl:`https://example.test/${name}/index.json`, assetsUrl:`https://example.test/${name}/`,
             dependencies:manifest.dependencies ?? {}};
         if (name === "x-oidc") manifest.files = [];
-        return {...module, manifest:normalizeManifest(manifest, module)};
+        return {...module, manifest:normalizeConfiguration(manifest, module)};
     };
     const [framework, core, oidc] = await Promise.all(["xshell", "x", "x-oidc"].map(async id => make(id, await readManifest(id))));
     const makeApp = (extensions, providers = {}) => make("product", {id:"product", dependencies:{x:"module:x:latest", ...extensions},
         xshell:{services:{identities:{options:{providers}}}}});
     const rootOnly = makeApp({}), jsonValidator = new JsonValidator();
-    const base = mergeManifests([framework, core, rootOnly], rootOnly);
+    const base = composeModuleIndexes([framework, core, rootOnly], rootOnly);
     assert.deepEqual(Object.keys(base.xshell.services.identities.options.providers), ["manual"]);
     assert.equal(base.xshell.resolver.esm["x-oidc:identity-provider"], undefined);
     const options = {authority:"https://identity.example.test", clientId:"public", redirectUri:"https://app.example.test/mount/oidc/return.htm"};
@@ -42,7 +42,7 @@ test("the optional OIDC module contributes a local implementation for explicit, 
         first:registration("First"), second:registration("Second", {authority:"https://other.example.test/issuer", clientId:"second"}),
         insecure:registration("Insecure", {authority:"http://identity.example.test"}), secret:registration("Secret", {clientSecret:"invalid"})
     });
-    const config = fillModuleDefaults(mergeManifests([framework, core, oidc, product], product));
+    const config = fillModuleDefaults(composeModuleIndexes([framework, core, oidc, product], product));
     assert.equal(config.xshell.resolver.esm["x-oidc:identity-provider"].src, "/_assets/x-oidc/0.9.0.dev/providers/identity-oidc.js");
     const validation = jsonValidator.validate(config.modules["x-oidc"], ModuleSchema, {[ContractSchema.$id]:ContractSchema});
     assert.equal(validation.valid, true, JSON.stringify(validation.errors));

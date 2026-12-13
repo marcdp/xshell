@@ -5,7 +5,7 @@ import test from "node:test";
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
 import Modules from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/modules.js";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
-import { createModuleSelection, moduleSelectionKey } from "./helpers/manifest-composition.mjs";
+import { createModuleSelection, moduleSelectionKey } from "./helpers/module-index-composition.mjs";
 
 const frameworkUrl = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
 const baseUrl = "https://example.test/app/";

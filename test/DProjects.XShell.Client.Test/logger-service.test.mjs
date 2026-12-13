@@ -19,7 +19,7 @@ import "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/stora
 import "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/profiles/startup.js";
 import LoggerConsole from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-logs/providers/logger-console.js";
 import LogReader from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-logs/services/log-reader.js";
-import { fillModuleDefaults, fillResolverRules, loadRepositories, mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
+import { fillModuleDefaults, fillResolverRules, loadRepositories, composeModuleIndexes, normalizeConfiguration } from "./helpers/module-index-composition.mjs";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL("xshell/index.jsonc", resources), "utf8").replace(/^\s*\/\/[^\r\n]*/gm, ""));
@@ -30,8 +30,8 @@ const omitted = Symbol("omitted selection");
 
 function composeManifests(app, modules) {
     // Run the active bootstrap's normalization, dependency-ordered merge, default completion, and resolver generation.
-    const resolvedModules = [app, ...modules].map(item => ({ ...item, manifest: normalizeManifest(item.manifest, item, appBaseUrl) }));
-    const config = mergeManifests(resolvedModules, resolvedModules[0]);
+    const resolvedModules = [app, ...modules].map(item => ({ ...item, manifest: normalizeConfiguration(item.manifest, item, appBaseUrl) }));
+    const config = composeModuleIndexes(resolvedModules, resolvedModules[0]);
     config.app = { baseUrl: appBaseUrl };
     return structuredClone(fillResolverRules(fillModuleDefaults(config)));
 }
@@ -43,7 +43,7 @@ function composeLogger(selection = omitted, providers = {}, overrides = {}, othe
     }}}});
     const module = (name, xshell, dependencies = {}) => {
         const assetsPath = `/_assets/${name}/1.dev`;
-        return {name, assetsPath, dependencies, manifestUrl: appBaseUrl + name + "/index.json",
+        return {name, assetsPath, dependencies, indexUrl: appBaseUrl + name + "/index.json",
             manifest: {modules: name === "xshell" ? {} : {[name]: {files: []}}, xshell}};
     };
     const framework = module("xshell", {resolver: manifest.xshell.resolver, services: {logger: registration}});
@@ -334,7 +334,7 @@ test("x-logs providers are selected, configured or disabled by the application",
         {name: "x", assetsPath: "/_assets/x/1.dev", manifest: {modules: {x: {files: []}}}},
         {name: "xshell", assetsPath: "/_assets/xshell/1.dev", manifest: {xshell: {resolver: manifest.xshell.resolver,
             services: {logger: registration, menus: manifest.xshell.services.menus}}}},
-        {...discovered, assetsPath, assetsUrl: new URL(".", discovered.manifestUrl).href, manifest: loggerManifest}
+        {...discovered, assetsPath, assetsUrl: new URL(".", discovered.indexUrl).href, manifest: loggerManifest}
     ];
     const defaults = {maxEntries: 10000, retentionDays: 7};
     assert.deepEqual(authored.xshell.services.logger, {options: {providers: {

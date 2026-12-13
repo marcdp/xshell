@@ -23,7 +23,7 @@ namespace DProjects.XShell.Services.Modules {
             var files = new List<string>(paths.Count);
             var entries = CreatePathRegistry();
             foreach (var item in paths) {
-                if (item is not JsonValue value || !value.TryGetValue<string>(out var path) || path == "/" + ModuleIndexFileNames.Json || !IsArtifactPath(path)) {
+                if (item is not JsonValue value || !value.TryGetValue<string>(out var path) || !IsArtifactPath(path) || IsReservedRootName(path[1..].Split('/')[0])) {
                     throw new InvalidOperationException($"Descriptor '{context}' package.publish contains an invalid module-root-relative file path: {item?.ToJsonString() ?? "null"}.");
                 }
                 RegisterPath(entries, path, $"Descriptor '{context}' package.publish");
@@ -35,10 +35,17 @@ namespace DProjects.XShell.Services.Modules {
         internal static bool IsArtifactPath(string path) {
             // Reserve generated outputs and require decoded, portable paths for physical publication.
             if (!FilePath().IsMatch(path) || EncodedOctet().IsMatch(path)) return false;
-            var first = path[1..].Split('/')[0];
-            return !first.Equals(ArchiveName, StringComparison.OrdinalIgnoreCase) &&
-                !first.Equals(ModuleIndexFileNames.Jsonc, StringComparison.OrdinalIgnoreCase) &&
-                (path == "/" + ModuleIndexFileNames.Json || !first.Equals(ModuleIndexFileNames.Json, StringComparison.OrdinalIgnoreCase));
+            return path == "/" + ModuleIndexFileNames.Json || path == "/" + ArchiveName || !IsReservedRootName(path[1..].Split('/')[0]);
+        }
+        internal static bool IsReservedRootName(string name) {
+            // Reserve descriptor and archive names regardless of case, including directory prefixes.
+            return name.Equals(ModuleIndexFileNames.Json, StringComparison.OrdinalIgnoreCase) ||
+                name.Equals(ModuleIndexFileNames.Jsonc, StringComparison.OrdinalIgnoreCase) ||
+                name.Equals(ArchiveName, StringComparison.OrdinalIgnoreCase) || IsLegacyDescriptorName(name);
+        }
+        internal static bool IsLegacyDescriptorName(string name) {
+            // Recognize retired descriptor names for migration diagnostics.
+            return name.Equals("manifest.json", StringComparison.OrdinalIgnoreCase) || name.Equals("manifest.jsonc", StringComparison.OrdinalIgnoreCase);
         }
         internal static void ValidateArtifactPaths(IEnumerable<string> paths, string context) {
             // Apply the declaration's collision rules to additional catalog artifacts.
@@ -50,7 +57,7 @@ namespace DProjects.XShell.Services.Modules {
 
         // methods private
         private static Dictionary<string, (string Path, bool IsDirectory)> CreatePathRegistry() {
-            // Reserve the generated manifest and archive at the package root.
+            // Reserve the generated index and archive at the package root.
             return new(StringComparer.OrdinalIgnoreCase) {
                 [ModuleIndexFileNames.Json] = (ModuleIndexFileNames.Json, false),
                 [ArchiveName] = (ArchiveName, false)

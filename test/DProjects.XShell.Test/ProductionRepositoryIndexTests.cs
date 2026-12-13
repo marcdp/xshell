@@ -199,13 +199,32 @@ namespace DProjects.XShell.Test {
         [InlineData("sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA_=")]
         [InlineData("sha256-AA==")]
         public void Production_RejectsNonCanonicalFileHashes(string hash) {
-            // Verify that production rejects non canonical manifest integrity.
+            // Verify that production rejects noncanonical module index hashes.
             var json = $$"""
                 { "modules": { "demo": { "versions": {
                     "1.0.0": { "baseUrl": "demo/1.0.0.{{FirstHash}}/", "dependencies": {}, "files": [{ "path": "/index.json", "size": 10, "hash": "{{hash}}" }, { "path": "/module.zip", "size": 10, "hash": "{{FileHash}}" }] }
                 } } } }
                 """;
             Assert.Contains("invalid published file metadata", Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json)).Message);
+        }
+        [Theory]
+        [InlineData("/manifest.json")]
+        [InlineData("/Manifest.JSONC")]
+        [InlineData("/MANIFEST.JSON/child.js")]
+        [InlineData("/manifest.jsonc/child.js")]
+        public void Production_ReportsLegacyDescriptorPaths(string path) {
+            // Report migration guidance even when a catalog also includes the current index.
+            var json = $$"""
+                { "modules": { "demo": { "versions": {
+                    "1.0.0": { "baseUrl": "demo/1.0.0.{{FirstHash}}/", "dependencies": {}, "files": [
+                        { "path": "/index.json", "size": 10, "hash": "{{FileHash}}" },
+                        { "path": "/module.zip", "size": 10, "hash": "{{FileHash}}" },
+                        { "path": "{{path}}", "size": 10, "hash": "{{FileHash}}" }
+                    ] }
+                } } } }
+                """;
+            Assert.Contains(RepositoryIndexBuilder.LegacyIndexError,
+                Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(json)).Message);
         }
         [Theory]
         [InlineData("https://cdn.example.test/demo/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/")]

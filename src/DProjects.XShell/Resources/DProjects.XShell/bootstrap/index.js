@@ -103,7 +103,8 @@ function resolvePublishedUrl(baseUrl, path) {
     const segments = path.slice(1).split("/");
     const first = segments[0].toLowerCase();
     if (!path.startsWith("/") || !path.isWellFormed() || /%[0-9a-f]{2}/i.test(path) ||
-        (first === "module.zip" && path !== "/module.zip") || (first === "index.json" && path !== "/index.json" || first === "index.jsonc") ||
+        (first === "module.zip" && path !== "/module.zip") || (first === "index.json" && path !== "/index.json") ||
+        ["index.jsonc", "manifest.json", "manifest.jsonc"].includes(first) ||
         segments.some(segment => !segment || /[\\:*?"<>|#\[\]{}\x00-\x1f\x7f]|[. ]$/u.test(segment) ||
             /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:[ .]|$)/i.test(segment))) {
         throw new Error(`Invalid published artifact path: ${path}`);
@@ -149,6 +150,9 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
             throw new Error(`Invalid file inventory entry: ${context}. Expected path, size and hash.`);
         }
         const { path, size, hash: fileHash } = file;
+        if (path.startsWith("/") && ["manifest.json", "manifest.jsonc"].includes(path.slice(1).split("/")[0].toLowerCase())) {
+            throw new Error(`Incompatible legacy repository index: ${context}. Regenerate the repository from migrated module indexes.`);
+        }
         resolvePublishedUrl(baseUrl, path);
         if (hash === "dev" ? size !== null || fileHash !== null : !Number.isSafeInteger(size) || size < 0 ||
             typeof fileHash !== "string" || !generationHashPattern.test(fileHash)) {
@@ -165,7 +169,6 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
         }
         files.set(path, file);
     }
-    if (files.has("/manifest.json")) throw new Error(`Incompatible legacy repository index: ${context}. Regenerate the repository from migrated module indexes.`);
     if (!files.has("/index.json")) throw new Error(`The file inventory must list /index.json: ${context}`);
     if (hash === "dev" ? files.has("/module.zip") : !files.has("/module.zip")) {
         throw new Error(`Invalid ZIP publication: ${context}. Only Production generations list /module.zip.`);

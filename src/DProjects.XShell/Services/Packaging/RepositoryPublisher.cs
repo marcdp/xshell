@@ -62,7 +62,7 @@ namespace DProjects.XShell.Services.Packaging {
                 // Install completed packages before publishing their catalog selections.
                 cancellationToken.ThrowIfCancellationRequested();
 
-                // Validate every incoming target and resolve its actual manifest digest before merging the catalog.
+                // Validate every incoming target and resolve its actual module index digest before merging the catalog.
                 var builder = new PackageBuilder();
                 var directoryNames = directories.Select(path => Path.GetFileName(path)).ToHashSet(StringComparer.Ordinal);
                 var pendingPackages = new List<BuiltPackage>();
@@ -79,8 +79,8 @@ namespace DProjects.XShell.Services.Packaging {
                     if (Directory.Exists(target)) {
                         var selected = previous?.Modules.GetValueOrDefault(package.Id)?.GetValueOrDefault(package.Version);
                         var indexedEntry = selected?.Hash == package.Hash ? selected : null;
-                        var (manifestFile, zipFile) = await builder.ValidateExistingPackageAsync(target, package, indexedEntry, cancellationToken);
-                        publishedPackages.Add(package with { ModuleIndexFile = manifestFile, ZipFile = zipFile });
+                        var (moduleIndexFile, zipFile) = await builder.ValidateExistingPackageAsync(target, package, indexedEntry, cancellationToken);
+                        publishedPackages.Add(package with { ModuleIndexFile = moduleIndexFile, ZipFile = zipFile });
                         validatedPackages.Add(package.RelativeDirectory);
                         continue;
                     }
@@ -128,11 +128,11 @@ namespace DProjects.XShell.Services.Packaging {
                         throw new IOException($"Cannot copy redirected package artifacts from '{source.FullName}'.");
                     }
                     var copy = staging.CreateSubdirectory(package.RelativeDirectory).FullName;
-                    // Finish the manifest first so recovery can identify any later partial artifacts.
+                    // Finish the module index first so recovery can identify any later partial artifacts.
                     await CopyArtifactAsync(source.FullName, copy, ModuleIndexFileNames.Json, cancellationToken);
                     if (package.PublishedFiles.Count != 0 &&
                         await FilesIndexer.ReadFileAsync(Path.Combine(copy, ModuleIndexFileNames.Json), RepositoryIndexBuilder.ModuleIndexPath, cancellationToken) != package.ModuleIndexFile) {
-                        throw new InvalidOperationException($"Copied package manifest integrity does not match the repository index: {copy}");
+                        throw new InvalidOperationException($"Copied package module index integrity does not match the repository index: {copy}");
                     }
                     await CopyArtifactAsync(source.FullName, copy, PackageBuilder.ArchiveName, cancellationToken);
                     foreach (var file in package.PublishedFiles) {

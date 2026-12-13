@@ -3,7 +3,7 @@
 Bootstrap always installs the XShell Service Worker. It provides resource virtualization: a stable client-facing namespace for module files regardless
 of where their source files reside.
 
-The framework manifest contains this authored value, while the active host explicitly initializes the effective value:
+The module index contains this authored value, while the active host explicitly initializes the effective value:
 
 ```text
 authored:
@@ -40,7 +40,7 @@ client: /_assets/<module-id>/<generation>/<resource>
     → resource response
 ```
 
-`configUrl` identifies the selected module manifest document. `assets.url` identifies the physical directory or package holding its assets. Normal clients
+`configUrl` identifies the selected module index document. `assets.url` identifies the physical directory or package holding its assets. Normal clients
 must use `/_assets/<module-id>/<generation>/...` and remain independent of whether storage is expanded or packaged. A destination whose URL pathname
 ends in `.zip` is ZIP-backed. The worker verifies the full archive, indexes its central directory, and serves the matched package-relative entry.
 Other destinations retain expanded-directory URL rewriting. The ZIP reader accepts single-disk classic ZIP archives
@@ -67,7 +67,7 @@ The worker reads only the integrity-aware cache. On activation it removes the ob
 single-segment mount without hyphens. The previous naming scheme flattened slashes into hyphens, so names such as
 `xshell-sw-packages-apps-demo` could belong to either `/apps/demo/` or `/apps-demo/`. Ambiguous names and nonstandard script locations are left alone.
 
-The trusted repository index supplies the manifest and ZIP hashes independently. Framework Bootstrap converts the manifest hash to SRI for native Fetch
+The trusted repository index supplies the module index and ZIP hashes independently. Framework Bootstrap converts the module index hash to SRI for native Fetch
 and passes the ZIP hash to the worker in hexadecimal. The worker converts it to SRI only for network Fetch and compares cached Web Crypto digests
 in hexadecimal. These checks establish artifact consistency with the index. The index, repository operator, publisher, host bootstrap scripts and other same-origin JavaScript are outside that
 verification. The registry shares the origin's trust boundary with same-origin code.

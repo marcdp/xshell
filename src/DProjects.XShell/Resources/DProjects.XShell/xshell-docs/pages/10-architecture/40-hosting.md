@@ -100,7 +100,7 @@ default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: bl
 
 Serve `www/` over HTTPS or loopback HTTP. For a local launch at the root, run `python -m http.server 8000 --bind 127.0.0.1 --directory www`
 and open `http://127.0.0.1:8000/`. Use an HTML fallback for direct navigation and reloads at friendly app URLs. Serve repository
-`index.json` files, manifests, ZIPs, individually published files and host assets from their exact paths with their own content types. Serve
+`index.json` files, module indexes, ZIPs, individually published files and host assets from their exact paths with their own content types. Serve
 the physical `bootstrap/index.js` as JavaScript. Keep virtual asset paths available to the Service Worker, which serves package resources from ZIPs.
 
 For a base path such as `/apps/demo`, put the startup files under that path and use the same path in the HTML base-path metadata,
@@ -108,18 +108,18 @@ startup script URL, favicon URL, and application fallback. Bootstrap registers `
 `/_assets` namespace is app-relative, so browser requests for it start with `/apps/demo/_assets/` under that scope. The repository may be
 outside the application base path. Set the repository index URL to its actual location.
 
-For a separate repository origin, use its absolute catalog URL and allow the catalog and manifest origins in the application CSP's
+For a separate repository origin, use its absolute catalog URL and allow the catalog and module index origins in the application CSP's
 `connect-src`. Allow the framework Bootstrap origin in `script-src` (or its applicable script-element directive). The module import requires
-a JavaScript response with CORS permission for the application origin. The catalogs, manifests and ZIPs also require CORS permission when
+a JavaScript response with CORS permission for the application origin. The catalogs, module indexes and ZIPs also require CORS permission when
 fetched across origins. The application and its worker script stay on the application origin. A CSP response header on the worker must permit
 the package origin in its own `connect-src`.
 
-Production Bootstrap scripts use a native integrity-aware module preload. Production manifests require a same-origin or CORS-readable Fetch response for integrity verification. Serve their published bytes unchanged.
-Revalidate mutable indexes so reloads can see new selections. Generation-qualified manifests, ZIPs and the published Bootstrap can use immutable HTTP caching.
-The browser verifies cached production manifest bytes against the digest from the currently selected catalog entry.
+Production Bootstrap scripts use a native integrity-aware module preload. Production module indexes require a same-origin or CORS-readable Fetch response for integrity verification. Serve their published bytes unchanged.
+Revalidate mutable indexes so reloads can see new selections. Generation-qualified module indexes, ZIPs and the published Bootstrap can use immutable HTTP caching.
+The browser verifies cached production module index bytes against the digest from the currently selected catalog entry.
 Production ZIPs also require a same-origin or CORS-readable response for integrity verification. The worker downloads the exact published ZIP URL with
 Fetch integrity and checks Cache Storage bytes again when it starts a new worker lifetime. Serve the published archive bytes and allow any separate
-package origin in the worker's CSP, including when a manifest and its ZIP use different origins.
+package origin in the worker's CSP, including when a module index and its ZIP use different origins.
 
 The Chromium production test verifies static same-origin and cross-origin startup and both root and prefixed scopes. The static host still needs
 separate endpoints for backend-dependent features such as Temp uploads and hosted filesystems.
@@ -489,7 +489,7 @@ are rejected. The host checks these conflicts before applying explicit applicati
 
 Use typed JSON values under the application handler’s `options.client`, keyed by dotted paths relative to `config.xshell`. An exact path in
 that map overrides a middleware or endpoint contribution. Parent/child overlaps fail startup, and contribution conflicts are checked before applying
-application settings. Bootstrap applies the resulting values after manifest merging and resolver generation, before initialization.
+application settings. Bootstrap applies the resulting values after module index merging and resolver generation, before initialization.
 See [Configuration](20-configuration.md#host-overrides) for the browser metadata format.
 
 See [Bootstrap](10-bootstrap.md), [Packaging](50-packaging.md), [Service Worker](110-service-worker.md), and [Temp](../30-subsystems/50-temp.md).

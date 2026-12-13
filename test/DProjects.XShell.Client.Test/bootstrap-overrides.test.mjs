@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
-import { frameworkPath, frameworkScript, mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
+import { frameworkPath, frameworkScript, composeModuleIndexes, normalizeConfiguration } from "./helpers/module-index-composition.mjs";
 import Areas from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/areas.js";
 
 const metadata = [];
@@ -60,7 +60,7 @@ test("manifest arrays merge by ID in bootstrap precedence order", () => {
     const original = structuredClone(modules);
 
     // Exercise the active bootstrap's scoped merge and verify the source manifests remain independent.
-    const config = mergeManifests(modules, app);
+    const config = composeModuleIndexes(modules, app);
     assert.deepEqual(plain(config.xshell.menu), {
         items: [{ id: "open", obsolete: true, label: "Root" }, "separator", { id: "save", label: "Dependency" }, { label: "Help" }, { id: "" }, { id: 1 },
             "separator", { id: "rename", label: "Last" }, { label: "Help" }, { id: "" }, { id: 1 }],
@@ -86,17 +86,17 @@ test("bootstrap preserves selected framework metadata without merging module con
     const authored = JSON.parse(readFileSync(new URL("xshell/index.jsonc", resources), "utf8").replace(/^\s*\/\/[^\r\n]*/gm, ""));
     const metadata = { label: "XShell", description: "Core application framework and runtime.", tags: ["framework", "runtime", "infrastructure"], icon: "x-xshell" };
     const framework = { name: "xshell", assetsPath: "/_assets/xshell/0.9.0.release", assetsUrl: "https://repo.example/xshell/xshell.zip",
-        manifestUrl: "https://repo.example/xshell/index.json" };
+        indexUrl: "https://repo.example/xshell/index.json" };
     const dependency = { name: "dep", manifest: { label: "Dependency" } };
     const app = { name: "app", dependencies: { dep: "1.0.0" }, manifest: { label: "Application" } };
 
     // Verify the icon exists in the core UI module used by diagnostics.
     assert.match(readFileSync(new URL(`x/icons/${metadata.icon}.svg`, resources), "utf8"), /<svg\b/);
-    framework.manifest = { ...normalizeManifest(authored, framework), configUrl: framework.manifestUrl,
+    framework.manifest = { ...normalizeConfiguration(authored, framework), configUrl: framework.indexUrl,
         assets: { path: framework.assetsPath, url: framework.assetsUrl } };
-    const config = mergeManifests([app, dependency, framework], app);
+    const config = composeModuleIndexes([app, dependency, framework], app);
     for (const [key, value] of Object.entries(metadata)) assert.deepEqual(config.xshell[key], value);
-    assert.equal(config.xshell.configUrl, framework.manifestUrl);
+    assert.equal(config.xshell.configUrl, framework.indexUrl);
     assert.equal(config.xshell.assets.path, framework.assetsPath);
     assert.equal(config.xshell.assets.url, framework.assetsUrl);
     assert.deepEqual(Object.keys(config.modules), ["dep", "app"]);
@@ -105,13 +105,13 @@ test("bootstrap preserves selected framework metadata without merging module con
     // Preserve URL-like display text and leave missing legacy fields absent.
     authored.label = "/XShell";
     authored.description = "app: configuration and runtime";
-    const normalized = normalizeManifest(authored, framework);
+    const normalized = normalizeConfiguration(authored, framework);
     assert.equal(normalized.label, authored.label);
     assert.equal(normalized.description, authored.description);
     for (const key of Object.keys(metadata)) delete authored[key];
-    framework.manifest = { ...normalizeManifest(authored, framework), configUrl: framework.manifestUrl,
+    framework.manifest = { ...normalizeConfiguration(authored, framework), configUrl: framework.indexUrl,
         assets: { path: framework.assetsPath, url: framework.assetsUrl } };
-    const legacy = mergeManifests([framework, dependency, app], app);
+    const legacy = composeModuleIndexes([framework, dependency, app], app);
     for (const key of Object.keys(metadata)) assert.equal(Object.hasOwn(legacy.xshell, key), false, key);
 });
 
@@ -123,14 +123,14 @@ test("manifests merge normalized Area route targets in ordinary configuration or
         [customers, { "/customers": "/pages/customers.js", "/customers/{id}": "./pages/customer.js" }],
         [app, { "/orders": "/pages/orders.js", "/customers": "/pages/directory.js", "/orders/{id}": "./pages/order.js" }]
     ]) {
-        module.manifest = normalizeManifest({
+        module.manifest = normalizeConfiguration({
             xshell: { services: { areas: { options: { default: "shop", definitions: { shop: { prefix: "shop", routes } } } } } }
         }, module);
         module.manifest.assets = { path: module.assetsPath };
     }
 
     // The later contribution replaces the route in place, and each target keeps its declaring manifest's asset path.
-    const config = mergeManifests([app, customers, framework], app);
+    const config = composeModuleIndexes([app, customers, framework], app);
     const options = config.xshell.services.areas.options;
     assert.deepEqual(Object.entries(options.definitions.shop.routes), [
         ["/customers", app.assetsPath + "/pages/directory.js"],
@@ -154,8 +154,8 @@ test("menu configuration follows generic value-driven path semantics", () => {
             children: [{ label: "Detail", path: "/reports/detail", href: "./pages/detail.js", class: "/literal-class" }]
         }] }
     } } } } }, params: { metadata: { path: "/metadata" }, sample: { href: "/sample", url: "ordinary-url" } } };
-    const owner = { assetsPath: "/_assets/x/1.0.0.dev", manifestUrl: "https://example.test/modules/x/index.json" };
-    const module = plain(normalizeManifest(definition, owner, "https://example.test/app/"));
+    const owner = { assetsPath: "/_assets/x/1.0.0.dev", indexUrl: "https://example.test/modules/x/index.json" };
+    const module = plain(normalizeConfiguration(definition, owner, "https://example.test/app/"));
 
     const menus = module.xshell.services.menus.options.definitions;
     assert.deepEqual(menus.navigation.sources[0], {
@@ -180,7 +180,7 @@ test("menu configuration follows generic value-driven path semantics", () => {
 });
 
 test("manifest values normalize identically under unrelated services and arbitrary providers", () => {
-    const owner = { assetsPath: "/_assets/orders/1.0.0.dev", manifestUrl: "https://repo.test/orders/index.json" };
+    const owner = { assetsPath: "/_assets/orders/1.0.0.dev", indexUrl: "https://repo.test/orders/index.json" };
     const provider = {
         implementation: "/providers/custom.js", label: "literal:/Orders", description: "literal: \t{orders} %7B%2f\n ",
         prefixes: ["literal:/", "literal:./", "literal:../", "literal:app:", "literal:url:", "literal:literal:/example", "literal:", "page:"],
@@ -190,7 +190,7 @@ test("manifest values normalize identically under unrelated services and arbitra
         ledger: { contract: "ledger-api", options: { providers: { entries: provider } } },
         calendar: { contract: "calendar-api", options: { providers: { dates: provider } } }
     } } };
-    const { ledger, calendar } = normalizeManifest(manifest, owner, "https://example.test/app/", "/nested/index.json").xshell.services;
+    const { ledger, calendar } = normalizeConfiguration(manifest, owner, "https://example.test/app/", "/nested/index.json").xshell.services;
     const expected = {
         implementation: owner.assetsPath + "/providers/custom.js", label: "/Orders", description: " \t{orders} %7B%2f\n ",
         prefixes: ["/", "./", "../", "app:", "url:", "literal:/example", "", "page:"],
@@ -207,7 +207,7 @@ test("inventory paths normalize while generated resource metadata remains verbat
         files: [{ path: "/pages/index.js", size: 123, hash: "module", resource: metadata }],
         unrelated: { path: "/ordinary.js", size: 1, hash: "ordinary", resource: { title: "/Normalize me" }, prefixes: ["/ordinary.js"] }
     };
-    const module = normalizeManifest(definition, { assetsPath: "/_assets/x/1.0.0.dev" });
+    const module = normalizeConfiguration(definition, { assetsPath: "/_assets/x/1.0.0.dev" });
 
     assert.deepEqual(module.files[0], { ...definition.files[0], path: "/_assets/x/1.0.0.dev/pages/index.js" });
     assert.equal(module.unrelated.resource.title, "/_assets/x/1.0.0.dev/Normalize%20me");
@@ -320,7 +320,7 @@ test("manifest merging recursively applies value precedence inside matching arra
     } } } };
     const modules = [app, base, framework];
     const original = structuredClone(modules);
-    const config = mergeManifests(modules, app);
+    const config = composeModuleIndexes(modules, app);
     assert.deepEqual(plain(config.xshell.options), {
         items: [{ id: "settings", label: "Settings", details: { keep: true, override: 2, cleared: null },
             children: [{ id: "about", label: "About", flags: ["old", "new"] }, { label: "Caption" },

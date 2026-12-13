@@ -34,14 +34,14 @@ namespace DProjects.XShell.Commands {
 
             // A module index at the source root identifies an individual module.
             cancellationToken.ThrowIfCancellationRequested();
-            var manifest = ModuleIndex.FindIndex(sourcePath, allowRepositoryMetadata: true);
-            var metadata = manifest == null ? await RepositoryIndexBuilder.ReadAuthoredMetadataAsync(sourcePath, cancellationToken) : null;
+            var moduleIndexPath = ModuleIndex.FindIndex(sourcePath, allowRepositoryMetadata: true);
+            var metadata = moduleIndexPath == null ? await RepositoryIndexBuilder.ReadAuthoredMetadataAsync(sourcePath, cancellationToken) : null;
 
             // Pass the source location so publication can protect it before recovering staging.
             var packages = await new RepositoryPublisher().PublishAsync(outputPath, async (workspace, token) => {
                 // Validate every module index before building the canonical packages.
                 var builder = new PackageBuilder();
-                var modules = await FindSourceModulesAsync(sourcePath, manifest, builder, token);
+                var modules = await FindSourceModulesAsync(sourcePath, moduleIndexPath, builder, token);
                 var staged = new List<BuiltPackage>();
                 foreach (var module in modules) {
                     token.ThrowIfCancellationRequested();
@@ -56,14 +56,14 @@ namespace DProjects.XShell.Commands {
         }
 
         // methods private
-        private static async Task<SourceModule[]> FindSourceModulesAsync(string sourcePath, string? manifest, PackageBuilder builder, CancellationToken cancellationToken) {
+        private static async Task<SourceModule[]> FindSourceModulesAsync(string sourcePath, string? moduleIndexPath, PackageBuilder builder, CancellationToken cancellationToken) {
             // a module index in the source directory takes precedence over its immediate children
             cancellationToken.ThrowIfCancellationRequested();
-            var directories = manifest != null ? [sourcePath] : Directory.GetDirectories(sourcePath).Order(StringComparer.Ordinal).ToArray();
+            var directories = moduleIndexPath != null ? [sourcePath] : Directory.GetDirectories(sourcePath).Order(StringComparer.Ordinal).ToArray();
             var modules = new Dictionary<string, SourceModule>(StringComparer.Ordinal);
             foreach (var directory in directories) {
                 cancellationToken.ThrowIfCancellationRequested();
-                var descriptorPath = manifest ?? ModuleIndex.FindIndex(directory);
+                var descriptorPath = moduleIndexPath ?? ModuleIndex.FindIndex(directory);
                 if (descriptorPath == null) continue;
                 var module = await builder.ReadSourceAsync(descriptorPath, cancellationToken);
                 if (!modules.TryAdd(module.Id, module)) {

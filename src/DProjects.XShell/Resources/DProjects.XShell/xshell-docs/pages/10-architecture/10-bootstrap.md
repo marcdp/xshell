@@ -1,7 +1,7 @@
 # Bootstrap
 
 The generated HTML loads the stable host `bootstrap/index.js`. This script selects one XShell generation from the application root's repository
-dependencies and loads its published Bootstrap. The selected generation's `xshell/bootstrap/index.js` loads all manifests and owns application startup. The
+dependencies and loads its published Bootstrap. The selected generation's `xshell/bootstrap/index.js` loads all module indexes and owns application startup. The
 application's `sw.js` remains a stable host resource.
 
 ## Host inputs
@@ -33,7 +33,7 @@ flowchart TD
     G --> V[Locate and verify the published framework Bootstrap]
     V --> B[Import the physical framework Bootstrap and call start]
     B --> P[Admit the Profile and read its module selection]
-    P --> M[Extend the pinned graph and fetch every manifest]
+    P --> M[Extend the pinned graph and fetch every module index]
     M --> C[Compose configuration, defaults, resolver rules, and host overrides]
     C --> W[Register mappings with the host Service Worker]
     W --> I[Import XShell, freeze configuration, and await initialization]
@@ -51,7 +51,7 @@ incompatible interface stops startup.
 
 The context carries application base path and URL, environment, parameters, host overrides, ordered repository metadata,
 the dependency-first root graph with the selected framework generation, and shared startup timings. A synchronous `resolveVersion(reference)`
-uses the loaded catalog snapshot. The framework extends the pinned graph after admitting the Profile and loads every selected manifest, including
+uses the loaded catalog snapshot. The framework extends the pinned graph after admitting the Profile and loads every selected module index, including
 its own. Module inspection after startup opens fresh catalogs.
 
 The versioned Bootstrap is self-contained. Its only JavaScript import loads the XShell runtime after Service Worker mapping registration.
@@ -119,28 +119,28 @@ The framework Bootstrap uses the same lookup rules for Modules Preferences. Cata
 reports unavailable or malformed catalogs separately. Installation preview looks up the requested module in the catalogs and identifies the
 repository supplying its selected stable version.
 
-Discovery follows the dependency map in the selected version entry. Bootstrap downloads the selected manifests for configuration composition
+Discovery follows the dependency map in the selected version entry. Bootstrap downloads the selected module indexes for configuration composition
 after extending the graph. Authored `modules.<id>.configUrl` values describe configuration references and do not participate in discovery.
 
 The catalog can publish full semantic versions, including prerelease and build metadata. Bootstrap selects only plain stable
 `major.minor.patch` keys.
 
-## Manifest normalization and merge
+## Module index normalization and merge
 
 The framework resolves the module's `/index.json` artifact against the selected version's `baseUrl`. It validates the document's root `id`,
 `version`, and Production generation hash. Production converts the repository file hash to native Fetch SRI. Fetch verifies the response, including bytes
 served from the HTTP cache. Bootstrap compares the decoded response body's byte length with the catalog size before parsing. Development catalogs
 advertise null sizes and hashes. The request omits the integrity option in Development. The selected generation determines this policy in mixed repositories.
 
-After Fetch succeeds, Bootstrap checks the HTTP status, parses the manifest, and performs the existing semantic checks before using its configuration,
-resource inventory, or asset metadata. A required manifest failure stops startup. Module inspection uses the same loader and propagates failures to
+After Fetch succeeds, Bootstrap checks the HTTP status, parses the module index, and performs the existing semantic checks before using its configuration,
+resource inventory, or asset metadata. A required module index failure stops startup. Module inspection uses the same loader and propagates failures to
 its caller. Fetch rejection includes the module, version, URL, and original cause. Browser failures can arise from integrity, the network, or CORS.
 Inspection keeps its cancellation signal and original cancellation error. A rejected request never triggers an unverified retry or a repository fallback.
 See [Artifact integrity](50-packaging.md#artifact-integrity) and [Hosting](40-hosting.md#static-production-hosting).
 
 For each selected generation, bootstrap adds effective metadata:
 
-- `configUrl`: the absolute selected manifest URL;
+- `configUrl`: the absolute selected module index URL;
 - `assets.url`: the physical directory from `baseUrl` in Development or the repository-advertised ZIP URL in Production;
 - `assets.hash`: the Production ZIP's lowercase hexadecimal SHA-256 from the selected repository file entry;
 - `assets.path`: `/_assets/<id>/<version>.dev` in Development or `/_assets/<id>/<version>.<hash>` otherwise; and
@@ -148,13 +148,13 @@ For each selected generation, bootstrap adds effective metadata:
 
 The framework Bootstrap enforces the host-fixed effective virtual base `/_assets`. Production
 generations use the full 64-character lowercase hexadecimal SHA-256 hash from the selected version entry in the repository index. The published
-manifest must carry the same hash. The framework checks the advertised paths against the automatically published manifest, the Production ZIP,
+module index must carry the same hash. The framework checks the advertised paths against the automatically published module index, the Production ZIP,
 and the owning `package.publish` declaration. The repository is authoritative for the ZIP location and hash. Development
 generations advertise a directory with no ZIP. Each individually published Production file must match its canonical inventory size and hash.
 
 Bootstrap separates each owning definition from its shared `xshell` contribution and excludes the index identity and packaging instructions from effective configuration.
-It then recursively [normalizes manifest values](../50-specifications/module.md#configuration-url-expressions).
-`app:` resolves below the application base URL, `url:` resolves against the selected manifest URL, `/` starts at the owning generation's virtual
+It then recursively [normalizes module index values](../50-specifications/module.md#configuration-url-expressions).
+`app:` resolves below the application base URL, `url:` resolves against the selected module index URL, `/` starts at the owning generation's virtual
 root, and `./` or `../` resolve from the declaring logical path within that root. Absolute URLs and ordinary strings retain their values.
 
 Normalization depends on the authored value and its declaring module. A leading `literal:` is removed once before any URL or Resolver template
@@ -169,12 +169,12 @@ Merge behavior is deterministic:
 | Array + array | Objects with the same nonempty string ID merge at the original position. Other entries append in merge order. |
 | Scalar or other value | The later value replaces the earlier value. |
 
-The dependency graph produces the ordered manifest list and the root's transitive dependency IDs. Configuration merging consumes that order.
+The dependency graph produces the ordered module index list and the root's transitive dependency IDs. Configuration merging consumes that order.
 The framework comes first, followed by the root's dependencies, the user selections and their dependencies, then the root. Bootstrap visits
 independent user entries in saved selection order. Each dependency precedes its dependents and each selected generation contributes once.
 The framework-first order requires a framework generation without indexed module dependencies. An installed module cannot depend on the
 application root, since the root must contribute last. The framework's own
-`xshell.resolver.esm.xshell` entry is restored after merging so another manifest cannot replace the selected runtime entry.
+`xshell.resolver.esm.xshell` entry is restored after merging so another module index cannot replace the selected runtime entry.
 
 ## Effective application and runtime handoff
 
@@ -192,7 +192,7 @@ acknowledgement from the controlling worker. Bootstrap requires `mappingVersion:
 A newly installed worker that does not yet control the page causes a reload. Reload after activation if an earlier worker is still controlling the tab.
 
 Immediately before generating those mappings, bootstrap applies the non-`app.*` `xshell:<path>` metadata to `config.xshell`. This occurs after the
-manifest merge and resolver generation and before runtime import, freezing, validation, and initialization. Bootstrap preserves the selected
+module index merge and resolver generation and before runtime import, freezing, validation, and initialization. Bootstrap preserves the selected
 production framework's physical asset URL, generation path, and digest through these overrides.
 
 Finally, bootstrap resolves the runtime URL from the selected framework's `resolver.esm.xshell.src`, dynamically imports it, recursively freezes the
@@ -202,7 +202,7 @@ effective configuration, and calls:
 await xshell.init(config, timings, { profileStartup, moduleSelection });
 ```
 
-After merging manifests, bootstrap restores each selected Module generation's own `defaults` object. Contributions from other Modules, including
+After merging module indexes, bootstrap restores each selected Module generation's own `defaults` object. Contributions from other Modules, including
 the application root, cannot supply or override those defaults. Bootstrap then fills omissions with `x` for rendering and `proxy` for state for
 both Components and Pages, leaving explicit invalid values for runtime validation. This keeps runtime engine selection aligned with compilation,
 which reads the owning manifest.
@@ -215,7 +215,7 @@ Unavailable Profiles are skipped. A registry or required Session Storage failure
 composing modules.
 
 The Bootstrap intentionally inlines the runtime's Profile ID and storage naming rules, IndexedDB registry contract and record validation,
-lifecycle locks, and module selection key and locking helpers. Repository and manifest helpers used by runtime module inspection also live
+lifecycle locks, and module selection key and locking helpers. Repository and module index helpers used by runtime module inspection also live
 in the Bootstrap. Keep the two implementations of shared persistence protocols compatible and cover changes with regression tests.
 
 The framework Bootstrap requires the runtime's `profileStartupVersion` to match its Profile handoff contract. After registering Services,

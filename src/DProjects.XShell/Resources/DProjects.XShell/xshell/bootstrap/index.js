@@ -162,7 +162,8 @@ function resolvePublishedUrl(baseUrl, path) {
     const segments = path.slice(1).split("/");
     const first = segments[0].toLowerCase();
     if (!path.startsWith("/") || !path.isWellFormed() || /%[0-9a-f]{2}/i.test(path) ||
-        (first === "module.zip" && path !== "/module.zip") || (first === "index.json" && path !== "/index.json" || first === "index.jsonc") ||
+        (first === "module.zip" && path !== "/module.zip") || (first === "index.json" && path !== "/index.json") ||
+        ["index.jsonc", "manifest.json", "manifest.jsonc"].includes(first) ||
         segments.some(segment => !segment || /[\\:*?"<>|#\[\]{}\x00-\x1f\x7f]|[. ]$/u.test(segment) ||
             /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:[ .]|$)/i.test(segment))) {
         throw new Error(`Invalid published artifact path: ${path}`);
@@ -208,6 +209,9 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
             throw new Error(`Invalid file inventory entry: ${context}. Expected path, size and hash.`);
         }
         const { path, size, hash: fileHash } = file;
+        if (path.startsWith("/") && ["manifest.json", "manifest.jsonc"].includes(path.slice(1).split("/")[0].toLowerCase())) {
+            throw new Error(`Incompatible legacy repository index: ${context}. Regenerate the repository from migrated module indexes.`);
+        }
         resolvePublishedUrl(baseUrl, path);
         if (hash === "dev" ? size !== null || fileHash !== null : !Number.isSafeInteger(size) || size < 0 ||
             typeof fileHash !== "string" || !generationHashPattern.test(fileHash)) {
@@ -224,13 +228,12 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
         }
         files.set(path, file);
     }
-    if (files.has("/manifest.json")) throw new Error(`Incompatible legacy repository index: ${context}. Regenerate the repository from migrated module indexes.`);
     if (!files.has("/index.json")) throw new Error(`The file inventory must list /index.json: ${context}`);
     if (hash === "dev" ? files.has("/module.zip") : !files.has("/module.zip")) {
         throw new Error(`Invalid ZIP publication: ${context}. Only Production generations list /module.zip.`);
     }
     return { name, version, hash, baseUrl, repositoryPosition, dependencies: entry.dependencies, files,
-        manifestUrl: resolvePublishedUrl(baseUrl, "/index.json") };
+        indexUrl: resolvePublishedUrl(baseUrl, "/index.json") };
 }
 
 function matchesGeneration(a, b) {
@@ -760,16 +763,16 @@ function createModuleSelection({ app, modules }, profileId) {
         },
 
         async getRepository(position, { signal } = {}) {
-            // Report the latest stable version and its manifest URL from the index.
+            // Report the latest stable version and its module index URL from the index.
             const { repository, modules } = await inspectRepository(position, signal);
             const entries = Array.from(modules, ([id, versions]) => {
                 const version = selectVersion(versions, "latest") ?? null;
-                let manifestUrl = null;
+                let indexUrl = null;
                 if (version) {
-                    try { manifestUrl = readGeneration(id, version, versions[version], repository.url, position).manifestUrl; }
-                    catch { /* Leave a broken entry visible without offering its manifest URL. */ }
+                    try { indexUrl = readGeneration(id, version, versions[version], repository.url, position).indexUrl; }
+                    catch { /* Leave a broken entry visible without offering its module index URL. */ }
                 }
-                return { id, version, url: repository.url, manifestUrl };
+                return { id, version, url: repository.url, manifestUrl: indexUrl };
             });
             return { ...repository, position, modules: entries };
         },
@@ -795,15 +798,15 @@ function createModuleSelection({ app, modules }, profileId) {
             const definition = await loadModuleIndex(module, signal);
             signal?.throwIfAborted();
             return { definition, dependencies: module.dependencies, repository, repositoryPosition: module.repositoryPosition,
-                assetsUrl: module.assetsUrl, configUrl: module.manifestUrl };
+                assetsUrl: module.assetsUrl, configUrl: module.indexUrl };
         },
 
         async resolveInstallation(id, { signal } = {}) {
             // Resolve the requested module from the catalogs before showing the installation confirmation.
             if (safeMode) throw new Error("Exit safe mode to install a module.");
             checkInstallableModuleId(id, rootId);
-            const { version, repositoryPosition, manifestUrl, hash, files } = await resolveRepositoryVersion(`module:${id}:latest`, signal);
-            return { id, reference: `module:${id}:${version}`, version, repository: repositories[repositoryPosition], configUrl: manifestUrl, hash,
+            const { version, repositoryPosition, indexUrl, hash, files } = await resolveRepositoryVersion(`module:${id}:latest`, signal);
+            return { id, reference: `module:${id}:${version}`, version, repository: repositories[repositoryPosition], configUrl: indexUrl, hash,
                 ...(hash === "dev" ? {} : { manifestHash: files.get("/index.json").hash }) };
         },
 
@@ -816,14 +819,14 @@ function createModuleSelection({ app, modules }, profileId) {
             }
             // Recheck the confirmed source using the same precedence as the next bootstrap.
             const changed = "The installation candidate changed or is unavailable. Confirm installation again.";
-            const { repositoryPosition, manifestUrl, hash, files } = await resolveRepositoryVersion(reference).catch(error => {
+            const { repositoryPosition, indexUrl, hash, files } = await resolveRepositoryVersion(reference).catch(error => {
                 if (candidate) throw new Error(changed, { cause: error });
                 throw error;
             });
             const repository = repositories[repositoryPosition];
-            const manifestHash = files.get("/index.json").hash ?? undefined;
+            const indexHash = files.get("/index.json").hash ?? undefined;
             if (candidate && (candidate.id !== id || candidate.version !== version || candidate.reference !== reference ||
-                candidate.configUrl !== manifestUrl || candidate.hash !== hash || candidate.manifestHash !== manifestHash ||
+                candidate.configUrl !== indexUrl || candidate.hash !== hash || candidate.manifestHash !== indexHash ||
                 candidate.repository?.url !== repository.url || candidate.repository?.id !== repository.id)) throw new Error(changed);
 
             // Read the latest selection after the asynchronous lookup.
@@ -848,7 +851,7 @@ function createModuleSelection({ app, modules }, profileId) {
 // module indexes
 async function loadModuleIndex(module, signal) {
     // Let Fetch verify the exact production response bytes using the selected catalog digest.
-    const context = `${module.name}@${module.version} (${module.manifestUrl})`;
+    const context = `${module.name}@${module.version} (${module.indexUrl})`;
     signal?.throwIfAborted();
     const file = module.files?.get("/index.json");
     if (!file || (module.hash === "dev" ? file.hash !== null : typeof file.hash !== "string" || !generationHashPattern.test(file.hash))) {
@@ -858,7 +861,7 @@ async function loadModuleIndex(module, signal) {
     if (file.hash !== null) options.integrity = toIntegrity(file.hash);
     let response;
     try {
-        response = await fetch(module.manifestUrl, options);
+        response = await fetch(module.indexUrl, options);
     } catch (error) {
         if (signal?.aborted || error?.name === "AbortError") throw error;
         throw new Error(`Cannot fetch module index: ${context}`, { cause: error });
@@ -868,43 +871,43 @@ async function loadModuleIndex(module, signal) {
     // Validate the selected descriptor and resolve its physical assets address.
     const bytes = await response.arrayBuffer();
     if (file.size !== null && bytes.byteLength !== file.size) {
-        throw new Error(`Module index size does not match the repository index: ${module.manifestUrl}`);
+        throw new Error(`Module index size does not match the repository index: ${module.indexUrl}`);
     }
     const index = JSON.parse(new TextDecoder().decode(bytes));
     const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
     if (!isRecord(index) || Object.hasOwn(index, "modules") || Object.hasOwn(index, "app")) {
-        throw new Error(`Invalid module index; use a root-level definition without modules or app: ${module.manifestUrl}`);
+        throw new Error(`Invalid module index; use a root-level definition without modules or app: ${module.indexUrl}`);
     }
     const { id, xshell: shared, package: declaration, ...definition } = index;
     if (id !== module.name || definition.version !== module.version || !stableVersionPattern.test(definition.version)) {
-        throw new Error(`Module index identity or version does not match the repository selection: ${module.manifestUrl}`);
+        throw new Error(`Module index identity or version does not match the repository selection: ${module.indexUrl}`);
     }
-    if (module.hash !== "dev" && definition.hash !== module.hash) throw new Error(`Module index hash does not match the repository index: ${module.manifestUrl}`);
+    if (module.hash !== "dev" && definition.hash !== module.hash) throw new Error(`Module index hash does not match the repository index: ${module.indexUrl}`);
     if (Object.hasOwn(definition, "repositoryId") || Object.hasOwn(definition, "configUrl")) {
-        throw new Error(`Module index cannot define repository-derived configuration: ${module.manifestUrl}`);
+        throw new Error(`Module index cannot define repository-derived configuration: ${module.indexUrl}`);
     }
-    if (Object.hasOwn(index, "xshell") && !isRecord(shared)) throw new Error(`Invalid xshell contribution: ${module.manifestUrl}`);
+    if (Object.hasOwn(index, "xshell") && !isRecord(shared)) throw new Error(`Invalid xshell contribution: ${module.indexUrl}`);
     const owningFields = ["id", "version", "label", "description", "copyright", "icon", "tags", "dependencies", "requires", "defaults",
         "params", "package", "files", "hash", "builtAt", "configUrl", "repositoryId", "modules", "app"];
     if (owningFields.some(key => Object.hasOwn(shared ?? {}, key))) {
-        throw new Error(`Module index xshell contribution cannot define framework-owned metadata: ${module.manifestUrl}`);
+        throw new Error(`Module index xshell contribution cannot define framework-owned metadata: ${module.indexUrl}`);
     }
     for (const [config, frameworkAssets] of [[definition, false], [shared ?? {}, id === "xshell"]]) {
         const obsolete = ["assetsUrl", "assetsPath", "assetsBasePath"].find(key => Object.hasOwn(config, key));
-        if (obsolete) throw new Error(`Module index uses obsolete ${obsolete}: ${module.manifestUrl}`);
+        if (obsolete) throw new Error(`Module index uses obsolete ${obsolete}: ${module.indexUrl}`);
         if (!Object.hasOwn(config, "assets")) continue;
-        if (!isRecord(config.assets)) throw new Error(`Module index assets must be an object: ${module.manifestUrl}`);
+        if (!isRecord(config.assets)) throw new Error(`Module index assets must be an object: ${module.indexUrl}`);
         const key = ["url", "integrity", "hash", "path", ...(frameworkAssets ? [] : ["basePath"])].find(key => Object.hasOwn(config.assets, key));
-        if (key) throw new Error(`Module index must not define assets.${key}: ${module.manifestUrl}`);
+        if (key) throw new Error(`Module index must not define assets.${key}: ${module.indexUrl}`);
     }
 
     // Validate the canonical inventory before using or exposing the owning definition.
-    if (!Array.isArray(definition.files)) throw new Error(`Module index requires a canonical file inventory: ${module.manifestUrl}`);
+    if (!Array.isArray(definition.files)) throw new Error(`Module index requires a canonical file inventory: ${module.indexUrl}`);
     const inventory = new Map();
     for (const file of definition.files) {
         if (!isRecord(file) || typeof file.path !== "string" || !file.path.startsWith("/") || inventory.has(file.path) ||
             !Number.isSafeInteger(file.size) || file.size < 0 || typeof file.hash !== "string" || !generationHashPattern.test(file.hash)) {
-            throw new Error(`Invalid canonical inventory metadata: ${module.manifestUrl}`);
+            throw new Error(`Invalid canonical inventory metadata: ${module.indexUrl}`);
         }
         inventory.set(file.path, file);
     }
@@ -912,19 +915,19 @@ async function loadModuleIndex(module, signal) {
     // Check the physical artifact declarations against the canonical inventory.
     if (Object.hasOwn(index, "package") && (!declaration || typeof declaration !== "object" ||
         Array.isArray(declaration) || Object.keys(declaration).some(key => key !== "publish"))) {
-        throw new Error(`Invalid package declaration: ${module.manifestUrl}`);
+        throw new Error(`Invalid package declaration: ${module.indexUrl}`);
     }
     const paths = declaration && Object.hasOwn(declaration, "publish") ? declaration.publish : [];
     if (!Array.isArray(paths) || paths.some(path => typeof path !== "string" || ["/index.json", "/index.jsonc", "/module.zip"].includes(path) || !module.files.has(path)) ||
         new Set(paths).size !== paths.length || module.files.size !== paths.length + (module.hash === "dev" ? 1 : 2)) {
-        throw new Error(`Published artifacts do not match the module index declaration: ${module.manifestUrl}`);
+        throw new Error(`Published artifacts do not match the module index declaration: ${module.indexUrl}`);
     }
     if (module.hash !== "dev" && paths.length) {
         for (const path of paths) {
             const canonical = inventory.get(path);
             const physical = module.files.get(path);
             if (canonical?.hash !== physical.hash || canonical?.size !== physical.size) {
-                throw new Error(`Published artifact '${path}' does not match canonical inventory metadata: ${module.manifestUrl}`);
+                throw new Error(`Published artifact '${path}' does not match canonical inventory metadata: ${module.indexUrl}`);
             }
         }
     }
@@ -1070,6 +1073,8 @@ export async function start({ appBasePath, appBaseUrl, environment, params, over
 
         // Read and verify every selected descriptor after admitting the Profile and extending the graph.
         console.log("bootstrap: loading module indexes ...");
+        // The version 5 host handoff still supplies the index URL as manifestUrl.
+        for (const module of order) module.indexUrl ??= module.manifestUrl;
         await Promise.all(order.map(module => loadModuleIndex(module)));
         timings.record("module indexes downloaded");
 
@@ -1088,7 +1093,7 @@ export async function start({ appBasePath, appBaseUrl, environment, params, over
                 if (url.origin !== root.origin || !url.pathname.startsWith(root.pathname)) throw new Error(`Application URL escapes app root: ${value}`);
                 return restoreBraces(url.href);
             }
-            if (value.startsWith("url:")) return restoreBraces(new URL(value.slice(4).trim(), module.manifestUrl).href);
+            if (value.startsWith("url:")) return restoreBraces(new URL(value.slice(4).trim(), module.indexUrl).href);
             if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return value;
             if (!value.startsWith("/") && !value.startsWith("./") && !value.startsWith("../")) return value;
             const root = new URL(`.${module.assetsPath}/`, appBaseUrl);
@@ -1096,25 +1101,25 @@ export async function start({ appBasePath, appBaseUrl, environment, params, over
             if (url.origin !== root.origin || !url.pathname.startsWith(root.pathname)) throw new Error(`Module URL escapes asset root: ${value}`);
             return restoreBraces(url.pathname.slice(new URL(appBaseUrl).pathname.length - 1) + url.search + url.hash);
         }
-        function normalizeManifest(value, module, declaringPath = "/index.json", manifestPath = []) {
-            if (Array.isArray(value)) return value.map((item, index) => normalizeManifest(item, module, declaringPath, [...manifestPath, index]));
+        function normalizeConfiguration(value, module, declaringPath = "/index.json", configurationPath = []) {
+            if (Array.isArray(value)) return value.map((item, index) => normalizeConfiguration(item, module, declaringPath, [...configurationPath, index]));
             if (value && typeof value === "object") {
                 return Object.fromEntries(Object.entries(value).map(([key, item]) => {
                     // Preserve structural metadata and literal resource annotations owned by the index.
-                    const structural = manifestPath.length === 0 &&
+                    const structural = configurationPath.length === 0 &&
                         ["hash", "builtAt", "version", "dependencies", "defaults"].includes(key);
-                    const frameworkText = manifestPath.length === 0 && module.name === "xshell" &&
+                    const frameworkText = configurationPath.length === 0 && module.name === "xshell" &&
                         ["label", "description", "tags"].includes(key);
-                    const inventoryResource = key === "resource" && manifestPath.length === 2 &&
-                        manifestPath[0] === "files" && Number.isInteger(manifestPath[1]);
-                    return [key, structural || frameworkText || inventoryResource ? item : normalizeManifest(item, module, declaringPath, [...manifestPath, key])];
+                    const inventoryResource = key === "resource" && configurationPath.length === 2 &&
+                        configurationPath[0] === "files" && Number.isInteger(configurationPath[1]);
+                    return [key, structural || frameworkText || inventoryResource ? item : normalizeConfiguration(item, module, declaringPath, [...configurationPath, key])];
                 }));
             }
             // Carry literal resolver template braces through URL serialization while preserving authored escapes.
-            if (manifestPath.length === 5 && manifestPath[0] === "xshell" && manifestPath[1] === "resolver" && manifestPath[4] === "src") {
+            if (configurationPath.length === 5 && configurationPath[0] === "xshell" && configurationPath[1] === "resolver" && configurationPath[4] === "src") {
                 if (typeof value !== "string" || value.startsWith("literal:") || !/[{}]/.test(value))
                     return normalizeUrl(value, module, declaringPath, false);
-                const context = (value + appBaseUrl + module.assetsPath + module.manifestUrl).toLowerCase();
+                const context = (value + appBaseUrl + module.assetsPath + module.indexUrl).toLowerCase();
                 let marker = "__xshell_brace_";
                 while (context.includes(marker)) marker += "_";
                 const template = value.replace(/[{}]/g, brace => marker + (brace === "{" ? "open" : "close"));
@@ -1126,12 +1131,12 @@ export async function start({ appBasePath, appBaseUrl, environment, params, over
             const generation = environment?.toLowerCase() === "development" ? `${module.version}.dev` : `${module.version}.${module.hash}`;
             if (environment?.toLowerCase() !== "development" && module.hash === "dev") throw new Error(`Development generation in Production: ${module.name}@${module.version}`);
             module.assetsPath = `${assetsBasePath}/${module.name}/${generation}`;
-            module.shared = normalizeManifest(module.shared, module, "/index.json", ["xshell"]);
-            const definition = module.definition = normalizeManifest(module.definition, module);
+            module.shared = normalizeConfiguration(module.shared, module, "/index.json", ["xshell"]);
+            const definition = module.definition = normalizeConfiguration(module.definition, module);
             definition.assets = { ...definition.assets, url: module.assetsUrl, path: module.assetsPath };
             if (module.assetsHash !== undefined) definition.assets.hash = module.assetsHash;
             if (module.hash !== "dev") definition.hash = module.hash;
-            definition.configUrl = module.manifestUrl;
+            definition.configUrl = module.indexUrl;
         }
         timings.record("modules normalized");
 
@@ -1536,7 +1541,7 @@ export async function start({ appBasePath, appBaseUrl, environment, params, over
         if (hash === undefined) delete config.xshell.assets.hash;
         else config.xshell.assets.hash = hash;
 
-        // Keep the repository selected by resolution even when it points to an externally hosted manifest.
+        // Keep the repository selected by resolution even when it points to an externally hosted module index.
         for (const module of order) {
             const definition = module.name === "xshell" ? config.xshell : config.modules[module.name];
             definition.repositoryId = repositories[module.repositoryPosition].id;

@@ -2,7 +2,7 @@
 
 A Module is a reusable configuration and resource unit. The host selects one module reference as the **root module**; repository version metadata
 then supplies its recursive dependency graph. Explicit browser-local selections add dependency-resolution entry points. The root is the final
-manifest contributor. The **application** includes the root, selected modules, their dependencies, the XShell framework, and host configuration.
+module index contributor. The **application** includes the root, selected modules, their dependencies, the XShell framework, and host configuration.
 
 ## Four distinct concepts
 
@@ -40,11 +40,11 @@ composition under `xshell.services.areas.options`.
 
 ## Resolution and effective definitions
 
-Catalog version entries advertise the generation directory in `baseUrl` and the manifest and other individually published paths in the physical
-`files[]` inventory. The versioned framework Bootstrap owns manifest loading and checks the selected version and generation against the owning definition.
+Catalog version entries advertise the generation directory in `baseUrl` and the module index and other individually published paths in the physical
+`files[]` inventory. The versioned framework Bootstrap owns module index loading and checks the selected version and generation against the owning definition.
 
-For every selected generation, bootstrap validates that the manifest contains the expected `modules.<id>` object and matching version. It then
-normalizes the complete manifest and merges it into the effective configuration. A manifest can therefore contribute its own module definition and
+For every selected generation, bootstrap validates that the module index contains the expected `modules.<id>` object and matching version. It then
+normalizes the complete module index and merges it into the effective configuration. A module index can therefore contribute its own module definition and
 additional sections such as `xshell` configuration.
 
 The effective module definition includes generated location and inventory metadata:
@@ -126,7 +126,7 @@ derives Area homes, and initializes Navigation.
 
 ## Menus, routes, Areas, and services
 
-Module manifests contribute menu definitions to `xshell.services.menus.options.definitions` and route mappings to
+Module module indexes contribute menu definitions to `xshell.services.menus.options.definitions` and route mappings to
 `xshell.services.areas.options.definitions.<area-id>.routes`. Areas select menus by name and expose configured routes. A route can target resources
 from any loaded module. The dependency graph determines module loading, and normalized resource paths identify the owning module.
 See [Areas](../30-subsystems/10-areas.md) for configuration and lookups.

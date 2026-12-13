@@ -346,15 +346,25 @@ namespace DProjects.XShell.Test {
             using var workspace = new TemporaryDirectory();
             workspace.Write("resources/demo/index.jsonc", VersionedDescriptor);
             const string data = """{ "value": 42 }""";
-            workspace.Write("resources/demo/data/index.json", data);
-
-            var response = await SendAsync(workspace.PathFor("resources"), "/_repositories/demo/0.9.0.dev/data/index.json");
-            Assert.Equal(StatusCodes.Status200OK, response.StatusCode);
-            Assert.Equal(data, response.Text);
+            var names = new[] { "index.json", "index.jsonc", "manifest.json", "manifest.jsonc" };
+            foreach (var name in names) {
+                workspace.Write($"resources/demo/data/{name}", data);
+                var response = await SendAsync(workspace.PathFor("resources"), $"/_repositories/demo/0.9.0.dev/data/{name}");
+                Assert.Equal(StatusCodes.Status200OK, response.StatusCode);
+                Assert.Equal(data, response.Text);
+            }
             var index = await SendAsync(workspace.PathFor("resources"), "/_repositories/demo/0.9.0.dev/index.json");
             using var document = JsonDocument.Parse(index.Body);
-            Assert.Contains(document.RootElement.GetProperty("files").EnumerateArray(),
-                file => file.GetProperty("path").GetString() == "/data/index.json");
+            var inventory = document.RootElement.GetProperty("files").EnumerateArray().Select(file => file.GetProperty("path").GetString()).ToArray();
+            foreach (var name in names) Assert.Contains($"/data/{name}", inventory);
+            workspace.Write("resources/demo/module.zip", "Production archive");
+            var archive = await SendAsync(workspace.PathFor("resources"), "/_repositories/demo/0.9.0.dev/module.zip");
+            Assert.Equal(StatusCodes.Status404NotFound, archive.StatusCode);
+            foreach (var name in names.Append("module.zip")) {
+                var response = await SendAsync(workspace.PathFor("resources"), $"/_repositories/demo/0.9.0.dev/{name.ToUpperInvariant()}/data.txt");
+                Assert.Equal(StatusCodes.Status404NotFound, response.StatusCode);
+                Assert.Equal(0, response.NextCalls);
+            }
         }
         [Fact]
         public async Task DevelopmentNestedXShellJavaScript_BypassesModuleCompilation() {

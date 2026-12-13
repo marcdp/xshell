@@ -5,7 +5,7 @@ import test from "node:test";
 import WorkspacePage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/workspace.js";
 import AreasSearchProvider from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/providers/search-areas.js";
 import Menus from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/menus.js";
-import { fillResolverRules, mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
+import { fillResolverRules, composeModuleIndexes, normalizeConfiguration } from "./helpers/module-index-composition.mjs";
 import Areas from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/areas.js";
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 
@@ -141,7 +141,7 @@ test("bundled manifests select named Area navigation menus and compose global sh
     const modules = ids.map(name => {
         const manifest = readManifest(name);
         const assetsPath = "/_assets/" + name + "/0.9.0.dev";
-        const module = { name, assetsPath, manifestUrl: "https://example.test/" + name + "/index.json" };
+        const module = { name, assetsPath, indexUrl: "https://example.test/" + name + "/index.json" };
         const definition = manifest;
         if (definition) definition.files = [{ path: name === "xshell-docs" ? "/pages/index.md" : "/pages/index.js" }];
         if (name === "x") definition.files.push(...["identities", "vault"].map(id =>
@@ -152,10 +152,10 @@ test("bundled manifests select named Area navigation menus and compose global sh
             definition.files.push(...pages.map(path => ({ path, resource: { type: "page" } })));
         }
         module.dependencies = Object.fromEntries(Object.keys(definition?.dependencies ?? {}).filter(id => ids.includes(id)).map(id => [id, "0.9.0"]));
-        module.manifest = normalizeManifest(manifest, module);
+        module.manifest = normalizeConfiguration(manifest, module);
         return module;
     });
-    const config = mergeManifests(modules, modules.at(-1));
+    const config = composeModuleIndexes(modules, modules.at(-1));
     assert.ok(!Object.hasOwn(config.xshell.services, "principal"));
     assert.equal(config.xshell.services.authenticatedFetch.contract, "authenticated-fetch");
     config.app = { baseUrl: "https://example.test/" };

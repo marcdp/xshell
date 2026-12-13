@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalizeManifest } from "./helpers/manifest-composition.mjs";
+import { normalizeConfiguration } from "./helpers/module-index-composition.mjs";
 
 test("configuration URL expressions distinguish manifest, virtual asset, and application URLs", () => {
-    const module = { name: "app", manifestUrl: "https://cdn.test/config/app/index.json", assetsPath: "/_assets/app/1.0.0.dev" };
-    const normalized = normalizeManifest({
+    const module = { name: "app", indexUrl: "https://cdn.test/config/app/index.json", assetsPath: "/_assets/app/1.0.0.dev" };
+    const normalized = normalizeConfiguration({
         physical: "url:./theme.css",
         shared: "url:../shared.css",
         moduleRelative: "./theme.css",

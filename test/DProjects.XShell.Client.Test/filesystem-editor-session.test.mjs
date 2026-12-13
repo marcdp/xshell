@@ -15,7 +15,7 @@ import JSON5 from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-vault
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
-import {fillResolverRules, mergeManifests, normalizeManifest} from "./helpers/manifest-composition.mjs";
+import {fillResolverRules, composeModuleIndexes, normalizeConfiguration} from "./helpers/module-index-composition.mjs";
 
 const repository = new URL("../../", import.meta.url);
 const filesystemAssets = "/src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem";
@@ -39,8 +39,8 @@ const vaultMetadata = /^_xvault=([^\r\n]+)$/m.exec(vaultFixture)[1];
 
 function normalizeModule(name, assetsPath, authored, dependencies = {}) {
     // Exercise bootstrap URL normalization with a distinct owning directory for each manifest.
-    const module = {name, assetsPath, dependencies, manifestUrl: new URL(`.${assetsPath}/index.jsonc`, repository).href};
-    module.manifest = normalizeManifest(authored, module, repository.href);
+    const module = {name, assetsPath, dependencies, indexUrl: new URL(`.${assetsPath}/index.jsonc`, repository).href};
+    module.manifest = normalizeConfiguration(authored, module, repository.href);
     return module;
 }
 
@@ -100,7 +100,7 @@ test("a module contributes filesystem provider presentation metadata and its own
     const expected = {label: "/ Shared filesystem", icon: "contributor-storage",
         description: "/ Shared workspace", implementation: `${contributor.assetsPath}/filesystem-provider.mjs`};
     assert.deepEqual({...contributor.manifest.xshell.services.filesystems.options.providers.external}, expected);
-    const config = mergeManifests([framework, filesystem, contributor], contributor);
+    const config = composeModuleIndexes([framework, filesystem, contributor], contributor);
     const {options} = config.xshell.services.filesystems;
     assert.equal(new JsonValidator().validate(options, Filesystems.optionsSchema).valid, true);
     assert.deepEqual(options.providers.external, expected);
@@ -133,7 +133,7 @@ test("a module contributes a filter using its own implementation path and receiv
             prefix: {implementation: "/filesystem-filter.mjs", extensions: ["txt"], order: 200, options: {id: "prefix", prefix: "legacy "}}
         }}}}}
     }, {"x-filesystem": true});
-    const {options} = mergeManifests([framework, filesystem, contributor], contributor).xshell.services.filesystems;
+    const {options} = composeModuleIndexes([framework, filesystem, contributor], contributor).xshell.services.filesystems;
     assert.equal(options.filters.aes.implementation, `${filesystemAssets}/providers/filter-filesystem-aes.js`);
     assert.equal(options.filters.prefix.implementation, `${contributor.assetsPath}/filesystem-filter.mjs`);
     const runtime = await createRuntime(options, {dialog: {prompt: async () => password}});
@@ -172,7 +172,7 @@ test("text editor applies the XVault module contribution after AES and commits c
     const framework = normalizeModule("xshell", "/framework", {xshell: {resolver: {esm: {xshell: {src: "/index.js"}}}}});
     const filesystem = normalizeModule("x-filesystem", filesystemAssets, manifest);
     const vaultModule = normalizeModule("x-vault", vaultAssets, authored, authored.dependencies);
-    const {options} = mergeManifests([framework, filesystem, vaultModule], vaultModule).xshell.services.filesystems;
+    const {options} = composeModuleIndexes([framework, filesystem, vaultModule], vaultModule).xshell.services.filesystems;
     assert.equal(options.filters.xvault.implementation, `${vaultAssets}/providers/filter-filesystem-xvault.js`);
     assert.equal(new JsonValidator().validate(options, Filesystems.optionsSchema).valid, true);
 

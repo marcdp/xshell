@@ -102,3 +102,17 @@ test("repository schema rejects malformed identities, versions and entries", () 
         assert.equal(repositoryValidator.validate(index).valid, false, JSON.stringify(index));
     }
 });
+
+test("the schema reserves descriptor names only at the artifact root", () => {
+    const names = ["index.json", "index.jsonc", "manifest.json", "manifest.jsonc"];
+    assert.equal(repositoryValidator.validate(catalog({ ...manifest, files: [...manifest.files, ...names.map(name =>
+        developmentFile("/data/" + name))] })).valid, true);
+    for (const name of [...names, "module.zip"]) {
+        for (const path of [`/${name.toUpperCase()}`, `/${name}/child.js`]) {
+            assert.equal(repositoryValidator.validate(catalog({ ...manifest, files: [...manifest.files, developmentFile(path)] })).valid, false, path);
+        }
+    }
+    for (const name of names.slice(1)) {
+        assert.equal(repositoryValidator.validate(catalog({ ...manifest, files: [...manifest.files, developmentFile("/" + name)] })).valid, false, name);
+    }
+});

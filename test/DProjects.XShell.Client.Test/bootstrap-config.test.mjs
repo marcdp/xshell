@@ -7,7 +7,7 @@ import vm from "node:vm";
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 import { indexedDBName, lastActiveProfileKey, profileLifecycleName, tabProfileKey } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
 import modulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules.js";
-import { frameworkPath, frameworkScript, extendModuleGraph, fillResolverRules, loadModuleIndex, moduleSelectionKey, normalizeManifest } from "./helpers/manifest-composition.mjs";
+import { frameworkPath, frameworkScript, extendModuleGraph, fillResolverRules, loadModuleIndex, moduleSelectionKey, normalizeConfiguration } from "./helpers/module-index-composition.mjs";
 
 import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with { type: "json" };
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
@@ -304,7 +304,7 @@ test("both repository parsers enforce the same generation and published-artifact
             files: [fileEntry("/index.json", manifestIntegrity), fileEntry("/module.zip", zipIntegrity), fileEntry("/assets/logo image.svg", zipIntegrity)] };
         assert.equal(parse("app", version, generation, repositoryUrl, 0).hash, hash);
         assert.equal(parse("app", version, { baseUrl: `app/${version}.dev/`, dependencies: {}, files: [fileEntry("/index.json", null)] },
-            repositoryUrl, 0).manifestUrl, new URL(`app/${version}.dev/index.json`, repositoryUrl).href);
+            repositoryUrl, 0)[parse === host ? "manifestUrl" : "indexUrl"], new URL(`app/${version}.dev/index.json`, repositoryUrl).href);
         for (const baseUrl of [generation.baseUrl.slice(0, -1), generation.baseUrl + "?#", generation.baseUrl.replace("1.2.3", "2.0.0"),
             generation.baseUrl.replace("cdn.test", "user:password@cdn.test"), generation.baseUrl.replace("https:", "ftp:")]) {
             assert.throws(() => parse("app", version, { ...generation, baseUrl }, repositoryUrl, 0), /Invalid generation/);
@@ -313,6 +313,14 @@ test("both repository parsers enforce the same generation and published-artifact
             assert.throws(() => parse("app", version, { ...generation, files: [...generation.files, fileEntry(path, zipIntegrity)] },
                 repositoryUrl, 0), /Invalid published artifact path/);
         }
+        for (const name of ["manifest.json", "manifest.jsonc", "MANIFEST.JSON", "MANIFEST.JSONC"]) {
+            for (const path of [`/${name}`, `/${name}/file.js`]) {
+                assert.throws(() => parse("app", version, { ...generation, files: [...generation.files, fileEntry(path, zipIntegrity)] },
+                    repositoryUrl, 0), /Incompatible legacy repository index.*Regenerate/);
+            }
+        }
+        const nested = ["index.json", "index.jsonc", "manifest.json", "manifest.jsonc"].map(name => fileEntry(`/data/${name}`, zipIntegrity));
+        assert.equal(parse("app", version, { ...generation, files: [...generation.files, ...nested] }, repositoryUrl, 0).files.size, 7);
         const missingZip = [fileEntry("/index.json", manifestIntegrity)];
         assert.throws(() => parse("app", version, { ...generation, files: missingZip }, repositoryUrl, 0), /Invalid ZIP publication/);
         assert.throws(() => parse("app", version, { ...generation, files: [...missingZip, fileEntry("/module.zip", "sha256-AA==")] },
@@ -981,7 +989,7 @@ test("bootstrap enforces integrity structure and keeps Development free of publi
 test("the shared manifest loader validates selected integrity before calling Fetch", async t => {
     const manifestUrl = manifestHref("app", "1.0.0");
     const hash = generationHash("app", "1.0.0");
-    const module = { name: "app", version: "1.0.0", hash, manifestUrl, baseUrl: new URL("./", manifestUrl).href };
+    const module = { name: "app", version: "1.0.0", hash, indexUrl: manifestUrl, baseUrl: new URL("./", manifestUrl).href };
     const documents = application();
     const fetch = t.mock.method(globalThis, "fetch", async url => new Response(JSON.stringify(documents.get(url))));
     for (const invalid of [module, { ...module, files: fixtureFiles(fileEntry("/index.json", "sha256-AA==")) }]) {
@@ -1099,8 +1107,8 @@ test("generated Markdown Page rules preserve document URLs and cache classes by 
 test("bootstrap keeps authored percent escapes distinct from literal Resolver placeholders", () => {
     const baseUrl = "https://example.test/apps/demo/";
     const assetsPath = "/_assets/sample/1.0.hash";
-    const module = {assetsPath, manifestUrl: "https://repo.test/sample/index.json"};
-    const config = normalizeManifest({xshell: {resolver: {asset: {
+    const module = {assetsPath, indexUrl: "https://repo.test/sample/index.json"};
+    const config = normalizeConfiguration({xshell: {resolver: {asset: {
         "relative:{name}": {src: "/icons/{name}/%7Bname%7d.svg?name={name}#preview"},
         "app:{name}": {src: "app:/icons/%7Bname%7D/{name}.svg"},
         "remote:{name}": {src: "url:./icons/%7Bname%7D/{name}.svg"},

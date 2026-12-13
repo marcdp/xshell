@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import test from "node:test";
 import {chromiumOnly, runInChromium} from "./helpers/chromium.mjs";
-import {mergeManifests, normalizeManifest} from "./helpers/manifest-composition.mjs";
+import {composeModuleIndexes, normalizeConfiguration} from "./helpers/module-index-composition.mjs";
 import Identities from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/identities/identities.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import Manual from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/providers/identity-manual.js";
@@ -17,16 +17,16 @@ test("ordinary modules contribute distinct Identity Providers and duplicate iden
     }}}}}});
     const make = (name, manifest) => {
         const module = {name, version:"1.0.0", hash:"dev", assetsPath:"/_assets/" + name + "/1.0.0.dev",
-            manifestUrl:`https://example.test/${name}/index.json`,
+            indexUrl:`https://example.test/${name}/index.json`,
             dependencies:name === "extra" ? {x:"*"} : {}};
-        return {...module, manifest:normalizeManifest(manifest, module)};
+        return {...module, manifest:normalizeConfiguration(manifest, module)};
     };
     const framework = make("xshell", xshell), core = make("x", x), module = make("extra", fixture("secondary"));
-    const config = mergeManifests([framework, core, module], module);
+    const config = composeModuleIndexes([framework, core, module], module);
     assert.deepEqual(Object.keys(config.xshell.services.identities.options.providers), ["manual", "secondary"]);
     assert.equal(config.xshell.services.identities.options.providers.manual.implementation, "/_assets/x/1.0.0.dev/providers/identity-manual.js");
     const duplicate = make("extra", fixture("manual"));
-    assert.throws(() => mergeManifests([framework, core, duplicate], duplicate), /Duplicate Identity Provider registration 'manual'/);
+    assert.throws(() => composeModuleIndexes([framework, core, duplicate], duplicate), /Duplicate Identity Provider registration 'manual'/);
 });
 
 test("Identity Provider discovery validates distinct registrations and returns detached metadata", async () => {

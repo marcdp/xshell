@@ -11,7 +11,7 @@ import InvokePage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/
 import queriesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-demo/pages/90-advanced/10-queries.js";
 import datasetsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-demo/pages/90-advanced/06-datasets.js";
 import DiagnosticsQueries from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/services/queries.js";
-import { fillResolverRules } from "./helpers/manifest-composition.mjs";
+import { fillResolverRules } from "./helpers/module-index-composition.mjs";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
 

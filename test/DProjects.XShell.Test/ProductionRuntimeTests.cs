@@ -43,9 +43,9 @@ namespace DProjects.XShell.Test {
             return RunProductionRuntimeAsync("production-temp");
         }
         [Fact]
-        public Task PackedManifestsUseNativeFetchIntegrity() {
+        public Task PackedModuleIndexesUseNativeFetchIntegrity() {
             // Exercise native Fetch integrity when loading production manifests.
-            return RunProductionRuntimeAsync("manifest-integrity");
+            return RunProductionRuntimeAsync("module-index-integrity");
         }
         [Fact]
         public Task PackedZipsVerifyNetworkAndCachedBytes() {
@@ -158,7 +158,7 @@ namespace DProjects.XShell.Test {
                         "bootstrap-firefox" => "Verified Firefox Bootstrap executable integrity",
                         "bootstrap" => "Verified the versioned Bootstrap on all static Production mounts",
                         "zip-integrity" => "Verified ZIP integrity in Chromium",
-                        "manifest-integrity" => "Verified manifest integrity with mixed Production and Development repositories",
+                        "module-index-integrity" => "Verified module index integrity with mixed Production and Development repositories",
                         "charts" => "Verified packed Cookbook charts",
                         "identity-preferences" => "Verified packed Identity and Vault Preferences",
                         "identity-preferences-firefox" => "Verified packed Firefox Identity and Vault Preferences",

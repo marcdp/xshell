@@ -267,7 +267,8 @@ test("Pack rejects invalid publication paths, declarations, and ownership", t =>
             ["/*"], ["/**/foo"], ["/{one,two}.js"], ["/[ab].js"], ["C:/users/asset.txt"], ["/C:/users/asset.txt"],
             ["https://example.test/asset.txt"], ["//example.test/asset.txt"], ["url:asset.txt"], ["/foo?bar"], ["/foo#bar"],
             ["/foo\\bar"], ["/foo//bar"], ["/./foo"], ["/foo/../bar"], ["/foo "], ["/foo."], ["/AUX.txt"],
-            ["/index.json"], ["/module.zip"], ["/MODULE.ZIP"], ["/module.zip/nested.txt"]
+            ...["index.json", "index.jsonc", "module.zip", "manifest.json", "manifest.jsonc"].flatMap(name =>
+                [[`/${name}`], [`/${name.toUpperCase()}`], [`/${name.toUpperCase()}/nested.txt`]])
         ].map(publish => ({publish}))
     ]) {
         module(source, "demo", {}, {package: declaration});
@@ -592,10 +593,10 @@ test("immutable validation rejects unexpected files, changed metadata and damage
     rmSync(extraFile);
 
     writeFileSync(path, "{");
-    assertPackFails(source, output, /manifest integrity or size does not match the repository index/);
+    assertPackFails(source, output, /module index integrity or size does not match the repository index/);
     assert.deepEqual(readFileSync(catalogPath), originalCatalog);
     pinManifest(output, "z-existing", "1.0.0", path, "{");
-    assertPackFails(source, output, /invalid published manifest/);
+    assertPackFails(source, output, /invalid published module index/);
     writeFileSync(path, original);
     const published = readDescriptor(path);
     published.builtAt = "not-utc";
@@ -918,7 +919,7 @@ test("invalid existing selections and filesystem conflicts are rejected before a
     altered.hash = "a".repeat(64);
     const alteredBytes = JSON.stringify(altered);
     writeFileSync(existing, alteredBytes);
-    assertPackFails(incoming, output, /manifest integrity or size does not match the repository index/);
+    assertPackFails(incoming, output, /module index integrity or size does not match the repository index/);
     assert.deepEqual(readFileSync(catalogPath), catalogBytes);
     pinManifest(output, "existing", "1.0.0", existing, alteredBytes);
     assertPackFails(incoming, output, /metadata does not match the repository index/);
@@ -983,3 +984,24 @@ for (const [description, secondId, secondVersion] of [
         assertNoTemporaryFiles(root);
     });
 }
+
+test("Pack reserves retired root descriptors and publishes nested descriptor-named resources", t => {
+    const root = fixture(t), source = join(root, "demo"), output = join(root, "repository");
+    for (const name of ["manifest.json", "manifest.jsonc"]) {
+        module(source, "demo", {}, { package: { publish: ["/" + name] } });
+        writeFileSync(join(source, name), "actual bytes at a reserved root path");
+        assertPackFails(source, output, /package.publish contains an invalid/);
+        assert.equal(existsSync(join(output, "index.json")), false);
+    }
+
+    const names = ["index.json", "index.jsonc", "manifest.json", "manifest.jsonc"];
+    const publish = names.map(name => "/data/" + name);
+    module(source, "demo", {}, { package: { publish } });
+    mkdirSync(join(source, "data"));
+    for (const name of names) writeFileSync(join(source, "data", name), "{}");
+    const [index] = successfulPack(source, output);
+    assertCatalog(output, ["demo"]);
+    assert.deepEqual(successfulPack(source, output), [index]);
+    const { archive } = assertPackage(index, "demo");
+    for (const path of publish) assert.deepEqual(archive.get(path.slice(1)), readFileSync(join(dirname(index), path.slice(1))));
+});

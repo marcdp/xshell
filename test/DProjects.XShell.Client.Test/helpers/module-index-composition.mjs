@@ -14,8 +14,8 @@ export const { createModuleSelection, loadRepositories, loadModuleIndex, extendM
 
 // Exercise the normalizer with the application base and logical declaring path supplied by the test.
 const normalize = vm.compileFunction(
-    frameworkScript.match(/^        function normalizeUrl\([\s\S]*?^        \}\r?\n        function normalizeManifest\([\s\S]*?^        \}/m)[0] +
-        "\nreturn normalizeManifest(manifest, module, declaringPath);",
+    frameworkScript.match(/^        function normalizeUrl\([\s\S]*?^        \}\r?\n        function normalizeConfiguration\([\s\S]*?^        \}/m)[0] +
+        "\nreturn normalizeConfiguration(manifest, module, declaringPath);",
     ["manifest", "module", "appBaseUrl", "declaringPath"]
 );
 const resolverRules = frameworkScript.slice(
@@ -25,7 +25,7 @@ const resolverRules = frameworkScript.slice(
 
 export const fillResolverRules = vm.runInNewContext("(" + resolverRules + ")");
 
-export function mergeManifests(modules, app) {
+export function composeModuleIndexes(modules, app) {
     const selected = new Map(modules.map(module => [module.name, module]));
     const order = [selected.get("xshell")], visited = new Set(["xshell"]);
     function visit(module) {
@@ -41,11 +41,11 @@ export function mergeManifests(modules, app) {
             definition.assets = { ...definition.assets, path: module.assetsPath };
             if (module.assetsUrl !== undefined) definition.assets.url = module.assetsUrl;
         }
-        if (module.manifestUrl !== undefined) definition.configUrl = module.manifestUrl;
+        if (module.indexUrl !== undefined) definition.configUrl = module.indexUrl;
         return { ...module, shared, definition };
     }));
 }
 
-export function normalizeManifest(manifest, module, appBaseUrl = "https://example.test/", declaringPath) {
+export function normalizeConfiguration(manifest, module, appBaseUrl = "https://example.test/", declaringPath) {
     return normalize(manifest, module, appBaseUrl, declaringPath);
 }

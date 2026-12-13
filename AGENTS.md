@@ -74,6 +74,9 @@ Use the canonical documentation for detailed behavior:
 In particular:
 
 - preserve JSONC module indexes and their useful comments;
+- reserve the root artifact names `/index.json`, `/index.jsonc`, `/module.zip`, `/manifest.json` and `/manifest.jsonc` for the module index, authored
+  descriptor, Production archive and retired descriptors. Forbid them in `package.publish`, including case aliases and directory prefixes. Nested
+  files with these names remain ordinary resources;
 - identify each module by the explicit `id` at the root of its index, including XShell in its reserved `xshell` directory. Author module
   indexes as `index.json` or `index.jsonc`. Generated descriptors use strict `index.json`;
 - keep module metadata, dependencies, packaging and generated inventories at the owning index root. Module indexes reject top-level

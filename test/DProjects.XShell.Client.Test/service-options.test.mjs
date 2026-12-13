@@ -9,7 +9,7 @@ import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell
 import Loader from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/loader.js";
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 import Navigation from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/navigation.js";
-import { fillResolverRules, mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
+import { fillResolverRules, composeModuleIndexes, normalizeConfiguration } from "./helpers/module-index-composition.mjs";
 
 function createServiceResolver(config) {
     const resolver = new Resolver({config: {...config, xshell: {resolver: {}}}});
@@ -59,14 +59,14 @@ test("the Cookbook composition validates every repository-authored configured se
         if (!file) continue;
         const source = readFileSync(new URL(file, directory), "utf8").replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, "");
         const manifest = JSON.parse(source);
-        const module = { name: id, assetsPath: `/_assets/${id}/audit`, manifestUrl: `${appBaseUrl}${id}/index.json`,
+        const module = { name: id, assetsPath: `/_assets/${id}/audit`, indexUrl: `${appBaseUrl}${id}/index.json`,
             dependencies: manifest.dependencies ?? {} };
-        modules.push({ ...module, manifest: normalizeManifest(manifest, module, appBaseUrl) });
+        modules.push({ ...module, manifest: normalizeConfiguration(manifest, module, appBaseUrl) });
         for (const service of Object.values(manifest.xshell?.services ?? {})) {
             if (service.implementation) authored.add(module.assetsPath + service.implementation);
         }
     }
-    const config = mergeManifests(modules, modules.find(module => module.name === "x-demo"));
+    const config = composeModuleIndexes(modules, modules.find(module => module.name === "x-demo"));
     config.app = { baseUrl: appBaseUrl };
     config.xshell.assets.basePath = "/_assets";
     fillResolverRules(config);

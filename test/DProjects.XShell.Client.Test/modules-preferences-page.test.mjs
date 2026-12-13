@@ -4,7 +4,7 @@ import test from "node:test";
 import ModulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules.js";
 import ModuleDetailsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules-detail.js";
 import RepositoryDetailsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules-repository.js";
-import { createModuleSelection } from "./helpers/manifest-composition.mjs";
+import { createModuleSelection } from "./helpers/module-index-composition.mjs";
 
 const first = {id: "first", url: "https://example.test/first/catalog/index.json", label: "First repository", tags: ["local"]};
 const second = {id: "second", url: "https://example.test/second/index.json"};

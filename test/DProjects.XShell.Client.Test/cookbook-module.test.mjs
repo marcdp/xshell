@@ -9,7 +9,7 @@ import Menus from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/
 import JsonValidator from '../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js';
 import componentSchema from '../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/component.schema.json' with { type: 'json' };
 import contractSchema from '../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json' with { type: 'json' };
-import { normalizeManifest } from './helpers/manifest-composition.mjs';
+import { normalizeConfiguration } from './helpers/module-index-composition.mjs';
 
 const root = fileURLToPath(new URL('../../src/DProjects.XShell/Resources/DProjects.XShell/x-demo/', import.meta.url));
 const config = JSON.parse(readFileSync(path.join(root, 'index.jsonc'), 'utf8').replace(/^\s*\/\/[^\r\n]*/gm, ''));
@@ -80,7 +80,7 @@ test('cookbook navigation derives ordered Pages from the file inventory', () => 
 
 test('Cookbook public route resolves against its normalized Area definition', () => {
     const assetsPath = '/_assets/x-demo/0.9.0.dev';
-    const manifest = normalizeManifest(config, { assetsPath });
+    const manifest = normalizeConfiguration(config, { assetsPath });
     const services = manifest.xshell.services;
     const runtimeConfig = {
         app: { baseUrl: 'https://example.test/', basePath: '' },

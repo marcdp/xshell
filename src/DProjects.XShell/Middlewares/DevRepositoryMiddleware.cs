@@ -41,9 +41,9 @@ namespace DProjects.XShell.Middlewares {
             var resourcePath = await ResolveResourcePathAsync(context, relativePath, parts);
             if (resourcePath == null) return;
             var resourceParts = resourcePath.Split('/');
-            if (resourceParts.Length == 3 && (resourceParts[2].Equals("manifest.json", StringComparison.OrdinalIgnoreCase) ||
-                resourceParts[2].Equals("manifest.jsonc", StringComparison.OrdinalIgnoreCase) ||
-                resourceParts[2].Equals(Services.Modules.ModuleIndexFileNames.Jsonc, StringComparison.OrdinalIgnoreCase))) {
+            // The generated module index is the only reserved artifact served by Development.
+            if (resourceParts.Length >= 3 && Services.Modules.PackagePublication.IsReservedRootName(resourceParts[2]) &&
+                (resourceParts.Length != 3 || !resourceParts[2].Equals(Services.Modules.ModuleIndexFileNames.Json, StringComparison.OrdinalIgnoreCase))) {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;
             }
@@ -71,8 +71,8 @@ namespace DProjects.XShell.Middlewares {
                 return null;
             }
             try {
-                var manifest = FindDescriptor(moduleDirectory);
-                if (manifest == null || (await Services.Modules.ModuleIndex.ReadIndexAsync(manifest, context.RequestAborted)).Version != version) {
+                var moduleIndexPath = FindDescriptor(moduleDirectory);
+                if (moduleIndexPath == null || (await Services.Modules.ModuleIndex.ReadIndexAsync(moduleIndexPath, context.RequestAborted)).Version != version) {
                     context.Response.StatusCode = StatusCodes.Status404NotFound;
                     return null;
                 }

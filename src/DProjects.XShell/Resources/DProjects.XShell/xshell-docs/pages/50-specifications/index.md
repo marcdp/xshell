@@ -6,6 +6,10 @@ The selected root uses the same module contract. Application startup still comes
 
 ## Repository index schemas
 
+The root reserves `/index.json` for the automatic module index and `/module.zip` for the automatic Production archive. The authored name
+`/index.jsonc` and the obsolete names `/manifest.json` and `/manifest.jsonc` are also reserved. `package.publish` cannot declare any of these names
+or use them as a root directory prefix, regardless of case. Nested paths such as `/data/index.json` and `/data/manifest.jsonc` are ordinary resources.
+
 The optional source repository's root `index.json` accepts the string properties `id`, `label`, `description`, `author`, `website`, and `icon`,
 plus an ordered `tags` array of unique lowercase kebab-case identifiers. Pack and Development use the shared server-side validation in
 `RepositoryIndexBuilder` for this authored metadata. The validator rejects generated fields such as `modules`.
@@ -18,9 +22,9 @@ The generated `modules` map has a `versions` map for each Module and the framewo
 Production sizes are non-negative safe integers and hashes are complete lowercase hexadecimal SHA-256. Development uses null for both
 metadata values. Paths are unique and resolve within the selected generation directory.
 
-Every entry lists `/index.json` and the files declared by the owning manifest's `package.publish`. Production also lists
+Every entry lists `/index.json` and the files declared by the owning module index's `package.publish`. Production also lists
 `/module.zip`, whose location, size, and hash are supplied by the catalog. The repository inventory describes directly
-accessible files. The [manifest inventory](module.md) describes canonical resources. Browser consumers convert individual file hashes
+accessible files. The [module index inventory](module.md) describes canonical resources. Browser consumers convert individual file hashes
 to padded Base64 SRI when calling native integrity APIs.
 
 Bootstrap and Pack apply operational checks in addition to the interchange schema. See

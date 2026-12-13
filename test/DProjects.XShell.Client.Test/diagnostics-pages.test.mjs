@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { fillResolverRules, mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
+import { fillResolverRules, composeModuleIndexes, normalizeConfiguration } from "./helpers/module-index-composition.mjs";
 
 import DiagnosticsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/index.js";
 import BusPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/runtime/bus.js";
@@ -80,9 +80,9 @@ const sampleMenu = [{ id: "console", href: "/console.js", children: [
 test("optional x-logs contributions compose with Diagnostics Runtime and keep their own resource paths", async () => {
     const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
     const module = name => {
-        const entry = { name, assetsPath: "/_assets/" + name, manifestUrl: "https://example.test/" + name + "/index.json" };
+        const entry = { name, assetsPath: "/_assets/" + name, indexUrl: "https://example.test/" + name + "/index.json" };
         const authored = JSON.parse(readFileSync(new URL(name + "/index.jsonc", root), "utf8").replace(/^\s*\/\/[^\r\n]*/gm, ""));
-        return { ...entry, manifest: normalizeManifest(authored, entry) };
+        return { ...entry, manifest: normalizeConfiguration(authored, entry) };
     };
     const diagnostics = module("xshell-diagnostics"), logs = module("x-logs");
     const framework = { name: "xshell", manifest: { xshell: { resolver: { esm: { xshell: { src: "/xshell.js" } } } } } };
@@ -92,7 +92,7 @@ test("optional x-logs contributions compose with Diagnostics Runtime and keep th
     for (const contributions of [[], [logs], [diagnostics], [logs, diagnostics], [diagnostics, logs]]) {
         const dependencies = Object.fromEntries(contributions.map(({ name }) => [name, "module:" + name + ":latest"]));
         const app = { name: "app", assetsPath: "/_assets/app", manifest: { modules: { app: {} } }, dependencies };
-        const config = structuredClone(mergeManifests([framework, ...contributions, app], app));
+        const config = structuredClone(composeModuleIndexes([framework, ...contributions, app], app));
         config.app = { baseUrl: "https://example.test/" };
         config.xshell.assets = { basePath: "/_assets" };
         if (contributions.includes(logs)) {

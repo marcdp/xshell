@@ -21,10 +21,10 @@ user-selected modules, their dependencies, the framework, and host values. `conf
 
 The selected framework's [versioned Bootstrap](10-bootstrap.md) composes effective configuration after the stable host selects the
 root dependency graph and loads the advertised framework script. The framework Bootstrap resolves the admitted Profile's module selection, verifies
-and loads the manifests, then applies the host's configuration overrides. The owning `package.publish` metadata selects physical files for the repository catalog. Bootstrap strips it from effective configuration before normalization. The manifest
+and loads the module indexes, then applies the host's configuration overrides. The owning `package.publish` metadata selects physical files for the repository catalog. Bootstrap strips it from effective configuration before normalization. The module index
 inventory still describes canonical module resources.
 
-## Authored manifests and indexes
+## Authored module indexes and indexes
 
 Module indexes are normally authored as `index.jsonc`. The selected root uses the same contract as every module.
 
@@ -40,7 +40,7 @@ Module indexes are normally authored as `index.jsonc`. The selected root uses th
 
 A module index owns its module definition and may contribute shared `xshell` settings. `RepositoryIndexBuilder` copies the root
 definition's `dependencies` into the version entry in the repository index. Browser discovery follows those dependencies; it does not scan
-downloaded manifests for `configUrl` references.
+downloaded module indexes for `configUrl` references.
 
 Modules contribute service configuration under `xshell.services.<service-name>.options`. Declare named application menus under
 `xshell.services.menus.options.definitions`. An Area selects named definitions in its `menus` mapping. Menus with `scope: "global"` are
@@ -53,7 +53,7 @@ JSON response from either an authored `index.json` or `index.jsonc` file.
 
 ## Framework descriptor metadata
 
-The framework manifest can declare four optional fields under `xshell`. `label` and `description` are display strings, and `icon` is an icon resource
+The module index can declare four optional fields under `xshell`. `label` and `description` are display strings, and `icon` is an icon resource
 identifier. `tags` is an ordered array of unique lowercase kebab-case identifiers using the same rules as module tags. Older framework descriptors
 can omit any of these fields. Development serving and framework packaging preserve the fields alongside the generated inventory.
 
@@ -99,7 +99,7 @@ A selected module becomes a complete effective `config.modules.<id>` definition.
 
 | Property | Meaning |
 | --- | --- |
-| `configUrl` | Absolute URL of the selected manifest document. |
+| `configUrl` | Absolute URL of the selected module index document. |
 | `assets.url` | Repository-derived absolute directory or ZIP URL. |
 | `assets.hash` | Repository-derived hexadecimal SHA-256 of the physical ZIP. Omitted in Development. |
 | `assets.path` | Application-root-relative generation-qualified virtual asset path. |
@@ -126,10 +126,10 @@ For example:
 ```
 
 Development generation names are `<version>.dev`. Other environments use `<version>.<hash>` with the full lowercase hexadecimal SHA-256 digest
-from the repository index. The active host sets `xshell.assets.basePath` to `/_assets` explicitly. The framework manifest still authors
+from the repository index. The active host sets `xshell.assets.basePath` to `/_assets` explicitly. The module index still authors
 `app:/_assets`, but the current host does not use that value to select a different virtual namespace.
 
-Physical inventory entries in served manifests are package-relative. Recursive manifest normalization changes their effective copies to virtual
+Physical inventory entries in served module indexes are package-relative. Recursive module index normalization changes their effective copies to virtual
 generation paths while preserving `size` and `hash`.
 
 ## Path and URL normalization
@@ -144,12 +144,12 @@ assets.path  = "/_assets/x/1.2.3.dev"
 assets.url   = "https://repo.example/x/1.2.3.dev/"
 ```
 
-Bootstrap recursively normalizes recognized string forms in each selected manifest:
+Bootstrap recursively normalizes recognized string forms in each selected module index:
 
 | Authored form | Resolution |
 | --- | --- |
 | `app:foo` or `app:/foo` | Below `config.app.baseUrl`; escaping the application root is rejected. |
-| `url:./foo` | Against the selected physical manifest URL. |
+| `url:./foo` | Against the selected physical module index URL. |
 | `/foo` | From the owning module generation's virtual root. |
 | `./foo`, `../foo` | From the declaring logical path inside the generation; escaping the generation root is rejected. |
 | `literal:foo` | Remove the first prefix and preserve the remainder verbatim. |
@@ -159,8 +159,8 @@ Bootstrap recursively normalizes recognized string forms in each selected manife
 `url:` therefore normally creates an absolute physical URL, while `/`, `./`, and `../` create application-relative virtual Paths. Object property
 names are not normalized.
 
-The same value rules apply to every service's options. In an authored manifest, set `xshell.services.navigation.options.globalPrefix` to
-`"literal:/global"` to supply the application-relative path `/global` before composition. See [manifest URL expressions](../50-specifications/module.md#configuration-url-expressions).
+The same value rules apply to every service's options. In an authored module index, set `xshell.services.navigation.options.globalPrefix` to
+`"literal:/global"` to supply the application-relative path `/global` before composition. See [module index URL expressions](../50-specifications/module.md#configuration-url-expressions).
 
 ## Merge and precedence
 
@@ -181,8 +181,8 @@ selected XShell framework
 
 Dependency traversal follows declaration and saved selection order, deduplicates shared dependencies, and rejects cycles. The root contributes
 the last manifest. After merging, bootstrap restores the selected framework's
-`xshell.resolver.esm.xshell` entry and its optional `label`, `description`, `tags`, and `icon` fields. Only the selected framework manifest supplies
-these fields during manifest composition. Its display text and tags retain their authored values during URL normalization.
+`xshell.resolver.esm.xshell` entry and its optional `label`, `description`, `tags`, and `icon` fields. Only the selected module index supplies
+these fields during module index composition. Its display text and tags retain their authored values during URL normalization.
 
 The root module's effective `params` is replaced with the parsed `xshell:app.params` host value. The same object becomes `config.app.params`.
 
@@ -200,7 +200,7 @@ Paths are dotted and relative to `config.xshell`. For example, `services.temp.op
 default Temp provider's URL. The path must not begin with `xshell.`. The host rejects `app.*` override paths because that namespace is
 reserved for application and hosting inputs.
 
-Bootstrap applies overrides after manifest normalization and merging and after framework and resolver rules are generated. It applies them before
+Bootstrap applies overrides after module index normalization and merging and after framework and resolver rules are generated. It applies them before
 Service Worker mappings are generated, before the effective configuration is frozen, and before `xshell.init(config)`.
 
 Override content is parsed with `JSON.parse`. JSON objects, arrays, numbers, booleans, `null`, and quoted strings therefore retain their JSON value;
@@ -218,7 +218,7 @@ Override paths have these current restrictions:
 - arrays cannot be traversed by index. Bootstrap can create missing `options` on an existing service registration, and can create
   named Temp provider registrations and their immediate options for host publications;
 - the final property is assigned directly and may replace or add a property on the resolved object; and
-- overrides do not rerun manifest normalization or resolver-rule generation.
+- overrides do not rerun module index normalization or resolver-rule generation.
 
 Configured middleware can contribute typed values through [Middleware client configuration](40-hosting.md#middleware-client-configuration).
 The host validates middleware and endpoint contributions together, then applies explicit overrides. Each Temp endpoint publishes the implementation
@@ -231,7 +231,7 @@ overrides described above. File inventories also generate exact contract and sch
 
 ### Module engine defaults
 
-Authored and published Module manifests may omit `defaults`, either group (`component` or `page`), or either engine in a group. The selected
+Authored and published Module module indexes may omit `defaults`, either group (`component` or `page`), or either engine in a group. The selected
 Module generation owns its entire `defaults` object. Contributions from other Modules, including the application root, cannot change it.
 Bootstrap fills omissions in both groups with `renderEngine: "x"` and `stateEngine: "proxy"`, preserving explicit values for validation.
 Effective configuration requires all four engine names. This ownership makes render engine selection consistent between compilation and runtime.
@@ -241,7 +241,7 @@ over the corresponding effective Module default. Module engine defaults are dist
 
 Bootstrap then generates `xshell.serviceWorker.mappings`. An authored `mappings` value is replaced, not appended. The effective array describes this
 application startup; the worker's durable registry can contain additional generations. Each ZIP mapping carries `integrity` from the same verified
-manifest that supplies its physical `dst`. Directory mappings omit it. Host overrides preserve the production framework's selected asset URL, path,
+module index that supplies its physical `dst`. Directory mappings omit it. Host overrides preserve the production framework's selected asset URL, path,
 and digest.
 
 `config.schema.json` describes the final merged object passed to `xshell.init()`. The framework Bootstrap freezes the configuration and
