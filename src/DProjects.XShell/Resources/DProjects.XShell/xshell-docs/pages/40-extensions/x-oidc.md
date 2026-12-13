@@ -64,8 +64,8 @@ authentication method `none`.
   public verification keys in its discovery document's JWKS endpoint.
 - Register the exact redirect URI for the deployment. The packaged default is
   `https://<app-host>/<mount>/_assets/x-oidc/<generation>/callback/return.htm`. Use the actual host, mount, and selected module asset
-  generation. Omit the mount segment for an application at the origin root. Development uses `0.9.0.dev`. Production uses the version
-  and complete digest listed in the repository index. Register the new URI before switching package generations. The `.htm` callback
+  generation. Omit the mount segment for an application at the origin root. A Development directory uses `0.9.0.dev`. An immutable package uses
+  the version and complete generation digest listed in the repository index. Register the new URI before switching virtual paths. The `.htm` callback
   is published as a browser document. XShell package compilation reserves `.html` for component and Page definitions.
 - A deployment with stable callback hosting can set `redirectUri` to an HTTPS URL inside its mount. Serve the packaged `callback/return.htm`,
   its sibling `return.js`, and the local OIDC bundle at the same relative `../vendor/oidc-client-ts/oidc-client-ts.js` URL.

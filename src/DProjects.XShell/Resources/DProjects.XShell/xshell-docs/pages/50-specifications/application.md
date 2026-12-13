@@ -10,7 +10,7 @@ The application mount's `index.json` is the authoritative browser startup docume
   "type": "application",
   "root": "module:shop:latest",
   "environment": "Development",
-  "repositories": ["/_repositories/xshell/index.json"],
+  "repositories": ["/_repositories/xshell-dev/index.json"],
   "params": { "tenant": "acme" },
   "xshell": { "services": { "logger": { "options": { "provider": "console" } } } }
 }
@@ -92,7 +92,7 @@ Bootstrap generates `config.app`; authored manifests must not use it as an appli
     "repositories": [
       {
         "id": "xshell",
-        "url": "https://example.test/demo/_repositories/xshell/index.json",
+        "url": "https://example.test/demo/_repositories/xshell-dev/index.json",
         "label": "XShell",
         "tags": ["framework"]
       }

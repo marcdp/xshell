@@ -48,9 +48,10 @@ The framework validates `type: "module"` after physical module index verificatio
 Both Bootstraps use these discriminators to validate documents and exclude them from effective configuration.
 
 The versioned Bootstrap is self-contained. Its only JavaScript import loads the XShell runtime after Service Worker mapping registration.
-Development imports the physical Bootstrap directly. Production converts the catalog's hexadecimal file hash to SRI and supplies it to a native `modulepreload` link and waits for
-success before importing the same module-map URL. A private fragment isolates that module-map entry while keeping the physical HTTP URL and cache
-key. A failed preload stops execution. This requires browser support for integrity-aware module preload and the application's CSP and CORS
+The host imports a Development directory's physical Bootstrap directly. For a Production framework generation, it converts the catalog's
+hexadecimal file hash to SRI, supplies it to a native `modulepreload` link, and waits for success before importing the same module-map URL.
+A private fragment isolates that module-map entry while keeping the physical HTTP URL and cache key. A failed preload stops execution.
+This requires browser support for integrity-aware module preload and the application's CSP and CORS
 policies. See [Hosting](40-hosting.md#static-production-hosting) and [Packaging](50-packaging.md#artifact-integrity).
 
 ## Repository and version resolution
@@ -124,7 +125,7 @@ The catalog can publish full semantic versions, including prerelease and build m
 The framework resolves the module's `/index.json` artifact against the selected version's `baseUrl`. It validates the document's root `id`,
 `version`, and Production generation hash. Production converts the repository file hash to native Fetch SRI. Fetch verifies the response, including bytes
 served from the HTTP cache. Bootstrap compares the decoded response body's byte length with the catalog size before parsing. Development catalogs
-advertise null sizes and hashes. The request omits the integrity option in Development. The selected generation determines this policy in mixed repositories.
+advertise null sizes and hashes. The request omits the integrity option for a Development directory. The selected generation determines this policy.
 
 After Fetch succeeds, Bootstrap checks the HTTP status, parses the module index, and performs the existing semantic checks before using its configuration,
 resource inventory, or asset metadata. A required module index failure stops startup. Module inspection uses the same loader and propagates failures to
@@ -135,15 +136,17 @@ See [Artifact integrity](50-packaging.md#artifact-integrity) and [Hosting](40-ho
 For each selected generation, bootstrap adds effective metadata:
 
 - `configUrl`: the absolute selected module index URL;
-- `assets.url`: the physical directory from `baseUrl` in Development or the repository-advertised ZIP URL in Production;
+- `assets.url`: the physical directory from `baseUrl` for a Development directory or the repository-advertised ZIP URL for a Production package;
 - `assets.hash`: the Production ZIP's lowercase hexadecimal SHA-256 from the selected repository file entry;
 - `assets.size`: the Production ZIP's size in bytes from the same file entry;
-- `assets.path`: `/_assets/<id>/<version>.dev` in Development or `/_assets/<id>/<version>.<hash>` otherwise; and
+- `assets.path`: `/_assets/<id>/<version>.dev` for a Development directory or `/_assets/<id>/<version>.<hash>` for a Production package; and
 - `files`: inventory paths normalized into that generation-qualified virtual namespace.
 
-The framework Bootstrap enforces the host-fixed effective virtual base `/_assets`. Production
-generations use the full 64-character lowercase hexadecimal SHA-256 hash from the selected version entry in the repository index. The published
-module index must carry the same hash. The framework checks the advertised paths against the automatically published module index, the Production ZIP,
+The framework Bootstrap enforces the host-fixed effective virtual base `/_assets`. The selected generation determines the virtual path for the
+framework and each ordinary module in every application environment. Production applications reject Development generations throughout the
+root and Profile dependency graphs. Production paths use the full 64-character lowercase hexadecimal SHA-256 generation hash from the selected
+repository version entry. The published module index must carry the same hash. The framework checks the advertised paths against the
+automatically published module index, the Production ZIP,
 and the owning `package.publish` declaration. The repository is authoritative for the ZIP location and hash. Development
 generations advertise a directory with no ZIP. Each individually published Production file must match its canonical inventory size and hash.
 
@@ -182,7 +185,7 @@ order, including unavailable repositories. Bootstrap reads ordered `tags` from t
 or its tags are missing or invalid. Host parameters replace the effective root module's `params` and are also exposed as `config.app.params`.
 
 After filling resolver rules, bootstrap generates one `xshell.serviceWorker.mappings` entry for the framework and one for every effective module.
-Production entries pair the physical `dst` URL with `integrity` from the verified owning manifest. Development directory entries omit `integrity`.
+ZIP entries pair the physical `dst` URL with the ZIP's hexadecimal SHA-256 `hash` from the selected repository inventory. Directory entries omit `hash`.
 It registers `<app.basePath>/sw.js`, waits for the worker to control the page, sends `registerMappings`, and waits up to five seconds for the
 acknowledgement from the controlling worker. Bootstrap requires `mappingVersion: 2` in the acknowledgement before runtime import.
 A newly installed worker that does not yet control the page causes a reload. Reload after activation if an earlier worker is still controlling the tab.

@@ -1210,7 +1210,7 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
             return normalizeUrl(value, module, declaringPath);
         }
         for (const module of order) {
-            const generation = environment?.toLowerCase() === "development" ? `${module.version}.dev` : `${module.version}.${module.hash}`;
+            const generation = `${module.version}.${module.hash}`;
             if (environment?.toLowerCase() !== "development" && module.hash === "dev") throw new Error(`Development generation in Production: ${module.name}@${module.version}`);
             module.assetsPath = `${assetsBasePath}/${module.name}/${generation}`;
             // Use the same logical configuration paths for framework settings and ordinary contributions.

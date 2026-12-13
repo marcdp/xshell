@@ -121,7 +121,7 @@ Declare `DProjects.XShell.Middlewares.DevRepositoryMiddleware` to expose a repos
 ```jsonc
 {
     "handler": "DProjects.XShell.Middlewares.DevRepositoryMiddleware",
-    "path": "/_repositories/xshell",
+    "path": "/_repositories/xshell-dev",
     "options": {
         "directory": "../src/DProjects.XShell/Resources/DProjects.XShell"
     }
@@ -198,7 +198,7 @@ Set the demo's environment variables using the [localhost setup](../30-subsystem
 xshell server --config config/server.demo.jsonc
 ```
 
-The demo serves the application at `/`, the development repository at `/_repositories/xshell`, temporary files at `/api/temp`, and an in-memory
+The demo serves the application at `/`, the development repository at `/_repositories/xshell-dev`, temporary files at `/api/temp`, and an in-memory
 filesystem at `/api/filesystems/documents` with an OpenAPI document at `/api/filesystems/documents/openapi.json`.
 The Temp endpoint publishes its configured URL to the browser.
 

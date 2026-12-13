@@ -75,7 +75,7 @@ Bootstrap generates, rather than authors, `config.app`:
     "baseUrl": "https://example.test/demo/",
     "params": { "tenant": "acme" },
     "repositories": [
-      { "id": "xshell", "url": "https://example.test/demo/_repositories/xshell/index.json", "tags": ["framework"] }
+      { "id": "xshell", "url": "https://example.test/demo/_repositories/xshell-dev/index.json", "tags": ["framework"] }
     ],
     "environment": "Development"
   }
@@ -103,7 +103,7 @@ A selected module becomes a complete effective `config.modules.<id>` definition.
 | --- | --- |
 | `configUrl` | Absolute URL of the selected module index document. |
 | `assets.url` | Repository-derived absolute directory or ZIP URL. |
-| `assets.hash` | Repository-derived hexadecimal SHA-256 of the physical ZIP. Omitted in Development. |
+| `assets.hash` | Repository-derived hexadecimal SHA-256 of the physical ZIP. Omitted for directory assets. |
 | `assets.size` | Repository-derived size of the physical ZIP in bytes. Omitted for directory assets. |
 | `assets.path` | Application-root-relative generation-qualified virtual asset path. |
 
@@ -128,8 +128,9 @@ For example:
 }
 ```
 
-Development generation names are `<version>.dev`. Other environments use `<version>.<hash>` with the full lowercase hexadecimal SHA-256 digest
-from the repository index. The active host sets `xshell.assets.basePath` to `/_assets` explicitly. The module index still authors
+The selected repository generation determines the virtual asset path in every application environment. Development directories use
+`<version>.dev` and Production packages use `<version>.<hash>` with the full lowercase hexadecimal canonical generation digest.
+The active host sets `xshell.assets.basePath` to `/_assets` explicitly. The module index still authors
 `app:/_assets`, but the current host does not use that value to select a different virtual namespace.
 
 Physical inventory entries in served module indexes are package-relative. Recursive module index normalization changes their effective copies to virtual

@@ -1840,6 +1840,14 @@ async function runHostedCookbook({packed = false} = {}) {
                 assert.equal(new URL(chart.configUrl).origin, productionOrigin);
                 assert.match(chart.hash, /^[0-9a-f]{64}$/);
                 assert.match(chart.assets.hash, /^[0-9a-f]{64}$/);
+                const chartPath = `/_assets/x-chart/${chart.version}.${chart.hash}`;
+                assert.equal(chart.assets.path, chartPath);
+                assert.ok(chart.files.length > 0 && chart.files.every(file => file.path.startsWith(chartPath + "/")));
+                assert.equal(config.xshell.resolver.component["x-chart:x-chart-{name}"].modulePath, chartPath);
+                const mapping = config.xshell.serviceWorker.mappings.find(rule => rule.name === "x-chart");
+                assert.equal(mapping.src, address + chartPath);
+                assert.equal(mapping.dst, chart.assets.url);
+                assert.equal(mapping.hash, chart.assets.hash);
                 const moduleIndexPath = join(directory, "x-demo", "index.jsonc");
                 const authored = await readFile(moduleIndexPath, "utf8");
                 const label = "Reloaded Development Cookbook";
@@ -1853,6 +1861,7 @@ async function runHostedCookbook({packed = false} = {}) {
                 assert.equal(reloaded.modules["x-demo"].label, label);
                 assert.equal(reloaded.modules["x-demo"].configUrl, root.configUrl);
                 assert.equal(reloaded.modules["x-chart"].configUrl, chart.configUrl);
+                assert.equal(reloaded.modules["x-chart"].assets.path, chartPath);
                 return;
             }
             if (scenario === "charts") {

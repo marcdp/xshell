@@ -24,6 +24,7 @@ const startupSource = frameworkScript.replace("await initializeProfile(appBasePa
 const origin = "https://example.test";
 const repositoryUrl = "https://repository.test/catalog/index.json";
 const generationHash = (id, version) => createHash("sha256").update(id + "@" + version).digest("hex");
+const assetPath = (id, version, hash = generationHash(id, version)) => `/_assets/${id}/${version}.${hash}`;
 const manifestIntegrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
 const zipIntegrity = "sha256-" + Buffer.alloc(32, 2).toString("base64");
 const manifestHref = (id, version, repo = repositoryUrl, hash = generationHash(id, version)) =>
@@ -188,8 +189,8 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
 test("the Bootstrap URL anchors the application index and all repository URL forms", async () => {
     const basePath = "/apps/demo%20shop";
     const relative = origin + basePath + "/repositories/main/index.json";
-    const urls = [relative, relative, origin + "/_repositories/xshell/index.json", repositoryUrl];
-    const repositories = ["repositories/main/index.json", "./repositories/main/index.json", "/_repositories/xshell/index.json", repositoryUrl];
+    const urls = [relative, relative, origin + "/_repositories/xshell-dev/index.json", repositoryUrl];
+    const repositories = ["repositories/main/index.json", "./repositories/main/index.json", "/_repositories/xshell-dev/index.json", repositoryUrl];
     const docs = application();
     docs.set(relative, { type: "repository", modules: {} });
     docs.set(urls[2], { type: "repository", modules: {} });
@@ -336,18 +337,18 @@ test("repository indexes select the root and dependencies before bootstrapping e
     assert.equal(calls.filter(url => url.includes("/shared/")).length, 1);
     assert.equal(calls.includes("https://unused.test/index.jsonc"), false);
     assert.equal(config.xshell.assets.basePath, "/_assets");
-    assert.equal(config.xshell.assets.path, "/_assets/xshell/0.9.0.dev");
+    assert.equal(config.xshell.assets.path, assetPath("xshell", "0.9.0"));
     assert.equal(config.xshell.services.navigation.options.globalPrefix, "/global");
     assert.equal(config.xshell.services.temp.options.providers.default.options.url, "/app/api/temp");
     assert.deepEqual(plain(config.xshell.services.reports.options), {
-        left: { path: "/reports/queue", src: "/_assets/left/1.2.0.dev/pages/report.js" },
-        root: { path: "/reports/queue", src: "/_assets/app/1.0.0.dev/pages/report.js" }
+        left: { path: "/reports/queue", src: assetPath("left", "1.2.0") + "/pages/report.js" },
+        root: { path: "/reports/queue", src: assetPath("app", "1.0.0") + "/pages/report.js" }
     });
     assert.deepEqual(plain(config.modules.app.files), [
-        { path: "/_assets/app/1.0.0.dev/pages/index.js", size: 12, hash: "a".repeat(64), resource: { type: "page", title: "/literal" } }
+        { path: assetPath("app", "1.0.0") + "/pages/index.js", size: 12, hash: "a".repeat(64), resource: { type: "page", title: "/literal" } }
     ]);
     assert.ok(Object.isFrozen(config.modules.app.files[0].resource));
-    assert.equal(imported, origin + "/app/_assets/xshell/0.9.0.dev/xshell.js");
+    assert.equal(imported, origin + "/app" + assetPath("xshell", "0.9.0") + "/xshell.js");
 });
 
 test("the host delegates to the physical Bootstrap with the verified catalog selection", async () => {
@@ -814,6 +815,12 @@ test("bootstrap composes user entries in selection order with exact versions and
     for (const id of ["beta", "alpha", "indirect"]) {
         const request = requests.find(({url}) => url === config.modules[id].configUrl);
         assert.deepEqual({ ...request.options }, { signal: undefined, integrity: manifestIntegrity });
+        const path = assetPath(id, "1.0.0");
+        assert.equal(config.modules[id].assets.path, path);
+        assert.equal(config.xshell.resolver.page[`${id}:/{path}.js`].src, path + "/{path}.js");
+        const mapping = worker.message.payload.rules.find(rule => rule.name === id);
+        assert.equal(mapping.src, origin + "/app" + path);
+        assert.equal(mapping.hash, rawHash(zipIntegrity));
     }
     assert.deepEqual(worker.message.payload.rules.map(rule => rule.name), ["xshell", ...Object.keys(config.modules)]);
     assert.deepEqual(selectionAt(storage), { modules: pending });
@@ -994,7 +1001,7 @@ test("malformed or inaccessible storage cannot prevent root startup", async () =
     assert.deepEqual(plain(config.app.installedModules), []);
 });
 
-test("production uses indexed hashes and sends the generated application-relative mappings", async () => {
+test("immutable generations use identical virtual paths and mappings in both application environments", async () => {
     const docs = application();
     const rootUrl = manifestHref("app", "1.0.0");
     const frameworkUrl = manifestHref("xshell", "0.9.0");
@@ -1016,7 +1023,62 @@ test("production uses indexed hashes and sends the generated application-relativ
         assert.equal(config.modules.app.assets.hash, rawHash(zipIntegrity));
         assert.equal(config.xshell.assets.hash, rawHash(zipIntegrity));
         assert.equal(config.xshell.assets.basePath, "/_assets");
+        const development = await start(docs, { basePath, environment: "Development" });
+        assert.deepEqual(development.errors, []);
+        assert.equal(development.config.app.environment, "Development");
+        assert.equal(config.app.environment, "Production");
+        assert.equal(development.config.xshell.assets.path, config.xshell.assets.path);
+        assert.equal(development.config.modules.app.assets.path, config.modules.app.assets.path);
+        assert.deepEqual(development.worker.message, worker.message);
     }
+});
+
+test("Development directories keep .dev paths and hash-free mappings", async () => {
+    const docs = application({ hash: "dev" }, { xshell: { "0.9.0": { ...framework(), hash: "dev" } } });
+    const { config, worker, imported, errors } = await start(docs);
+    assert.deepEqual(errors, []);
+    assert.equal(config.app.environment, "Development");
+    assert.equal(config.xshell.assets.path, "/_assets/xshell/0.9.0.dev");
+    assert.equal(config.modules.app.assets.path, "/_assets/app/1.0.0.dev");
+    assert.equal(imported, origin + "/app/_assets/xshell/0.9.0.dev/xshell.js");
+    for (const [id, version] of [["xshell", "0.9.0"], ["app", "1.0.0"]]) {
+        const mapping = worker.message.payload.rules.find(rule => rule.name === id);
+        assert.equal(mapping.src, origin + "/app" + assetPath(id, version, "dev"));
+        assert.equal(mapping.dst, new URL(`${id}/${version}.dev/`, repositoryUrl).href);
+        assert.equal(Object.hasOwn(mapping, "hash"), false);
+    }
+});
+
+test("Production rejects Development generations in the root and Profile dependency graphs", async () => {
+    const installed = ["module:addon:1.0.0"];
+    for (const [root, modules, selected, rejected] of [
+        [{ hash: "dev" }, {}, [], "app@1.0.0"],
+        [{}, { xshell: { "0.9.0": { ...framework(), hash: "dev" } } }, [], "xshell@0.9.0"],
+        [{ dependencies: { child: "module:child:latest" } }, {}, [], "child@1.0.0"],
+        [{}, { addon: { "1.0.0": entry("addon", "1.0.0", { hash: "dev" }) } }, installed, "addon@1.0.0"],
+        [{}, { addon: { "1.0.0": entry("addon", "1.0.0", { dependencies: { child: "module:child:latest" } }) } }, installed, "child@1.0.0"]
+    ]) {
+        const docs = application(root, { child: { "1.0.0": entry("child", "1.0.0", { hash: "dev" }) }, ...modules });
+        const result = await start(docs, { environment: "Production", storage: storeSelection({ modules: selected }) });
+        assert.equal(result.errors[0]?.message, `Development generation in Production: ${rejected}`);
+        assert.equal(result.worker.message, undefined);
+        assert.equal(result.imported, undefined);
+    }
+});
+
+test("Development assigns distinct mappings to two immutable generations of the same version", async () => {
+    const sources = [];
+    for (const hash of ["a".repeat(64), "b".repeat(64)]) {
+        const { config, worker, errors } = await start(application({ hash }));
+        assert.deepEqual(errors, []);
+        const mapping = worker.message.payload.rules.find(rule => rule.name === "app");
+        assert.equal(mapping.src, origin + "/app" + assetPath("app", "1.0.0", hash));
+        assert.equal(mapping.dst, new URL("module.zip", manifestHref("app", "1.0.0", repositoryUrl, hash)).href);
+        assert.equal(mapping.hash, rawHash(zipIntegrity));
+        assert.equal(config.modules.app.assets.path, assetPath("app", "1.0.0", hash));
+        sources.push(mapping.src);
+    }
+    assert.notEqual(...sources);
 });
 
 test("application contributions cannot redefine the selected framework or generated infrastructure", async () => {
@@ -1144,7 +1206,7 @@ test("flattened framework settings retain normalized URLs, literal values, and t
     const docs = application({ xshell: rootConfiguration });
     const frameworkUrl = manifestHref("xshell", "0.9.0");
     const descriptor = docs.get(frameworkUrl);
-    const frameworkAssets = "/_assets/xshell/0.9.0.dev";
+    const frameworkAssets = assetPath("xshell", "0.9.0");
     descriptor.label = "/Framework title";
     descriptor.services.temp.options.fixture = {
         moduleRoot: "/providers/temp-http.js", declaringFolder: "./plugins/entry.js",
@@ -1260,6 +1322,13 @@ test("manifest Fetch policy follows the selected generation in mixed repositorie
     assert.deepEqual(options(frameworkUrl), { signal: undefined, integrity: manifestIntegrity });
     assert.deepEqual(options(addonUrl), { signal: undefined });
     assert.deepEqual(options(repositoryUrl), {});
+    assert.equal(startup.config.xshell.assets.path, assetPath("xshell", "0.9.0"));
+    assert.equal(startup.config.modules.app.assets.path, assetPath("app", "1.0.0"));
+    assert.equal(startup.config.modules.addon.assets.path, "/_assets/addon/1.0.0.dev");
+    const mapping = startup.worker.message.payload.rules.find(rule => rule.name === "addon");
+    assert.equal(mapping.src, origin + "/app/_assets/addon/1.0.0.dev");
+    assert.equal(mapping.dst, new URL("./", addonUrl).href);
+    assert.equal(Object.hasOwn(mapping, "hash"), false);
 
     // Simulate a native Fetch rejection and assert startup never consumes that response.
     const failure = new TypeError("Failed to fetch");

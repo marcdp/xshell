@@ -330,7 +330,7 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/xshell/sw.js", "worker");
             workspace.Write("resources/xshell/contracts/runtime.json", "{ \"label\": \"Runtime\" }");
 
-            var response = await SendAsync(workspace.PathFor("resources"), "/_repositories/xshell/0.9.0.dev/index.json");
+            var response = await SendAsync(workspace.PathFor("resources"), "/_repositories/xshell-dev/xshell/0.9.0.dev/index.json");
 
             using var descriptor = JsonDocument.Parse(response.Text);
             var framework = descriptor.RootElement;
@@ -734,7 +734,7 @@ namespace DProjects.XShell.Test {
         public async Task DevelopmentRepository_IndexesAndServesGroupedDiagnosticsPages() {
             // Read the generated inventory and request representative Pages through the versioned resource handler.
             var root = Path.Combine(AppContext.BaseDirectory, "Resources", "DProjects.XShell");
-            const string module = "/_repositories/xshell-diagnostics/0.9.0.dev";
+            const string module = "/_repositories/xshell-dev/xshell-diagnostics/0.9.0.dev";
             var descriptor = await SendAsync(root, module + "/index.json");
             Assert.Equal(200, descriptor.StatusCode);
             using var manifest = JsonDocument.Parse(descriptor.Body);
@@ -1008,10 +1008,10 @@ namespace DProjects.XShell.Test {
             workspace.Write("resources/xshell/sw.js", "worker");
             var root = workspace.PathFor("resources");
 
-            var bootstrap = await SendAsync(root, "/_repositories/xshell/0.9.0.dev/bootstrap.js");
-            var worker = await SendAsync(root, "/_repositories/xshell/0.9.0.dev/sw.js");
-            var head = await SendAsync(root, "/_repositories/xshell/0.9.0.dev/bootstrap.js", HttpMethods.Head);
-            var descriptor = await SendAsync(root, "/_repositories/xshell/0.9.0.dev/index.json");
+            var bootstrap = await SendAsync(root, "/_repositories/xshell-dev/xshell/0.9.0.dev/bootstrap.js");
+            var worker = await SendAsync(root, "/_repositories/xshell-dev/xshell/0.9.0.dev/sw.js");
+            var head = await SendAsync(root, "/_repositories/xshell-dev/xshell/0.9.0.dev/bootstrap.js", HttpMethods.Head);
+            var descriptor = await SendAsync(root, "/_repositories/xshell-dev/xshell/0.9.0.dev/index.json");
 
             Assert.Equal("bootstrap", bootstrap.Text);
             Assert.Equal("worker", worker.Text);

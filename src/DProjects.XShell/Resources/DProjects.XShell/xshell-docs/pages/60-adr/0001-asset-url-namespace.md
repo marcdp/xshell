@@ -25,7 +25,8 @@ generations are immutable and named `<version>.<hash>`, where `hash` is the gene
 `/_assets/<module-id>/<generation>/...`, including `xshell` as a module id for framework assets.
 
 Bootstrap uses `.dev` when the selected repository entry declares `dev`. A production generation uses the selected entry's full SHA-256 generation
-hash. Service Worker rule sources use the resulting generation-qualified paths in both cases.
+hash. The selected generation determines the virtual path regardless of the application's environment. Production applications reject Development
+generations in both the root graph and Profile extensions. Service Worker rule sources use the resulting generation-qualified paths.
 
 The Service Worker owns one persistent application-scope registry. Registration is additive and serialized. Canonical `src` identifies an
 immutable mapping. ZIP registrations require both `dst` and the expected digest from initial registration. Changing either rejects the
@@ -40,13 +41,17 @@ and resources. See [Service Worker](../10-architecture/110-service-worker.md#dev
 The base affects resolver definitions, module paths, service-worker scope behavior, and bookmarked or cached resource URLs. Changing it may be
 breaking.
 
+Development applications that previously loaded ZIP packages can retain their old `.dev` mapping records. Startup with the corrected framework
+Bootstrap registers hashed paths additively. See [Existing mappings](../10-architecture/110-service-worker.md#existing-mappings).
+
 ## Implementation boundaries
 
 App base paths and generated worker mappings are implemented. Bootstrap does not create an import map.
 Prefix validation/collision policy and inventory-hash-based cache versioning are not established V0 guarantees. The worker serves expanded
-directories and ZIP-backed destinations. A destination pathname ending in `.zip` selects runtime ZIP loading; the complete immutable package is
-verified against its manifest digest before parsing. Cache Storage and the worker's in-memory package index use the physical URL and expected
-digest as package identity within the deployment scope. See [ZIP package verification](../10-architecture/110-service-worker.md#zip-package-verification).
+directories and ZIP-backed destinations. A destination pathname ending in `.zip` selects runtime ZIP loading. The worker verifies the complete
+immutable ZIP against its physical artifact digest from the repository inventory before parsing. Cache Storage and the worker's in-memory
+package index use the physical URL and expected digest as package identity within the deployment scope.
+See [ZIP package verification](../10-architecture/110-service-worker.md#zip-package-verification).
 
 ## Related documentation
 

@@ -304,6 +304,33 @@ test("the longest matching mapping remains authoritative when it is ZIP-backed",
     assert.deepEqual(worker.fetches, [packageUrl]);
 });
 
+test("same-version packages coexist with a persisted legacy .dev ZIP mapping", async () => {
+    const root = "https://example.test/app/_assets/orders/1.0.0.";
+    const packages = new Map();
+    const rules = ["a".repeat(64), "b".repeat(64)].map((generation, index) => {
+        const dst = `https://cdn.test/orders/1.0.0.${generation}/module.zip`;
+        const archive = createArchive([{ name: "pages/index.js", content: `generation ${index}` }]);
+        packages.set(dst, archive);
+        return { src: root + generation, dst, hash: zipHash(archive) };
+    });
+    const legacy = { ...rules[0], src: root + "dev" };
+    const networkFetch = async url => new Response(packages.get(String(url)));
+    const first = createWorker({ networkFetch });
+    assert.equal((await first.register([legacy])).type, "registered");
+
+    // Restore the old registry and register each tab's selection without rebinding the legacy source.
+    const worker = createWorker({ networkFetch, indexedDBStorage: first.indexedDBStorage });
+    for (const rule of rules) assert.equal((await worker.register([rule])).type, "registered");
+    const conflict = await worker.register([{ src: legacy.src, dst: "https://cdn.test/orders/live/" }]);
+    assert.match(conflict.message, /already registered.*cannot be remapped/);
+    for (const [rule, content] of [[legacy, "generation 0"], [rules[0], "generation 0"], [rules[1], "generation 1"]]) {
+        const response = await worker.request(rule.src + "/pages/index.js");
+        assert.equal(response.status, 200);
+        assert.equal(await response.text(), content);
+    }
+    assert.deepEqual(worker.fetches, rules.map(rule => rule.dst));
+});
+
 test("directory mappings retain physical URL resolution, queries, methods, and redirect-header stripping", async () => {
     const worker = createWorker({
         async networkFetch() {

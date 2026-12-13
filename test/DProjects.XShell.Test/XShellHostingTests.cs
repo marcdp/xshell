@@ -38,7 +38,7 @@ namespace DProjects.XShell.Test {
                 if (appBasePath.Length == 0 || (appBasePath.StartsWith('/') && !appBasePath.EndsWith('/'))) {
                     middleware.Add(new ServerConfiguration.Middleware {
                         Handler = typeof(DevRepositoryMiddleware).FullName!,
-                        Path = appBasePath + "/_repositories/xshell",
+                        Path = appBasePath + "/_repositories/xshell-dev",
                         Options = JsonSerializer.SerializeToElement(new { directory = AppMiddleware.GetResourcePath(true) })
                     });
                 }
@@ -48,7 +48,7 @@ namespace DProjects.XShell.Test {
                     Options = JsonSerializer.SerializeToElement(new {
                         root = "module:x-demo:0.9.0",
                         @params = startupParams ?? new(), xshell = xshell ?? new(),
-                        repositories = repositories ?? [appBasePath + "/_repositories/xshell/index.json"],
+                        repositories = repositories ?? [appBasePath + "/_repositories/xshell-dev/index.json"],
                         unhandledPrefixes = unhandledPrefixes ?? new AppMiddleware.Options().UnhandledPrefixes
                     })
                 });
@@ -215,7 +215,7 @@ namespace DProjects.XShell.Test {
         public async Task ResourceNamespace_ServesResourceWithoutClaimingAppIndex(string appBasePath) {
             // Verify that resource namespace serves resource without claiming app index.
             await using var host = await HostingApplication.StartAsync(appBasePath: appBasePath);
-            var repositoryBasePath = appBasePath + "/_repositories/xshell";
+            var repositoryBasePath = appBasePath + "/_repositories/xshell-dev";
 
             using var response = await host.Client.GetAsync(repositoryBasePath + "/xshell/xshell.js",
                 TestContext.Current.CancellationToken);
@@ -231,7 +231,7 @@ namespace DProjects.XShell.Test {
         public async Task Repository_ResolvesThroughDevelopmentResourceRoute(string appBasePath) {
             // Read the configured repository URL from the application index.
             var cancellationToken = TestContext.Current.CancellationToken;
-            var repositoryPath = appBasePath + "/_repositories/xshell/index.json";
+            var repositoryPath = appBasePath + "/_repositories/xshell-dev/index.json";
             await using var host = await HostingApplication.StartAsync(appBasePath: appBasePath, repositories: [repositoryPath]);
             using var response = await host.Client.GetAsync(appBasePath + "/index.json", cancellationToken);
             using var application = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(cancellationToken));
@@ -262,7 +262,7 @@ namespace DProjects.XShell.Test {
             // The repository serves the framework entry as JavaScript for both supported request methods.
             await using var host = await HostingApplication.StartAsync(appBasePath: appBasePath);
             var token = TestContext.Current.CancellationToken;
-            var path = appBasePath + "/_repositories/xshell/xshell/0.9.0.dev/bootstrap/index.js";
+            var path = appBasePath + "/_repositories/xshell-dev/xshell/0.9.0.dev/bootstrap/index.js";
             using var get = await host.Client.GetAsync(path, token);
             using var head = await host.Client.SendAsync(new HttpRequestMessage(HttpMethod.Head, path), token);
 
@@ -419,7 +419,7 @@ namespace DProjects.XShell.Test {
         public async Task ApplicationIndex_ServesUtf8GetAndHeadIndependentlyOfSpaFallback(string mount) {
             // Request the startup document even when the broad unhandled prefix disables SPA fallback.
             var token = TestContext.Current.CancellationToken;
-            string[] repositories = ["./repositories/index.json", "/_repositories/xshell/index.json", "https://cdn.example.test/repo/index.json"];
+            string[] repositories = ["./repositories/index.json", "/_repositories/xshell-dev/index.json", "https://cdn.example.test/repo/index.json"];
             await using var host = await HostingApplication.StartAsync(appBasePath: mount, unhandledPrefixes: ["/"], repositories: repositories, enableTemp: true,
                 startupParams: new() { ["España"] = "música & + \"quoted\"" },
                 xshell: new() {

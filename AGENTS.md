@@ -96,6 +96,9 @@ In particular:
   metadata, the selected runtime entry point, and Identity Provider registration ownership;
 - keep the selected root module distinct from `config.app` and from the composed application;
 - keep the host-fixed effective `/_assets` namespace and `xshell.assets.basePath` semantics aligned with ADR-0001;
+- derive virtual asset paths exclusively from the selected repository generation. Development directories use `<version>.dev` and immutable
+  Production packages use `<version>.<canonical-generation-hash>` in any application environment. Production applications reject Development
+  generations, including Profile selections and their dependencies;
 - complete conventional resolver rules after authored configuration composition by filling omitted fields. Explicit authored values take precedence.
   Preserve the selected framework runtime entry and the ownership and collision checks for exact inventory-derived declarations;
 - do not describe authored `configUrl` values as browser dependency discovery in the active repository-driven bootstrap;

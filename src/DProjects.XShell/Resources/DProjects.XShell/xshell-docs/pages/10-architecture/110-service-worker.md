@@ -123,10 +123,22 @@ For example, an old tab may continue loading `/_assets/orders/1.4.0.aaa/...` aft
 When Pack removes a superseded generation, a retained mapping can still point to its ZIP URL. An uncached request can then fail.
 See [Generation retention](50-packaging.md#generation-retention) for the Pack option that keeps historical packages available.
 
+### Existing mappings
+
+A Development application that loaded a Production ZIP with an earlier Bootstrap may have a persisted `<version>.dev` mapping to that ZIP.
+Publish or serve a framework generation containing the corrected Bootstrap, then reload the application to select it. Startup registers
+the hashed virtual source alongside any old mapping. Existing tabs can keep using the old source while its ZIP remains available.
+This change requires no worker update, storage migration, or routine cache clear.
+
+If a later selection is an actual Development directory for the same module and version, an earlier ZIP mapping at that `.dev` source still
+owns it. The worker rejects the conflicting batch. A different Development module version or application mount provides a fresh source.
+
 ## Development generations
 
 Development generation identity is `<version>.dev`, for example `/_assets/orders/1.4.0.dev/...`. Its directory mapping omits the package hash and
 loads current resource bytes through URL rewriting. Published `<version>.<hash>` generations use verified ZIP packages with immutable contents.
+The selected generation determines the path in both application environments. Different ZIP generations of the same version can coexist
+because their canonical generation hashes give them distinct mapping sources.
 
 A development mapping is immutable once registered, but the files behind its physical development destination are mutable. For example,
 `/_assets/orders/1.4.0.dev` may stably map to `/_repositories/.../orders/` while a developer changes files in that directory. The mapping remains the

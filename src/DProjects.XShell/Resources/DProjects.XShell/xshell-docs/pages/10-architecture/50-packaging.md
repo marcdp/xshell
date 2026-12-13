@@ -172,8 +172,10 @@ percent-encoded octets, traversal, and ambiguous path names.
 Browser Bootstrap accepts a relative generation directory resolved against the catalog or an absolute HTTP(S) directory. Its URL must end
 in a slash and have no credentials, query, or fragment. The final segment starts with the complete version key followed by a dot and
 either `dev` or a 64-character lowercase hexadecimal hash. Pack validates the exact local layout
-`<module-id>/<version>.<hash>/`. The Production module index's hash must match the directory hash. The generation hash also qualifies
-`/_assets/<module-id>/<version>.<hash>`. Each Production file records its exact byte size and hash independently of that generation identity. The catalog sorts the files by ordinal path.
+`<module-id>/<version>.<hash>/`. The Production module index's hash must match the directory hash. The selected generation also qualifies the
+virtual path as `/_assets/<module-id>/<version>.<hash>` for a Production package or `/_assets/<module-id>/<version>.dev` for a Development directory,
+independently of the application's environment. Each Production file, including the ZIP, records its exact byte size and physical hash.
+The catalog sorts the files by ordinal path.
 
 Generated indexes include the `id`, `label`, `description`, `author`, `website`, and `icon` strings, which default to empty strings.
 The optional `tags` field defaults to `[]` and preserves the order of unique lowercase kebab-case identifiers. It follows the
