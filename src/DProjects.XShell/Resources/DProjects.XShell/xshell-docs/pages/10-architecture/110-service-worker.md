@@ -133,6 +133,27 @@ This change requires no worker update, storage migration, or routine cache clear
 If a later selection is an actual Development directory for the same module and version, an earlier ZIP mapping at that `.dev` source still
 owns it. The worker rejects the conflicting batch. A different Development module version or application mount provides a fresh source.
 
+## Development repository mount migration
+
+The demo Development repository moved from `/_repositories/xshell` to `/_repositories/xshell-dev`. For an application hosted at the root,
+`/_assets/xshell/0.9.0.dev` still identifies the same Development generation. Its physical destination changes from
+`/_repositories/xshell/xshell/0.9.0.dev/` to `/_repositories/xshell-dev/xshell/0.9.0.dev/`. If the old mapping is persisted, the worker rejects
+the entire registration batch with an `already registered … cannot be remapped` error, even after a reload.
+
+To keep the existing application mount, perform this one-time reset in each affected browser profile:
+
+1. Close all tabs and windows running the application at that mount. Open a same-origin URL that does not start XShell, such as the demo's
+   `/_repositories/xshell-dev/index.json`.
+2. In the browser's IndexedDB inspector, select the [worker database for the affected scope](#mapping-persistence), such as `xshell-sw` for
+   `/` or `admin-xshell-sw` for `/admin/`. In its `state` object store, delete only the row whose key is `state`. That row holds the entire
+   mapping registry for this mount. [Delete a single IndexedDB row in Chrome DevTools](https://developer.chrome.com/docs/devtools/storage/indexeddb#deletekvp).
+3. Fully quit and reopen the browser to discard the worker's in-memory mappings. Reopen the application with the new repository URL configured.
+   Bootstrap registers the selected mappings again. This procedure preserves other mounts' mappings, Profiles, preferences, and the ZIP cache.
+
+Alternatively, deploy the application at a fresh mount, such as `/demo-next/`, using `/_repositories/xshell-dev/index.json` in
+`options.repositories`. That application mount gets its own worker scope and mapping database. The original mount's mappings and application data
+remain at their original scope.
+
 ## Development generations
 
 Development generation identity is `<version>.dev`, for example `/_assets/orders/1.4.0.dev/...`. Its directory mapping omits the package hash and

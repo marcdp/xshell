@@ -5,6 +5,23 @@
     <Project Path="../libs/src/DProjects.Fs.Abstractions/DProjects.Fs.Abstractions.csproj" />
     <Project Path="../libs/src/DProjects.Fs.Http/DProjects.Fs.Http.csproj" />
     <Project Path="../libs/src/DProjects.Fs/DProjects.Fs.csproj" />
+    <!-- transitional libraries -->
+    <Project Path="../libs/src/DProjects.Crypto.Abstractions/DProjects.Crypto.Abstractions.csproj" />
+    <Project Path="../libs/src/DProjects.Crypto/DProjects.Crypto.csproj" />
+    <Project Path="../libs/src/DProjects.DataObjects/DProjects.DataObjects.csproj" />
+    <Project Path="../libs/src/DProjects.DataTypes/DProjects.DataTypes.csproj" />
+    <Project Path="../libs/src/DProjects.Db.Abstractions/DProjects.Db.Abstractions.csproj" />
+    <Project Path="../libs/src/DProjects.Db/DProjects.Db.csproj" />
+    <Project Path="../libs/src/DProjects.Factories.Abstractions/DProjects.Factories.Abstractions.csproj" />
+    <Project Path="../libs/src/DProjects.Log.Abstractions/DProjects.Log.Abstractions.csproj" />
+    <Project Path="../libs/src/DProjects.Secrets.Abstractions/DProjects.Secrets.Abstractions.csproj" />
+    <Project Path="../libs/src/DProjects.Serialization.Abstractions/DProjects.Serialization.Abstractions.csproj" />
+    <Project Path="../libs/src/DProjects.Streams/DProjects.Streams.csproj" />
+    <Project Path="../libs/src/DProjects.Text.Expressions/DProjects.Text.Expressions.csproj" />
+    <Project Path="../libs/src/DProjects.Text.Readers/DProjects.Text.Readers.csproj" />
+    <Project Path="../libs/src/DProjects.Text.Xml/DProjects.Text.Xml.csproj" />
+    <Project Path="../libs/src/DProjects.Text.Yaml/DProjects.Text.Yaml.csproj" />
+    <Project Path="../libs/src/DProjects.Utils/DProjects.Utils.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/DProjects.XShell/DProjects.XShell.csproj" />

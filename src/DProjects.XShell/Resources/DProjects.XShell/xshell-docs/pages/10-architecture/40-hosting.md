@@ -202,6 +202,9 @@ The demo serves the application at `/`, the development repository at `/_reposit
 filesystem at `/api/filesystems/documents` with an OpenAPI document at `/api/filesystems/documents/openapi.json`.
 The Temp endpoint publishes its configured URL to the browser.
 
+Existing demo deployments that change the repository mount may need the one-time
+[Development repository migration](110-service-worker.md#development-repository-mount-migration).
+
 The `server` section can set the host `environment` and trusted proxy addresses. `middlewares` lists handlers in declaration order.
 `endpoints` lists native HTTP route groups. Both arrays default to empty. Include `AppMiddleware` when the server hosts a browser application. The optional `auth` section groups
 `auth.identityStore`, `auth.authentication`, and `auth.authorization`. Configure CORS separately in the top-level `cors` section.

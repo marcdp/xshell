@@ -277,6 +277,30 @@ test("an immutable conflict rejects the complete batch without changing persiste
     assert.deepEqual(worker.fetches, ["https://cdn.test/orders/1.4.0/pages/index.js", b.src + "/pages/index.js"]);
 });
 
+test("persisted Development mappings reject a relocated repository for the same virtual generation", async () => {
+    const worker = createWorker();
+    const old = rule("/_assets/xshell/0.9.0.dev", "https://example.test/_repositories/xshell/xshell/0.9.0.dev/");
+    const relocated = { ...old, dst: "https://example.test/_repositories/xshell-dev/xshell/0.9.0.dev/" };
+    assert.deepEqual(await worker.register([old]), { type: "registered", mappingVersion: 2 });
+
+    // Load the durable mapping in a new worker and verify the conflicting registration leaves routing intact.
+    const restarted = createWorker(worker.storage);
+    assert.deepEqual(await restarted.register([relocated]), {
+        type: "error", mappingVersion: 2,
+        message: `Service Worker mapping '${old.src}' is already registered to '${old.dst}' and cannot be remapped to '${relocated.dst}'.`
+    });
+    assert.deepEqual(persistedRules(restarted), [old]);
+    await restarted.fetch(old.src + "/xshell.js");
+    assert.deepEqual(restarted.fetches, [old.dst + "xshell.js"]);
+
+    // Simulate removing only the mapping record and restarting the worker.
+    worker.storage.delete("state");
+    const reset = createWorker(worker.storage);
+    assert.deepEqual(await reset.register([relocated]), { type: "registered", mappingVersion: 2 });
+    await reset.fetch(relocated.src + "/xshell.js");
+    assert.deepEqual(reset.fetches, [relocated.dst + "xshell.js"]);
+});
+
 test("framework and multiple module generations coexist and remain independently routable", async () => {
     const worker = createWorker();
     await worker.register([
