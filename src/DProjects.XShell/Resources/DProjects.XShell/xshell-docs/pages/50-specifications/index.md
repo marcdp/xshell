@@ -28,8 +28,12 @@ See [Configuration](../10-architecture/20-configuration.md) and [ADR-0002](../60
 
 ## Repository index schemas
 
-`xshell/schemas/authored-repository-index.schema.json` describes the optional source repository's root `index.json`. It accepts repository metadata only.
-Development and Production share the metadata vocabulary and use `xshell/schemas/repository-index.schema.json` for their generated catalogs.
+The optional source repository's root `index.json` accepts the string properties `id`, `label`, `description`, `author`, `website`, and `icon`,
+plus an ordered `tags` array of unique lowercase kebab-case identifiers. Pack and Development use the shared server-side validation in
+`RepositoryIndexBuilder` for this authored metadata. The validator rejects generated fields such as `modules`.
+
+Development and Production generate their catalogs using the same metadata vocabulary. The generated format is described by
+`xshell/schemas/repository.schema.json`.
 The generated `modules` map contains
 a `versions` map for each Module and the XShell framework. Every version entry carries a manifest URL, the selected generation hash, and direct
 dependency references in declaration order. Production entries use the full 64-character lowercase hexadecimal SHA-256 generation hash and require

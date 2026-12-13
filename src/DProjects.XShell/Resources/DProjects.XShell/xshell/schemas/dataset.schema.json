@@ -39,6 +39,52 @@
         "label": {"type": "string","description": "Optional human-readable column label."}
       },
       "additionalProperties": false
+    },
+    "options": {
+      "title": "XShell DataSet Options",
+      "description": "Normalized processing options for an XShell DataSet.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "table": {"type": "string", "minLength": 1},
+        "search": {"type": "string"},
+        "searchin": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "pattern": "\\S"}},
+        "orderby": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "required": ["name", "descending"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+              "descending": {"type": "boolean"}
+            },
+            "additionalProperties": false
+          }
+        },
+        "offset": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "limit": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "select": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "oneOf": [
+              {"type": "string", "minLength": 1, "pattern": "\\S"},
+              {
+                "type": "object",
+                "required": ["name", "alias"],
+                "properties": {
+                  "name": {"type": "string", "minLength": 1, "pattern": "\\S"},
+                  "alias": {"type": "string", "minLength": 1, "pattern": "\\S"}
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      }
     }
   }
 }

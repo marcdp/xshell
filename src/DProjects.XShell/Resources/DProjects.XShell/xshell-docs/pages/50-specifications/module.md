@@ -91,8 +91,7 @@ directory are outside that package.
 Pack rejects directories, wildcard and glob syntax, filesystem drive prefixes, URL schemes, queries, fragments, backslashes, empty or dot
 segments, filesystem aliases, and collisions including names or directory prefixes that differ only by case. Root-level `manifest.json` and
 `module.zip` are reserved. A file must exist after compilation, so an HTML single-file component or Page is identified by its generated
-`.js` path. The physical manifest schema is `xshell/schemas/manifest.schema.json`. See the
-[production package layout](../10-architecture/50-packaging.md#implemented-reusable-package-mechanisms).
+`.js` path. See the [production package layout](../10-architecture/50-packaging.md#implemented-reusable-package-mechanisms).
 
 Pack retains the declaration in both manifests and publishes the selected canonical bytes beside the ZIP. Development preserves the declaration
 and serves resources as usual. Bootstrap omits descriptor packaging metadata before URL normalization and composition.

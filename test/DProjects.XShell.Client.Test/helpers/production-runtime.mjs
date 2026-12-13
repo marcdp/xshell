@@ -1774,7 +1774,7 @@ async function runHostedCookbook({packed = false} = {}) {
             }
             await verifyDatasets(page, address);
             assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
-                params.response.url.endsWith(config.xshell.assets.path + "/schemas/dataset-options.schema.json") && params.response.fromServiceWorker));
+                params.response.url.endsWith(config.xshell.assets.path + "/schemas/dataset.schema.json") && params.response.fromServiceWorker));
             console.log("Verified DataSet processing in development hosting");
             await verifyDomainPicker(page, address);
             console.log("Verified searchable picker in development hosting");
@@ -2863,7 +2863,7 @@ async function runSite(packages, name, prefix) {
         assert.equal(requests.some(request => /\/_assets\//.test(request.url)), false, "Virtual assets must be served by the Service Worker");
         if (name === "root") {
             await verifyDatasets(page, base);
-            for (const path of ["/schemas/dataset-options.schema.json", "/datasets/status-explorer.json"]) {
+            for (const path of ["/schemas/dataset.schema.json", "/datasets/status-explorer.json"]) {
                 assert.ok(virtualRequests().some(response => response.url.endsWith(path) && response.fromServiceWorker), path);
             }
             console.log("Verified DataSet processing from production ZIPs");

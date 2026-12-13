@@ -1,8 +1,0 @@
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://xshell.dev/schemas/authored-repository-index.schema.json",
-  "title": "XShell Authored Repository Index",
-  "description": "Optional repository metadata in the source repository's root index.json.",
-  "$ref": "./repository-index.schema.json#/$defs/repositoryMetadata",
-  "unevaluatedProperties": false
-}

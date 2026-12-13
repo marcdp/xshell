@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import AuthoredIndex from "../../src/DProjects.XShell/Resources/DProjects.XShell/index.json" with { type: "json" };
-import AuthoredIndexSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/authored-repository-index.schema.json" with { type: "json" };
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
-import RepositoryIndexSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/repository-index.schema.json" with { type: "json" };
+import RepositorySchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/repository.schema.json" with { type: "json" };
 import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/vendor/json-schema/4.1.1/json-schema.js";
 
-const repositoryValidator = new Validator(RepositoryIndexSchema, "2020-12");
+const repositoryValidator = new Validator(RepositorySchema, "2020-12");
 repositoryValidator.addSchema(ContractSchema, ContractSchema.$id);
 
 const manifest = { url: "x/0.9.0.dev/manifest.json", hash: "dev", dependencies: {} };
@@ -15,22 +13,7 @@ const integrity = "sha256-" + "A".repeat(43) + "=";
 const production = { ...manifest, url: `x/0.9.0.${"a".repeat(64)}/manifest.json`, hash: "a".repeat(64), integrity };
 const catalog = (entry = manifest, version = "0.9.0") => ({ modules: { x: { versions: { [version]: entry } } } });
 
-test("authored index schema validates bundled and partial metadata and rejects generated fields", () => {
-    // Validate the source contract with the same metadata definitions as the generated catalog.
-    const validator = new Validator(AuthoredIndexSchema, "2020-12");
-    validator.addSchema(RepositoryIndexSchema, RepositoryIndexSchema.$id);
-    validator.addSchema(ContractSchema, ContractSchema.$id);
-    for (const index of [AuthoredIndex, {}, { label: "" }, { tags: ["framework", "ui"] }]) {
-        const result = validator.validate(index);
-        assert.equal(result.valid, true, JSON.stringify(result.errors));
-    }
-    for (const index of [[], { modules: {} }, { extra: true }, { author: null }, { tags: "framework" },
-        { tags: ["Framework"] }, { tags: ["ui", "ui"] }]) {
-        assert.equal(validator.validate(index).valid, false, JSON.stringify(index));
-    }
-});
-
-test("repository index schema accepts minimal catalogs, complete metadata and empty catalogs", () => {
+test("repository schema accepts minimal catalogs, complete metadata and empty catalogs", () => {
     // Validate catalog forms shared by Development and Production.
     for (const index of [
         catalog(),
@@ -48,7 +31,7 @@ test("repository index schema accepts minimal catalogs, complete metadata and em
     }
 });
 
-test("repository index schema rejects malformed catalogs, legacy entries and tags", () => {
+test("repository schema rejects malformed catalogs, legacy entries and tags", () => {
     // Check both fixed fields and Module IDs in the catalog map.
     for (const index of [
         {}, { modules: [] }, { modules: {}, id: 1 }, { modules: {}, extra: true },
@@ -61,7 +44,7 @@ test("repository index schema rejects malformed catalogs, legacy entries and tag
     }
 });
 
-test("repository index schema accepts Development and Production generations and full semantic versions", () => {
+test("repository schema accepts Development and Production generations and full semantic versions", () => {
     // Accept full published SemVer keys while retaining requirements for later resolution.
     for (const index of [
         catalog(),
@@ -79,7 +62,7 @@ test("repository index schema accepts Development and Production generations and
     }
 });
 
-test("repository index schema requires canonical SHA-256 only on production versions", () => {
+test("repository schema requires canonical SHA-256 only on production versions", () => {
     const missingIntegrity = { ...production };
     delete missingIntegrity.integrity;
     for (const entry of [
@@ -91,7 +74,7 @@ test("repository index schema requires canonical SHA-256 only on production vers
     }
 });
 
-test("repository index schema rejects malformed identities, versions and entries", () => {
+test("repository schema rejects malformed identities, versions and entries", () => {
     // Check the version keys and each required entry field.
     for (const index of [
         ...["v1.0.0", "1.0", "01.0.0", "1.0.0-01", "1.0.0-rc..1", "1.0.0+build..1", "1.0.0+"].map(version => catalog(manifest, version)),

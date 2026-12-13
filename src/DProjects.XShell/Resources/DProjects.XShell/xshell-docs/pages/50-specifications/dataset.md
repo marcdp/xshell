@@ -1,6 +1,6 @@
 # DataSet JSON Specification
 
-The canonical `xshell/schemas/dataset.schema.json` describes the JSON shape returned by XShell DataSet resource loaders.
+The canonical `xshell/schemas/dataset.schema.json` defines the JSON shape returned by XShell DataSet resource loaders and the normalized processing options.
 
 ```json
 {
@@ -98,7 +98,7 @@ const dataset = await loader.load(`dataset:x-demo:statuses?${params}`);
 
 ## Normalized DataSet options
 
-The options schema lives at `xshell/schemas/dataset-options.schema.json` and is available as `schema:dataset-options`. All properties are optional
+The normalized options contract is `dataset.schema.json#/$defs/options`. All properties are optional
 and `{}` is valid.
 
 ```js

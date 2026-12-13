@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
 
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
-import RepositoryIndexSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/repository-index.schema.json" with { type: "json" };
+import RepositorySchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/repository.schema.json" with { type: "json" };
 import ServerSchema from "../../config/schemas/server.schema.json" with { type: "json" };
 import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/vendor/json-schema/4.1.1/json-schema.js";
 import FilesystemHttp from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-http.js";
@@ -323,7 +323,7 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         // Validate the catalog and follow the selected manifests for the demo and framework.
         const catalogUrl = url + "/_repositories/xshell/index.json";
         const catalog = await (await fetch(catalogUrl)).json();
-        const repositoryValidator = new Validator(RepositoryIndexSchema, "2020-12");
+        const repositoryValidator = new Validator(RepositorySchema, "2020-12");
         repositoryValidator.addSchema(ContractSchema, ContractSchema.$id);
         const catalogResult = repositoryValidator.validate(catalog);
         assert.equal(catalogResult.valid, true, JSON.stringify(catalogResult.errors));

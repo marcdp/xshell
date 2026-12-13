@@ -9,10 +9,10 @@ import test from "node:test";
 import { inflateRawSync } from "node:zlib";
 
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
-import RepositoryIndexSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/repository-index.schema.json" with { type: "json" };
+import RepositorySchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/repository.schema.json" with { type: "json" };
 import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/vendor/json-schema/4.1.1/json-schema.js";
 
-const repositoryValidator = new Validator(RepositoryIndexSchema, "2020-12");
+const repositoryValidator = new Validator(RepositorySchema, "2020-12");
 repositoryValidator.addSchema(ContractSchema, ContractSchema.$id);
 
 const projectDirectory = dirname(fileURLToPath(new URL("../../src/DProjects.XShell/DProjects.XShell.csproj", import.meta.url)));

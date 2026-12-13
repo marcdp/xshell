@@ -207,7 +207,7 @@ dataset:x-demo:status-explorer?table=items&search=active&searchin=value&orderby=
 
 Use `URLSearchParams` to encode values that contain spaces, Unicode or reserved characters. Static, URL, and module-owned DataSets reject
 unknown parameters. `parseDatasetOptions(resource)` returns the [normalized DataSet options](../50-specifications/dataset.md#normalized-dataset-options)
-described by `schema:dataset-options`. The **Advanced / DataSets** explorer compares static and module-owned sources.
+described by `dataset.schema.json#/$defs/options`. The **Advanced / DataSets** explorer compares static and module-owned sources.
 
 ## Migrating Query resources
 

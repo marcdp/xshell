@@ -1,6 +1,7 @@
 import JsonValidator from "../services/json-validator.js";
-import optionsSchema from "../schemas/dataset-options.schema.json" with {type: "json"};
+import datasetSchema from "../schemas/dataset.schema.json" with {type: "json"};
 
+const optionsSchema = datasetSchema.$defs.options;
 const validator = new JsonValidator();
 const parameters = new Set(Object.keys(optionsSchema.properties));
 

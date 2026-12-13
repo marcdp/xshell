@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://xshell.dev/schemas/repository-index.schema.json",
-  "title": "XShell Repository Index",
-  "description": "Catalog of modules and their selected versions in an XShell repository.",
+  "$id": "https://xshell.dev/schemas/repository.schema.json",
+  "title": "XShell Repository",
+  "description": "Metadata and module catalog of an XShell repository.",
   "type": "object",
   "$ref": "#/$defs/repositoryMetadata",
   "required": ["modules"],

@@ -32,7 +32,7 @@ function createConfig() {
             services: {queries: {...registration, implementation: "/xshell" + registration.implementation}},
             files: [
                 {path: "/xshell/contracts/queries.json"},
-                ...["query", "service", "contract", "dataset", "dataset-options"].map(id => ({path: `/xshell/schemas/${id}.schema.json`})),
+                ...["query", "service", "contract", "dataset", "repository"].map(id => ({path: `/xshell/schemas/${id}.schema.json`})),
                 queryFile("xshell", "runtime.version"),
                 {path: "/xshell/commands/runtime.version.js"}
             ]
@@ -118,8 +118,10 @@ test("DataSet options work end to end for static, URL and module locators", asyn
     assert.equal(fetched.filter(url => url === new URL("x-demo/datasets/statuses.json", resources).href).length, 2);
     assert.deepEqual(moduleDataset.tables[0].rows, [{label: "Inactive", value: "I"}]);
     await assert.rejects(loader.load("dataset:query:demo.inventory.list"), {code: "RESOURCE_NOT_FOUND"});
-    assert.equal(resolver.resolve("schema:dataset-options").path, "/xshell/schemas/dataset-options.schema.json");
-    assert.equal((await loader.load("schema:dataset-options")).title, "XShell DataSet Options");
+    assert.equal(resolver.resolve("schema:dataset").path, "/xshell/schemas/dataset.schema.json");
+    assert.equal((await loader.load("schema:dataset")).$defs.options.title, "XShell DataSet Options");
+    assert.equal(resolver.resolve("schema:repository").path, "/xshell/schemas/repository.schema.json");
+    assert.equal((await loader.load("schema:repository")).$id, "https://xshell.dev/schemas/repository.schema.json");
     for (const resource of [staticSrc, "dataset:x-demo:statuses", "dataset:url:x-demo/datasets/statuses.json"]) {
         await assert.rejects(loader.load(resource + "?unknown=1"), /Unknown DataSet parameter 'unknown'/);
         await assert.rejects(loader.load(resource + "?limit=1&limit=2"), /Duplicate DataSet parameter 'limit'/);

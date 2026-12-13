@@ -3,6 +3,7 @@ import test from "node:test";
 import datasetDefinition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/components/x-dataset.js";
 import LoaderDatasetUrl from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/loaders/dataset-url.js";
 import datasetSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/dataset.schema.json" with { type: "json" };
+import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import {applyDatasetOptions, parseDatasetOptions} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/dataset.js";
 import {deepFreeze} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/object.js";
 
@@ -277,6 +278,14 @@ test("DataSet rejects invalid column lists, sort clauses and pagination values",
         assert.throws(() => process(products, `offset=${value}`), /non-negative safe integer/);
     }
     assert.deepEqual(process(products, "offset=+02+&limit=1").tables[0].rows.map(row => row.id), ["c"]);
+});
+
+test("the DataSet schema defines standalone options outside the DataSet object", () => {
+    const validator = new JsonValidator();
+    assert.deepEqual(Object.keys(datasetSchema.$defs).sort(), ["column", "options", "table"]);
+    assert.equal(validator.validate({}, datasetSchema.$defs.options).valid, true);
+    assert.equal(validator.validate({searchin: [" "]}, datasetSchema.$defs.options).valid, false);
+    assert.equal(validator.validate({...products, options: {}}, datasetSchema).valid, false);
 });
 
 test("DataSet applies and validates the canonical options object directly", () => {
