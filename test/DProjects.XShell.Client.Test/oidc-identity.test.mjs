@@ -155,7 +155,7 @@ test("Chromium runs the real popup code flow and keeps provisioned credentials w
         if (/^\/mount(?:-two)?\/test\.js$/u.test(pathname)) {
             return response.writeHead(200, {"Content-Type":"text/javascript"}).end(`await (${installBrowserWorkflow})();`);
         }
-        const file = /^\/mount(?:-two)?\/sw\.js$/u.test(pathname) ? "/resources/bootstrap/sw.js" : pathname;
+        const file = /^\/mount(?:-two)?\/sw\.js$/u.test(pathname) ? "/resources/xshell/bootstrap/sw.js" : pathname;
         if (/^\/resources\/[\w./-]+\.(?:js|htm)$/u.test(file)) {
             try {
                 const bytes = await readFile(new URL(file.slice("/resources/".length), root));

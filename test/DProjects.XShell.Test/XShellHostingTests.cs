@@ -169,7 +169,6 @@ namespace DProjects.XShell.Test {
         }
         [Theory]
         [InlineData("/app/index.js")]
-        [InlineData("/app/sw.js")]
         public async Task DevelopmentBootstrapScripts_DisableCaching(string path) {
             // Verify that development bootstrap scripts disable caching.
             await using var host = await HostingApplication.StartAsync();
@@ -198,15 +197,27 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public async Task ServiceWorker_EntryPointIsGenerated() {
-            // Verify that service worker entry point is generated.
-            await using var host = await HostingApplication.StartAsync();
+            // Verify that the application delegate embeds trusted repositories and ignores query inputs when served.
+            string[] repositories = ["./repositories/index.json", "/_repositories/xshell-dev/index.json", "https://cdn.example.test/repo/index.json"];
+            await using var host = await HostingApplication.StartAsync(repositories: repositories);
 
-            using var response = await host.Client.GetAsync("/app/sw.js", TestContext.Current.CancellationToken);
-            var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            var token = TestContext.Current.CancellationToken;
+            using var response = await host.Client.GetAsync("/app/sw.js", token);
+            var body = await response.Content.ReadAsStringAsync(token);
+            var path = "/app/sw.js?src=https%3A%2F%2Funknown.example%2Fbootstrap%2Fsw.js";
+            using var query = await host.Client.GetAsync(path, token);
+            using var head = await host.Client.SendAsync(new HttpRequestMessage(HttpMethod.Head, path), token);
 
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal("application/javascript", response.Content.Headers.ContentType?.MediaType);
-            Assert.Contains("self.addEventListener(\"fetch\",", body);
+            Assert.Contains("importScripts(worker.href)", body);
+            Assert.All(repositories, repository => Assert.Contains(repository, body));
+            Assert.DoesNotContain("unknown.example", body);
+            Assert.Equal(body, await query.Content.ReadAsStringAsync(token));
+            Assert.True(response.Headers.CacheControl?.NoCache);
+            Assert.Equal(response.Headers.CacheControl, head.Headers.CacheControl);
+            Assert.Equal(response.Headers.GetValues("Content-Security-Policy"), head.Headers.GetValues("Content-Security-Policy"));
+            Assert.Contains("script-src 'self' https://cdn.example.test", response.Headers.GetValues("Content-Security-Policy").Single());
             Assert.DoesNotContain("<!DOCTYPE html>", body, StringComparison.OrdinalIgnoreCase);
         }
         [Theory]
@@ -271,7 +282,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal("text/javascript", get.Content.Headers.ContentType?.MediaType);
             Assert.Equal(get.Content.Headers.ContentType, head.Content.Headers.ContentType);
             Assert.True(get.Headers.CacheControl?.NoStore);
-            Assert.Contains("export const bootstrapVersion = 8", await get.Content.ReadAsStringAsync(token));
+            Assert.Contains("export const bootstrapVersion = 9", await get.Content.ReadAsStringAsync(token));
             Assert.Empty(await head.Content.ReadAsByteArrayAsync(token));
         }
         [Fact]

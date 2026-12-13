@@ -20,7 +20,9 @@ The selected root module and browser-local user selections are entry points of d
 user-selected modules, their dependencies, the framework, and host values. `config.app` contains the application's effective metadata.
 
 The selected framework's [versioned Bootstrap](10-bootstrap.md) composes effective configuration after the stable host selects the
-root dependency graph and loads the advertised framework script. The framework Bootstrap resolves the admitted Profile's module selection, verifies
+root dependency graph and loads the advertised framework script. The configured repository index locations also supply the deployment-owned
+allowlist embedded in application `sw.js`. The Profile and the effective `xshell` contribution have no worker source selection fields.
+The framework Bootstrap resolves the admitted Profile's module selection, verifies
 and loads the module indexes, then merges the application index's structured `xshell` contribution. The owning `package.publish` metadata selects physical files for the repository catalog. Bootstrap strips it from effective configuration before normalization. The module index
 inventory still describes canonical module resources.
 

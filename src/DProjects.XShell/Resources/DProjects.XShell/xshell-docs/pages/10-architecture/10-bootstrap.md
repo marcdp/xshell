@@ -2,7 +2,7 @@
 
 The generated HTML loads the stable host `bootstrap/index.js`. This script selects one XShell generation from the application root's repository
 dependencies and loads its published Bootstrap. The selected generation's `xshell/bootstrap/index.js` loads all module indexes and owns application startup. The
-application's `sw.js` remains a stable host resource.
+application's `sw.js` is a stable delegator for the selected framework's published `bootstrap/sw.js`.
 
 ## Host inputs
 
@@ -37,7 +37,7 @@ repository can satisfy the request. The framework Bootstrap owns startup notices
 ## Host-to-framework handoff
 
 The host requires the selected framework's catalog entry to advertise `/bootstrap/index.js` in `files[]`. It loads that file relative to
-the generation's `baseUrl` and requires `bootstrapVersion = 8` and an async `start(context)` function. A missing artifact, failed load, or
+the generation's `baseUrl` and requires `bootstrapVersion = 9` and an async `start(context)` function. A missing artifact, failed load, or
 incompatible interface stops startup.
 
 The context is `{ appBasePath, appBaseUrl, environment, params, applicationXShell, repositories, graph, resolveVersion, timings }`.
@@ -186,9 +186,11 @@ or its tags are missing or invalid. Host parameters replace the effective root m
 
 After filling resolver rules, bootstrap generates one `xshell.serviceWorker.mappings` entry for the framework and one for every effective module.
 ZIP entries pair the physical `dst` URL with the ZIP's hexadecimal SHA-256 `hash` from the selected repository inventory. Directory entries omit `hash`.
-It registers `<app.basePath>/sw.js`, waits for the worker to control the page, sends `registerMappings`, and waits up to five seconds for the
-acknowledgement from the controlling worker. Bootstrap requires `mappingVersion: 2` in the acknowledgement before runtime import.
-A newly installed worker that does not yet control the page causes a reload. Reload after activation if an earlier worker is still controlling the tab.
+Bootstrap preflights the worker advertised by the framework already pinned in the root graph. It verifies the published Production worker with
+Fetch integrity and checks the response length, then registers `<app.basePath>/sw.js?src=…&hash=…`. Development uses only `src`.
+Bootstrap compares the controlling worker's installed script URL to that selection, sends `registerMappings`, and waits up to five seconds for
+the durable `mappingVersion: 2` acknowledgement before importing the runtime. First installation allows one reload if the page remains uncontrolled.
+An incompatible active worker blocks startup until the browser activates the replacement. See [Service Worker](110-service-worker.md#installation-and-updates).
 
 Bootstrap merges the application index's `xshell` as the final authored layer before generating resolver rules and worker mappings. It
 preserves the selected framework runtime entry, the fixed virtual assets namespace, and repository-derived metadata. Conventional resolver rules

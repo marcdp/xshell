@@ -43,7 +43,7 @@ The application handler serves the startup files at its mount.
 - `index.html` holds the description, CSP, favicon link, and stable module script. The favicon and script URLs include the application mount.
 - `index.json` supplies the [application startup contract](../50-specifications/application.md#application-indexjson).
 - `index.js` is the stable entry that loads the application index and selects and verifies the framework Bootstrap.
-- `sw.js` is the stable application Service Worker.
+- `sw.js` authorizes and imports the worker published by the selected framework.
 - `favicon.svg` is the default application icon.
 
 `AppMiddleware` generates `index.json` automatically from its existing options, host environment, and composed XShell configuration.
@@ -51,13 +51,17 @@ GET and HEAD return UTF-8 `application/json` with `Cache-Control: no-store`. The
 Core endpoint owns the route, the registered endpoint takes precedence and the application handler logs the conflict. Keep private server
 configuration outside published directories and put only browser-facing values in `params` and `xshell`.
 
+`AppMiddleware` embeds `options.repositories` as a JSON array in the worker script. Relative entries resolve against the worker URL at
+the public mount. GET and HEAD use JavaScript MIME type, `Cache-Control: no-cache`, and a worker-specific CSP. Its `script-src` lists the
+configured repository origins and its `connect-src` permits physical HTTP and HTTPS asset URLs from the catalogs.
+
 The stable script derives the application root from its own URL, independently of navigation. The repository serves the selected self-contained
 framework Bootstrap, which admits the Profile, composes effective configuration, registers the worker, and initializes the runtime.
 
 ## Static production hosting
 
 For the repository-owned physical asset contract, regenerate legacy packages into a fresh destination and publish them at a new repository URL.
-Deploy the stable host and framework Bootstrap together with compatibility version 8. Deploy the host worker alongside the stable entry.
+Deploy the stable host and framework Bootstrap together with compatibility version 9. Deploy the application worker alongside the stable entry.
 See [repository migration](50-packaging.md#migrating-an-existing-repository) and [mapping persistence](110-service-worker.md#mapping-persistence).
 
 From the repository root, build the local production repository and copy the existing host assets.
@@ -81,28 +85,50 @@ without a trailing slash. Use an empty base path for an origin-root app. Author 
 
 This example uses the repository published at `www/repository`. Add `params` or a structured `xshell` contribution as needed. See [Application contributions](20-configuration.md#application-contributions).
 
+Embed the static application's `repositories` array in its copied `sw.js` during deployment. Repeat this step from the bundled template
+whenever the trusted repositories change. The same delegator works across framework generations in those repositories.
+
+```bash
+python - <<'PY'
+import json
+from pathlib import Path
+
+root = Path("www")
+repositories = json.loads((root / "index.json").read_text(encoding="utf-8"))["repositories"]
+worker = root / "sw.js"
+source = worker.read_text(encoding="utf-8")
+placeholder = "/* xshell-repositories */ []"
+if source.count(placeholder) != 1:
+    raise SystemExit("Copy the bundled sw.js template before embedding repositories.")
+worker.write_text(source.replace(placeholder, json.dumps(repositories)), encoding="utf-8")
+PY
+```
+
 Set `{contentSecurityPolicy}` to the host default.
 
 ```text
 default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:
 ```
 
-Serve `www/` over HTTPS or loopback HTTP. For a local launch at the root, run `python -m http.server 8000 --bind 127.0.0.1 --directory www`
-and open `http://127.0.0.1:8000/`. Configure the deployment server to fall back to HTML for navigation and reloads at friendly app URLs. Serve the application index, repository
-indexes, module indexes, ZIPs, individually published files, and host assets from their exact paths with their own content types. Revalidate the
-mutable application index or send `Cache-Control: no-store`. Serve
-the physical `bootstrap/index.js` as JavaScript. Keep virtual asset paths available to the Service Worker, which serves package resources from ZIPs.
+Serve the Production application and executable repository over HTTPS. Configure the static server to fall back to HTML for navigation and
+reloads at friendly app URLs. Serve startup files and repository artifacts at their exact paths with their own content types. Revalidate the
+application index or send `Cache-Control: no-store`. Serve the application worker and both published Bootstrap scripts as JavaScript.
+Use `Cache-Control: no-cache` for the application worker and send its own CSP response header, for example
+`default-src 'none'; script-src 'self'; connect-src 'self'` for same-origin executable and physical resources.
 
 For a base path such as `/apps/demo`, put all five startup files under that path and use `/apps/demo` in the HTML script URL, favicon URL, and
-application fallback configuration. Bootstrap registers `/apps/demo/sw.js` with scope `/apps/demo/`. The effective
+application fallback configuration. Bootstrap registers `/apps/demo/sw.js?src=…&hash=…` with scope `/apps/demo/`. The effective
 `/_assets` namespace is app-relative, so browser requests for it start with `/apps/demo/_assets/` under that scope. The repository may be
 outside the application mount. Use an application-relative, origin-relative, or absolute HTTP(S) URL to reach it.
 
 For a separate repository origin, use its absolute catalog URL and allow the catalog and module index origins in the application CSP's
 `connect-src`. Allow the framework Bootstrap origin in `script-src` (or its applicable script-element directive). The module import requires
 a JavaScript response with CORS permission for the application origin. The catalogs, module indexes and ZIPs also require CORS permission when
-fetched across origins. The application and its worker script stay on the application origin. A CSP response header on the worker must permit
-the package origin in its own `connect-src`.
+fetched across origins. The application and its delegator stay on the application origin. Add the executable repository origin to the
+delegator response's `script-src` and the physical asset origins to its `connect-src`.
+The worker preflight requires CORS permission. Its separate classic import must be permitted by the CDN's resource policy.
+An explicit `Cross-Origin-Resource-Policy: cross-origin` permits that use. Serve the worker directly over HTTPS under the conventional path
+`<repository>/xshell/<generation>/bootstrap/sw.js`. See [Worker installation](110-service-worker.md#installation-and-updates).
 
 Production Bootstrap scripts use a native integrity-aware module preload. Production module indexes require a same-origin or CORS-readable Fetch response for integrity verification. Serve their published bytes unchanged.
 Revalidate mutable indexes so reloads can see new selections. Generation-qualified module indexes, ZIPs and the published Bootstrap can use immutable HTTP caching.

@@ -113,7 +113,12 @@ In particular:
   The selected framework owns all module index loading, Profile admission, configuration composition, and runtime initialization. Framework Bootstrap
   files are self-contained execution units without supporting module imports or pre-initialization dependencies on runtime infrastructure. Inline
   small helpers where needed.
-  Keep duplicated persistence protocols compatible with the runtime and cover them with regression tests. The host still serves the Service Worker.
+  Keep duplicated persistence protocols compatible with the runtime and cover them with regression tests. The host serves the application `sw.js`
+  delegator with a deployment-owned executable repository allowlist. It synchronously imports the selected framework's self-contained
+  `bootstrap/sw.js`. Bootstrap preflights that published artifact through native Fetch before registration. Production executable worker
+  URLs use HTTPS, the selected catalog's conventional framework generation path, and immutable bytes. The browser manages waiting and
+  activation. Preserve the application scope, mapping protocol 2, and scope-specific storage. Treat preflight and classic execution as
+  separate requests and keep the worker's fetch handler within the application `/_assets/` namespace.
 - keep Bootstrap module index normalization independent of service contracts, implementations, and providers. Preserve the implicit module-relative URL
   conventions and use `literal:` for authored strings that must remain unchanged. New services and providers use the same normalization rules.
 - keep reusable package generation, local repository publication, and Service Worker ZIP consumption distinct. Pack installs immutable production

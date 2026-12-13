@@ -2,10 +2,10 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import vm from "node:vm";
 
-const workerPath = new URL("../../../src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/sw.js", import.meta.url);
+const workerPath = new URL("../../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/bootstrap/sw.js", import.meta.url);
 const workerSource = readFileSync(workerPath, "utf8");
 export const packageUrl = "https://cdn.test/orders/1.0.0.hash/module.zip";
-export const virtualRoot = "https://example.test/app/_assets/orders/1.0.0.hash";
+export const virtualRoot = "https://example.test/app/_assets/orders/1.0.0." + "a".repeat(64);
 export const zipHash = bytes => createHash("sha256").update(bytes).digest("hex");
 export const zipIntegrity = bytes => "sha256-" + createHash("sha256").update(bytes).digest("base64");
 export const obsoleteCacheName = "xshell-sw-packages-app";
@@ -143,6 +143,7 @@ export function createZipWorker({ archive, cacheStorage = createCacheStorage(), 
             let waiting;
             let reply;
             listeners.get("message")({
+                source: { url: scope },
                 data: { type: "registerMappings", mappingVersion: 2, payload: { rules } },
                 ports: [{ postMessage(message) { reply = clone(message); } }],
                 waitUntil(promise) { waiting = promise; }

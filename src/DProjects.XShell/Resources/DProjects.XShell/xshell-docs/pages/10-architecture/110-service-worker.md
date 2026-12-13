@@ -3,6 +3,37 @@
 Bootstrap always installs the XShell Service Worker. It provides resource virtualization: a stable client-facing namespace for module files regardless
 of where their source files reside.
 
+## Installation and updates
+
+The application hosts a small classic `sw.js`. The selected XShell framework generation publishes the full implementation at
+`<repository>/xshell/<version>.<hash>/bootstrap/sw.js` or `<repository>/xshell/<version>.dev/bootstrap/sw.js`. The page Bootstrap uses
+the repository file inventory from the pinned root graph. It fetches the exact artifact with redirects disabled. Production uses native Fetch
+integrity and a response size check. Development requires a successful readable response and permits local loopback HTTP.
+
+The page registers `<app-base>/sw.js?src=<encoded-artifact-url>&hash=<physical-sha256>` with application scope and `updateViaCache: "none"`.
+Development omits the `hash` parameter. The application worker authorizes the canonical origin and artifact path against its embedded
+repository index locations, then synchronously calls `importScripts()`. Production executable repositories require HTTPS and must serve those
+URLs directly under the selected catalog's directory. The worker response's CSP restricts script sources to the configured origins.
+
+Fetch preflight and classic worker execution are separate requests. Browser-managed updates can run without a page preflight.
+Keep Production executable URLs immutable and serve them directly from trusted endpoints without redirects. The installed script URL identifies
+the generation, artifact URL, and declared physical digest. Communication compatibility is checked separately through mapping protocol 2.
+
+The browser keeps replacement workers waiting while the previous worker controls clients. An existing tab can continue loading its own
+generation's assets. A new tab that selects a different generation displays an update-required diagnostic while an incompatible worker controls
+it. Close all tabs at the mount and reopen the application to let the waiting replacement activate. First activation claims clients and
+Bootstrap allows one reload if the first page remains uncontrolled. Development edits are picked up by the normal browser update lifecycle.
+
+On restart, the installed application script revalidates the installed source URL and imports the browser's stored classic script resource.
+The framework then restores mappings from IndexedDB and verifies cached ZIPs as needed. An active page and the current application index
+are unnecessary for restart.
+
+For migration, deploy the delegator at the existing application `sw.js` URL and publish a matching framework generation. Keep the scope
+and close existing application tabs when prompted. The current IndexedDB registry and verified ZIP cache remain at their existing names.
+Keep old package generations available during the rollout when existing tabs may still need them.
+
+## Virtual asset routing
+
 The module index contains this authored value, while the active host explicitly initializes the effective value:
 
 ```text
@@ -26,7 +57,7 @@ Bootstrap generates the mappings in `config.xshell.serviceWorker.mappings` after
 finalizing each `assets.path`, `assets.url`, and `configUrl`. The array contains one XShell rule followed by one rule per effective module. Each rule has
 an absolute virtual `src` URL under the application base URL, a normalized physical `dst` URL, and `version`, `name`, and `exceptions` metadata.
 ZIP destinations require a lowercase hexadecimal SHA-256 `hash` from the ZIP entry in the selected repository generation. Directory destinations
-omit `hash`. Bootstrap registers application-level `/sw.js` and sends the rules with `registerMappings` and `mappingVersion: 2`. The worker validates
+omit `hash`. Bootstrap sends the rules with `registerMappings` and `mappingVersion: 2` to the matching controller. The worker validates
 the whole batch and persists its routing fields in IndexedDB. Bootstrap requires the same protocol version in the controlling worker's `registered`
 acknowledgement before importing the runtime. `xshell.serviceWorker` is normal
 authored configuration and participates in the ordinary merge
@@ -108,6 +139,8 @@ Mapping registration is additive. A canonical `src` identifies its immutable phy
 `hash`. ZIP mappings require a valid digest from their first registration. Directory mappings omit the hash. Identical registrations are
 idempotent. Changing a destination or digest rejects the complete batch. Concurrent registrations are serialized, and the worker acknowledges
 success after committing the batch to IndexedDB. It validates restored mappings using the same rules as new registrations.
+Mapping messages must come from the application origin. The worker accepts only generation-qualified sources under the application `/_assets/`
+namespace and HTTP(S) physical destinations without credentials, queries, or fragments. Requests outside the virtual namespace bypass the worker.
 
 The version-three upgrade clears only this deployment's previous mapping record. Reload after the updated worker activates so Bootstrap can
 register its selected mappings again. The verified ZIP cache uses keys containing the physical URL and hexadecimal hash within the application scope.
@@ -118,8 +151,8 @@ Mappings absent from a later registration remain stored. There is no per-tab map
 automatic garbage collection in V0. Old generations accumulate because the worker cannot determine whether a suspended or restored tab still
 needs them. IndexedDB restores the complete registry after a worker restart.
 
-For example, an old tab may continue loading `/_assets/orders/1.4.0.aaa/...` after a new tab registers
-`/_assets/orders/1.5.0.bbb/...`; both mappings coexist and each URL continues resolving to its own physical destination.
+For example, tabs can use distinct full hashes for different builds of the same version. Both mappings coexist and each URL continues resolving
+to its own physical destination.
 When Pack removes a superseded generation, a retained mapping can still point to its ZIP URL. An uncached request can then fail.
 See [Generation retention](50-packaging.md#generation-retention) for the Pack option that keeps historical packages available.
 

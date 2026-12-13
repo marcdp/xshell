@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
-const workerPath = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/sw.js", import.meta.url);
+const workerPath = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/bootstrap/sw.js", import.meta.url);
 const workerSource = readFileSync(workerPath, "utf8");
 
 function clone(value) {
@@ -138,10 +138,11 @@ function createWorker(storage = new Map(), options = {}) {
         events,
         fetches,
         storage,
-        async register(rules) {
+        async register(rules, sourceUrl = "https://example.test/") {
             let waiting;
             let reply;
             listeners.get("message")({
+                source: { url: sourceUrl },
                 data: { type: "registerMappings", mappingVersion: 2, payload: { rules } },
                 ports: [{ postMessage(message) { reply = clone(message); events.push(`reply:${message.type}`); } }],
                 waitUntil(promise) { waiting = promise; }
@@ -168,10 +169,58 @@ function persistedRules(worker) {
     return worker.storage.get("state")?.rules || [];
 }
 
+test("the application worker executes only canonical sources within its embedded repositories", () => {
+    const template = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/sw.js", import.meta.url), "utf8");
+    const catalogs = ["./repo/index.json", "/global/index.json", "https://cdn.test/packages/index.json"];
+    const source = template.replace("/* xshell-repositories */ []", JSON.stringify(catalogs));
+    const script = new vm.Script(source);
+    const generation = `1.2.3.${"a".repeat(64)}`;
+    const artifact = `xshell/${generation}/bootstrap/sw.js`;
+    const hash = "b".repeat(64);
+    const app = "https://example.test/teams/demo/sw.js";
+    const approved = "https://cdn.test/packages/" + artifact;
+    function run(parent, parameters) {
+        const imported = [];
+        const href = parent + "?" + new URLSearchParams(parameters);
+        const execute = () => script.runInNewContext({ URL, self: { location: { href } }, importScripts(url) { imported.push(url); } });
+        return { execute, imported };
+    }
+    for (const src of [
+        "https://example.test/teams/demo/repo/" + artifact,
+        "https://example.test/global/" + artifact,
+        approved
+    ]) {
+        const { execute, imported } = run(app, { src, hash });
+        execute();
+        assert.deepEqual(imported, [src]);
+    }
+    const development = "http://localhost:9000/teams/demo/repo/xshell/1.2.3.dev/bootstrap/sw.js";
+    const local = run("http://localhost:9000/teams/demo/sw.js", { src: development });
+    local.execute();
+    assert.deepEqual(local.imported, [development]);
+
+    for (const parameters of [
+        {}, { src: approved }, { src: "invalid", hash }, { src: approved, hash: "invalid" },
+        { src: approved, hash, extra: true }, [["src", approved], ["src", approved]],
+        ...[
+            approved.replace("cdn.test", "cdn.test.evil.test"), approved.replace("cdn.test", "user:pass@cdn.test"),
+            approved.replace("/packages/", "/packages-other/"), approved.replace("/xshell/", "/other/"),
+            approved.replace("bootstrap/sw.js", "bootstrap/index.js"), approved.replace("/packages/", "/packages/%2e/"),
+            approved.replace("/packages/", "/packages%2f/"), approved.replace("1.2.3.", "01.2.3."),
+            approved.replace(generation, "1.2.3." + "a".repeat(16)), approved + "#", approved + "?",
+            "http://localhost:9000/teams/demo/repo/" + artifact, approved.replace("https:", "ftp:")
+        ].map(src => ({ src, hash }))
+    ]) {
+        const { execute, imported } = run(app, parameters);
+        assert.throws(execute, /Invalid XShell Service Worker|outside the configured executable repositories/);
+        assert.deepEqual(imported, []);
+    }
+});
+
 test("ZIP mapping validation requires a canonical digest and forbids directory package hashes", async () => {
     const worker = createWorker();
     const hash = "01".repeat(32);
-    const zip = rule("/_assets/orders/1.0.0.hash", "https://cdn.test/module.ZIP?version=1", { hash });
+    const zip = rule("/_assets/orders/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "https://cdn.test/module.zip", { hash });
     const missing = { ...zip };
     delete missing.hash;
     for (const invalid of [missing, { ...zip, hash: null }, { ...zip, hash: "AB".repeat(32) },
@@ -187,7 +236,7 @@ test("ZIP mapping validation requires a canonical digest and forbids directory p
 
 test("the schema upgrade clears only this worker's obsolete mapping record once", async () => {
     const hash = "01".repeat(32);
-    const obsolete = rule("/_assets/orders/1.0.0.hash", "https://cdn.test/obsolete.zip", { integrity: "sha256-" + Buffer.alloc(32, 1).toString("base64") });
+    const obsolete = rule("/_assets/orders/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "https://cdn.test/obsolete.zip", { integrity: "sha256-" + Buffer.alloc(32, 1).toString("base64") });
     const directory = rule("/_assets/reports/1.0.0.dev", "https://cdn.test/reports/");
     const shared = createNamespacedIndexedDB();
     const state = { rules: [obsolete, directory] };
@@ -205,7 +254,7 @@ test("the schema upgrade clears only this worker's obsolete mapping record once"
     assert.deepEqual(shared.opens[0], {name:"app-xshell-sw", version:3});
     assert.equal((await worker.register([obsolete])).type, "error");
 
-    const zip = rule(new URL(obsolete.src).pathname, "https://cdn.test/module.zip", { hash });
+    const zip = { src: obsolete.src, dst: "https://cdn.test/module.zip", hash };
     assert.equal((await worker.register([zip, directory])).type, "registered");
     const restarted = createWorker(storage, shared);
     await restarted.fetch(directory.src + "/index.js");
@@ -216,10 +265,10 @@ test("the schema upgrade clears only this worker's obsolete mapping record once"
 
 test("invalid persisted mappings cannot be used or repaired by registration", async () => {
     const hash = "01".repeat(32);
-    const zip = rule("/_assets/orders/1.0.0.hash", "https://cdn.test/module.zip", { hash });
+    const zip = rule("/_assets/orders/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "https://cdn.test/module.zip", { hash });
     const directory = rule("/_assets/orders/1.0.0.dev", "https://cdn.test/orders/", { hash });
     for (const [invalid, error] of [
-        [[rule("/_assets/orders/1.0.0.hash", zip.dst)], /requires a lowercase hexadecimal SHA-256 hash/],
+        [[rule("/_assets/orders/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", zip.dst)], /requires a lowercase hexadecimal SHA-256 hash/],
         [[{ ...zip, hash: "sha256-invalid" }], /requires a lowercase hexadecimal SHA-256 hash/],
         [[directory], /must omit the ZIP hash/],
         [[zip, { ...zip, hash: "02".repeat(32) }], /different ZIP hash/],
@@ -236,19 +285,19 @@ test("invalid persisted mappings cannot be used or repaired by registration", as
 test("an integrity conflict after restart rejects the complete batch", async () => {
     const hash = "01".repeat(32);
     const other = "02".repeat(32);
-    const zip = rule("/_assets/orders/1.0.0.hash", "https://cdn.test/module.zip", { hash });
+    const zip = rule("/_assets/orders/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "https://cdn.test/module.zip", { hash });
     const worker = createWorker();
     await worker.register([zip]);
     const restarted = createWorker(worker.storage);
-    const added = rule("/_assets/new/1.0.0.hash", zip.dst, { hash });
+    const added = rule("/_assets/new/1.0.0.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", zip.dst, { hash });
     assert.match((await restarted.register([added, { ...zip, hash: other }])).message, /different ZIP hash/);
     assert.deepEqual(persistedRules(restarted), [zip]);
 });
 
 test("mapping registration is additive, durable before acknowledgement, and idempotent by src and dst", async () => {
     const worker = createWorker();
-    const a = rule("/_assets/orders/1.4.0.aaa", "https://cdn.test/orders/1.4.0/");
-    const b = rule("/_assets/orders/1.5.0.bbb", "https://cdn.test/orders/1.5.0/");
+    const a = rule("/_assets/orders/1.4.0.dev", "https://cdn.test/orders/1.4.0/");
+    const b = rule("/_assets/orders/1.5.0.dev", "https://cdn.test/orders/1.5.0/");
 
     assert.deepEqual(await worker.register([a]), { type: "registered", mappingVersion: 2 });
     assert.deepEqual(worker.events, ["persist:1", "reply:registered"]);
@@ -262,8 +311,8 @@ test("mapping registration is additive, durable before acknowledgement, and idem
 
 test("an immutable conflict rejects the complete batch without changing persisted mappings", async () => {
     const worker = createWorker();
-    const a = rule("/_assets/orders/1.4.0.aaa", "https://cdn.test/orders/1.4.0/");
-    const b = rule("/_assets/reports/2.0.0.bbb", "https://cdn.test/reports/2.0.0/");
+    const a = rule("/_assets/orders/1.4.0.dev", "https://cdn.test/orders/1.4.0/");
+    const b = rule("/_assets/reports/2.0.0.dev", "https://cdn.test/reports/2.0.0/");
     await worker.register([a]);
     const persistedBefore = clone(persistedRules(worker));
 
@@ -304,14 +353,14 @@ test("persisted Development mappings reject a relocated repository for the same 
 test("framework and multiple module generations coexist and remain independently routable", async () => {
     const worker = createWorker();
     await worker.register([
-        rule("/_assets/xshell/0.9.0.xxx", "https://cdn.test/xshell/"),
-        rule("/_assets/orders/1.4.0.aaa", "https://cdn.test/orders/1.4.0/"),
-        rule("/_assets/orders/1.5.0.bbb", "https://cdn.test/orders/1.5.0/"),
-        rule("/_assets/reports/2.0.0.rrr", "https://cdn.test/reports/")
+        rule("/_assets/xshell/0.9.0.dev", "https://cdn.test/xshell/"),
+        rule("/_assets/orders/1.4.0.dev", "https://cdn.test/orders/1.4.0/"),
+        rule("/_assets/orders/1.5.0.dev", "https://cdn.test/orders/1.5.0/"),
+        rule("/_assets/reports/2.0.0.dev", "https://cdn.test/reports/")
     ]);
 
-    await worker.fetch("https://example.test/app/_assets/orders/1.4.0.aaa/pages/index.js");
-    await worker.fetch("https://example.test/app/_assets/orders/1.5.0.bbb/pages/index.js");
+    await worker.fetch("https://example.test/app/_assets/orders/1.4.0.dev/pages/index.js");
+    await worker.fetch("https://example.test/app/_assets/orders/1.5.0.dev/pages/index.js");
     assert.deepEqual(worker.fetches, [
         "https://cdn.test/orders/1.4.0/pages/index.js",
         "https://cdn.test/orders/1.5.0/pages/index.js"
@@ -321,14 +370,14 @@ test("framework and multiple module generations coexist and remain independently
 
 test("each registration retains its requested mappings while the worker stores their union", async () => {
     const worker = createWorker();
-    const generationA = [rule("/_assets/app/1.0.0.aaa", "https://cdn.test/app/a/")];
-    const generationB = [rule("/_assets/app/2.0.0.bbb", "https://cdn.test/app/b/")];
+    const generationA = [rule("/_assets/app/1.0.0.dev", "https://cdn.test/app/a/")];
+    const generationB = [rule("/_assets/app/2.0.0.dev", "https://cdn.test/app/b/")];
 
     await worker.register(generationA);
     await worker.register(generationB);
 
-    assert.deepEqual(generationA.map(item => item.src), ["https://example.test/app/_assets/app/1.0.0.aaa"]);
-    assert.deepEqual(generationB.map(item => item.src), ["https://example.test/app/_assets/app/2.0.0.bbb"]);
+    assert.deepEqual(generationA.map(item => item.src), ["https://example.test/app/_assets/app/1.0.0.dev"]);
+    assert.deepEqual(generationB.map(item => item.src), ["https://example.test/app/_assets/app/2.0.0.dev"]);
     assert.deepEqual(persistedRules(worker).map(item => item.src), [generationA[0].src, generationB[0].src]);
 });
 
@@ -336,12 +385,12 @@ test("a restarted worker restores the complete persisted registry", async () => 
     const storage = new Map();
     const firstWorker = createWorker(storage);
     await firstWorker.register([
-        rule("/_assets/orders/1.4.0.aaa", "https://cdn.test/orders/1.4.0/"),
-        rule("/_assets/reports/2.0.0.bbb", "https://cdn.test/reports/2.0.0/")
+        rule("/_assets/orders/1.4.0.dev", "https://cdn.test/orders/1.4.0/"),
+        rule("/_assets/reports/2.0.0.dev", "https://cdn.test/reports/2.0.0/")
     ]);
 
     const restartedWorker = createWorker(storage);
-    await restartedWorker.fetch("https://example.test/app/_assets/reports/2.0.0.bbb/pages/index.js?mode=full");
+    await restartedWorker.fetch("https://example.test/app/_assets/reports/2.0.0.dev/pages/index.js?mode=full");
     assert.deepEqual(restartedWorker.fetches, ["https://cdn.test/reports/2.0.0/pages/index.js?mode=full"]);
 });
 
@@ -350,8 +399,8 @@ test("Service Workers namespace fixed state stores by normalized registration sc
     const shared = createNamespacedIndexedDB();
     const admin = createWorker(new Map(), {scope:"https://example.test/admin/", scriptPath:"/assets/worker.js", indexedDB:shared.indexedDB});
     const projects = createWorker(new Map(), {scope:"https://example.test/projects", scriptPath:"/admin/sw.js", indexedDB:shared.indexedDB});
-    await admin.register([{src:"https://example.test/admin/_assets/x", dst:"https://cdn.test/admin/"}]);
-    await projects.register([{src:"https://example.test/projects/_assets/x", dst:"https://cdn.test/projects/"}]);
+    await admin.register([{src:"https://example.test/admin/_assets/x/1.0.0.dev", dst:"https://cdn.test/admin/"}]);
+    await projects.register([{src:"https://example.test/projects/_assets/x/1.0.0.dev", dst:"https://cdn.test/projects/"}]);
 
     assert.deepEqual([...new Set(shared.opens.map(item => item.name))], ["admin-xshell-sw", "projects-xshell-sw"]);
     assert.equal(shared.opens.every(item => !item.name.startsWith("-") && !item.name.includes("--")), true);
@@ -370,7 +419,7 @@ test("Service Worker scope naming covers root and URL-encoded nested paths", asy
     ]) {
         const shared = createNamespacedIndexedDB();
         const worker = createWorker(new Map(), {scope, indexedDB:shared.indexedDB});
-        await worker.register([{src:new URL("_assets/x", scope).href, dst:"https://cdn.test/x/"}]);
+        await worker.register([{src:new URL("_assets/x/1.0.0.dev", scope).href, dst:"https://cdn.test/x/"}]);
         assert.equal(shared.opens[0].name, expected);
         assert.equal(expected.startsWith("-") || expected.includes("--"), false);
     }
@@ -378,8 +427,8 @@ test("Service Worker scope naming covers root and URL-encoded nested paths", asy
 
 test("concurrent registrations are serialized and persist their union", async () => {
     const worker = createWorker();
-    const a = rule("/_assets/orders/1.4.0.aaa", "https://cdn.test/orders/1.4.0/");
-    const b = rule("/_assets/reports/2.0.0.bbb", "https://cdn.test/reports/2.0.0/");
+    const a = rule("/_assets/orders/1.4.0.dev", "https://cdn.test/orders/1.4.0/");
+    const b = rule("/_assets/reports/2.0.0.dev", "https://cdn.test/reports/2.0.0/");
 
     const [aReply, bReply] = await Promise.all([worker.register([a]), worker.register([b])]);
     assert.deepEqual(aReply, { type: "registered", mappingVersion: 2 });
@@ -403,26 +452,35 @@ test("an aborted storage write leaves the old registry active and permits a retr
     assert.deepEqual(persistedRules(worker), [old, next]);
 });
 
-test("routing selects the longest complete-boundary match independently of registration order", async () => {
+test("routing enforces the application asset namespace and complete generation boundaries", async () => {
     const worker = createWorker();
-    await worker.register([
+    const valid = rule("/_assets/orders/1.4.0.dev", "https://cdn.test/generation/");
+    for (const invalid of [
         rule("/_assets/orders", "https://cdn.test/legacy/"),
-        rule("/_assets/orders/1.4.0.aaa", "https://cdn.test/generation/")
-    ]);
-    await worker.fetch("https://example.test/app/_assets/orders/1.4.0.aaa/pages/index.js");
-    assert.deepEqual(worker.fetches, ["https://cdn.test/generation/pages/index.js"]);
+        rule("/api/orders/1.4.0.dev", valid.dst),
+        { ...valid, src: "https://elsewhere.test/app/_assets/orders/1.4.0.dev" },
+        { ...valid, dst: "https://user:pass@cdn.test/generation/" },
+        { ...valid, dst: "https://cdn.test/generation/?query=true" }
+    ]) {
+        assert.equal((await worker.register([valid, invalid])).type, "error");
+        assert.deepEqual(persistedRules(worker), []);
+    }
+    assert.equal((await worker.register([valid], "https://other.test/")).type, "error");
+    assert.equal((await worker.register([valid])).type, "registered");
 
-    const boundaryWorker = createWorker();
-    await boundaryWorker.register([rule("/_assets/orders/1.4.0.aaa", "https://cdn.test/generation/")]);
-    const unrelated = "https://example.test/app/_assets/orders/1.4.0.aaa-extra/pages/index.js";
-    await boundaryWorker.fetch(unrelated);
-    assert.deepEqual(boundaryWorker.fetches, [unrelated]);
+    assert.equal(await worker.fetch("https://example.test/app/api/orders"), undefined);
+    assert.equal(await worker.fetch("https://example.test/app/index.json"), undefined);
+    assert.equal(await worker.fetch("https://cdn.test/generation/pages/index.js"), undefined);
+    const unrelated = valid.src + "-extra/pages/index.js";
+    await worker.fetch(unrelated);
+    await worker.fetch(valid.src + "/pages/index.js");
+    assert.deepEqual(worker.fetches, [unrelated, "https://cdn.test/generation/pages/index.js"]);
 });
 
 test("GET and HEAD requests route through mappings while other methods remain untouched", async () => {
     const worker = createWorker();
-    const source = "https://example.test/app/_assets/app/1.0.0.aaa/file.js";
-    await worker.register([rule("/_assets/app/1.0.0.aaa", "https://cdn.test/app/")]);
+    const source = "https://example.test/app/_assets/app/1.0.0.dev/file.js";
+    await worker.register([rule("/_assets/app/1.0.0.dev", "https://cdn.test/app/")]);
 
     await worker.fetch(source, "GET");
     await worker.fetch(source, "HEAD");

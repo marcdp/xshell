@@ -1,5 +1,5 @@
 // The host and the framework negotiate this interface before Profile admission.
-export const bootstrapVersion = 8;
+export const bootstrapVersion = 9;
 
 function showBootstrapError(error, safeMode, rolledBack, appBasePath) {
     const render = () => {
@@ -202,6 +202,44 @@ function matchesGeneration(a, b) {
 function toIntegrity(hash) {
     // Convert the digest bytes to SRI without hashing their hexadecimal representation.
     return "sha256-" + btoa(String.fromCharCode(...hash.match(/../g).map(byte => parseInt(byte, 16))));
+}
+
+async function prepareServiceWorker(framework, repositoryUrl, appBaseUrl) {
+    // Pin the executable to the selected catalog's conventional framework location.
+    const path = "/bootstrap/sw.js", development = framework.hash === "dev";
+    const file = framework.files.get(path);
+    if (!file) throw new Error(`XShell framework does not advertise the published Service Worker '${path}': ${framework.baseUrl}`);
+    const catalog = new URL(repositoryUrl);
+    const source = new URL(resolvePublishedUrl(framework.baseUrl, path));
+    const expected = new URL(`xshell/${framework.version}.${framework.hash}${path}`, catalog);
+    const local = /^(?:localhost|.+\.localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i.test(source.hostname);
+    if (!catalog.pathname.endsWith("/index.json") || /[?#]/.test(catalog.href) || source.href !== expected.href ||
+        /%(?![\da-f]{2})|%(?:0[\da-f]|1[\da-f]|25|2e|2f|5c|7f)/i.test(source.pathname) ||
+        !(source.protocol === "https:" || development && local && source.protocol === "http:")) {
+        throw new Error(`XShell Service Worker must be published under its selected executable repository (HTTPS required for Production): ${source.href}`);
+    }
+    if (development ? file.hash !== null || file.size !== null :
+        typeof file.hash !== "string" || !generationHashPattern.test(file.hash) || !Number.isSafeInteger(file.size) || file.size < 0) {
+        throw new Error(`Invalid XShell Service Worker inventory metadata: ${source.href}`);
+    }
+
+    // Verify readability and size before registration. The classic worker import is a separate browser request.
+    const options = { redirect: "error", cache: "no-cache" };
+    if (!development) options.integrity = toIntegrity(file.hash);
+    try {
+        const response = await fetch(source.href, options);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const bytes = await response.arrayBuffer();
+        if (!development && bytes.byteLength !== file.size) throw new Error("Size does not match the repository inventory.");
+    } catch (error) {
+        throw new Error(`Cannot verify published XShell Service Worker: ${source.href} (${error.message})`, { cause: error });
+    }
+
+    // Carry the physical artifact identity in the installed registration URL.
+    const registration = new URL("sw.js", appBaseUrl);
+    registration.searchParams.set("src", source.href);
+    if (!development) registration.searchParams.set("hash", file.hash);
+    return registration.href;
 }
 
 function readRepositoryMetadata(url, repositoryIndex) {
@@ -1659,16 +1697,38 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
                 name: moduleId,
                 exceptions: [module.configUrl]
             }));
-            // register service worker with the generated mappings
-            await navigator.serviceWorker.register(appBasePath + "/sw.js", {
-                scope: appBasePath + "/"
+            // Reuse a matching controller and leave in-flight replacements to the browser.
+            const framework = graph.framework;
+            const scriptURL = await prepareServiceWorker(framework, repositories[framework.repositoryPosition].url, appBaseUrl);
+            const workers = navigator.serviceWorker;
+            const updateRequired = () => {
+                // Keep a pending Profile selection intact while the browser waits for other clients.
+                const error = new Error("An XShell Service Worker update is required. Close all tabs for this application, then reopen it.");
+                error.name = "ServiceWorkerUpdateRequiredError";
+                return error;
+            };
+            await navigator.locks.request(`xshell-service-worker:${appBaseUrl}`, async () => {
+                if (workers.controller?.scriptURL === scriptURL) return;
+                const current = await workers.getRegistration(appBaseUrl);
+                const registration = current?.scope === appBaseUrl ? current : null;
+                const pending = registration?.installing ?? registration?.waiting;
+                if (pending && pending.scriptURL !== scriptURL) throw updateRequired();
+                if (!pending && registration?.active?.scriptURL !== scriptURL) {
+                    await workers.register(scriptURL, { scope: appBaseUrl, type: "classic", updateViaCache: "none" });
+                }
             });
-            console.log("bootstrap: service worker: rules: ", config.xshell.serviceWorker.mappings);
-            // wait for ready
-            console.log("bootstrap: service worker: waiting for ready ...");
-            await navigator.serviceWorker.ready;
+            if (workers.controller && workers.controller.scriptURL !== scriptURL) throw updateRequired();
+
+            // Bound first installation separately from the durable mapping acknowledgment.
+            if (!workers.controller) {
+                const ready = await new Promise((resolve, reject) => {
+                    const timeout = setTimeout(() => reject(new Error("The XShell Service Worker did not activate in time.")), 15000);
+                    workers.ready.then(registration => { clearTimeout(timeout); resolve(registration); });
+                });
+                if (ready.active?.scriptURL !== scriptURL) throw updateRequired();
+            }
             const workerReloadKey = "xshellServiceWorkerReload";
-            const worker = navigator.serviceWorker.controller;
+            const worker = workers.controller;
             if (!worker) {
                 // Allow one intermediate reload per mount while waiting for the worker to take control.
                 if (history.state?.[workerReloadKey] === appBasePath) throw new Error("The Service Worker did not control the application after reload.");
@@ -1677,6 +1737,7 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
                 location.reload();
                 return false;
             }
+            if (worker.scriptURL !== scriptURL) throw updateRequired();
             if (history.state?.[workerReloadKey] === appBasePath) {
                 const { [workerReloadKey]: ignored, ...state } = history.state;
                 history.replaceState(state, "");
@@ -1753,7 +1814,7 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
         // Drop a failed candidate before reloading. A failed restored selection goes straight to the error page.
         timings.record("Failed phase");
         console.error("bootstrap: error", error);
-        if (selection?.pending) {
+        if (selection?.pending && error?.name !== "ServiceWorkerUpdateRequiredError") {
             try {
                 if (await writeModuleSelection(selection, { rolledBack: true })) {
                     location.reload();

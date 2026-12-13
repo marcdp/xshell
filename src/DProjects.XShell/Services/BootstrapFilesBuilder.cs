@@ -11,6 +11,7 @@ namespace DProjects.XShell.Services {
 
         // fields
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+        private const string WorkerRepositories = "/* xshell-repositories */ []";
 
         // methods
         internal static Dictionary<string, string> Load(string bootstrapPath) {
@@ -37,6 +38,29 @@ namespace DProjects.XShell.Services {
             return JsonSerializer.SerializeToUtf8Bytes(new {
                 type = "application", root = options.Root, environment, repositories = options.Repositories, @params = options.Params, xshell
             }, JsonOptions);
+        }
+        internal static string RenderWorker(string template, string[] repositories) {
+            // Embed the same repository inputs as the application index, including relative references.
+            if (!template.Contains(WorkerRepositories, StringComparison.Ordinal)) {
+                throw new InvalidOperationException("The bundled sw.js is missing its repository configuration placeholder.");
+            }
+            return template.Replace(WorkerRepositories, JsonSerializer.Serialize(repositories), StringComparison.Ordinal);
+        }
+        internal static string WorkerContentSecurityPolicy(string[] repositories, Uri appBaseUrl) {
+            // Restrict script imports to configured origins. Physical assets retain their independent repository URLs.
+            var origins = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var reference in repositories) {
+                if (!Uri.TryCreate(appBaseUrl, reference, out var url) || url.Scheme is not ("http" or "https") || url.UserInfo.Length != 0) continue;
+                if (url.Scheme == appBaseUrl.Scheme && url.IdnHost == appBaseUrl.IdnHost && url.Port == appBaseUrl.Port) {
+                    origins.Add("'self'");
+                    continue;
+                }
+                if (url.HostNameType is not (UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6)) continue;
+                var host = url.HostNameType == UriHostNameType.IPv6 ? url.Host : url.IdnHost;
+                origins.Add(url.Scheme + "://" + host + (url.IsDefaultPort ? "" : ":" + url.Port));
+            }
+            var scriptSources = origins.Count == 0 ? "'none'" : string.Join(" ", origins);
+            return $"default-src 'none'; script-src {scriptSources}; connect-src https: http:";
         }
 
         // methods private

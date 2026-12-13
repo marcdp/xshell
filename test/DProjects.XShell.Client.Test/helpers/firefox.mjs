@@ -6,9 +6,9 @@ import {setTimeout as delay} from "node:timers/promises";
 const browser = process.env.XSHELL_TEST_FIREFOX;
 export const firefoxOnly = {skip: !browser && "Set XSHELL_TEST_FIREFOX to a Firefox executable"};
 
-export async function withFirefoxPage(profile, url, run) {
+export async function withFirefoxPage(profile, url, run, capabilities = {}) {
     // Use Firefox's native WebDriver BiDi endpoint; no browser-specific test package is required.
-    await mkdir(profile);
+    await mkdir(profile, { recursive: true });
     const child = spawn(browser, ["--headless", "--no-remote", "--profile", profile, "--remote-debugging-port", "0", "about:blank"],
         {windowsHide:true, stdio:["ignore", "pipe", "pipe"]});
     const closed = once(child, "close");
@@ -42,7 +42,7 @@ export async function withFirefoxPage(profile, url, run) {
                 return response.result;
             } finally { pending.delete(id); }
         };
-        await send("session.new", {capabilities:{}});
+        await send("session.new", {capabilities:{alwaysMatch:capabilities}});
         const {contexts:[{context}]} = await send("browsingContext.getTree");
         const navigate = url => send("browsingContext.navigate", {context, url, wait:"complete"});
         await navigate(url);

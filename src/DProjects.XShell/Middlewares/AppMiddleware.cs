@@ -36,6 +36,7 @@ namespace DProjects.XShell.Middlewares {
         private readonly string mBootstrapPath;
         private readonly Dictionary<string, string> mBootstrapFiles;
         private readonly byte[] mApplicationIndex;
+        private readonly string[] mRepositories;
 
         // ctor
         public AppMiddleware(RequestDelegate next, Options options, IHostEnvironment environment,
@@ -53,6 +54,7 @@ namespace DProjects.XShell.Middlewares {
             }
 
             // Snapshot startup inputs and bundled files. Render the HTML against the current request base.
+            mRepositories = options.Repositories.ToArray();
             mApplicationIndex = BootstrapFilesBuilder.BuildApplicationIndex(options, environment.EnvironmentName, XShellConfigurationContributions.Compose(options.XShell, contributions));
             mBootstrapFiles = BootstrapFilesBuilder.Load(mBootstrapPath);
             if (mBootstrapFiles.ContainsKey("/index.json")) throw new InvalidOperationException("The bundled bootstrap cannot supply the generated application index.json.");
@@ -105,6 +107,13 @@ namespace DProjects.XShell.Middlewares {
                     }
                     content = await File.ReadAllTextAsync(file, context.RequestAborted);
                     context.Response.Headers.CacheControl = "no-store";
+                }
+                if (path == "/sw.js") {
+                    // Serve the same delegate for every registration query at this application mount.
+                    var appBaseUrl = new Uri($"{request.Scheme}://{request.Host.ToUriComponent()}{publicBasePath}/");
+                    content = BootstrapFilesBuilder.RenderWorker(content, mRepositories);
+                    context.Response.Headers.CacheControl = "no-cache";
+                    context.Response.Headers.ContentSecurityPolicy = BootstrapFilesBuilder.WorkerContentSecurityPolicy(mRepositories, appBaseUrl);
                 }
                 await WriteTextAsync(context, content, MimeTypeUtils.GetMimeType(path));
                 return;

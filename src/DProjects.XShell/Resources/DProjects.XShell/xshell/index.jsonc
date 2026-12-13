@@ -9,7 +9,7 @@
     "icon": "x-xshell",
     "version": "0.9.0",
     "package": {
-        "publish": ["/bootstrap/index.js"]
+        "publish": ["/bootstrap/index.js", "/bootstrap/sw.js"]
     },
 
     // framework configuration

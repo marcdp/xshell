@@ -54,9 +54,10 @@ The optional [`package.publish` declaration](../50-specifications/module.md#pack
 to the generation directory and contains the same canonical bytes as its ZIP entry. When compilation turns an HTML resource into JavaScript,
 declare the generated `.js` path. Without selected files, the immutable generation still contains exactly the module index and ZIP.
 
-The XShell descriptor declares `package.publish: ["/bootstrap/index.js"]` at its root. The versioned Bootstrap is published at
-`xshell/<version>.<hash>/bootstrap/index.js` and remains in the ZIP. Development serves the file through the ordinary
-`xshell/<version>.dev/bootstrap/index.js` repository route. The host discovers both through the selected catalog entry.
+The XShell descriptor declares `package.publish: ["/bootstrap/index.js", "/bootstrap/sw.js"]` at its root.
+Both files remain in the ZIP and their individual copies are published under `xshell/<version>.<hash>/bootstrap/`.
+Development advertises both files with null sizes and hashes and serves them under `xshell/<version>.dev/bootstrap/`.
+The host loads the page Bootstrap, which preflights the worker from the same pinned catalog entry.
 
 ```text
 repository/
@@ -120,7 +121,9 @@ See [Service Worker package verification](110-service-worker.md#zip-package-veri
 
 Pack checks individually published copies against their ZIP entries and uses the canonical inventory's path, size, and hash for each copy.
 Production Bootstrap module preloading checks the advertised script digest before evaluation.
-See [Bootstrap](10-bootstrap.md#host-to-framework-handoff).
+The page Bootstrap uses native Fetch to check the advertised Production worker digest and size before registration.
+The application worker's separate classic `importScripts()` request relies on the trusted, immutable executable repository.
+See [Bootstrap](10-bootstrap.md#host-to-framework-handoff) and [Service Worker](110-service-worker.md#installation-and-updates).
 
 Both environments publish dependencies in declaration order. Bootstrap traverses that order when composing configuration, so the owning
 dependency map retains its declaration order in canonical and published module indexes and in the metadata returned by the package builder. Other JSON
@@ -233,7 +236,8 @@ through that mapping may fail. Cached ZIPs may still serve requests, but continu
 Add the required `type` to each authored index. For older nested framework indexes, also move the former inner `xshell` members to the descriptor root.
 Repack all required versions into a fresh Production repository and preserve existing immutable generations for existing deployments. Adding the
 discriminator changes the canonical module index bytes, which produces a new generation hash with the existing algorithm. Deploy the matching host
-and framework Bootstraps at compatibility version 8. Server-hosted applications receive their typed index automatically. Static applications must update theirs.
+and framework Bootstraps at compatibility version 9 with the application worker delegator. Server-hosted applications receive their typed index
+and worker automatically. Static applications must prepare their own deployment files. See [Hosting](40-hosting.md#static-production-hosting).
 
 For migrations from older descriptor contracts, move each module's owning fields to the root and add its explicit `id`. Rename the source file to `index.json` or `index.jsonc` and keep shared
 ordinary module contributions under `xshell`. Rebuild all required versions into a fresh repository and deploy it alongside the matching host and framework

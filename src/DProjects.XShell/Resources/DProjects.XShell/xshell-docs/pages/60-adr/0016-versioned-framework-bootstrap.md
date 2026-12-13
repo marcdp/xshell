@@ -41,6 +41,7 @@ and the worker verifies the entire ZIP. The browser's direct Bootstrap import re
 policies. The publication declaration and ZIP digest do not independently verify the directly served bytes.
 
 The host still serves `sw.js` at the application mount. The framework page Bootstrap uses the existing registration and mapping protocol.
+[ADR-0025](0025-versioned-service-worker.md) extends this handoff to the Service Worker implementation.
 A versioned Service Worker needs a separate lifecycle decision.
 
 See [Bootstrap](../10-architecture/10-bootstrap.md), [Hosting](../10-architecture/40-hosting.md), and

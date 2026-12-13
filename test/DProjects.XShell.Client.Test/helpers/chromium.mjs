@@ -85,19 +85,18 @@ export async function withChromiumPage(profile, run, extraFlags = []) {
     const events = [];
     try {
         let target, browserSocket;
-        const debugPortFile = join(profile, "DevToolsActivePort");
         for (let attempt = 0; attempt < 150 && !target; attempt++) {
             const exit = await Promise.race([closed, delay(100)]);
             assert.equal(exit, undefined, `Chromium stopped before debugging was ready: ${exit}`);
+            // Read the new process's endpoint without racing its profile file on Windows restarts.
+            browserSocket = /DevTools listening on (ws:\/\/[^\s]+)/.exec(browserLog)?.[1];
+            if (!browserSocket) continue;
             try {
-                const [port, browserPath] = (await readFile(debugPortFile, "utf8")).split(/\r?\n/);
-                if (!browserPath) continue;
-                browserSocket = `ws://127.0.0.1:${port}${browserPath}`;
-                const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+                const endpoint = new URL(browserSocket);
+                const targets = await (await fetch(`http://${endpoint.host}/json/list`)).json();
                 target = targets.find(item => item.type === "page");
             } catch (error) {
-                // Chromium can briefly hold DevToolsActivePort open while publishing it on Windows.
-                if (!["ENOENT", "EBUSY"].includes(error.code) && !(error instanceof TypeError)) throw error;
+                if (!(error instanceof TypeError)) throw error;
             }
         }
         assert.ok(target, "Chromium did not expose a page");

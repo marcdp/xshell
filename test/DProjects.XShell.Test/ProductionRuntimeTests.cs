@@ -1,5 +1,8 @@
 using DProjects.XShell.Middlewares;
 using System.Reflection;
+using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -93,6 +96,9 @@ namespace DProjects.XShell.Test {
             var harness = Path.GetFullPath(Path.Combine(project, "..", "..", "test", "DProjects.XShell.Client.Test", "helpers", "production-runtime.mjs"));
             var workspace = Directory.CreateTempSubdirectory("xshell-production-runtime-");
             try {
+                // Give the browser fixtures a disposable HTTPS identity for executable artifacts.
+                await WriteFixtureCertificateAsync(workspace.FullName, token);
+
                 // Read the actual authored identities and dependencies for the browser fixture.
                 var manifests = new List<ModuleIndex.IndexInfo>();
                 foreach (var directory in Directory.GetDirectories(resources)) {
@@ -115,7 +121,7 @@ namespace DProjects.XShell.Test {
                 var stderr = process.StandardError.ReadToEndAsync(token);
                 try {
                     var origin = await process.StandardOutput.ReadLineAsync(token);
-                    Assert.True(origin?.StartsWith("http://127.0.0.1:", StringComparison.Ordinal) == true,
+                    Assert.True(origin?.StartsWith("https://127.0.0.1:", StringComparison.Ordinal) == true,
                         origin ?? await stderr);
                     foreach (var (name, basePath, repositoryUrl) in new[] {
                         ("root", "", "/repository/index.json"),
@@ -143,6 +149,7 @@ namespace DProjects.XShell.Test {
                         Directory.CreateDirectory(folder);
                         var files = BootstrapFilesBuilder.Load(Path.Combine(resources, "bootstrap"));
                         files["/index.html"] = BootstrapFilesBuilder.RenderIndex(files["/index.html"], options, basePath);
+                        files["/sw.js"] = BootstrapFilesBuilder.RenderWorker(files["/sw.js"], options.Repositories);
                         await File.WriteAllBytesAsync(Path.Combine(folder, "index.json"),
                             BootstrapFilesBuilder.BuildApplicationIndex(options, "Production", new() { ["services"] = services }), token);
                         foreach (var (path, content) in files) {
@@ -183,6 +190,18 @@ namespace DProjects.XShell.Test {
             } finally {
                 workspace.Delete(recursive: true);
             }
+        }
+        private static async Task WriteFixtureCertificateAsync(string directory, CancellationToken token) {
+            // Issue a short-lived certificate for both local browser test hostnames.
+            using var key = RSA.Create(2048);
+            var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            var names = new SubjectAlternativeNameBuilder();
+            names.AddDnsName("localhost");
+            names.AddIpAddress(IPAddress.Loopback);
+            request.CertificateExtensions.Add(names.Build());
+            using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
+            await File.WriteAllTextAsync(Path.Combine(directory, "fixture-cert.pem"), certificate.ExportCertificatePem(), token);
+            await File.WriteAllTextAsync(Path.Combine(directory, "fixture-key.pem"), key.ExportPkcs8PrivateKeyPem(), token);
         }
     }
 }

@@ -31,6 +31,7 @@ This section records significant XShell design decisions, their context, and imp
 - [ADR-0022: Structured application configuration](0022-structured-application-configuration.md) records structured handler and application contributions.
 - [ADR-0023: Flattened framework index](0023-flattened-framework-index.md) records root-level framework configuration.
 - [ADR-0024: Explicit index document types](0024-explicit-index-document-types.md) records the required physical document discriminator.
+- [ADR-0025: Versioned Service Worker delegation](0025-versioned-service-worker.md) records executable repository authorization, preflight, and activation.
 
 ## Conventions
 

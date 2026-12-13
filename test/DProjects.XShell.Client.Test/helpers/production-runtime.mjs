@@ -1,19 +1,24 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import { once } from "node:events";
 import { cp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer } from "node:https";
 import { extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { withChromiumPage } from "./chromium.mjs";
-import { withFirefoxPage } from "./firefox.mjs";
+import { withChromiumPage as openChromiumPage } from "./chromium.mjs";
+import { withFirefoxPage as openFirefoxPage } from "./firefox.mjs";
 import { createZipWorker } from "./service-worker-zip.mjs";
 import {withTestIdentityProvider} from "../fixtures/identity-provider.mjs";
 
 const [workspace, resources, assembly, expectedPath, scenario] = process.argv.slice(2);
+const certPath = join(workspace, "fixture-cert.pem"), keyPath = join(workspace, "fixture-key.pem");
+const tls = { cert: await readFile(certPath), key: await readFile(keyPath) };
+const spki = createHash("sha256").update(new X509Certificate(tls.cert).publicKey.export({ type: "spki", format: "der" })).digest("base64");
+const withChromiumPage = (profile, run, flags = []) => openChromiumPage(profile, run, [`--ignore-certificate-errors-spki-list=${spki}`, ...flags]);
+const withFirefoxPage = (profile, url, run) => openFirefoxPage(profile, url, run, { acceptInsecureCerts: true });
 const repository = join(workspace, "www", "repository");
 const home = "Choose one focused, executable example.";
 const changedHome = "Production generation updated.";
@@ -53,9 +58,9 @@ async function findCachedZip(page, url) {
 
 function staticServer(repositoryOnly) {
     // The test host serves generated startup files and the physical repository artifacts.
-    return createServer(async (request, response) => {
-        const path = new URL(request.url, "http://localhost").pathname;
-        const record = {url: `http://${request.headers.host}${path}`, status: 0};
+    return createServer(tls, async (request, response) => {
+        const path = new URL(request.url, "https://localhost").pathname;
+        const record = {url: `https://${request.headers.host}${path}`, status: 0};
         requests.push(record);
         const finish = (status, headers, body) => {
             record.status = status;
@@ -63,6 +68,9 @@ function staticServer(repositoryOnly) {
         };
         if (scenario === "profiles" && !repositoryOnly && path === "/profile-registry-fixture") {
             return finish(200, {"Content-Type": "text/html"}, '<!doctype html><link rel="icon" href="/favicon.svg">');
+        }
+        if (!repositoryOnly && (path === "/worker-fixture" || path === site.prefix + "/worker-fixture")) {
+            return finish(200, {"Content-Type": "text/html"}, '<!doctype html><title>Worker fixture</title><link rel="icon" href="/favicon.svg">');
         }
         // Keep the controlled authenticated endpoint separate from the framework asset routes.
         if (path === (repositoryOnly ? "" : site.prefix) + "/authenticated-fetch/items") {
@@ -111,6 +119,11 @@ function staticServer(repositoryOnly) {
             const headers = {"Content-Type": types[extname(file)] ?? "application/octet-stream", "Cache-Control": "no-store"};
             if (file === cacheableManifest) headers["Cache-Control"] = "public, max-age=3600, immutable";
             if (repositoryOnly) headers["Access-Control-Allow-Origin"] = developmentOrigin ?? localhostOrigin(appServer);
+            if (!repositoryOnly && path === site.prefix + "/sw.js") {
+                const executable = site.name === "cross" ? origin(repoServer) : localhostOrigin(appServer);
+                headers["Content-Security-Policy"] = `default-src 'none'; script-src ${executable}; connect-src https: http:`;
+                headers["Cache-Control"] = "no-cache";
+            }
             finish(200, headers, await readFile(file));
         } catch (error) {
             finish(error.code === "ENOENT" ? 404 : 500);
@@ -120,8 +133,8 @@ function staticServer(repositoryOnly) {
 
 const appServer = staticServer(false);
 const repoServer = staticServer(true);
-const origin = server => `http://127.0.0.1:${server.address().port}`;
-const localhostOrigin = server => `http://localhost:${server.address().port}`;
+const origin = server => `https://127.0.0.1:${server.address().port}`;
+const localhostOrigin = server => `https://localhost:${server.address().port}`;
 async function listen(server) {
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -221,8 +234,10 @@ async function verifyRepository() {
             const { builtAt, ...publishedFramework } = owner;
             assert.deepEqual(canonical, { ...publishedFramework, hash: "" });
             // Require the published entry and its canonical ZIP copy alongside the runtime's Profile support.
-            assert.ok(published.has("/bootstrap/index.js"));
-            assert.ok(owner.files.some(file => file.path === "/bootstrap/index.js"));
+            for (const artifact of ["/bootstrap/index.js", "/bootstrap/sw.js"]) {
+                assert.ok(published.has(artifact));
+                assert.ok(owner.files.some(file => file.path === artifact));
+            }
             for (const [service, files] of Object.entries({
                 profiles: ["profiles.js", "registry.js", "startup.js"],
                 identities: ["identities.js", "metadata.js", "registry.js"],
@@ -1778,7 +1793,9 @@ async function runHostedCookbook({packed = false} = {}) {
         ]
     }));
     const host = spawn("dotnet", [assembly, "server", "--config", configPath], {windowsHide:true,
-        env:{...process.env, ASPNETCORE_URLS:"http://127.0.0.1:0"}, stdio:["ignore", "pipe", "pipe"]});
+        env:{...process.env, ASPNETCORE_URLS: packed ? "https://127.0.0.1:0" : "http://127.0.0.1:0",
+            ASPNETCORE_Kestrel__Certificates__Default__Path:certPath, ASPNETCORE_Kestrel__Certificates__Default__KeyPath:keyPath},
+        stdio:["ignore", "pipe", "pipe"]});
     const stopped = once(host, "close");
     let output = "";
     host.stdout.setEncoding("utf8").on("data", chunk => { output += chunk; });
@@ -1787,7 +1804,7 @@ async function runHostedCookbook({packed = false} = {}) {
         let address;
         for (let attempt = 0; attempt < 100 && !address && host.exitCode === null; attempt++) {
             await delay(50);
-            address = output.match(/Now listening on: (http:\/\/127\.0\.0\.1:\d+)/)?.[1];
+            address = output.match(/Now listening on: (https?:\/\/127\.0\.0\.1:\d+)/)?.[1];
         }
         assert.ok(address, output);
         if (mixed) developmentOrigin = address;
@@ -2633,6 +2650,134 @@ async function verifyBootstrapIntegrity(packages, firefox = false) {
     }
 }
 
+async function verifyWorkerLifecycle(packages, firefox) {
+    // Test the same scoped application and production generation transition in each browser.
+    site = {name: "prefix", prefix: "/apps/demo"};
+    const app = localhostOrigin(appServer), base = app + site.prefix + "/";
+    const outsideScope = app + "/worker-fixture", catalogPath = join(repository, "index.json");
+    const catalog = await readFile(catalogPath);
+    const framework = packages.get("xshell");
+    const route = "/repository/" + framework.entry.baseUrl + "bootstrap/sw.js";
+    const file = publishedResources.get(route), original = await readFile(file);
+    const browse = async (label, url, run) => {
+        const profile = join(workspace, "profile-worker-" + label);
+        if (firefox) return withFirefoxPage(profile, url, run);
+        await withChromiumPage(profile, async page => {
+            const navigate = url => page.send("Page.navigate", {url});
+            await navigate(url);
+            await run({...page, navigate, async createPage(url) {
+                const tab = await page.createPage();
+                await tab.send("Page.navigate", {url});
+                return {...tab, close: () => page.browserCommand("Target.closeTarget", {targetId:tab.targetId})};
+            }});
+        });
+    };
+    const scriptUrl = version => {
+        const url = new URL("sw.js", base);
+        url.search = new URLSearchParams({ src: app + "/repository/" + version.baseUrl + "bootstrap/sw.js",
+            hash: physicalFile(version, "/bootstrap/sw.js").hash });
+        return url.href;
+    };
+    const runtimeUrl = version => new URL("_assets/" + version.baseUrl + "xshell.js", base).href;
+    const checkController = (page, version) => assertWorker(page, scriptUrl(version));
+    const oldScript = scriptUrl(framework.entry);
+
+    try {
+        // A corrupt response must be rejected by native Fetch before the browser fetches the delegator.
+        await writeFile(file, original.map((byte, index) => index === 0 ? byte ^ 1 : byte));
+        const since = requests.length;
+        await browse("corrupt", base, async page => {
+            await waitFor(page, 'document.querySelector("main pre")?.textContent.includes("Cannot verify published XShell Service Worker")',
+                "Startup accepted corrupt worker content");
+            assert.equal(await page.evaluate("navigator.serviceWorker.getRegistration().then(Boolean)"), false);
+        });
+        assert.ok(requests.slice(since).some(request => request.url === app + route));
+        assert.ok(!requests.slice(since).some(request => request.url === base + "sw.js"));
+    } finally {
+        await writeFile(file, original);
+    }
+
+    let updated;
+    try {
+        await browse("lifecycle", base, async page => {
+            await waitForPage(page, home);
+            await checkController(page, framework.entry);
+
+            // Publish a second worker while keeping the first generation readable for existing tabs.
+            const nextSource = join(workspace, "worker-update", "xshell");
+            await cp(join(resources, "xshell"), nextSource, {recursive:true});
+            await writeFile(join(nextSource, "bootstrap", "sw.js"), Buffer.concat([original, Buffer.from("\n// Updated worker fixture.\n")]));
+            await pack(nextSource, "--keep-generations");
+            updated = (await readJson(catalogPath)).modules.xshell.versions[framework.version];
+            assert.notEqual(updated.baseUrl, framework.entry.baseUrl);
+            for (const artifact of ["bootstrap/index.js", "bootstrap/sw.js"]) {
+                publishedResources.set("/repository/" + updated.baseUrl + artifact, join(repository, updated.baseUrl, artifact));
+            }
+
+            const next = await page.createPage(base);
+            const competing = await page.createPage(base);
+            try {
+                const diagnostic = 'document.querySelector("main pre")?.textContent.includes("Service Worker update is required")';
+                await Promise.all([waitFor(next, diagnostic, "The new tab initialized under the previous worker"),
+                    waitFor(competing, diagnostic, "The concurrent tab initialized under the previous worker")]);
+                await waitFor(page, `navigator.serviceWorker.getRegistration().then(registration => registration.waiting?.scriptURL === ${JSON.stringify(scriptUrl(updated))})`,
+                    "The replacement did not enter the waiting state");
+                assert.equal(await page.evaluate("navigator.serviceWorker.controller.scriptURL"), oldScript);
+                assert.equal(await page.evaluate(`fetch(${JSON.stringify(runtimeUrl(framework.entry))}).then(response => response.status)`), 200);
+            } finally {
+                await Promise.all([next.close(), competing.close()]);
+            }
+
+            // Release every controlled tab. The browser activates the replacement without any takeover message.
+            await page.navigate(outsideScope);
+            await waitFor(page, `location.href === ${JSON.stringify(outsideScope)} &&
+                navigator.serviceWorker.getRegistration(${JSON.stringify(base)}).then(registration => registration?.active?.scriptURL === ${JSON.stringify(scriptUrl(updated))})`,
+                "The waiting worker did not activate after the previous clients left");
+            await page.navigate(base);
+            await waitForPage(page, home);
+            await checkController(page, updated);
+        });
+
+        // Restart the browser on an inert page within the scope, then exercise the restored old and new mappings.
+        await browse("lifecycle", base + "worker-fixture", async page => {
+            await checkController(page, updated);
+            for (const version of [framework.entry, updated]) {
+                assert.equal(await page.evaluate(`fetch(${JSON.stringify(runtimeUrl(version))}).then(response => response.status)`), 200);
+            }
+        });
+    } finally {
+        await writeFile(catalogPath, catalog);
+    }
+
+    // Let the browser update a mutable import while retaining the same Development registration URL.
+    const developmentRoute = `/repository/xshell/${framework.version}.dev/bootstrap/sw.js`;
+    const developmentFile = join(workspace, "development-sw.js");
+    const developmentScript = new URL("sw.js", base);
+    developmentScript.search = new URLSearchParams({ src: app + developmentRoute });
+    await writeFile(developmentFile, original);
+    publishedResources.set(developmentRoute, developmentFile);
+    try {
+        await browse("development", base + "worker-fixture", async page => {
+            await page.evaluate(`navigator.serviceWorker.register(${JSON.stringify(developmentScript.href)},
+                {scope:${JSON.stringify(base)}, type:"classic", updateViaCache:"none"}).then(() => true)`);
+            await assertWorker(page, developmentScript.href);
+            await writeFile(developmentFile, Buffer.concat([original, Buffer.from("\n// Mutable development update.\n")]));
+            await page.evaluate("navigator.serviceWorker.ready.then(registration => registration.update()).then(() => true)");
+            await waitFor(page, `navigator.serviceWorker.ready.then(registration => registration.waiting?.scriptURL === ${JSON.stringify(developmentScript.href)})`,
+                "The browser did not detect the edited Development worker");
+        });
+    } finally {
+        publishedResources.delete(developmentRoute);
+    }
+    console.log(`Verified ${firefox ? "Firefox" : "Chromium"} worker integrity, waiting, concurrent clients, restart and Development updates`);
+}
+
+async function assertWorker(page, scriptUrl) {
+    // Compare the installed worker's identity rather than a value sent in a readiness message.
+    await waitFor(page, `navigator.serviceWorker.controller?.scriptURL === ${JSON.stringify(scriptUrl)}`,
+        "The selected framework worker did not control the application");
+}
+
 async function verifyModuleIndexIntegrity(packages) {
     // Exercise native Fetch with generated manifests and the real bootstrap at a prefixed mount.
     site = {name: "prefix", prefix: "/apps/demo"};
@@ -2835,10 +2980,13 @@ async function verifyZipIntegrity(packages) {
         await waitFor(page, `location.href === ${JSON.stringify(catalogUrl)}`, "The repository fixture did not load");
         const workerPath = join(workspace, site.name, "sw.js");
         const workerScript = await readFile(workerPath);
-        const workerUrl = base + "sw.js";
-        const installWorker = update => page.evaluate(`(async () => {
-            const registration = await navigator.serviceWorker.register(${JSON.stringify(workerUrl)}, {scope:${JSON.stringify(base)}});
-            if (${update}) await registration.update();
+        const workerUrl = new URL("sw.js", base);
+        const installed = new URL(workerUrl);
+        installed.search = new URLSearchParams({ src: app + "/repository/" + framework.entry.baseUrl + "bootstrap/sw.js",
+            hash: physicalFile(framework.entry, "/bootstrap/sw.js").hash });
+        const installWorker = script => page.evaluate(`(async () => {
+            const registration = await navigator.serviceWorker.register(${JSON.stringify(script.href)},
+                {scope:${JSON.stringify(base)}, type:"classic", updateViaCache:"none"});
             const worker = registration.installing ?? registration.waiting ?? registration.active;
             if (!worker) throw new Error("Missing Service Worker");
             if (worker.state !== "activated") await new Promise((resolve, reject) => {
@@ -2851,7 +2999,7 @@ async function verifyZipIntegrity(packages) {
         try {
             await writeFile(workerPath,
                 'self.addEventListener("install", event => event.waitUntil(self.skipWaiting()));');
-            await installWorker(false);
+            await installWorker(workerUrl);
         } finally {
             await writeFile(workerPath, workerScript);
         }
@@ -2871,7 +3019,7 @@ async function verifyZipIntegrity(packages) {
                 request.onerror = () => reject(request.error);
             });
         })()`);
-        await installWorker(true);
+        await installWorker(installed);
         const before = countDownloads(rootZip);
         const started = performance.now();
         await open(page);
@@ -2964,8 +3112,12 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
         assert.ok(config.xshell.services.menus.options.definitions.cookbook);
         assert.equal(config.xshell.assets.basePath, "/_assets");
         assert.equal(await page.evaluate("isSecureContext"), true);
+        const frameworkWorker = new URL(base + "/sw.js");
+        const framework = packages.get("xshell");
+        frameworkWorker.search = new URLSearchParams({ src: packageOrigin + "/repository/" + framework.entry.baseUrl + "bootstrap/sw.js",
+            hash: physicalFile(framework.entry, "/bootstrap/sw.js").hash });
         assert.deepEqual(await page.evaluate("(async () => { const registration = await navigator.serviceWorker.ready; return [registration.scope, navigator.serviceWorker.controller.scriptURL]; })()"),
-            [base + "/", base + "/sw.js"]);
+            [base + "/", frameworkWorker.href]);
 
         // Check the actual generations, resolver entry and mapping targets used by the browser.
         const ordered = new Set(["xshell"]);
@@ -3168,11 +3320,13 @@ async function runPackedScenarios() {
         await verifyConcurrentProfiles(packages);
     } else if (scenario === "bootstrap-firefox") {
         await verifyBootstrapIntegrity(packages, true);
+        await verifyWorkerLifecycle(packages, true);
     } else if (scenario === "bootstrap") {
         await runSite(packages, "root", "", {startupOnly: true});
         await runSite(packages, "prefix", "/apps/demo", {startupOnly: true});
         await runSite(packages, "cross", "", {startupOnly: true});
         await verifyBootstrapIntegrity(packages);
+        await verifyWorkerLifecycle(packages, false);
         console.log("Verified the versioned Bootstrap on all static Production mounts");
     } else {
         // Exercise packaged startup before the separate development hosting checks.

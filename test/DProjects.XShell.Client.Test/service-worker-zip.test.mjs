@@ -227,7 +227,7 @@ test("concurrent requests isolate cache and loading promises for different diges
     const firstDigest = zipIntegrity(archive), secondDigest = zipIntegrity(second);
     let available = archive;
     const worker = createWorker({ async networkFetch() { return new Response(available); } });
-    const other = virtualRoot + "-other";
+    const other = virtualRoot.slice(0, -64) + "b".repeat(64);
     await worker.register([{ src: virtualRoot, dst: packageUrl, hash: zipHash(archive) }, { src: other, dst: packageUrl, hash: zipHash(second) }]);
     const first = worker.request("pages/index.js"), mismatch = worker.request(other + "/pages/index.js");
     assert.deepEqual((await Promise.all([first, mismatch])).map(response => response.status), [200, 502]);
@@ -296,7 +296,7 @@ test("central-directory sizes support entries that use a data descriptor", async
 test("the longest matching mapping remains authoritative when it is ZIP-backed", async () => {
     const worker = createWorker();
     await worker.register([
-        { src: "https://example.test/app/_assets/orders", dst: "https://cdn.test/legacy/" },
+        { src: "https://example.test/app/_assets/orders/1.0.0.dev", dst: "https://cdn.test/legacy/" },
         { src: virtualRoot, dst: packageUrl, hash: zipHash(createArchive()) }
     ]);
     const response = await worker.request("pages/index.js");
