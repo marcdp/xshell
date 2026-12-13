@@ -40,7 +40,14 @@ namespace DProjects.XShell.Middlewares {
             // Process authored resources using the resolved path. The static pipeline owns any request rewrite.
             var resourcePath = await ResolveResourcePathAsync(context, relativePath, parts);
             if (resourcePath == null) return;
-            if (canGenerate && (await TryServeManifestAsync(context, resourcePath) || await TryServeCompiledResourceAsync(context, resourcePath))) return;
+            var resourceParts = resourcePath.Split('/');
+            if (resourceParts.Length == 3 && (resourceParts[2].Equals("manifest.json", StringComparison.OrdinalIgnoreCase) ||
+                resourceParts[2].Equals("manifest.jsonc", StringComparison.OrdinalIgnoreCase) ||
+                resourceParts[2].Equals(Services.Modules.ModuleIndexFileNames.Jsonc, StringComparison.OrdinalIgnoreCase))) {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+            if (canGenerate && (await TryServeModuleIndexAsync(context, resourcePath) || await TryServeCompiledResourceAsync(context, resourcePath))) return;
             await mServePhysicalFiles(context, new PathString(resourcePath));
         }
 
@@ -57,7 +64,7 @@ namespace DProjects.XShell.Middlewares {
             // Require a valid module, a version matching its descriptor, and a contained target.
             var moduleId = parts[1];
             var version = parts[2][..^4];
-            if (!Services.Modules.ModuleManifest.IsValidVersion(version) ||
+            if (!Services.Modules.ModuleIndex.IsValidVersion(version) ||
                 parts.Skip(3).SkipLast(parts[^1] == "" ? 1 : 0).Any(part => part is "" or "." or ".." || part.Contains('\\')) ||
                 !TryGetModuleDirectory(moduleId, out var moduleDirectory)) {
                 context.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -65,7 +72,7 @@ namespace DProjects.XShell.Middlewares {
             }
             try {
                 var manifest = FindDescriptor(moduleDirectory);
-                if (manifest == null || (await Services.Modules.ModuleManifest.ReadManifestAsync(manifest, context.RequestAborted)).Version != version) {
+                if (manifest == null || (await Services.Modules.ModuleIndex.ReadIndexAsync(manifest, context.RequestAborted)).Version != version) {
                     context.Response.StatusCode = StatusCodes.Status404NotFound;
                     return null;
                 }
@@ -77,19 +84,15 @@ namespace DProjects.XShell.Middlewares {
             var translated = "/" + moduleId + "/" + string.Join('/', parts.Skip(3));
             return mFiles.CheckPath(context, new PathString(translated)) ? translated : null;
         }
-        private async Task<bool> TryServeManifestAsync(HttpContext context, string relativePath) {
-            // Both descriptor extensions use the same authored manifest and generated inventory.
-            if (!TryGetDescriptorKind(relativePath, out var descriptorKind)) return false;
-            var requestedFile = Path.GetFullPath(Path.Combine(mFiles.DirectoryPath, relativePath.TrimStart('/')));
-            var directory = Path.GetDirectoryName(requestedFile) ?? "";
-            if (!PhysicalPaths.IsInside(directory, mFiles.DirectoryPath) || !Directory.Exists(directory)) {
-                context.Response.StatusCode = StatusCodes.Status404NotFound;
-                return true;
-            }
+        private async Task<bool> TryServeModuleIndexAsync(HttpContext context, string relativePath) {
+            // Only the immediate module directory owns an index served by this route.
+            var parts = relativePath.Split('/');
+            if (parts.Length != 3 || !parts[2].Equals(Services.Modules.ModuleIndexFileNames.Json, StringComparison.OrdinalIgnoreCase) ||
+                !TryGetModuleDirectory(parts[1], out var directory)) return false;
             var descriptorPath = FindDescriptor(directory);
             if (descriptorPath == null) return false;
 
-            var json = await new Services.Modules.DescriptorInventory().CreateJsonAsync(descriptorPath, descriptorKind, context.RequestAborted);
+            var json = await new Services.Modules.DescriptorInventory().CreateJsonAsync(descriptorPath, context.RequestAborted);
             await WriteGeneratedResponseAsync(context, json, "application/json");
             return true;
         }
@@ -126,16 +129,10 @@ namespace DProjects.XShell.Middlewares {
                 return true;
             }
 
-            // The nearest descriptor determines whether this is an authored module resource.
-            string? moduleJson = null;
-            for (var directory = Path.GetDirectoryName(file); directory != null && PhysicalPaths.IsInside(directory, mFiles.DirectoryPath);
-                directory = Path.GetDirectoryName(directory)) {
-                var candidate = FindDescriptor(directory);
-                if (candidate == null) continue;
-                if (Services.Modules.DescriptorClassifier.GetKind(candidate) == Services.Modules.DescriptorKind.Module) moduleJson = candidate;
-                break;
-            }
-            if (moduleJson == null) return false;
+            // Scope compilation to the immediate module directory, leaving nested indexes as resources.
+            var moduleId = relativePath.Split('/')[1];
+            if (moduleId == "xshell" || !TryGetModuleDirectory(moduleId, out var moduleDirectory) ||
+                FindDescriptor(moduleDirectory) is not string moduleJson) return false;
 
             // Preserve the compiler's error response independently of successful generated responses.
             Services.Compilation.ModuleFileCompiler.FileContent compiled;
@@ -174,7 +171,7 @@ namespace DProjects.XShell.Middlewares {
         }
         private string? FindDescriptor(string directory) {
             // Locate the authored module descriptor used for this request.
-            var descriptor = Services.Modules.ModuleManifest.FindManifest(directory);
+            var descriptor = Services.Modules.ModuleIndex.FindIndex(directory);
             return descriptor != null && mFiles.Contains(descriptor) ? descriptor : null;
         }
         private static async Task WriteGeneratedResponseAsync(HttpContext context, string content, string contentType) {
@@ -190,17 +187,6 @@ namespace DProjects.XShell.Middlewares {
             response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
             response.Headers.Pragma = "no-cache";
             response.Headers.Expires = "0";
-        }
-        private static bool TryGetDescriptorKind(string relativePath, out Services.Modules.DescriptorKind kind) {
-            // route all descriptor extensions through one enrichment path
-            var fileName = relativePath[(relativePath.LastIndexOf('/') + 1)..];
-            if (!fileName.Equals(Services.Modules.ManifestFileNames.Json, StringComparison.OrdinalIgnoreCase) &&
-                !fileName.Equals(Services.Modules.ManifestFileNames.Jsonc, StringComparison.OrdinalIgnoreCase)) {
-                kind = default;
-                return false;
-            }
-            kind = Services.Modules.DescriptorClassifier.GetKind(relativePath);
-            return true;
         }
     }
 }

@@ -22,7 +22,7 @@ const filesystemAssets = "/src/DProjects.XShell/Resources/DProjects.XShell/x-fil
 const vaultAssets = "/src/DProjects.XShell/Resources/DProjects.XShell/x-vault";
 const memImplementation = new URL(`.${filesystemAssets}/providers/filesystem-mem.js`, repository).href;
 const filterImplementation = new URL("./fixtures/filesystem-filter.mjs", import.meta.url).href;
-const manifestPath = new URL(`.${filesystemAssets}/manifest.jsonc`, repository);
+const manifestPath = new URL(`.${filesystemAssets}/index.jsonc`, repository);
 const manifest = JSON5.parse(readFileSync(manifestPath, "utf8"));
 const manifestOptions = manifest.xshell.services.filesystems.options;
 const aesFilter = {...manifestOptions.filters.aes, implementation: new URL(`.${filesystemAssets}${manifestOptions.filters.aes.implementation}`, repository).href};
@@ -39,7 +39,7 @@ const vaultMetadata = /^_xvault=([^\r\n]+)$/m.exec(vaultFixture)[1];
 
 function normalizeModule(name, assetsPath, authored, dependencies = {}) {
     // Exercise bootstrap URL normalization with a distinct owning directory for each manifest.
-    const module = {name, assetsPath, dependencies, manifestUrl: new URL(`.${assetsPath}/manifest.jsonc`, repository).href};
+    const module = {name, assetsPath, dependencies, manifestUrl: new URL(`.${assetsPath}/index.jsonc`, repository).href};
     module.manifest = normalizeManifest(authored, module, repository.href);
     return module;
 }
@@ -168,10 +168,10 @@ test("XVault detects initialized vaults with the format handlers and leaves ordi
 
 test("text editor applies the XVault module contribution after AES and commits context only after persistence", async () => {
     // Compose the real manifest and exercise the normal text Page with both filters.
-    const authored = JSON5.parse(readFileSync(new URL(`.${vaultAssets}/manifest.jsonc`, repository), "utf8"));
+    const authored = JSON5.parse(readFileSync(new URL(`.${vaultAssets}/index.jsonc`, repository), "utf8"));
     const framework = normalizeModule("xshell", "/framework", {xshell: {resolver: {esm: {xshell: {src: "/index.js"}}}}});
     const filesystem = normalizeModule("x-filesystem", filesystemAssets, manifest);
-    const vaultModule = normalizeModule("x-vault", vaultAssets, authored, authored.modules["x-vault"].dependencies);
+    const vaultModule = normalizeModule("x-vault", vaultAssets, authored, authored.dependencies);
     const {options} = mergeManifests([framework, filesystem, vaultModule], vaultModule).xshell.services.filesystems;
     assert.equal(options.filters.xvault.implementation, `${vaultAssets}/providers/filter-filesystem-xvault.js`);
     assert.equal(new JsonValidator().validate(options, Filesystems.optionsSchema).valid, true);

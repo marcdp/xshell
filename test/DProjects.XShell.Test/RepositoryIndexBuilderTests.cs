@@ -135,9 +135,9 @@ namespace DProjects.XShell.Test {
         public async Task Builder_IncludesSortedModulesAndFramework() {
             // Verify that builder includes sorted modules and framework.
             using var files = new Files();
-            files.Write("x-demo/manifest.jsonc", "{ \"modules\": { \"x-demo\": { \"version\": \"1.2.3\" } } }");
-            files.Write("x-filesystem/manifest.json", "{ \"modules\": { \"x-filesystem\": { \"version\": \"2.1.0\" } } }");
-            files.Write("xshell/manifest.jsonc", "{ \"xshell\": { \"version\": \"0.9.0\" } }");
+            files.Write("x-demo/index.jsonc", "{ \"id\": \"x-demo\", \"version\": \"1.2.3\" }");
+            files.Write("x-filesystem/index.json", "{ \"id\": \"x-filesystem\", \"version\": \"2.1.0\" }");
+            files.Write("xshell/index.jsonc", "{ \"id\": \"xshell\", \"version\": \"0.9.0\" }");
 
             using var index = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(files.Root, TestContext.Current.CancellationToken));
             var modules = index.RootElement.GetProperty("modules");
@@ -147,7 +147,7 @@ namespace DProjects.XShell.Test {
                 var generation = Assert.Single(modules.GetProperty(id).GetProperty("versions").EnumerateObject());
                 Assert.Equal(version, generation.Name);
                 Assert.Equal($"{id}/{version}.dev/", generation.Value.GetProperty("baseUrl").GetString());
-                Assert.Equal(JsonValueKind.Null, generation.Value.GetProperty("files").EnumerateArray().Single(file => file.GetProperty("path").GetString() == "/manifest.json").GetProperty("hash").ValueKind);
+                Assert.Equal(JsonValueKind.Null, generation.Value.GetProperty("files").EnumerateArray().Single(file => file.GetProperty("path").GetString() == "/index.json").GetProperty("hash").ValueKind);
                 Assert.Empty(generation.Value.GetProperty("dependencies").EnumerateObject());
             }
         }
@@ -155,7 +155,7 @@ namespace DProjects.XShell.Test {
         public async Task Builder_AdvertisesModuleWithPrereleaseVersion() {
             // Verify that builder advertises module with prerelease version.
             using var files = new Files();
-            files.Write("demo/manifest.jsonc", "{ \"modules\": { \"demo\": { \"version\": \"1.0.0-rc.1\" } } }");
+            files.Write("demo/index.jsonc", "{ \"id\": \"demo\", \"version\": \"1.0.0-rc.1\" }");
 
             using var index = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(files.Root, TestContext.Current.CancellationToken));
             var demo = index.RootElement.GetProperty("modules").GetProperty("demo");
@@ -169,8 +169,8 @@ namespace DProjects.XShell.Test {
             // Verify that builder ignores directories without manifest or valid ID.
             using var files = new Files();
             Directory.CreateDirectory(files.PathFor("empty"));
-            files.Write("Invalid_Demo/manifest.jsonc", "{ \"modules\": { \"Invalid_Demo\": { \"version\": \"1.0.0\" } } }");
-            files.Write("demo/manifest.jsonc", "{ \"modules\": { \"demo\": { \"version\": \"1.0.0\" } } }");
+            files.Write("Invalid_Demo/index.jsonc", "{ \"id\": \"Invalid_Demo\", \"version\": \"1.0.0\" }");
+            files.Write("demo/index.jsonc", "{ \"id\": \"demo\", \"version\": \"1.0.0\" }");
 
             using var index = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(files.Root, TestContext.Current.CancellationToken));
 
@@ -178,13 +178,13 @@ namespace DProjects.XShell.Test {
         }
         [Theory]
         [InlineData("{ invalid", "invalid JSON")]
-        [InlineData("{ \"modules\": { \"wrong\": { \"version\": \"1.0.0\" } } }", "directory name")]
-        [InlineData("""{ "modules": { "demo": { "version": "bad" } } }""", "semantic version")]
-        [InlineData("""{ "modules": { "demo": { "version": "1.0.0", "dependencies": [] } } }""", "dependencies")]
+        [InlineData("{ \"id\": \"wrong\", \"version\": \"1.0.0\" }", "directory name")]
+        [InlineData("""{ "id": "demo", "version": "bad" }""", "semantic version")]
+        [InlineData("""{ "id": "demo", "version": "1.0.0", "dependencies": [] }""", "dependencies")]
         public async Task Builder_RejectsMalformedManifest(string manifest, string message) {
             // Verify that builder rejects malformed manifest.
             using var files = new Files();
-            files.Write("demo/manifest.jsonc", manifest);
+            files.Write("demo/index.jsonc", manifest);
 
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 new RepositoryIndexBuilder().BuildAsync(files.Root, TestContext.Current.CancellationToken));
@@ -195,14 +195,14 @@ namespace DProjects.XShell.Test {
         public async Task Builder_RejectsAmbiguousManifestFormats() {
             // Verify that builder rejects ambiguous manifest formats.
             using var files = new Files();
-            const string manifest = "{ \"modules\": { \"demo\": { \"version\": \"1.0.0\" } } }";
-            files.Write("demo/manifest.json", manifest);
-            files.Write("demo/manifest.jsonc", manifest);
+            const string manifest = "{ \"id\": \"demo\", \"version\": \"1.0.0\" }";
+            files.Write("demo/index.json", manifest);
+            files.Write("demo/index.jsonc", manifest);
 
             var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 new RepositoryIndexBuilder().BuildAsync(files.Root, TestContext.Current.CancellationToken));
 
-            Assert.Contains("both manifest.json and manifest.jsonc", exception.Message);
+            Assert.Contains("both index.json and index.jsonc", exception.Message);
         }
     }
 }

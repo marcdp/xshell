@@ -113,7 +113,7 @@ function fixture(definition, settings = {}) {
 }
 
 test("Core Preferences registers peer Identities and Vault entries and new Pages validate", async () => {
-    const manifest = await readFile(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x/manifest.jsonc", import.meta.url), "utf8");
+    const manifest = await readFile(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x/index.jsonc", import.meta.url), "utf8");
     assert.match(manifest, /"id": "identities", "label": "Identities", "href": "\/pages\/preferences\/identities\.js"/u);
     assert.match(manifest, /"id": "vault", "label": "Vault"/u);
     for (const definition of [IdentitiesPage, IdentityPage, IdentityRemovalPage, VaultPage]) {

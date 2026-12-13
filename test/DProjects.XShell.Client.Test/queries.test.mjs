@@ -21,7 +21,7 @@ const sourceUrl = source => `data:text/javascript,${encodeURIComponent(source)}`
 
 function createConfig() {
     // Set up framework, module and service inventories as consumed by the active bootstrap.
-    const manifest = readFileSync(new URL("xshell/manifest.jsonc", resources), "utf8");
+    const manifest = readFileSync(new URL("xshell/index.jsonc", resources), "utf8");
     const registration = JSON.parse(manifest.match(/"queries":\s*({[^}]+})/)[1]);
     assert.deepEqual(registration, {contract: "queries", implementation: "/services/queries.js", lifetime: "singleton"});
     return {
@@ -61,7 +61,7 @@ async function createRuntime(t, {definitions = {}, register, datasets = false} =
     // Assemble the same Services, Resolver, Loader and schema loader used by the runtime.
     const config = createConfig();
     if (datasets) {
-        const manifest = readFileSync(new URL("xshell/manifest.jsonc", resources), "utf8");
+        const manifest = readFileSync(new URL("xshell/index.jsonc", resources), "utf8");
         config.xshell.resolver.dataset = JSON.parse(manifest.match(/"dataset":\s*(\{[\s\S]*?\n\s*\})/)[1]);
     }
     fillResolverRules(config);

@@ -9,7 +9,7 @@ manifest contributor. The **application** includes the root, selected modules, t
 | Concept | Meaning |
 | --- | --- |
 | Module reference | `module:<id>:<requirement>` in host metadata or a dependency value in a repository index. |
-| Authored module definition | The local `modules.<id>` object in that module's `manifest.jsonc`. |
+| Authored module definition | The root of the module's `index.jsonc`, identified by its explicit `id`. |
 | Explicit user selection | An exact module reference saved in this browser for this application mount and root ID. |
 | Resolved module definition | Final normalized `config.modules.<id>` selected through repository metadata. |
 | Runtime module instance | The one instance created by the Modules subsystem for that effective id. |
@@ -18,34 +18,24 @@ Do not use “application,” “root module,” `config.app`, resolved definiti
 
 ## Authoring identity and dependencies
 
-A module manifest contains its local definition under its canonical id:
+Each module owns the definition at the root of its index, including its identity, metadata, defaults and dependencies. The optional
+`xshell` object contributes shared framework configuration in dependency-first order. Bootstrap assigns each definition once and rejects
+top-level `modules` and `app` fields.
 
 ```jsonc
 {
-    "modules": {
-        "orders": {
-            "label": "Orders",
-            "version": "1.2.3",
-            "copyright": "",
-            "icon": "",
-            "tags": ["business", "order-management"],
-            "dependencies": {
-                "xshell": "module:xshell:^1.0.0",
-                "x": "module:x:latest"
-            }
-        }
-    }
+    "id": "orders",
+    "version": "1.2.3",
+    "dependencies": { "xshell": "module:xshell:latest" },
+    "xshell": { "services": {} }
 }
 ```
-
-The key is the module identity. Valid ids match `^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`; `xshell` is reserved for the framework. A normal module's id
-must also match its immediate directory name when the server builds its index.
 
 `RepositoryIndexBuilder` copies the local definition's direct `dependencies` into the repository index. Browser bootstrap recursively follows those
 index entries. It does not discover packages from `configUrl` entries inside the downloaded manifest. Dependencies are resolved before dependents,
 cycles are rejected during merge, and selecting incompatible generations for one module id is an error.
 
-The current `x-demo/manifest.jsonc` is representative: it defines `modules.x-demo`, declares `module:...` dependencies, and contributes application
+The current `x-demo/index.jsonc` is representative: it declares `"id": "x-demo"`, declares `module:...` dependencies, and contributes application
 composition under `xshell.services.areas.options`.
 
 ## Resolution and effective definitions
@@ -63,7 +53,7 @@ The effective module definition includes generated location and inventory metada
 {
   "label": "Orders",
   "version": "1.2.3",
-  "configUrl": "https://repo.example/orders/1.2.3.dev/manifest.json",
+  "configUrl": "https://repo.example/orders/1.2.3.dev/index.json",
   "assets": {
     "url": "https://repo.example/orders/1.2.3.dev/",
     "path": "/_assets/orders/1.2.3.dev"

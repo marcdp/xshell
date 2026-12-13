@@ -331,14 +331,14 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         for (const id of ["x-demo", "xshell"]) {
             const entry = modules[id].versions["0.9.0"];
             assert.equal(entry.baseUrl, id + "/0.9.0.dev/");
-            assert.deepEqual(entry.files.find(file => file.path === "/manifest.json"), { path: "/manifest.json", size: null, hash: null });
-            const response = await fetch(new URL(entry.baseUrl + "manifest.json", catalogUrl));
+            assert.deepEqual(entry.files.find(file => file.path === "/index.json"), { path: "/index.json", size: null, hash: null });
+            const response = await fetch(new URL(entry.baseUrl + "index.json", catalogUrl));
             assert.equal(response.status, 200);
-            const manifest = await response.json();
-            const definition = id === "xshell" ? manifest.xshell : manifest.modules[id];
+            const definition = await response.json();
+            assert.equal(definition.id, id);
             assert.equal(definition.version, "0.9.0");
             assert.deepEqual(Object.entries(entry.dependencies), Object.entries(definition.dependencies ?? {}));
-            assert.equal((await fetch(new URL(id + "/index.json", catalogUrl))).status, 404);
+            assert.equal((await fetch(new URL(entry.baseUrl + "manifest.json", catalogUrl))).status, 404);
         }
         assert.deepEqual(metadata, {
             id: "xshell",
@@ -498,7 +498,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         const published = await fetch(base + "/published/index.json");
         assert.equal(await published.text(), '{"modules":{}}');
         assert.equal(published.headers.get("cache-control"), null);
-        assert.equal((await fetch(resources + "/x-demo/0.9.0.dev/manifest.json")).status, 200);
+        assert.equal((await fetch(resources + "/x-demo/0.9.0.dev/index.json")).status, 200);
         assert.equal((await fetch(resources + "/private-host.jsonc")).status, 404);
         for (const body of [html, await (await fetch(base + "/index.js")).text(), await (await fetch(base + "/sw.js")).text(), JSON.stringify(catalog)]) {
             assert.doesNotMatch(body, /private-storage-location|private-filesystem-location|private-host\.jsonc|fileSizeLimit|private-store-|identityStore|secretHash/);

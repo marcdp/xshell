@@ -50,14 +50,14 @@ export default {
                         <x-listview-column label="Module ID"></x-listview-column>
                         <x-listview-column label="Version" width="7em"></x-listview-column>
                         <x-listview-column label="Status" width="7em"></x-listview-column>
-                        <x-listview-column width="2em"></x-listview-column>
+                        <x-listview-column label="Module index" width="8em"></x-listview-column>
                     </x-listview-head>
                     <x-listview-body>
                         <x-listview-item x-for="module in state.catalog.modules" x-attr:key="module.id" x-prop:value="module.id" x-attr:label="module.id" icon="x-module">
                             <span>{{ module.version || '' }}</span>
                             <span><x-chip x-attr:label="module.active ? 'Active' : 'Not loaded'"></x-chip></span>
                             <x-anchor x-if="module.manifestUrl" class="plain" x-attr:href="module.manifestUrl" target="_blank" rel="noopener"
-                                tooltip="Open module manifest in a new tab" x-on:keydown.enter="stopManifestLinkPropagation" x-on:dblclick="stopManifestLinkPropagation">
+                                tooltip="Open module index in a new tab" x-on:keydown.enter="stopManifestLinkPropagation" x-on:dblclick="stopManifestLinkPropagation">
                                 <x-icon icon="x-open-in-new"></x-icon>
                             </x-anchor>
                             <span x-else></span>

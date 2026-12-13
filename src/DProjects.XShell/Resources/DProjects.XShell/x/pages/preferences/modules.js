@@ -250,7 +250,7 @@ export default {
                         const source = name === repository.url ? name : `${name} (${repository.url})`;
                         title = "Install module";
                         message = `Install ${moduleId} ${version} from ${source} in this profile?`;
-                        if (manifestHash !== undefined) message += `\n\nGeneration hash\n${hash}\n\nManifest hash\n${manifestHash}`;
+                        if (manifestHash !== undefined) message += `\n\nGeneration hash\n${hash}\n\nModule index hash\n${manifestHash}`;
                         message += "\n\nThe module will execute with the application's privileges.";
                     } else {
                         title = row.required ? "Remove explicit selection" : "Uninstall module";

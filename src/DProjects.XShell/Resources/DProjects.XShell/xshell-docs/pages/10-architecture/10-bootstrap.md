@@ -46,7 +46,7 @@ repository can satisfy the request. The framework Bootstrap owns startup notices
 ## Host-to-framework handoff
 
 The host requires the selected framework's catalog entry to advertise `/bootstrap/index.js` in `files[]`. It loads that file relative to
-the generation's `baseUrl` and requires `bootstrapVersion = 4` and an async `start(context)` function. A missing artifact, failed load, or
+the generation's `baseUrl` and requires `bootstrapVersion = 5` and an async `start(context)` function. A missing artifact, failed load, or
 incompatible interface stops startup.
 
 The context carries application base path and URL, environment, parameters, host overrides, ordered repository metadata,
@@ -94,7 +94,7 @@ repository metadata. This example shows the same catalog shape used by Developme
         "1.2.3": {
           "baseUrl": "x/1.2.3.dev/",
           "dependencies": { "xshell": "module:xshell:^1.0.0" },
-          "files": [{ "path": "/manifest.json", "size": null, "hash": null }]
+          "files": [{ "path": "/index.json", "size": null, "hash": null }]
         }
       }
     },
@@ -103,7 +103,7 @@ repository metadata. This example shows the same catalog shape used by Developme
         "1.0.0": {
           "baseUrl": "xshell/1.0.0.dev/",
           "dependencies": {},
-          "files": [{ "path": "/bootstrap/index.js", "size": null, "hash": null }, { "path": "/manifest.json", "size": null, "hash": null }]
+          "files": [{ "path": "/bootstrap/index.js", "size": null, "hash": null }, { "path": "/index.json", "size": null, "hash": null }]
         }
       }
     }
@@ -127,8 +127,8 @@ The catalog can publish full semantic versions, including prerelease and build m
 
 ## Manifest normalization and merge
 
-The framework resolves the `/manifest.json` artifact against the selected version's `baseUrl`. The document must contain the owning
-`xshell` or `modules.<selected-id>` definition with the selected version. Production converts the `/manifest.json` entry's lowercase hexadecimal SHA-256 hash to native Fetch SRI. Fetch verifies the response, including bytes
+The framework resolves the module's `/index.json` artifact against the selected version's `baseUrl`. It validates the document's root `id`,
+`version`, and Production generation hash. Production converts the repository file hash to native Fetch SRI. Fetch verifies the response, including bytes
 served from the HTTP cache. Bootstrap compares the decoded response body's byte length with the catalog size before parsing. Development catalogs
 advertise null sizes and hashes. The request omits the integrity option in Development. The selected generation determines this policy in mixed repositories.
 
@@ -152,7 +152,7 @@ manifest must carry the same hash. The framework checks the advertised paths aga
 and the owning `package.publish` declaration. The repository is authoritative for the ZIP location and hash. Development
 generations advertise a directory with no ZIP. Each individually published Production file must match its canonical inventory size and hash.
 
-Before normalization and composition, Bootstrap excludes descriptor `package` metadata from its configuration copy.
+Bootstrap separates each owning definition from its shared `xshell` contribution and excludes the index identity and packaging instructions from effective configuration.
 It then recursively [normalizes manifest values](../50-specifications/module.md#configuration-url-expressions).
 `app:` resolves below the application base URL, `url:` resolves against the selected manifest URL, `/` starts at the owning generation's virtual
 root, and `./` or `../` resolve from the declaring logical path within that root. Absolute URLs and ordinary strings retain their values.

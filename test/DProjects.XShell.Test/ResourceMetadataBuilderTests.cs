@@ -253,8 +253,8 @@ namespace DProjects.XShell.Test {
         public async Task QueryResources_AppearInFrameworkAndModuleInventories() {
             // Verify that query resources appear in framework and module inventories.
             using var files = new TemporaryDirectory();
-            files.Write("xshell/manifest.jsonc", """{ "xshell": { "version": "1.0.0" } }""");
-            files.Write("sample/manifest.jsonc", """{ "modules": { "sample": { "version": "1.0.0" } } }""");
+            files.Write("xshell/index.jsonc", """{ "id": "xshell", "version": "1.0.0"  }""");
+            files.Write("sample/index.jsonc", """{ "id": "sample", "version": "1.0.0" }""");
             // The authored module is statically inspected, including when evaluating it would throw.
             const string source = """
                 throw new Error("Do not evaluate");
@@ -270,13 +270,11 @@ namespace DProjects.XShell.Test {
 
             // Generate both descriptor kinds through the same path used by the host.
             var builder = new DescriptorInventory();
-            var framework = JsonNode.Parse(await builder.CreateJsonAsync(Path.Combine(files.Root, "xshell", "manifest.jsonc"),
-                DescriptorKind.XShell, TestContext.Current.CancellationToken))!;
-            var module = JsonNode.Parse(await builder.CreateJsonAsync(Path.Combine(files.Root, "sample", "manifest.jsonc"),
-                DescriptorKind.Module, TestContext.Current.CancellationToken))!;
+            var framework = JsonNode.Parse(await builder.CreateJsonAsync(Path.Combine(files.Root, "xshell", "index.jsonc"),  TestContext.Current.CancellationToken))!;
+            var module = JsonNode.Parse(await builder.CreateJsonAsync(Path.Combine(files.Root, "sample", "index.jsonc"),  TestContext.Current.CancellationToken))!;
             var entries = new[] {
-                framework["xshell"]!["files"]!.AsArray().Single(file => file!["path"]!.GetValue<string>() == "/queries/runtime.inspect.js"),
-                module["modules"]!["sample"]!["files"]!.AsArray().Single(file => file!["path"]!.GetValue<string>() == "/queries/nested/orders.find.js")
+                framework["files"]!.AsArray().Single(file => file!["path"]!.GetValue<string>() == "/queries/runtime.inspect.js"),
+                module["files"]!.AsArray().Single(file => file!["path"]!.GetValue<string>() == "/queries/nested/orders.find.js")
             };
             foreach (var entry in entries) {
                 Assert.True(entry!["size"]!.GetValue<int>() > 0);
@@ -289,7 +287,7 @@ namespace DProjects.XShell.Test {
                 Assert.Equal(["sales", "orders"], ReadTags(resource));
                 Assert.Equal(5, resource.Count);
             }
-            var ordinary = module["modules"]!["sample"]!["files"]!.AsArray()
+            var ordinary = module["files"]!.AsArray()
                 .Single(file => file!["path"]!.GetValue<string>() == "/queries/readme.txt");
             Assert.Null(ordinary!["resource"]);
         }

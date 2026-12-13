@@ -80,7 +80,7 @@ namespace DProjects.XShell.Services.Packaging {
                         var selected = previous?.Modules.GetValueOrDefault(package.Id)?.GetValueOrDefault(package.Version);
                         var indexedEntry = selected?.Hash == package.Hash ? selected : null;
                         var (manifestFile, zipFile) = await builder.ValidateExistingPackageAsync(target, package, indexedEntry, cancellationToken);
-                        publishedPackages.Add(package with { ManifestFile = manifestFile, ZipFile = zipFile });
+                        publishedPackages.Add(package with { ModuleIndexFile = manifestFile, ZipFile = zipFile });
                         validatedPackages.Add(package.RelativeDirectory);
                         continue;
                     }
@@ -129,9 +129,9 @@ namespace DProjects.XShell.Services.Packaging {
                     }
                     var copy = staging.CreateSubdirectory(package.RelativeDirectory).FullName;
                     // Finish the manifest first so recovery can identify any later partial artifacts.
-                    await CopyArtifactAsync(source.FullName, copy, ManifestFileNames.Json, cancellationToken);
+                    await CopyArtifactAsync(source.FullName, copy, ModuleIndexFileNames.Json, cancellationToken);
                     if (package.PublishedFiles.Count != 0 &&
-                        await FilesIndexer.ReadFileAsync(Path.Combine(copy, ManifestFileNames.Json), RepositoryIndexBuilder.ManifestPath, cancellationToken) != package.ManifestFile) {
+                        await FilesIndexer.ReadFileAsync(Path.Combine(copy, ModuleIndexFileNames.Json), RepositoryIndexBuilder.ModuleIndexPath, cancellationToken) != package.ModuleIndexFile) {
                         throw new InvalidOperationException($"Copied package manifest integrity does not match the repository index: {copy}");
                     }
                     await CopyArtifactAsync(source.FullName, copy, PackageBuilder.ArchiveName, cancellationToken);
@@ -215,7 +215,7 @@ namespace DProjects.XShell.Services.Packaging {
                     foreach (var generation in moduleDirectory.EnumerateFileSystemInfos()) {
                         var separator = generation.Name.LastIndexOf('.');
                         if (generation is not DirectoryInfo generationDirectory || separator < 0 ||
-                            !ModuleManifest.IsValidVersion(generation.Name[..separator]) ||
+                            !ModuleIndex.IsValidVersion(generation.Name[..separator]) ||
                             !RepositoryIndexBuilder.IsValidGenerationHash(generation.Name[(separator + 1)..])) throw UnexpectedStagingEntry(generation);
                         try {
                             await PackageBuilder.ValidateInterruptedPackageAsync(generationDirectory, module.Name, generation.Name[..separator],

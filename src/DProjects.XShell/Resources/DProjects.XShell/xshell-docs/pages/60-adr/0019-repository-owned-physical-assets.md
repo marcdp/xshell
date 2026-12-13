@@ -4,6 +4,8 @@
 
 Implemented. Supersedes the manifest ZIP metadata and Bootstrap handoff details of [ADR-0018](0018-repository-file-inventories.md).
 
+The later [ADR-0020](0020-unified-module-indexes.md) supersedes the descriptor filename and Bootstrap compatibility version.
+
 ## Decision
 
 The repository generation inventory owns physical artifact locations, sizes, and hashes. Production manifests and Development descriptors

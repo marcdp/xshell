@@ -5,7 +5,7 @@ import { chromiumOnly, runInChromium } from "./helpers/chromium.mjs";
 import definition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/keyboard-shortcuts.js";
 
 test("Keyboard shortcuts is declared in the Preferences menu with an existing icon", async () => {
-    const manifest = await readFile(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x/manifest.jsonc", import.meta.url), "utf8");
+    const manifest = await readFile(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x/index.jsonc", import.meta.url), "utf8");
     const config = JSON.parse(manifest.replace(/^\s*\/\/[^\r\n]*/gm, ""));
     const preferences = config.xshell.services.menus.options.definitions.preferences;
     const item = preferences.items.find(({id}) => id === "keyboard-shortcuts");

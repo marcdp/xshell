@@ -9,7 +9,7 @@ import Manual from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/prov
 
 test("ordinary modules contribute distinct Identity Providers and duplicate identifiers are rejected", async () => {
     const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
-    const manifest = async name => JSON.parse((await readFile(new URL(name + "/manifest.jsonc", root), "utf8"))
+    const manifest = async name => JSON.parse((await readFile(new URL(name + "/index.jsonc", root), "utf8"))
         .replace(/^\s*\/\/[^\r\n]*/gm, ""));
     const xshell = await manifest("xshell"), x = await manifest("x");
     const fixture = id => ({modules:{extra:{}}, xshell:{services:{identities:{options:{providers:{
@@ -17,7 +17,7 @@ test("ordinary modules contribute distinct Identity Providers and duplicate iden
     }}}}}});
     const make = (name, manifest) => {
         const module = {name, version:"1.0.0", hash:"dev", assetsPath:"/_assets/" + name + "/1.0.0.dev",
-            manifestUrl:`https://example.test/${name}/manifest.json`,
+            manifestUrl:`https://example.test/${name}/index.json`,
             dependencies:name === "extra" ? {x:"*"} : {}};
         return {...module, manifest:normalizeManifest(manifest, module)};
     };

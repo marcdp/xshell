@@ -17,7 +17,7 @@ const id = "918983c6-40ea-4cfd-a6a2-78f915d6191c";
 
 test("the authored singleton is discovered and injected through production Contracts and Services", async () => {
     const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
-    const source = await readFile(new URL("manifest.jsonc", root), "utf8");
+    const source = await readFile(new URL("index.jsonc", root), "utf8");
     const registration = JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, "")).xshell.services.identities;
     assert.deepEqual(registration, {contract:"identities", implementation:"/services/identities/identities.js", lifetime:"singleton"});
     const path = "/_assets/xshell";

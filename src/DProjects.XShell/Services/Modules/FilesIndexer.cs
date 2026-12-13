@@ -46,8 +46,8 @@ namespace DProjects.XShell.Services.Modules {
         // methods private
         private static bool IsDescriptor(string path) {
             // Identify descriptors that belong to the owning directory's metadata.
-            return path.Equals("/" + ManifestFileNames.Json, StringComparison.OrdinalIgnoreCase) ||
-                path.Equals("/" + ManifestFileNames.Jsonc, StringComparison.OrdinalIgnoreCase);
+            return path.Equals("/" + ModuleIndexFileNames.Json, StringComparison.OrdinalIgnoreCase) ||
+                path.Equals("/" + ModuleIndexFileNames.Jsonc, StringComparison.OrdinalIgnoreCase);
         }
     }
 }

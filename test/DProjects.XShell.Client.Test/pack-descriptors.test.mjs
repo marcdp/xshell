@@ -37,9 +37,10 @@ function fixture(t) {
 
 function module(directory, id, references = {}, extra = {}, contributions = {}) {
     mkdirSync(directory, { recursive: true });
-    const modules = { [id]: { version: "1.0.0", ...extra }, ...references };
-    const content = "// authored configuration\n" + JSON.stringify({ modules, ...contributions });
-    writeFileSync(join(directory, "manifest.jsonc"), content);
+    const index = { id, version: "1.0.0", ...extra, ...contributions };
+    if (Object.keys(references).length) index.modules = references;
+    const content = "// authored configuration\n" + JSON.stringify(index);
+    writeFileSync(join(directory, "index.jsonc"), content);
     writeFileSync(join(directory, "resource.txt"), id);
     return content;
 }
@@ -55,7 +56,7 @@ function successfulPack(source, output, ...flags) {
     assert.equal(existsSync(join(output, ".pack.lock")), false);
     const paths = result.stdout.trim().split(/\r?\n/);
     for (const path of paths) {
-        assert.equal(basename(path), "manifest.json");
+        assert.equal(basename(path), "index.json");
         assert.equal(existsSync(path), true);
         assert.equal(realpathSync.native(dirname(dirname(dirname(path)))), realpathSync.native(output));
     }
@@ -83,7 +84,7 @@ function pinManifest(output, id, version, path, bytes, zipBytes) {
     const catalogPath = join(output, "index.json");
     const catalog = readDescriptor(catalogPath);
     const entry = catalog.modules[id].versions[version];
-    Object.assign(physicalFile(entry, "/manifest.json"), fileMetadata("/manifest.json", bytes));
+    Object.assign(physicalFile(entry, "/index.json"), fileMetadata("/index.json", bytes));
     if (zipBytes) Object.assign(physicalFile(entry, "/module.zip"), fileMetadata("/module.zip", zipBytes));
     writeFileSync(path, bytes);
     writeFileSync(catalogPath, JSON.stringify(catalog));
@@ -102,14 +103,14 @@ function assertCatalog(output, ids) {
             const hash = entry.baseUrl.split("/").at(-2).slice(version.length + 1);
             assert.match(hash, /^[0-9a-f]{64}$/);
             assert.equal(entry.baseUrl, `${id}/${version}.${hash}/`);
-            const manifestPath = join(output, entry.baseUrl, "manifest.json");
+            const manifestPath = join(output, entry.baseUrl, "index.json");
             const manifest = readDescriptor(manifestPath);
-            const owner = id === "xshell" ? manifest.xshell : manifest.modules[id];
+            const owner = manifest;
             assertPackageLayout(dirname(manifestPath), owner.package?.publish);
             assert.equal(owner.version, version);
             assert.equal(owner.hash, hash);
             assert.deepEqual(Object.keys(entry), ["baseUrl", "dependencies", "files"]);
-            assert.deepEqual(entry.files.map(file => file.path), ["/manifest.json", "/module.zip", ...(owner.package?.publish ?? [])].sort());
+            assert.deepEqual(entry.files.map(file => file.path), ["/index.json", "/module.zip", ...(owner.package?.publish ?? [])].sort());
             for (const file of entry.files) {
                 assert.deepEqual(file, fileMetadata(file.path, readFileSync(join(dirname(manifestPath), file.path.slice(1)))));
             }
@@ -165,7 +166,7 @@ function contentHash(archive) {
 
 function assertPackageLayout(directory, published = []) {
     // Require precisely the base artifacts, the selected files, and their parent directories.
-    const expected = new Set(["manifest.json", "module.zip"]);
+    const expected = new Set(["index.json", "module.zip"]);
     for (const file of published) {
         const segments = file.slice(1).split("/");
         for (let count = 1; count <= segments.length; count++) expected.add(segments.slice(0, count).join("/"));
@@ -179,9 +180,9 @@ function assertPackage(path, id, version = "1.0.0") {
     assert.equal(basename(dirname(directory)), id);
     const published = readDescriptor(path);
     const archive = entries(join(directory, "module.zip"));
-    const canonical = JSON.parse(archive.get("manifest.json").toString());
-    const publishedOwner = id === "xshell" ? published.xshell : published.modules[id];
-    const canonicalOwner = id === "xshell" ? canonical.xshell : canonical.modules[id];
+    const canonical = JSON.parse(archive.get("index.json").toString());
+    const publishedOwner = published;
+    const canonicalOwner = canonical;
     assertPackageLayout(directory, publishedOwner.package?.publish);
     assert.deepEqual(canonicalOwner.package, publishedOwner.package);
     for (const file of publishedOwner.package?.publish ?? []) {
@@ -214,14 +215,14 @@ test("modules and the framework publish selected root and nested canonical files
     writeFileSync(join(demo, "archive-only.txt"), "ZIP only");
     const frameworkPublication = {publish: ["/bootstrap.js", "/workers/sw.js"]};
     mkdirSync(join(xshell, "workers"), {recursive: true});
-    writeFileSync(join(xshell, "manifest.jsonc"), JSON.stringify({xshell: {version: "1.0.0", package: frameworkPublication}}));
+    writeFileSync(join(xshell, "index.jsonc"), JSON.stringify({id: "xshell", version: "1.0.0", package: frameworkPublication}));
     writeFileSync(join(xshell, "bootstrap.js"), "export const bootstrap = true;\n");
     writeFileSync(join(xshell, "workers", "sw.js"), "// worker\n");
 
     const [regular, framework] = successfulPack(source, output);
     const {published, archive} = assertPackage(regular, "demo");
-    assert.deepEqual(published.modules.demo.package, publication);
-    assert.deepEqual(assertPackage(framework, "xshell").published.xshell.package, frameworkPublication);
+    assert.deepEqual(published.package, publication);
+    assert.deepEqual(assertPackage(framework, "xshell").published.package, frameworkPublication);
     assert.match(archive.get(page.slice(1)).toString(), /Packed tutorial/);
     assert.notEqual(archive.get(page.slice(1)).toString(), authoredPage);
     assert.equal(archive.has("pages/tutorial.html"), false);
@@ -244,13 +245,13 @@ test("modules and the framework publish selected root and nested canonical files
     assert.notEqual(empty, updated);
     assert.equal(existsSync(dirname(regular)), false);
     assert.equal(existsSync(dirname(updated)), false);
-    assert.deepEqual(assertPackage(empty, "demo").published.modules.demo.package, {publish: []});
+    assert.deepEqual(assertPackage(empty, "demo").published.package, {publish: []});
     module(demo, "demo");
     const [absent] = successfulPack(demo, output);
     assert.notEqual(absent, empty);
-    assert.equal(assertPackage(absent, "demo").published.modules.demo.package, undefined);
+    assert.equal(assertPackage(absent, "demo").published.package, undefined);
     module(demo, "demo", {}, {package: {}});
-    assert.deepEqual(assertPackage(successfulPack(demo, output)[0], "demo").published.modules.demo.package, {});
+    assert.deepEqual(assertPackage(successfulPack(demo, output)[0], "demo").published.package, {});
 });
 
 test("Pack rejects invalid publication paths, declarations, and ownership", t => {
@@ -266,20 +267,20 @@ test("Pack rejects invalid publication paths, declarations, and ownership", t =>
             ["/*"], ["/**/foo"], ["/{one,two}.js"], ["/[ab].js"], ["C:/users/asset.txt"], ["/C:/users/asset.txt"],
             ["https://example.test/asset.txt"], ["//example.test/asset.txt"], ["url:asset.txt"], ["/foo?bar"], ["/foo#bar"],
             ["/foo\\bar"], ["/foo//bar"], ["/./foo"], ["/foo/../bar"], ["/foo "], ["/foo."], ["/AUX.txt"],
-            ["/manifest.json"], ["/module.zip"], ["/MODULE.ZIP"], ["/module.zip/nested.txt"]
+            ["/index.json"], ["/module.zip"], ["/MODULE.ZIP"], ["/module.zip/nested.txt"]
         ].map(publish => ({publish}))
     ]) {
         module(source, "demo", {}, {package: declaration});
         assertPackFails(source, output, /package(?:\.publish)?/);
     }
     module(source, "demo", {another: {configUrl: "module:another:latest", package: {publish: []}}});
-    assertPackFails(source, output, /outside its owning definition/);
+    assertPackFails(source, output, /cannot define top-level modules|cannot define framework-owned metadata/);
     module(source, "demo", {}, {}, {xshell: {package: {}}});
-    assertPackFails(source, output, /outside its owning definition/);
+    assertPackFails(source, output, /cannot define top-level modules|cannot define framework-owned metadata/);
     const framework = join(root, "xshell");
     mkdirSync(framework);
-    writeFileSync(join(framework, "manifest.jsonc"), JSON.stringify({xshell: {version: "1.0.0"}, modules: {demo: {package: {}}}}));
-    assertPackFails(framework, output, /outside its owning definition/);
+    writeFileSync(join(framework, "index.jsonc"), JSON.stringify({xshell: {version: "1.0.0"}, modules: {demo: {package: {}}}}));
+    assertPackFails(framework, output, /cannot define top-level modules|cannot define framework-owned metadata/);
     assert.equal(existsSync(join(output, "index.json")), false);
 });
 
@@ -345,7 +346,7 @@ test("the optional OIDC package preserves its native callback and pinned local b
     const [path] = successfulPack(source, output);
     assertCatalog(output, ["x-oidc"]);
     const {published, archive} = assertPackage(path, "x-oidc", "0.9.0");
-    assert.deepEqual(published.modules["x-oidc"].dependencies, {x:"module:x:latest"});
+    assert.deepEqual(published.dependencies, {x:"module:x:latest"});
     assert.equal(published.xshell.resolver.esm["x-oidc:identity-provider"].src, "/providers/identity-oidc.js");
     assert.equal(published.xshell.services?.identities, undefined);
     assert.ok(archive.has("pages/identity-oidc.js"));
@@ -362,18 +363,18 @@ test("the optional OIDC package preserves its native callback and pinned local b
     }
 });
 
-test("full canonical hashes retain the baseline module and framework prefixes", t => {
+test("the unified canonical descriptor changes legacy identities and produces full hashes", t => {
     const root = fixture(t);
     const source = join(root, "sources");
     const output = join(root, "repository");
     const baseline = [
-        ["demo", { modules: { demo: { version: "1.0.0" } } }, "unchanged module content", "30056e82d2ed1c4f"],
-        ["xshell", { xshell: { version: "1.0.0" } }, "unchanged framework content", "89b18906079d0e20"]
+        ["demo", { id: "demo", version: "1.0.0" }, "unchanged module content", "30056e82d2ed1c4f"],
+        ["xshell", { id: "xshell", version: "1.0.0" }, "unchanged framework content", "89b18906079d0e20"]
     ];
     for (const [id, descriptor, content] of baseline) {
         const directory = join(source, id);
         mkdirSync(directory, { recursive: true });
-        writeFileSync(join(directory, "manifest.json"), JSON.stringify(descriptor));
+        writeFileSync(join(directory, "index.json"), JSON.stringify(descriptor));
         writeFileSync(join(directory, "example.txt"), content);
     }
 
@@ -382,8 +383,8 @@ test("full canonical hashes retain the baseline module and framework prefixes", 
     const original = readFileSync(join(output, "index.json"));
     for (const [index, [id, , , prefix]] of baseline.entries()) {
         const { published } = assertPackage(paths[index], id);
-        const publishedOwner = id === "xshell" ? published.xshell : published.modules[id];
-        assert.equal(publishedOwner.hash.slice(0, 16), prefix);
+        const publishedOwner = published;
+        assert.notEqual(publishedOwner.hash.slice(0, 16), prefix);
     }
     assert.deepEqual(successfulPack(source, output), paths);
     assert.deepEqual(readFileSync(join(output, "index.json")), original);
@@ -395,9 +396,8 @@ test("a single module preserves requirements and configuration contributions wit
     const source = join(root, "sources", "app");
     const output = join(root, "repository");
     const dependencies = { child: "module:child:^1.0.0", xshell: "module:xshell:latest", unavailable: "module:unavailable:2.0.0" };
-    const child = { configUrl: "url:https://example.invalid/manifest.json?authored=true", label: "Child override" };
     const xshell = { services: { logger: { options: { provider: "indexeddb" } } } };
-    const authored = module(source, "app", { child }, {
+    const authored = module(source, "app", {}, {
         dependencies, builtAt: "2000-01-01T00:00:00Z", files: [{ path: "/stale.js" }]
     }, { xshell });
     module(join(root, "sources", "child"), "child");
@@ -408,16 +408,16 @@ test("a single module preserves requirements and configuration contributions wit
 
     assert.deepEqual(readdirSync(output).sort(), ["app", "index.json"]);
     assertCatalog(output, ["app"]);
-    assert.equal(published.modules.app.files.some(file => file.path === "/stale.js"), false);
-    assert.notEqual(published.modules.app.builtAt, "2000-01-01T00:00:00Z");
+    assert.equal(published.files.some(file => file.path === "/stale.js"), false);
+    assert.notEqual(published.builtAt, "2000-01-01T00:00:00Z");
     for (const descriptor of [published, canonical]) {
-        assert.deepEqual(descriptor.modules.app.dependencies, dependencies);
-        assert.deepEqual(descriptor.modules.child, child);
+        assert.deepEqual(descriptor.dependencies, dependencies);
+        assert.equal(descriptor.modules, undefined);
         assert.deepEqual(descriptor.xshell, xshell);
         assert.equal(descriptor.app, undefined);
     }
-    for (const name of ["index.html", "sw.js", "bootstrap.js", "manifest.jsonc"]) assert.equal(archive.has(name), false);
-    assert.equal(readFileSync(join(source, "manifest.jsonc"), "utf8"), authored);
+    for (const name of ["index.html", "sw.js", "bootstrap.js", "index.jsonc"]) assert.equal(archive.has(name), false);
+    assert.equal(readFileSync(join(source, "index.jsonc"), "utf8"), authored);
 });
 
 test("the repository packs only immediate sources and reports them in module id order", t => {
@@ -427,7 +427,7 @@ test("the repository packs only immediate sources and reports them in module id 
     const framework = join(source, "xshell");
     const dependencies = { missing: "module:missing:latest" };
     mkdirSync(framework, { recursive: true });
-    writeFileSync(join(framework, "manifest.json"), JSON.stringify({ xshell: { version: "2.3.4", dependencies, assets: { basePath: "app:/_assets" } } }));
+    writeFileSync(join(framework, "index.json"), JSON.stringify({ id: "xshell", version: "2.3.4", dependencies, xshell: { assets: { basePath: "app:/_assets" } } }));
     writeFileSync(join(framework, "xshell.js"), "export default {};");
     module(join(source, "z-first"), "first");
     module(join(source, "a-last"), "last");
@@ -443,8 +443,8 @@ test("the repository packs only immediate sources and reports them in module id 
     assertPackage(paths[0], "first");
     assertPackage(paths[1], "last");
     const { published, archive } = assertPackage(paths[2], "xshell", "2.3.4");
-    assert.deepEqual([...archive.keys()], ["manifest.json", "xshell.js"]);
-    assert.deepEqual(published.xshell.dependencies, dependencies);
+    assert.deepEqual([...archive.keys()], ["index.json", "xshell.js"]);
+    assert.deepEqual(published.dependencies, dependencies);
     assert.equal(published.xshell.assets.basePath, "app:/_assets");
     assert.equal(published.modules, undefined);
 });
@@ -454,15 +454,15 @@ test("invalid or ambiguous repository manifests fail before publishing any packa
     const source = join(root, "sources");
     const output = join(root, "repository");
     const invalidDirectory = join(source, "z-invalid");
-    const manifest = join(invalidDirectory, "manifest.jsonc");
+    const manifest = join(invalidDirectory, "index.jsonc");
     module(join(source, "first"), "first");
     mkdirSync(invalidDirectory);
     for (const [content, message] of [
         ["{", /contains invalid JSON/],
         ["[]", /must contain an object/],
-        ['{"modules":{"invalid":{"version":"not-a-version"}}}', /valid semantic version/],
-        ['{"modules":{"invalid":{"version":"1.0.0","dependencies":{"x":false}}}}', /invalid dependency/],
-        ['{"modules":{"a":{"version":"1.0.0"},"b":{"version":"1.0.0"}}}', /exactly one local module definition/]
+        ['{"id":"invalid","version":"not-a-version"}', /valid semantic version/],
+        ['{"id":"invalid","version":"1.0.0","dependencies":{"x":false}}', /invalid dependency/],
+        ['{"modules":{"a":{"version":"1.0.0"},"b":{"version":"1.0.0"}}}', /cannot define top-level modules/]
     ]) {
         writeFileSync(manifest, content);
         assertPackFails(source, output, message);
@@ -470,8 +470,8 @@ test("invalid or ambiguous repository manifests fail before publishing any packa
     }
 
     module(invalidDirectory, "invalid");
-    writeFileSync(join(invalidDirectory, "manifest.json"), "{}");
-    assertPackFails(source, output, /contains both manifest.json and manifest.jsonc/);
+    writeFileSync(join(invalidDirectory, "index.json"), "{}");
+    assertPackFails(source, output, /contains both index.json and index.jsonc/);
     assert.equal(existsSync(output), false);
 });
 
@@ -492,7 +492,7 @@ test("equivalent JSON and JSONC produce the same package identity and archive by
     const dependencies = { "z-base": "module:z-base:latest", "a-override": "module:a-override:latest" };
     module(first, "app", {}, { label: "Application", tags: ["sample"], dependencies });
     mkdirSync(second);
-    writeFileSync(join(second, "manifest.json"), JSON.stringify({ modules: { app: { dependencies, tags: ["sample"], label: "Application", version: "1.0.0" } } }, null, 2));
+    writeFileSync(join(second, "index.json"), JSON.stringify({ id: "app", dependencies, tags: ["sample"], label: "Application", version: "1.0.0" }, null, 2));
     writeFileSync(join(second, "resource.txt"), "app");
 
     const [firstPath] = successfulPack(first, join(root, "first"));
@@ -513,7 +513,7 @@ test("dependency order and requirements affect package identity", t => {
         const { published, canonical } = assertPackage(path, "app");
         assertCatalog(output, ["app"]);
         for (const descriptor of [published, canonical]) {
-            assert.deepEqual(Object.entries(descriptor.modules.app.dependencies), dependencies);
+            assert.deepEqual(Object.entries(descriptor.dependencies), dependencies);
         }
         return path;
     }
@@ -528,7 +528,7 @@ test("dependency order and requirements affect package identity", t => {
     assert.equal(packDependencies(declared), first);
 
     const manifest = readDescriptor(first);
-    manifest.modules.app.dependencies = Object.fromEntries(reversed);
+    manifest.dependencies = Object.fromEntries(reversed);
     pinManifest(output, "app", "1.0.0", first, JSON.stringify(manifest));
     assertPackFails(source, output, /collides with different or damaged content/);
 });
@@ -544,7 +544,7 @@ test("repacking creates a generation for changed content and preserves consumers
     module(unrelatedSource, "unrelated");
     const [unrelated] = successfulPack(unrelatedSource, output);
     const legacyRelease = join(output, "release.json");
-    writeFileSync(legacyRelease, '{"root":"legacy/manifest.json"}');
+    writeFileSync(legacyRelease, '{"root":"legacy/index.json"}');
     const [app, child] = successfulPack(source, output);
     const originalApp = readFileSync(app);
     const originalChild = readFileSync(join(dirname(child), "module.zip"));
@@ -558,7 +558,7 @@ test("repacking creates a generation for changed content and preserves consumers
     assert.deepEqual(readFileSync(join(dirname(child), "module.zip")), originalChild);
     assert.equal(assertPackage(newChild, "child").archive.get("resource.txt").toString(), "new child asset");
     assert.equal(existsSync(unrelated), true);
-    assert.equal(readFileSync(legacyRelease, "utf8"), '{"root":"legacy/manifest.json"}');
+    assert.equal(readFileSync(legacyRelease, "utf8"), '{"root":"legacy/index.json"}');
     assert.deepEqual(readdirSync(output).sort(), ["app", "child", "index.json", "release.json", "unrelated"]);
     assertCatalog(output, ["app", "child", "unrelated"]);
     // Change the consumer and reuse the current dependency in one default-retention publication.
@@ -598,20 +598,20 @@ test("immutable validation rejects unexpected files, changed metadata and damage
     assertPackFails(source, output, /invalid published manifest/);
     writeFileSync(path, original);
     const published = readDescriptor(path);
-    published.modules["z-existing"].builtAt = "not-utc";
+    published.builtAt = "not-utc";
     pinManifest(output, "z-existing", "1.0.0", path, JSON.stringify(published));
     assertPackFails(source, output, /invalid builtAt timestamp/);
 
-    published.modules["z-existing"].builtAt = JSON.parse(original).modules["z-existing"].builtAt;
+    published.builtAt = JSON.parse(original).builtAt;
     for (const [key, value] of [["url", "url:./module.zip"], ["integrity", sri(archive)], ["hash", "a".repeat(64)]]) {
         writeFileSync(catalogPath, originalCatalog);
-        published.modules["z-existing"].assets = { [key]: value };
+        published.assets = { [key]: value };
         const bytes = JSON.stringify(published);
         pinManifest(output, "z-existing", "1.0.0", path, bytes);
-        assertPackFails(source, output, /incompatible manifest representation.*fresh destination.*fresh URL/);
+        assertPackFails(source, output, /cannot define assets/);
         assert.equal(readFileSync(path, "utf8"), bytes);
         writeFileSync(catalogPath, '{"modules":{}}');
-        assertPackFails(source, output, /incompatible manifest representation/);
+        assertPackFails(source, output, /cannot define assets/);
         assert.equal(readFileSync(path, "utf8"), bytes);
     }
     writeFileSync(path, original);
@@ -631,7 +631,7 @@ test("immutable packages without builtAt are reused without rewriting their desc
     module(source, "app");
     const [path] = successfulPack(source, output);
     const descriptor = readDescriptor(path);
-    delete descriptor.modules.app.builtAt;
+    delete descriptor.builtAt;
     const legacyDescriptor = JSON.stringify(descriptor);
     pinManifest(output, "app", "1.0.0", path, legacyDescriptor);
 
@@ -661,7 +661,7 @@ for (const indexed of [true, false]) {
         assert.notEqual(sri(zip), stagedZipIntegrity);
 
         const manifest = readDescriptor(manifestPath);
-        manifest.modules.app.builtAt = "2001-02-03T00:00:00Z";
+        manifest.builtAt = "2001-02-03T00:00:00Z";
         const publishedBytes = JSON.stringify(manifest) + "\n";
         pinManifest(output, "app", "1.0.0", manifestPath, publishedBytes, zip);
         if (!indexed) writeFileSync(join(output, "index.json"), '{"modules":{}}');
@@ -670,7 +670,7 @@ for (const indexed of [true, false]) {
         assert.equal(readFileSync(manifestPath, "utf8"), publishedBytes);
         assert.deepEqual(readFileSync(zipPath), zip);
         const selection = readDescriptor(join(output, "index.json")).modules.app.versions["1.0.0"];
-        assert.deepEqual(physicalFile(selection, "/manifest.json"), fileMetadata("/manifest.json", publishedBytes));
+        assert.deepEqual(physicalFile(selection, "/index.json"), fileMetadata("/index.json", publishedBytes));
         assert.deepEqual(physicalFile(selection, "/module.zip"), fileMetadata("/module.zip", zip));
         assert.equal(selection.baseUrl, `app/1.0.0.${canonicalHash}/`);
     });
@@ -681,17 +681,17 @@ test("pack enforces descriptor ownership and rejects an immutable package used a
     const source = join(root, "app");
     const output = join(root, "repository");
     for (const [override, message] of [
-        [{ assets: { url: "url:./override/" } }, /cannot override assets/],
-        [{ assetsUrl: "url:./override/" }, /obsolete assetsUrl/],
-        [{ files: [] }, /cannot define files/]
+        [{ assets: { url: "url:./override/" } }, /cannot define top-level modules/],
+        [{ assetsUrl: "url:./override/" }, /cannot define top-level modules/],
+        [{ files: [] }, /cannot define top-level modules/]
     ]) {
-        module(source, "app", { child: { configUrl: "url:../child/manifest.jsonc", ...override } });
+        module(source, "app", { child: { configUrl: "url:../child/index.jsonc", ...override } });
         assertPackFails(source, output, message);
     }
     module(source, "app", {}, {}, { xshell: { files: [] } });
-    assertPackFails(source, output, /cannot define xshell\.files/);
+    assertPackFails(source, output, /cannot define framework-owned metadata/);
     module(source, "app", {}, {}, { app: { label: "obsolete" } });
-    assertPackFails(source, output, /must not define top-level app/);
+    assertPackFails(source, output, /cannot define top-level modules or app/);
     assert.equal(existsSync(output), false);
     module(source, "app");
     const [path] = successfulPack(source, output);
@@ -767,7 +767,7 @@ test("pack rejects incompatible legacy catalogs and preserves their selections a
     const catalogPath = join(output, "index.json");
     const legacyPath = join(output, "existing", "index.json");
     const { versions } = readDescriptor(catalogPath).modules.existing;
-    const generation = { ...versions["1.0.0"], url: versions["1.0.0"].baseUrl.slice("existing/".length) + "manifest.json" };
+    const generation = { ...versions["1.0.0"], url: versions["1.0.0"].baseUrl.slice("existing/".length) + "index.json" };
     const legacyIndex = JSON.stringify({ module: "existing", versions: { "1.0.0": generation } });
     const legacyCatalog = JSON.stringify({ modules: { existing: { url: "existing/index.json" } } });
     writeFileSync(legacyPath, legacyIndex);
@@ -797,13 +797,13 @@ test("pack rejects truncated generation catalogs without changing legacy files o
     const legacy = join(output, "demo", "1.0.0." + oldHash);
     mkdirSync(legacy);
     const legacyManifest = readDescriptor(current);
-    legacyManifest.modules.demo.hash = oldHash;
+    legacyManifest.hash = oldHash;
     const manifestBytes = Buffer.from(JSON.stringify(legacyManifest));
     const zipBytes = readFileSync(join(dirname(current), "module.zip"));
-    writeFileSync(join(legacy, "manifest.json"), manifestBytes);
+    writeFileSync(join(legacy, "index.json"), manifestBytes);
     writeFileSync(join(legacy, "module.zip"), zipBytes);
     catalog.modules.demo.versions["1.0.0"] = {
-        ...entry, baseUrl: `demo/1.0.0.${oldHash}/`, files: entry.files.map(file => file.path === "/manifest.json" ? fileMetadata(file.path, manifestBytes) : file)
+        ...entry, baseUrl: `demo/1.0.0.${oldHash}/`, files: entry.files.map(file => file.path === "/index.json" ? fileMetadata(file.path, manifestBytes) : file)
     };
     const legacyCatalog = Buffer.from(JSON.stringify(catalog));
     writeFileSync(catalogPath, legacyCatalog);
@@ -812,7 +812,7 @@ test("pack rejects truncated generation catalogs without changing legacy files o
     module(incoming, "incoming");
     assertPackFails(incoming, output, /legacy 16-character generation hash.*Regenerate.*new destination/);
     assert.deepEqual(readFileSync(catalogPath), legacyCatalog);
-    assert.deepEqual(readFileSync(join(legacy, "manifest.json")), manifestBytes);
+    assert.deepEqual(readFileSync(join(legacy, "index.json")), manifestBytes);
     assert.deepEqual(readFileSync(join(legacy, "module.zip")), zipBytes);
     assert.equal(existsSync(join(output, "incoming")), false);
     assertNoTemporaryFiles(root);
@@ -894,7 +894,7 @@ test("invalid existing selections and filesystem conflicts are rejected before a
     for (const [value, message] of [
         ["{", /contains invalid JSON/],
         [JSON.stringify({ ...catalog, modules: { existing: { versions: { "1.0.0": { ...entry, files: [] } } } } }),
-            /must list \/manifest.json/],
+            /must list \/index.json/],
         [JSON.stringify({ ...catalog, modules: { existing: { versions: { bad: entry } } } }), /valid semantic version/],
         [catalogBytes.toString().replace(entry.baseUrl, "existing/1.0.0.invalid/"), /lowercase hexadecimal hash/],
         [catalogBytes.toString().replace(entry.baseUrl, "../elsewhere/"), /relative generation directory/]
@@ -903,7 +903,7 @@ test("invalid existing selections and filesystem conflicts are rejected before a
         assertPackFails(incoming, output, message);
         assert.equal(readFileSync(catalogPath, "utf8"), value);
         assert.equal(existsSync(join(output, "incoming")), false);
-        assert.deepEqual(physicalFile(entry, "/manifest.json"), fileMetadata("/manifest.json", readFileSync(existing)));
+        assert.deepEqual(physicalFile(entry, "/index.json"), fileMetadata("/index.json", readFileSync(existing)));
     }
     writeFileSync(catalogPath, catalogBytes);
 
@@ -915,7 +915,7 @@ test("invalid existing selections and filesystem conflicts are rejected before a
 
     const manifestBytes = readFileSync(existing);
     const altered = JSON.parse(manifestBytes);
-    altered.modules.existing.hash = "a".repeat(64);
+    altered.hash = "a".repeat(64);
     const alteredBytes = JSON.stringify(altered);
     writeFileSync(existing, alteredBytes);
     assertPackFails(incoming, output, /manifest integrity or size does not match the repository index/);

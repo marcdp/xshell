@@ -8,9 +8,9 @@ export const frameworkScript = readFileSync(frameworkPath, "utf8").replace(/^exp
 
 // Evaluate the selected framework's internals without starting an application.
 const framework = vm.compileFunction(frameworkScript +
-    "\nreturn { createModuleSelection, loadRepositories, loadModuleManifest, extendModuleGraph, mergeManifests, fillModuleDefaults };"
+    "\nreturn { createModuleSelection, loadRepositories, loadModuleIndex, extendModuleGraph, composeConfiguration, fillModuleDefaults };"
 )();
-export const { createModuleSelection, loadRepositories, loadModuleManifest, extendModuleGraph, fillModuleDefaults } = framework;
+export const { createModuleSelection, loadRepositories, loadModuleIndex, extendModuleGraph, fillModuleDefaults } = framework;
 
 // Exercise the normalizer with the application base and logical declaring path supplied by the test.
 const normalize = vm.compileFunction(
@@ -35,7 +35,15 @@ export function mergeManifests(modules, app) {
         order.push(module);
     }
     visit(app);
-    return framework.mergeManifests(order);
+    return framework.composeConfiguration(order.map(module => {
+        const { id, xshell: shared = {}, package: publication, ...definition } = module.manifest;
+        if (module.assetsPath !== undefined) {
+            definition.assets = { ...definition.assets, path: module.assetsPath };
+            if (module.assetsUrl !== undefined) definition.assets.url = module.assetsUrl;
+        }
+        if (module.manifestUrl !== undefined) definition.configUrl = module.manifestUrl;
+        return { ...module, shared, definition };
+    }));
 }
 
 export function normalizeManifest(manifest, module, appBaseUrl = "https://example.test/", declaringPath) {

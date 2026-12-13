@@ -1,16 +1,13 @@
 {
 
     // module
-    "modules": {
-        "xshell-docs": {
-            "label": "XShell docs",
-            "version": "0.9.0",
-            "icon": "xshell-docs",
-            "copyright": "",
-            "dependencies": {
-                "x": "module:x:latest"
-            }
-        }
+    "id": "xshell-docs",
+    "label": "XShell docs",
+    "version": "0.9.0",
+    "icon": "xshell-docs",
+    "copyright": "",
+    "dependencies": {
+        "x": "module:x:latest"
     },
 
     // xshell 

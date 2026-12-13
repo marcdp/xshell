@@ -176,7 +176,7 @@ rejects links. It streams the file with content length and extension-based conte
 | `fileSizeLimit` | `1073741824` bytes (1 GiB) |
 | `partSizeLimit` | `4194304` bytes (4 MiB) |
 
-One host manages the storage root. Pending sessions live in `.uploads/<upload-id>/` with an atomic `manifest.json` and numbered part files.
+One host manages the storage root. Pending sessions live in `.uploads/<upload-id>/` with an atomic `index.json` and numbered part files.
 Completion stages a private directory, writes the completion receipt, and atomically moves the directory into the root under the file GUID.
 The file lives in `<guid>/content/<filename>` and retention is stored alongside the content directory. Legacy `<guid>/<filename>` downloads continue
 to work. The download route serves neither staging files nor metadata. Keep the storage directory private and outside any separately served

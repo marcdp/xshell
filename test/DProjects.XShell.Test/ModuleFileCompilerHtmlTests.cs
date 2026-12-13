@@ -175,12 +175,8 @@ namespace DProjects.XShell.Test {
         private static ModuleFileCompiler.FileContent Compile(string html) {
             // Compile the HTML resource using the selected module and render configuration.
             var config = new ModuleFileCompiler.Config {
-                Modules = new Dictionary<string, ModuleFileCompiler.ModuleConfig> {
-                    ["test"] = new ModuleFileCompiler.ModuleConfig {
-                        Defaults = new ModuleFileCompiler.Defaults {
-                            Page = new ModuleFileCompiler.PageDefaults { RenderEngine = "x" }
-                        }
-                    }
+                Defaults = new ModuleFileCompiler.Defaults {
+                    Page = new ModuleFileCompiler.PageDefaults { RenderEngine = "x" }
                 }
             };
             var modulePath = Path.GetFullPath(AppContext.BaseDirectory);

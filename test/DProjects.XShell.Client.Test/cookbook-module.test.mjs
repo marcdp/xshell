@@ -12,7 +12,7 @@ import contractSchema from '../../src/DProjects.XShell/Resources/DProjects.XShel
 import { normalizeManifest } from './helpers/manifest-composition.mjs';
 
 const root = fileURLToPath(new URL('../../src/DProjects.XShell/Resources/DProjects.XShell/x-demo/', import.meta.url));
-const config = JSON.parse(readFileSync(path.join(root, 'manifest.jsonc'), 'utf8').replace(/^\/\/[^\n]*\n/, ''));
+const config = JSON.parse(readFileSync(path.join(root, 'index.jsonc'), 'utf8').replace(/^\s*\/\/[^\r\n]*/gm, ''));
 
 function assertValidComponent(implementation) {
     // Validate the complete definition with its inline contract.
@@ -22,11 +22,11 @@ function assertValidComponent(implementation) {
 }
 
 test('x-demo is a separate root with repository dependencies', () => {
-    assert.deepEqual(Object.keys(config.modules), ['x-demo']);
+    assert.equal(config.id, 'x-demo');
     assert.equal(config.xshell.services.areas.options.default, 'cookbook');
-    for (const [id, reference] of Object.entries(config.modules['x-demo'].dependencies)) {
+    for (const [id, reference] of Object.entries(config.dependencies)) {
         assert.equal(reference, `module:${id}:latest`);
-        assert.ok(existsSync(path.resolve(root, '..', id, 'manifest.jsonc')), id);
+        assert.ok(existsSync(path.resolve(root, '..', id, 'index.jsonc')), id);
     }
 });
 
@@ -128,7 +128,7 @@ test('the counter keeps its public contract separate from private state', async 
 test('the cookbook module controller exposes its startup state', async () => {
     const { default: ModuleController } = await import(new URL(
         '../../src/DProjects.XShell/Resources/DProjects.XShell/x-demo/module.js', import.meta.url));
-    const controller = new ModuleController({ config, moduleConfig: config.modules['x-demo'] });
+    const controller = new ModuleController({ config, moduleConfig: config });
     assert.equal(controller.started, false);
     controller.start();
     assert.equal(controller.started, true);

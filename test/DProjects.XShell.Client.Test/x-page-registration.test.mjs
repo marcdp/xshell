@@ -108,7 +108,7 @@ for (const enabled of [false, true]) test(`XShell initializes native x-page with
         this.register("modules", { init() { startup.push("modules"); services.resolve("bootstrapProbe"); }, shadowStyleSheets: [sharedSheet] });
         assert.equal(customElements.get("x-page"), undefined);
     });
-    const manifestSource = await readFile(new URL("manifest.jsonc", framework), "utf8");
+    const manifestSource = await readFile(new URL("index.jsonc", framework), "utf8");
     const { xshell: { resolver } } = JSON.parse(manifestSource.replace(/^\s*\/\/[^\r\n]*/gm, ""));
     await xshell.init({
         app: { basePath: "", baseUrl: framework.href },

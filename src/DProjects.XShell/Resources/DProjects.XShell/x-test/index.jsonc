@@ -1,18 +1,17 @@
 // x-test is a separate application root for local development and manual testing.
 {
-    "modules": {
-        "x-test": {
-            "label": "XShell Test",
-            "version": "0.9.0",
-            "copyright": "",
-            "icon": "",
-            "tags": ["development"],
-            "dependencies": {
-                "x": "module:x:latest",
-                "xshell": "module:xshell:latest"
-            }
-        }
+    "id": "x-test",
+    "label": "XShell Test",
+    "version": "0.9.0",
+    "copyright": "",
+    "icon": "",
+    "tags": ["development"],
+    "dependencies": {
+        "x": "module:x:latest",
+        "xshell": "module:xshell:latest"
     },
+
+    // xshell
     "xshell": {
         "services": {
             "areas": {

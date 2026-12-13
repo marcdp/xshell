@@ -237,7 +237,7 @@ test("Stores options and manifest expose only the domain provider API", () => {
         {implementation: "/providers/store-mem.js", options: []}, {implementation: "/providers/store-mem.js", loader: "custom-js"}
     ]) assert.equal(validator.validate({providers: {mem: definition}}, Stores.optionsSchema).valid, false);
 
-    const manifest = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-store/manifest.jsonc", import.meta.url), "utf8");
+    const manifest = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-store/index.jsonc", import.meta.url), "utf8");
     assert.match(manifest, /"stores"\s*:\s*\{\s*"contract"\s*:\s*"stores"[\s\S]*?"lifetime"\s*:\s*"singleton"/);
     assert.match(manifest, /"providers"\s*:\s*\{\s*"mem"/);
     assert.match(manifest, /"implementation"\s*:\s*"\/providers\/store-mem\.js"/);

@@ -11,7 +11,7 @@ const frameworkUrl = new URL("../../src/DProjects.XShell/Resources/DProjects.XSh
 const baseUrl = "https://example.test/app/";
 const rawHash = integrity => Buffer.from(integrity.slice(7), "base64").toString("hex");
 const physicalFile = (path, integrity, size = 10) => ({ path, size, hash: rawHash(integrity) });
-const generation = (path, dependencies = {}) => ({ baseUrl: path + ".dev/", dependencies, files: [{ path: "/manifest.json", size: null, hash: null }] });
+const generation = (path, dependencies = {}) => ({ baseUrl: path + ".dev/", dependencies, files: [{ path: "/index.json", size: null, hash: null }] });
 
 function useSelection(t, value) {
     // Expose the browser storage contract without a real application host.
@@ -63,12 +63,12 @@ test("Modules prepares and persists the highest stable version in configured pre
     const confirmed = await modules.resolveInstallation("addon");
     assert.deepEqual(confirmed, {
         id: "addon", reference: "module:addon:1.10.0", version: "1.10.0", repository: { id: "first", url: first },
-        configUrl: "https://first.test/addon/1.10.0.dev/manifest.json", hash: "dev"
+        configUrl: "https://first.test/addon/1.10.0.dev/index.json", hash: "dev"
     });
     const request = new AbortController();
     assert.deepEqual(await modules.resolveInstallation("fallback", { signal: request.signal }), {
         id: "fallback", reference: "module:fallback:1.0.0", version: "1.0.0", repository: { id: "second", url: second },
-        configUrl: "https://second.test/fallback/1.0.0.dev/manifest.json", hash: "dev"
+        configUrl: "https://second.test/fallback/1.0.0.dev/index.json", hash: "dev"
     });
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [
         first, second, first, second, first, second
@@ -81,7 +81,7 @@ test("Modules prepares and persists the highest stable version in configured pre
     await assert.rejects(modules.install("module:addon:latest"), /exact stable module version/);
     await assert.rejects(modules.install("module:xshell:1.0.0"), /Cannot select/);
     await assert.rejects(modules.install("module:orders:1.0.0"), /Cannot select/);
-    await assert.rejects(modules.install("https://external.test/manifest.json"), /Invalid module reference/);
+    await assert.rejects(modules.install("https://external.test/index.json"), /Invalid module reference/);
     // A changed manifest or repository requires fresh confirmation even for the same exact version.
     const initial = versions["1.10.0"];
     versions["1.10.0"] = generation("new/addon/1.10.0");
@@ -97,7 +97,7 @@ test("Modules prepares and persists the highest stable version in configured pre
     assert.deepEqual(attempts.map(result => result.status), ["fulfilled", "rejected"]);
     assert.match(attempts[1].reason.message, /awaiting initialization|selection changed/);
     assert.deepEqual(saved(), { modules: [], pending: ["module:addon:1.10.0"] });
-    assert.ok(fetch.mock.calls.every(call => !call.arguments[0].endsWith("/manifest.json")));
+    assert.ok(fetch.mock.calls.every(call => [first, second].includes(call.arguments[0])));
     assert.equal(modules.getModuleById("addon"), null);
     assert.deepEqual(Object.keys(config.modules), ["orders"]);
 });
@@ -106,7 +106,7 @@ test("Modules requires fresh confirmation when the generation directory or manif
     const saved = useSelection(t);
     const repository = { id: "packages", url: "https://packages.test/index.json" };
     const hash = "a".repeat(64), integrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
-    const current = { baseUrl: `addon/1.0.0.${hash}/`, dependencies: {}, files: [physicalFile("/manifest.json", integrity), physicalFile("/module.zip", integrity)] };
+    const current = { baseUrl: `addon/1.0.0.${hash}/`, dependencies: {}, files: [physicalFile("/index.json", integrity), physicalFile("/module.zip", integrity)] };
     const versions = { "1.0.0": current };
     const fetch = t.mock.method(globalThis, "fetch", async url => {
         assert.equal(url, repository.url);
@@ -118,7 +118,7 @@ test("Modules requires fresh confirmation when the generation directory or manif
     assert.equal(candidate.hash, hash);
     assert.equal(candidate.manifestHash, rawHash(integrity));
 
-    for (const change of [{ baseUrl: `addon/1.0.0.${"b".repeat(64)}/` }, { files: [physicalFile("/manifest.json", "sha256-" + Buffer.alloc(32, 2).toString("base64")), current.files[1]] }]) {
+    for (const change of [{ baseUrl: `addon/1.0.0.${"b".repeat(64)}/` }, { files: [physicalFile("/index.json", "sha256-" + Buffer.alloc(32, 2).toString("base64")), current.files[1]] }]) {
         versions["1.0.0"] = { ...current, ...change };
         await assert.rejects(modules.install(candidate.reference, candidate), /Confirm installation again/);
         assert.throws(saved, SyntaxError);
@@ -152,14 +152,14 @@ test("Modules removes only explicit references and permits removing pending sele
 
 test("Modules inspects only the requested repository descriptor and its indexed dependencies", async t => {
     const repository = { id: "packages", url: "https://packages.test/index.json" };
-    const manifestUrl = "https://packages.test/addon/1.0.0.dev/manifest.json";
+    const manifestUrl = "https://packages.test/addon/1.0.0.dev/index.json";
     const dependencies = { x: "module:x:latest" };
-    const definition = { label: "Add-on", version: "1.0.0", files: [{ path: "/index.js", size: 12 }] };
+    const definition = { label: "Add-on", version: "1.0.0", files: [{ path: "/index.js", size: 12, hash: "a".repeat(64) }] };
     const responses = new Map([
         [repository.url, { modules: { addon: { versions: {
             "1.0.0": generation("addon/1.0.0", dependencies), "2.0.0": generation("addon/2.0.0")
         } } } }],
-        [manifestUrl, { modules: { addon: definition } }]
+        [manifestUrl, { id: "addon", ...definition }]
     ]);
     const fetch = t.mock.method(globalThis, "fetch", async url => {
         assert.ok(responses.has(url), `Unexpected request: ${url}`);
@@ -175,7 +175,7 @@ test("Modules inspects only the requested repository descriptor and its indexed 
     });
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [repository.url, manifestUrl]);
     assert.ok(fetch.mock.calls.every(call => call.arguments[1].signal === request.signal));
-    await assert.rejects(modules.getRepositoryModule("https://external.test/manifest.json"), /Invalid module ID/);
+    await assert.rejects(modules.getRepositoryModule("https://external.test/index.json"), /Invalid module ID/);
     await assert.rejects(modules.getRepositoryModule("addon", { version: "latest" }), /exact stable version/);
 });
 
@@ -212,9 +212,9 @@ test("Modules reads only the selected catalog and retains its configured identit
         id: "shared", position: 1, url: secondUrl, label: "Fresh label", description: "Products", author: "Example",
         website: "https://example.test/", icon: "x-module", tags: ["catalog", "ui"],
         modules: [
-            { id: "xshell", version: "1.0.0", url: secondUrl, manifestUrl: new URL("xshell/1.0.0.dev/manifest.json", secondUrl).href },
-            { id: "orders", version: "1.10.0", url: secondUrl, manifestUrl: new URL("../orders/1.10.0.dev/manifest.json", secondUrl).href },
-            { id: "external", version: "1.0.0", url: secondUrl, manifestUrl: "https://cdn.test/external/1.0.0.dev/manifest.json" },
+            { id: "xshell", version: "1.0.0", url: secondUrl, manifestUrl: new URL("xshell/1.0.0.dev/index.json", secondUrl).href },
+            { id: "orders", version: "1.10.0", url: secondUrl, manifestUrl: new URL("../orders/1.10.0.dev/index.json", secondUrl).href },
+            { id: "external", version: "1.0.0", url: secondUrl, manifestUrl: "https://cdn.test/external/1.0.0.dev/index.json" },
             { id: "preview", version: null, url: secondUrl, manifestUrl: null },
             { id: "broken-link", version: "1.0.0", url: secondUrl, manifestUrl: null }
         ]
@@ -260,16 +260,16 @@ test("Modules rejects unavailable and invalid catalogs and honors repository req
 test("Modules inspects the chosen repository generation without fallback and keeps default precedence", async t => {
     const first = { id: "duplicate", url: "https://first.test/index.json", label: "Preferred" };
     const second = { id: "duplicate", url: "https://second.test/index.json", label: "Secondary at bootstrap" };
-    const firstManifest = new URL("addon/2.0.0.dev/manifest.json", first.url).href;
+    const firstManifest = new URL("addon/2.0.0.dev/index.json", first.url).href;
     const hash = "a".repeat(64), integrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
-    const production = { baseUrl: `addon/1.0.0.${hash}/`, dependencies: {}, files: [physicalFile("/manifest.json", integrity), physicalFile("/module.zip", integrity)] };
-    const secondManifest = new URL(production.baseUrl + "manifest.json", second.url).href;
+    const production = { baseUrl: `addon/1.0.0.${hash}/`, dependencies: {}, files: [physicalFile("/index.json", integrity), physicalFile("/module.zip", integrity)] };
+    const secondManifest = new URL(production.baseUrl + "index.json", second.url).href;
     const responses = new Map([
         [first.url, { modules: { addon: { versions: { "2.0.0": generation("addon/2.0.0") } },
             missing: { versions: { "1.0.0": generation("missing/1.0.0") } } } }],
         [second.url, { id: first.id, label: "Secondary now", modules: { addon: { versions: { "1.0.0": production } } } }],
-        [firstManifest, { modules: { addon: { version: "2.0.0" } } }],
-        [secondManifest, { modules: { addon: { version: "1.0.0", hash, label: "Alternate add-on" } } }]
+        [firstManifest, { id: "addon", version: "2.0.0", files: [] }],
+        [secondManifest, { id: "addon", version: "1.0.0", hash, files: [], label: "Alternate add-on" }]
     ]);
     production.files[0].size = Buffer.byteLength(JSON.stringify(responses.get(secondManifest)));
     const fetch = t.mock.method(globalThis, "fetch", async url => {
@@ -352,10 +352,10 @@ function createServices(options, moduleSelection = null) {
 }
 
 test("framework manifest registers Modules declaratively without service options", async () => {
-    const source = await readFile(new URL("manifest.jsonc", frameworkUrl), "utf8");
+    const source = await readFile(new URL("index.jsonc", frameworkUrl), "utf8");
 
     assert.match(source, /"modules"\s*:\s*\{\s*"contract"\s*:\s*"modules",\s*"implementation"\s*:\s*"\/services\/modules\.js",\s*"lifetime"\s*:\s*"singleton"\s*\}/s);
-    assert.equal((source.match(/"modules"\s*:/g) ?? []).length, 2);
+    assert.equal((source.match(/"modules"\s*:/g) ?? []).length, 1);
 });
 
 test("Services resolves Modules lazily as one injected singleton", async () => {

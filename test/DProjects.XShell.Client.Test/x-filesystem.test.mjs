@@ -1315,7 +1315,7 @@ test("direct filesystem construction validates structured provider options", () 
 
 test("x-filesystem manifest uses the providers directory for instance implementations", () => {
     // Keep authored provider implementations separate from Services and give HTTP variants their scheme defaults.
-    const manifest = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/manifest.jsonc", import.meta.url), "utf8");
+    const manifest = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/index.jsonc", import.meta.url), "utf8");
     assert.match(manifest, /"implementation"\s*:\s*"\/providers\/filesystem-mem\.js"/);
     assert.match(manifest, /"implementation"\s*:\s*"\/providers\/filesystem-http\.js"/);
     assert.match(manifest, /"http"\s*:\s*\{[^\r\n]*"options"\s*:\s*\{\s*"scheme"\s*:\s*"http"\s*\}/);
@@ -1464,7 +1464,7 @@ test("context-menu Open is independent from explicit Commands and is not duplica
 
 test("the explorer offers Encrypt for each image type the viewer can reopen", () => {
     // Use the authored options to verify real menu selection for plain and encrypted images.
-    const manifestUrl = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/manifest.jsonc", import.meta.url);
+    const manifestUrl = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/index.jsonc", import.meta.url);
     const {options} = JSON5.parse(readFileSync(manifestUrl, "utf8")).xshell.services.filesystems;
     const {state, controller} = createController(options);
     const select = path => {

@@ -1,18 +1,14 @@
 {
-    //"$schema": "../../xshell/schemas/config.schema.json",
 
     // module
-    "modules": {
-        "x": {
-            "label": "X module",
-            "description": "Lorem ipsum",
-            "version": "0.9.0",
-            "copyright": "",
-            "icon": ""
-        }
-    },
+    "id": "x",
+    "label": "X module",
+    "description": "Lorem ipsum",
+    "version": "0.9.0",
+    "copyright": "",
+    "icon": "",
 
-    // resolver
+    // xshell
     "xshell": {
         
         // services

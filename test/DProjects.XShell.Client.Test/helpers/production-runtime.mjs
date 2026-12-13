@@ -96,7 +96,7 @@ function staticServer(repositoryOnly) {
         try {
             let file;
             if (publishedResources.has(path) ||
-                /^\/repository\/(?:index\.json|[a-z][a-z0-9-]*\/(?:index\.json|[a-zA-Z0-9.+-]+\/(?:manifest\.json|module\.zip)))$/.test(path)) {
+                /^\/repository\/(?:index\.json|[a-z][a-z0-9-]*\/(?:index\.json|[a-zA-Z0-9.+-]+\/(?:index\.json|module\.zip)))$/.test(path)) {
                 if (repositoryOnly || site.name !== "cross") file = publishedResources.get(path) ?? join(repository, path.slice("/repository/".length));
             } else if (!repositoryOnly && (site.prefix === "" || path.startsWith(site.prefix + "/"))) {
                 const relative = path.slice(site.prefix.length);
@@ -173,18 +173,19 @@ async function verifyRepository() {
             files: entry.files.filter(file => file.path !== "/module.zip").map(({path}) => ({ path, size: null, hash: null })) });
         assert.deepEqual(Object.entries(dev[module.Version].dependencies), dependencies);
         const directory = join(repository, id, `${module.Version}.${hash}`);
-        const manifestPath = join(directory, "manifest.json");
+        const manifestPath = join(directory, "index.json");
         const archivePath = join(directory, "module.zip");
         files.push(manifestPath, archivePath);
         const manifestBytes = await readFile(manifestPath);
         const archive = await readFile(archivePath);
         assert.deepEqual(Object.keys(entry), ["baseUrl", "dependencies", "files"]);
-        assert.deepEqual(physicalFile(entry, "/manifest.json"), fileMetadata("/manifest.json", manifestBytes));
+        assert.deepEqual(physicalFile(entry, "/index.json"), fileMetadata("/index.json", manifestBytes));
         const manifest = JSON.parse(manifestBytes);
-        const owner = id === "xshell" ? manifest.xshell : manifest.modules[id];
+        const owner = manifest;
+        assert.equal(owner.id, id);
         const published = new Set(owner.package?.publish ?? []);
-        assert.deepEqual(entry.files.map(file => file.path), ["/manifest.json", "/module.zip", ...published].sort());
-        const layout = new Set(["manifest.json", "module.zip"]);
+        assert.deepEqual(entry.files.map(file => file.path), ["/index.json", "/module.zip", ...published].sort());
+        const layout = new Set(["index.json", "module.zip"]);
         for (const path of published) {
             const segments = path.slice(1).split("/");
             for (let count = 1; count <= segments.length; count++) layout.add(segments.slice(0, count).join("/"));
@@ -198,7 +199,7 @@ async function verifyRepository() {
         assert.equal(owner.assets?.url, undefined);
         assert.equal(owner.assets?.integrity, undefined);
         assert.equal(owner.assets?.hash, undefined);
-        if (id === "xshell") assert.equal(owner.assets.basePath, "app:/_assets");
+        if (id === "xshell") assert.equal(owner.xshell.assets.basePath, "app:/_assets");
         else assert.equal(owner.assets, undefined);
         assert.deepEqual(physicalFile(entry, "/module.zip"), fileMetadata("/module.zip", archive));
         assert.deepEqual(Object.entries(owner.dependencies ?? {}), dependencies);
@@ -1781,7 +1782,7 @@ async function runHostedCookbook({packed = false} = {}) {
                 assert.equal(new URL(chart.configUrl).origin, productionOrigin);
                 assert.match(chart.hash, /^[0-9a-f]{64}$/);
                 assert.match(chart.assets.hash, /^[0-9a-f]{64}$/);
-                const manifestPath = join(directory, "x-demo", "manifest.jsonc");
+                const manifestPath = join(directory, "x-demo", "index.jsonc");
                 const authored = await readFile(manifestPath, "utf8");
                 const label = "Reloaded Development Cookbook";
                 assert.ok(authored.includes(JSON.stringify(root.label)));
@@ -2500,10 +2501,10 @@ async function verifyBootstrapIntegrity(packages, firefox = false) {
     const assertRejected = (page, since, sinceEvent = 0) => {
         // Check the failed startup for both server traffic and Chromium's browser-level request events.
         const traffic = requests.slice(since);
-        assert.ok(!traffic.some(({url}) => new URL(url).pathname.endsWith("/manifest.json")),
+        assert.ok(!traffic.some(({url}) => /\/[^/]+\/\d+\.\d+\.\d+[^/]*\/index\.json$/.test(new URL(url).pathname)),
             "A module manifest was requested after rejecting the Bootstrap.");
         assert.ok(!page.events?.slice(sinceEvent).some(({method, params}) => method === "Network.requestWillBeSent" &&
-            new URL(params.request.url).pathname.endsWith("/manifest.json")));
+            /\/[^/]+\/\d+\.\d+\.\d+[^/]*\/index\.json$/.test(new URL(params.request.url).pathname)));
     };
     const assertFreshStartup = async (label, mount, scriptUrl) => {
         // With no-store responses, an independent import would send another script request in the same document.
@@ -2573,7 +2574,7 @@ async function verifyManifestIntegrity(packages) {
     const originalCatalog = await readFile(catalogPath);
     const updateDigest = (id, digest, size) => {
         const catalog = JSON.parse(originalCatalog);
-        const file = physicalFile(catalog.modules[id].versions[packages.get(id).version], "/manifest.json");
+        const file = physicalFile(catalog.modules[id].versions[packages.get(id).version], "/index.json");
         file.hash = rawHash(digest);
         if (size !== undefined) file.size = size;
         return writeFile(catalogPath, JSON.stringify(catalog));
@@ -2581,10 +2582,10 @@ async function verifyManifestIntegrity(packages) {
     const wrongDigest = sri("different manifest bytes");
     const optionalId = "x-test", optional = packages.get(optionalId);
     const optionalBase = "/repository/" + optional.entry.baseUrl;
-    const optionalUrl = optionalBase + "manifest.json";
+    const optionalUrl = optionalBase + "index.json";
     const alternatePath = join(repository, optionalId, "index.json");
     const writeAlternate = integrity => writeFile(alternatePath, JSON.stringify({ modules: { [optionalId]: { versions: {
-        [optional.version]: { ...optional.entry, baseUrl: optionalBase, files: optional.entry.files.map(file => file.path === "/manifest.json" ? { ...file, hash: rawHash(integrity) } : file) }
+        [optional.version]: { ...optional.entry, baseUrl: optionalBase, files: optional.entry.files.map(file => file.path === "/index.json" ? { ...file, hash: rawHash(integrity) } : file) }
     } } } }));
     const htmlPath = join(workspace, "prefix", "index.html"), html = await readFile(htmlPath, "utf8");
     try {
@@ -2607,13 +2608,13 @@ async function verifyManifestIntegrity(packages) {
             assert.equal(countDownloads(app + optionalUrl), before + 1, "Inspection did not reuse the fresh HTTP cache entry");
             const rejected = options => page.evaluate(`${inspect(options)}.then(
                 result => ({definition:result.definition}), error => ({message:error.message, cause:error.cause?.name}))`);
-            const failure = {message: `Cannot fetch manifest: ${optionalId}@${version} (${app + optionalUrl})`, cause: "TypeError"};
+            const failure = {message: `Cannot fetch module index: ${optionalId}@${version} (${app + optionalUrl})`, cause: "TypeError"};
             assert.deepEqual(await rejected({version, repositoryPosition: 1}), failure);
             assert.equal(countDownloads(app + optionalUrl), before + 1, "The mismatched digest should be checked against the cached response");
 
             // Change the preferred catalog's digest while leaving a valid alternative available.
             await updateDigest(optionalId, wrongDigest);
-            await writeAlternate("sha256-" + Buffer.from(physicalFile(optional.entry, "/manifest.json").hash, "hex").toString("base64"));
+            await writeAlternate("sha256-" + Buffer.from(physicalFile(optional.entry, "/index.json").hash, "hex").toString("base64"));
             assert.deepEqual(await rejected({version}), failure);
             assert.equal(await page.evaluate(`${inspect({version, repositoryPosition: 1})}.then(result => result.definition.version)`), version);
             assert.equal(countDownloads(app + optionalUrl), before + 1);
@@ -2633,7 +2634,7 @@ async function verifyManifestIntegrity(packages) {
             site = cross ? {name: "cross", prefix: ""} : {name: "prefix", prefix: "/apps/demo"};
             const {entry, manifestPath, version} = packages.get(id);
             const original = await readFile(manifestPath);
-            const manifestUrl = `${cross ? origin(repoServer) : app}/repository/${entry.baseUrl}manifest.json`;
+            const manifestUrl = `${cross ? origin(repoServer) : app}/repository/${entry.baseUrl}index.json`;
             const navigation = app + site.prefix + `/?integrity-test=${name}`;
             const downloads = countDownloads(manifestUrl);
             const events = page.events.length;
@@ -2642,8 +2643,8 @@ async function verifyManifestIntegrity(packages) {
                 else if (name === "digest") await updateDigest(id, wrongDigest);
                 else {
                     const manifest = JSON.parse(original);
-                    if (name === "semantic") manifest.modules[id].version = "99.0.0";
-                    else manifest.modules[id].label += " (changed)";
+                    if (name === "semantic") manifest.version = "99.0.0";
+                    else manifest.label += " (changed)";
                     const bytes = JSON.stringify(manifest);
                     await writeFile(manifestPath, bytes);
                     if (name === "semantic") await updateDigest(id, sri(bytes), Buffer.byteLength(bytes));
@@ -2651,7 +2652,7 @@ async function verifyManifestIntegrity(packages) {
                 await page.send("Page.navigate", {url: navigation});
                 await waitFor(page, `location.href === ${JSON.stringify(navigation)} &&
                     document.querySelector("main h1")?.textContent === "Application failed to start"`, `Bootstrap accepted ${name} fixture`);
-                const message = name === "semantic" ? `Invalid manifest: ${manifestUrl}` : `Cannot fetch manifest: ${id}@${version} (${manifestUrl})`;
+                const message = name === "semantic" ? `Module index identity or version does not match the repository selection: ${manifestUrl}` : `Cannot fetch module index: ${id}@${version} (${manifestUrl})`;
                 assert.equal(await page.evaluate('document.querySelector("main pre").textContent'), message);
                 assert.equal(countDownloads(manifestUrl), downloads + 1, `${name} scenario retried or skipped the manifest`);
                 if (id === "xshell") {
@@ -2683,7 +2684,7 @@ async function verifyZipIntegrity(packages) {
     const app = localhostOrigin(appServer), base = app + "/apps/demo/";
     const cacheName = "xshell-sw-verified-packages-apps-demo";
     const framework = packages.get("xshell"), root = packages.get("x-demo"), alternate = packages.get("x-chart");
-    const archiveUrl = (origin, info) => new URL("module.zip", `${origin}/repository/${info.entry.baseUrl}manifest.json`).href;
+    const archiveUrl = (origin, info) => new URL("module.zip", `${origin}/repository/${info.entry.baseUrl}index.json`).href;
     const asset = (mount, id, info, path) => `${mount}_assets/${id}/${info.version}.${info.hash}/${path}`;
     const status = (page, url) => page.evaluate(`fetch(${JSON.stringify(url)}).then(response => response.status)`);
     const rootZip = archiveUrl(app, root), frameworkZip = archiveUrl(app, framework);
@@ -2912,7 +2913,7 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
             assert.equal(definition.assets.path, assets(id, info).slice(prefix.length));
             assert.equal(definition.assets.url, zipUrl(id, info));
             assert.equal(definition.assets.hash, info.zipHash);
-            assert.equal(definition.configUrl, `${packageOrigin}/repository/${info.entry.baseUrl}manifest.json`);
+            assert.equal(definition.configUrl, `${packageOrigin}/repository/${info.entry.baseUrl}index.json`);
             assert.ok(countDownloads(definition.configUrl), definition.configUrl);
             assert.equal(countDownloads(`${packageOrigin}/repository/${id}/index.json`), 0, id);
             const mapping = config.xshell.serviceWorker.mappings.find(rule => rule.name === id);
@@ -2974,9 +2975,9 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
             await writeFile(join(copy, unicodeFile), "UTF-8 package resource");
             await writeFile(join(copy, "empty.txt"), "");
             const compiledPath = "pages/02-pages/02-html-page.js";
-            const sourceManifest = join(copy, "manifest.jsonc");
+            const sourceManifest = join(copy, "index.jsonc");
             const changedManifest = JSON.parse((await readFile(sourceManifest, "utf8")).replace(/^\s*\/\/[^\r\n]*/gm, ""));
-            changedManifest.modules["x-demo"].package = {publish: ["/" + compiledPath, "/empty.txt"]};
+            changedManifest.package = {publish: ["/" + compiledPath, "/empty.txt"]};
             await writeFile(sourceManifest, JSON.stringify(changedManifest));
             await pack(copy, "--keep-generations");
             const updated = (await readJson(join(repository, "index.json"))).modules["x-demo"].versions[first.version];
@@ -3111,10 +3112,10 @@ async function verifyConcurrentProfiles(packages) {
     const base = localhostOrigin(appServer);
     const root = join(workspace, "profile-composition", "x-demo");
     await cp(join(resources, "x-demo"), root, {recursive:true});
-    const manifest = join(root, "manifest.jsonc");
+    const manifest = join(root, "index.jsonc");
     const rootDefinition = JSON.parse((await readFile(manifest, "utf8")).replace(/^\s*\/\/[^\r\n]*/gm, ""));
-    delete rootDefinition.modules["x-demo"].dependencies["x-logs"];
-    delete rootDefinition.modules["x-demo"].dependencies["xshell-docs"];
+    delete rootDefinition.dependencies["x-logs"];
+    delete rootDefinition.dependencies["xshell-docs"];
     delete rootDefinition.xshell.services.logger;
     delete rootDefinition.xshell.services.logReader;
     await writeFile(manifest, JSON.stringify(rootDefinition));
@@ -3123,7 +3124,7 @@ async function verifyConcurrentProfiles(packages) {
     // Publish a second compatible x-logs version so both generations are live under one Service Worker.
     const logs = join(workspace, "profile-composition", "x-logs");
     await cp(join(resources, "x-logs"), logs, {recursive:true});
-    const logManifest = join(logs, "manifest.jsonc"), older = packages.get("x-logs").version;
+    const logManifest = join(logs, "index.jsonc"), older = packages.get("x-logs").version;
     const newer = older.replace(/\d+$/, value => String(Number(value) + 1));
     await writeFile(logManifest, (await readFile(logManifest, "utf8")).replace(`"version": "${older}"`, `"version": "${newer}"`));
     await pack(logs);

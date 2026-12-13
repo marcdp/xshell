@@ -1,21 +1,19 @@
 {
     // module
-    "modules": {
-        "x-filesystem": {
-            "label": "x-filesystem",
-            "version": "0.9.0",
-            "tags": ["filesystem", "files", "storage"],
-            "icon": "",
-            "copyright": "",
-            "dependencies": {
-                "x": "module:x:latest"
-            }
-        }
+    "id": "x-filesystem",
+    "label": "x-filesystem",
+    "version": "0.9.0",
+    "tags": ["filesystem", "files", "storage"],
+    "icon": "",
+    "copyright": "",
+    "dependencies": {
+        "x": "module:x:latest"
     },
 
+    // xshell
     "xshell": {
 
-        // XShell specific configuration for the x-filesystem module
+        // services
         "services": {
             "menus": {
                 "options": {

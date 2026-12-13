@@ -10,9 +10,9 @@ repositoryValidator.addSchema(ContractSchema, ContractSchema.$id);
 
 const developmentFile = path => ({ path, size: null, hash: null });
 const productionFile = path => ({ path, size: 13, hash: "a".repeat(64) });
-const manifest = { baseUrl: "x/0.9.0.dev/", dependencies: {}, files: [developmentFile("/manifest.json")] };
+const manifest = { baseUrl: "x/0.9.0.dev/", dependencies: {}, files: [developmentFile("/index.json")] };
 const production = { ...manifest, baseUrl: `x/0.9.0.${"a".repeat(64)}/`,
-    files: [productionFile("/manifest.json"), productionFile("/module.zip"), productionFile("/scripts/start here.js")] };
+    files: [productionFile("/index.json"), productionFile("/module.zip"), productionFile("/scripts/start here.js")] };
 const catalog = (entry = manifest, version = "0.9.0") => ({ modules: { x: { versions: { [version]: entry } } } });
 
 test("repository schema accepts minimal catalogs, complete metadata and empty catalogs", () => {
@@ -70,7 +70,7 @@ test("repository schema requires the generated files and Production size and SHA
         catalog({ ...production, files: [] }),
         catalog({ ...production, files: production.files.slice(0, 1) }),
         catalog({ ...manifest, files: [...manifest.files, developmentFile("/module.zip")] }),
-        catalog({ ...manifest, files: [productionFile("/manifest.json")] }),
+        catalog({ ...manifest, files: [productionFile("/index.json")] }),
         indexWithFile(developmentFile("/start.js")),
         ...[null, -1, 0.5, 9007199254740992, "12"].map(size =>
             indexWithFile({ ...productionFile("/start.js"), size })),
@@ -78,7 +78,7 @@ test("repository schema requires the generated files and Production size and SHA
             indexWithFile({ ...productionFile("/start.js"), hash })),
         indexWithFile({ path: "/start.js", hash: "a".repeat(64) }),
         indexWithFile({ ...productionFile("/start.js"), resource: {} }),
-        catalog({ ...manifest, published: { "/manifest.json": null } })
+        catalog({ ...manifest, published: { "/index.json": null } })
     ]) {
         assert.equal(repositoryValidator.validate(index).valid, false, JSON.stringify(index));
     }
@@ -89,7 +89,7 @@ test("repository schema rejects malformed identities, versions and entries", () 
     for (const index of [
         ...["v1.0.0", "1.0", "01.0.0", "1.0.0-01", "1.0.0-rc..1", "1.0.0+build..1", "1.0.0+"].map(version => catalog(manifest, version)),
         catalog(null), catalog({}), catalog({ ...manifest, baseUrl: 1 }), catalog({ ...manifest, baseUrl: "" }), catalog({ ...manifest, baseUrl: "bad url" }),
-        catalog({ url: "x/manifest.json", hash: "dev", dependencies: {} }), catalog({ baseUrl: manifest.baseUrl, dependencies: {} }),
+        catalog({ url: "x/index.json", hash: "dev", dependencies: {} }), catalog({ baseUrl: manifest.baseUrl, dependencies: {} }),
         catalog({ ...manifest, baseUrl: "x/0.9.0.dev/?bad" }), catalog({ ...manifest, baseUrl: "x/0.9.0.dev" }), catalog({ ...manifest, dependencies: [] }),
         ...["a".repeat(16), "a".repeat(63), "a".repeat(65), "A".repeat(64), "g".repeat(64)].map(hash => catalog({ ...production, baseUrl: `x/0.9.0.${hash}/` })),
         catalog({ ...manifest, dependencies: { "X-tools": "module:x-tools:latest" } }),

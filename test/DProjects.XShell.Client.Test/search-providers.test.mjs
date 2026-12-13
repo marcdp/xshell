@@ -43,7 +43,7 @@ test("module manifests resolve Search providers through the standard providers d
         ["x-store", ["search-stores.js"]]
     ]) {
         const moduleRoot = new URL(`../../src/DProjects.XShell/Resources/DProjects.XShell/${moduleName}/`, import.meta.url);
-        const manifest = readFileSync(new URL("manifest.jsonc", moduleRoot), "utf8");
+        const manifest = readFileSync(new URL("index.jsonc", moduleRoot), "utf8");
         const implementations = [...manifest.matchAll(/"implementation"\s*:\s*"\/providers\/(search-[^"]+\.js)"/g)].map(match => match[1]);
         assert.deepEqual(implementations, expected);
         for (const implementation of implementations) assert.equal(existsSync(new URL(`providers/${implementation}`, moduleRoot)), true, implementation);
@@ -53,7 +53,7 @@ test("module manifests resolve Search providers through the standard providers d
 
 test("Store expressions discover collections from the configured sources without reading documents", async t => {
     // Exercise the authored prefix, explicit selection, and collection navigation through Search.
-    const manifestPath = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-store/manifest.jsonc", import.meta.url);
+    const manifestPath = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-store/index.jsonc", import.meta.url);
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8").replace(/^\s*\/\/.*$/gm, ""));
     const {providers} = manifest.xshell.services.search.options;
     const list = t.mock.fn();
@@ -94,7 +94,7 @@ test("Stores provider encodes collection coordinates and aborts before opening t
 
 test("bundled prefixes select their configured providers and discover Commands and Queries without executing them", async t => {
     // Use the authored provider IDs, modes, and aliases end to end.
-    const manifestPath = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x/manifest.jsonc", import.meta.url);
+    const manifestPath = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x/index.jsonc", import.meta.url);
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8").replace(/^\s*\/\/.*$/gm, ""));
     const {providers} = manifest.xshell.services.search.options;
     const list = ({query}) => query ? [{id: "customers"}] : [{id: "products"}, {id: "customers"}];

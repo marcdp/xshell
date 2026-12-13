@@ -1,15 +1,14 @@
 {
-    "modules": {
-        "x-vault": {
-            "label": "X Vault",
-            "version": "0.9.0",
-            "icon": "x-key",
-            "copyright": "",
-            "dependencies": {
-                "x-filesystem": "module:x-filesystem:latest"
-            }
-        }
+    "id": "x-vault",
+    "label": "X Vault",
+    "version": "0.9.0",
+    "icon": "x-key",
+    "copyright": "",
+    "dependencies": {
+        "x-filesystem": "module:x-filesystem:latest"
     },
+
+    // xshell
     "xshell": {
         "services": {
             "xvault": {

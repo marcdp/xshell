@@ -106,7 +106,7 @@ test("module controller startup can read global menus and register a source befo
 test("manifests extend nested named definitions and Areas contextualize reusable slots independently", () => {
     const framework = { name: "xshell", manifest: { xshell: { resolver: { esm: { xshell: { src: "/xshell.js" } } } } } };
     const contribution = (name, definitions, dependencies = {}) => {
-        const module = { name, dependencies, assetsPath: "/_assets/" + name, manifestUrl: "https://example.test/" + name + "/manifest.json" };
+        const module = { name, dependencies, assetsPath: "/_assets/" + name, manifestUrl: "https://example.test/" + name + "/index.json" };
         module.manifest = normalizeManifest({ modules: { [name]: {} }, xshell: { services: { menus: { options: { definitions } } } } }, module);
         return module;
     };

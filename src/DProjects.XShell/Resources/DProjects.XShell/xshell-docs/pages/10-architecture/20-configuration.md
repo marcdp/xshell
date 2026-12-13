@@ -26,38 +26,19 @@ inventory still describes canonical module resources.
 
 ## Authored manifests and indexes
 
-Module specifications are normally authored as `manifest.jsonc`. A representative root definition is:
+Module indexes are normally authored as `index.jsonc`. The selected root uses the same contract as every module.
 
 ```jsonc
 {
-    "modules": {
-        "shop": {
-            "label": "Shop",
-            "version": "1.0.0",
-            "copyright": "",
-            "icon": "",
-            "dependencies": {
-                "xshell": "module:xshell:^1.0.0",
-                "x": "module:x:latest"
-            }
-        }
-    },
-    "xshell": {
-        "services": {
-            "areas": {
-                "options": {
-                    "default": "shop",
-                    "definitions": {
-                        "shop": { "prefix": "shop", "routes": { "/orders/{id}": "/pages/order.js" } }
-                    }
-                }
-            }
-        }
-    }
+    "id": "orders",
+    "label": "Orders",
+    "version": "1.0.0",
+    "dependencies": { "xshell": "module:xshell:latest" },
+    "xshell": { "services": {} }
 }
 ```
 
-A module manifest may contribute its local module definition and other effective sections such as `xshell`. `RepositoryIndexBuilder` copies the local
+A module index owns its module definition and may contribute shared `xshell` settings. `RepositoryIndexBuilder` copies the root
 definition's `dependencies` into the version entry in the repository index. Browser discovery follows those dependencies; it does not scan
 downloaded manifests for `configUrl` references.
 
@@ -67,8 +48,8 @@ available throughout the application. Declare routes under `xshell.services.area
 Page target values before merging contributions to the same Area. The literal route keys follow [generic precedence](#merge-and-precedence),
 so a later value replaces the same key in place. See [Areas and Menus](../30-subsystems/10-areas.md#menus-and-home).
 
-The selected module manifest is the `manifest.json` URL recorded by its chosen version entry in the repository index. `DevRepositoryMiddleware` can generate that strict
-JSON response from either an authored `manifest.json` or `manifest.jsonc` file.
+The selected module index is the `index.json` URL recorded by its chosen version entry in the repository index. `DevRepositoryMiddleware` can generate that strict
+JSON response from either an authored `index.json` or `index.jsonc` file.
 
 ## Framework descriptor metadata
 
@@ -131,7 +112,7 @@ For example:
     "x": {
       "label": "X",
       "version": "1.2.3",
-      "configUrl": "https://repo.example/x/1.2.3.dev/manifest.json",
+      "configUrl": "https://repo.example/x/1.2.3.dev/index.json",
       "assets": {
         "url": "https://repo.example/x/1.2.3.dev/",
         "path": "/_assets/x/1.2.3.dev"

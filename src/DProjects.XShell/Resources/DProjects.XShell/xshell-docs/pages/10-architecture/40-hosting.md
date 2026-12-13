@@ -72,7 +72,7 @@ above. The repository serves the self-contained framework Bootstrap.
 ## Static production hosting
 
 For the repository-owned physical asset contract, regenerate legacy packages into a fresh destination and publish them at a new repository URL.
-Deploy stable host Bootstrap 4, the matching framework, and the host worker together. Reload open application tabs after the worker activates.
+Deploy stable host Bootstrap 5, the matching framework, and the host worker together. Reload open application tabs after the worker activates.
 See [repository migration](50-packaging.md#migrating-an-existing-repository) and [mapping persistence](110-service-worker.md#mapping-persistence).
 
 From the repository root, build the local production repository and copy the existing host assets.
@@ -150,13 +150,13 @@ move repository metadata from the middleware's `options` into that file. Pack us
 The dynamic handler generates:
 
 - the repository index at `index.json` relative to the mount;
-- strict-JSON `manifest.json` or `manifest.jsonc` responses enriched with generated file inventories; and
+- strict-JSON module `index.json` responses enriched with generated file inventories; and
 - versioned resource URLs under `<module-id>/<version>.dev/...`, translated to the current physical module directory.
 
 The repository index lists each discoverable module's authored version and direct dependencies. Its version entry uses the hash value
-`dev` and the relative URL `<module-id>/<version>.dev/manifest.json`. Middleware can generate that strict JSON response from an authored JSONC file.
+`dev` and the relative URL `<module-id>/<version>.dev/index.json`. Middleware generates that strict JSON response from the immediate module source directory. Nested resource indexes are served as files.
 
-Development requests reject traversal, ambiguous `manifest.json`/`manifest.jsonc` sources, version mismatches, and links that escape the configured
+Development requests reject traversal, ambiguous `index.json`/`index.jsonc` sources, version mismatches, and links that escape the configured
 resource root. `DevRepositoryMiddleware` delegates ordinary files internally to the shared ASP.NET Core static file pipeline and applies no-cache
 headers to served and generated resources. One middleware declaration serves the entire development repository.
 

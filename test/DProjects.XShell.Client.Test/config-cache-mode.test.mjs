@@ -25,7 +25,7 @@ function effectiveConfig() {
                 }
             },
             ui: { layouts: {}, components: {} },
-            configUrl: "https://example.test/xshell/manifest.json",
+            configUrl: "https://example.test/xshell/index.json",
             serviceWorker: { mappings: [] },
             files: []
         }

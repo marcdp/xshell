@@ -273,7 +273,7 @@ test("Preferences contract validates and the framework manifest registers the se
     assert.equal(result.valid, true, JSON.stringify(result.errors, null, 2));
     assert.deepEqual(Object.keys(contract.events["preferences:changed"].detail), ["name", "action"]);
     assert.deepEqual(contract.events["preferences:changed"].detail.action.schema.enum, ["added", "updated", "removed"]);
-    const manifest = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/manifest.jsonc", import.meta.url), "utf8");
+    const manifest = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/index.jsonc", import.meta.url), "utf8");
     assert.match(manifest, /"preferences"\s*:\s*\{\s*"contract"\s*:\s*"preferences",\s*"implementation"\s*:\s*"\/services\/preferences\/preferences\.js"/u);
     assert.deepEqual(Preferences.optionsSchema, {
         type:"object", properties:{page:{anyOf:[{type:"string"}, {type:"null"}]}}, additionalProperties:false

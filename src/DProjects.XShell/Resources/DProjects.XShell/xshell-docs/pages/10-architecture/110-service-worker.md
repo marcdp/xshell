@@ -86,7 +86,7 @@ names prevent accidental collisions between path-hosted XShell applications but 
 change selects a different database, with no migration from the previous name.
 
 Bootstrap sends `registerMappings`; the worker durably merges the complete registration batch before replying with `registered`. Inventory discovery
-does not require worker mappings: development and published runtime descriptors already contain `modules.<localId>.files` or `xshell.files`.
+does not require worker mappings: Development and published module indexes already contain root-level `files`.
 Bootstrap normalizes those embedded package-relative paths while preparing each descriptor, before Service Worker registration, and later uses them
 to generate resolver rules.
 

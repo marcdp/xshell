@@ -10,7 +10,7 @@ namespace DProjects.XShell.Services.Compilation {
             ArgumentNullException.ThrowIfNull(js);
 
             // resolve the resource render engine from static metadata or its module default
-            var moduleConfig = context.Config.Modules[context.ModuleId];
+            var moduleConfig = context.Config;
             var isComponent = context.RelativePath.StartsWith("/components/", StringComparison.OrdinalIgnoreCase);
             var isPage = context.RelativePath.StartsWith("/pages/", StringComparison.OrdinalIgnoreCase);
             var defaultRenderEngine = isComponent ? moduleConfig.Defaults.Component.RenderEngine

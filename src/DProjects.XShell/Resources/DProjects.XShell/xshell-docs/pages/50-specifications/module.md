@@ -1,54 +1,48 @@
 # Module Configuration Specification
 
-A normal module is authored in `manifest.json` or, preferably, `manifest.jsonc`, with its local definition under `modules.<id>`. The active browser
-selects that document through repository metadata rather than discovering it through another manifest.
+Every module, including XShell, owns a module index. Author it as strict `index.json` or JSONC `index.jsonc`. Development and Production
+both serve the selected generation's strict `index.json`. The repository catalog locates and verifies that file.
 
 ## Module identity
 
-A module id is a case-sensitive canonical identifier matching:
-
-```regex
-^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$
-```
-
-It begins with a lowercase ASCII letter and otherwise uses lowercase letters, decimal digits, and nonrepeating, nonterminal hyphens. `xshell` is
-reserved for the framework. Development index generation also requires a normal module id to equal its immediate directory name.
-
-Do not duplicate identity in `name`, `id`, or `moduleId`; the `modules` property key is authoritative.
+The root `id` is case-sensitive and matches `^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`. The reserved `xshell` ID identifies the framework and uses
+the `xshell/` source directory. Development requires the ID to match the immediate module directory. Pack may build an ordinary module from
+a source directory with a different name.
 
 ## Authored local definition
 
 ```jsonc
 {
-    "modules": {
-        "orders": {
-            "label": "Orders",
-            "version": "1.2.3",
-            "copyright": "",
-            "icon": "",
-            "tags": ["business", "order-management"],
-            "requires": ["toast"],
-            "dependencies": {
-                "xshell": "module:xshell:^1.0.0",
-                "x": "module:x:latest"
-            }
-        }
+    "id": "orders",
+    "label": "Orders",
+    "version": "1.2.3",
+    "copyright": "",
+    "icon": "",
+    "tags": ["business", "order-management"],
+    "requires": ["toast"],
+    "dependencies": {
+        "xshell": "module:xshell:^1.0.0",
+        "x": "module:x:latest"
     }
 }
 ```
+
+The root holds the module's metadata, parameters, defaults, dependencies and packaging instructions. The optional `xshell` object contributes
+shared framework settings such as services, resolvers, menus and UI. Top-level `modules` and `app` are rejected. Shared settings cannot declare
+framework-owned metadata. Bootstrap assigns the owning definition to `config.modules[id]` and generates `config.app` separately.
 
 The `defaults` object, its `component` and `page` groups, and the engine names within each group are optional in authored and published manifests.
 For example, `"defaults": { "component": { "renderEngine": "none" } }` overrides only the Component render engine.
 
 The selected Module generation owns its entire `modules.<id>.defaults` object. Other Modules, including the application root, cannot contribute
-values to it. After composition, bootstrap restores the owning value and fills each omitted `renderEngine` with `x` and each omitted
+values to it. Bootstrap assigns the owning value and fills each omitted `renderEngine` with `x` and each omitted
 `stateEngine` with `proxy`. Effective configuration requires both engines for each group and validates explicit values.
 
 For each engine, a definition-based resource's `meta.renderEngine` or `meta.stateEngine` overrides the corresponding Module value, which in turn
 takes precedence over the framework convention. Development and Pack compile with the same render engine precedence, so a consuming application
 cannot change the engine a resource was compiled for.
 
-`ModuleManifest` identifies the local definition and validates its version. The index builder copies `dependencies` into the generated repository index.
+`ModuleIndex` reads the owning definition and validates its version. The index builder copies `dependencies` into the generated repository index.
 The browser resolves those index dependencies recursively. A dependency key is the expected module id and its value is a
 `module:<id>:<requirement>` reference.
 
@@ -56,45 +50,38 @@ The browser supports exact stable versions, `latest`, and fully specified caret 
 version grammar for manifest versions, including prerelease and build metadata, but the browser selector only selects plain stable
 `major.minor.patch` version keys.
 
-Pack preserves authored `modules.<id>.configUrl` values on configuration contributions. Pack discovers sources by manifest location. The browser
-discovers dependencies from version entries in repository indexes.
+Pack identifies module sources by directory context and the explicit index identity. Bootstrap generates `configUrl` from the selected repository generation.
 
 ## Package publication
 
-The repository catalog advertises these files alongside the automatic `/manifest.json` and Production `/module.zip` entries. Its physical `files[]` inventory reuses the canonical resource sizes and hexadecimal hashes in Production. Development records
+The repository catalog advertises these files alongside the automatic `/index.json` and Production `/module.zip` entries. Its physical `files[]` inventory reuses the canonical resource sizes and hexadecimal hashes in Production. Development records
 null sizes and hashes in the repository catalog. The manifest inventory retains its required size and hash values. Use decoded path names with exact case. The path validator rejects
 percent-encoded octets. See [Repository index schemas](index.md#repository-index-schemas).
 
-The owning local module definition and the XShell framework definition use the same optional `package.publish` contract.
-Module references, framework contributions from ordinary modules, and top-level manifest fields cannot declare package settings.
+Ordinary modules and the framework declare the same optional root-level `package.publish` contract.
 
 ```jsonc
 {
-    "modules": {
-        "orders": {
-            "version": "1.2.3",
-            "package": { "publish": ["/initialize.js", "/images/logo.svg"] }
-        }
-    }
+    "id": "orders",
+    "version": "1.2.3",
+    "package": { "publish": ["/initialize.js", "/images/logo.svg"] }
 }
 ```
 
 ```jsonc
 {
-    "xshell": {
-        "version": "0.9.0",
-        "package": { "publish": ["/bootstrap.js", "/sw.js"] }
-    }
+    "id": "xshell",
+    "version": "0.9.0",
+    "package": { "publish": ["/bootstrap/index.js"] },
+    "xshell": { "assets": { "basePath": "app:/_assets" } }
 }
 ```
 
-In the framework example, both files must exist in the framework's own canonical package. Host startup files in the separate `bootstrap`
-directory are outside that package.
+The framework's published Bootstrap comes from its own canonical ZIP. The separate host startup directory supplies the stable host files.
 
 `package` accepts only the optional `publish` array. Use unique, explicit, case-exact file paths with a leading `/` and forward-slash separators.
 Pack rejects directories, wildcard and glob syntax, filesystem drive prefixes, URL schemes, queries, fragments, backslashes, empty or dot
-segments, filesystem aliases, and collisions including names or directory prefixes that differ only by case. Root-level `manifest.json` and
-`module.zip` are reserved. A file must exist after compilation, so an HTML single-file component or Page is identified by its generated
+segments, filesystem aliases, and collisions including names or directory prefixes that differ only by case. Root-level `index.json`, `index.jsonc` and `module.zip` are reserved. Nested files such as `/data/index.json` are normal resources. A file must exist after compilation, so an HTML single-file component or Page is identified by its generated
 `.js` path. See the [production package layout](../10-architecture/50-packaging.md#implemented-reusable-package-mechanisms).
 
 Pack retains the declaration in both manifests and publishes the selected canonical bytes beside the ZIP. Development preserves the declaration
@@ -102,8 +89,8 @@ and serves resources as usual. Bootstrap omits descriptor packaging metadata bef
 
 ## Normalized effective module
 
-Bootstrap verifies production manifest bytes with native Fetch using the selected repository entry's `integrity`. For `dev` generations it fetches
-the mutable manifest without that option. It validates the parsed manifest before merging it and enriching the selected definition:
+Bootstrap verifies production manifest bytes with native Fetch using the selected repository file hash converted to SRI. For `dev` generations it fetches
+the mutable manifest without that option. It validates the parsed manifest before assigning and enriching the selected definition:
 
 ```json
 {
@@ -111,7 +98,7 @@ the mutable manifest without that option. It validates the parsed manifest befor
   "version": "1.2.3",
   "copyright": "",
   "icon": "",
-  "configUrl": "https://repo.example/orders/1.2.3.dev/manifest.json",
+  "configUrl": "https://repo.example/orders/1.2.3.dev/index.json",
   "repositoryId": "orders-repository",
   "assets": {
     "path": "/_assets/orders/1.2.3.dev",
@@ -176,7 +163,7 @@ starting at one. Metadata retained from bootstrap is visible while loading or if
 metadata without changing effective configuration.
 
 The published list uses only the repository index and shows the latest stable version advertised for each module. The Manifest column links to
-that version's `manifest.json` when the index supplies a valid URL. A dash marks an unavailable version or manifest link.
+that version's `index.json` when the index supplies a valid URL. A dash marks an unavailable version or manifest link.
 The list marks a module Active when its ID is loaded in the current application. Opening a published module inspects its descriptor in that
 repository, even if another generation of the same ID is active. Inspection verifies production manifests with that repository's selected version
 digest and reports retrieval failures for that choice. Inspection leaves installation selection and repository precedence intact.

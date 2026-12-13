@@ -57,8 +57,8 @@ namespace DProjects.XShell.Test {
             // Verify that the file indexer excludes root descriptors ignoring case.
             using var workspace = new TemporaryDirectory();
             var root = workspace.PathFor("source");
-            WriteFile(root, "manifest.jsonc", [1]);
-            WriteFile(root, "MANIFEST.JSON", [2]);
+            WriteFile(root, "index.jsonc", [1]);
+            WriteFile(root, "INDEX.JSON", [2]);
             WriteFile(root, "file.txt", [3]);
             WriteFile(root, "nested/keep.txt", [4]);
 

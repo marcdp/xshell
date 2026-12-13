@@ -18,7 +18,7 @@ namespace DProjects.XShell.Services.Packaging {
 
         // fields
         internal const string LegacyIndexError = "Incompatible legacy repository index. " + RegenerationGuidance;
-        internal const string ManifestPath = "/" + ManifestFileNames.Json;
+        internal const string ModuleIndexPath = "/" + ModuleIndexFileNames.Json;
         internal const string ArchivePath = "/" + PackagePublication.ArchiveName;
         private const long MaximumFileSize = 9_007_199_254_740_991L;
         private const string RegenerationGuidance = "Regenerate the production repository from its source versions into a new destination.";
@@ -36,10 +36,10 @@ namespace DProjects.XShell.Services.Packaging {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!ModuleIds.IsValid(Path.GetFileName(directory)) || isContained?.Invoke(directory) == false) continue;
 
-                var manifest = ModuleManifest.FindManifest(directory);
+                var manifest = ModuleIndex.FindIndex(directory);
                 if (manifest == null || isContained?.Invoke(manifest) == false) continue;
-                var info = await ModuleManifest.ReadManifestAsync(manifest, cancellationToken);
-                var files = info.PublishedFiles.Select(path => "/" + path).Append(ManifestPath)
+                var info = await ModuleIndex.ReadIndexAsync(manifest, cancellationToken);
+                var files = info.PublishedFiles.Select(path => "/" + path).Append(ModuleIndexPath)
                     .ToDictionary(path => path, path => new RepositoryFile(path, null, null), StringComparer.Ordinal);
                 modules.Add(info.Module, new(StringComparer.Ordinal) { [info.Version] = new("dev", info.Dependencies, files) });
             }
@@ -99,7 +99,7 @@ namespace DProjects.XShell.Services.Packaging {
                         }
                         var hash = baseUrl[generationPrefix.Length..^1];
                         ValidateGenerationHash(hash, versionContext);
-                        var dependencies = ModuleManifest.ReadDependencies(RequireProperty(version.Value, "dependencies", JsonValueKind.Object, versionContext), versionContext);
+                        var dependencies = ModuleIndex.ReadDependencies(RequireProperty(version.Value, "dependencies", JsonValueKind.Object, versionContext), versionContext);
                         var files = new Dictionary<string, RepositoryFile>(StringComparer.Ordinal);
                         foreach (var file in RequireProperty(version.Value, "files", JsonValueKind.Array, versionContext).EnumerateArray()) {
                             if (file.ValueKind != JsonValueKind.Object || file.GetPropertyCount() != 3) {
@@ -112,12 +112,13 @@ namespace DProjects.XShell.Services.Packaging {
                                 (path != ArchivePath && !PackagePublication.IsArtifactPath(path))) {
                                 throw new InvalidOperationException($"{versionContext} contains invalid published file metadata for '{path}'.");
                             }
+                            if (path.Equals("/manifest.json", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException(LegacyIndexError);
                             if (!files.TryAdd(path, new RepositoryFile(path, size, fileHash))) {
                                 throw new InvalidOperationException($"{versionContext} contains duplicate file path '{path}'.");
                             }
                         }
-                        if (!files.ContainsKey(ManifestPath) || version.Value.GetPropertyCount() != 3) {
-                            throw new InvalidOperationException($"{versionContext} must list /manifest.json and contain only baseUrl, dependencies and files.");
+                        if (!files.ContainsKey(ModuleIndexPath) || version.Value.GetPropertyCount() != 3) {
+                            throw new InvalidOperationException($"{versionContext} must list /index.json and contain only baseUrl, dependencies and files. {RegenerationGuidance}");
                         }
                         if (!files.ContainsKey(ArchivePath)) {
                             throw new InvalidOperationException($"{versionContext} must list /module.zip. {RegenerationGuidance}");
@@ -138,13 +139,13 @@ namespace DProjects.XShell.Services.Packaging {
             foreach (var package in packages) {
                 ValidatePackageIdentity(package);
                 var context = $"Production module '{package.Id}' version '{package.Version}'";
-                ModuleManifest.ValidateDependencies(package.Dependencies, context);
+                ModuleIndex.ValidateDependencies(package.Dependencies, context);
                 if (!incoming.Add((package.Id, package.Version))) {
                     throw new InvalidOperationException($"Competing package selections for '{package.Id}' version '{package.Version}'.");
                 }
 
                 var files = new Dictionary<string, RepositoryFile>(StringComparer.Ordinal);
-                foreach (var file in package.PublishedInventory.Append(package.ManifestFile).Append(package.ZipFile)) {
+                foreach (var file in package.PublishedInventory.Append(package.ModuleIndexFile).Append(package.ZipFile)) {
                     if ((file.Path != ArchivePath && !PackagePublication.IsArtifactPath(file.Path)) ||
                         !IsValidFileSize(file.Size) || !IsValidGenerationHash(file.Hash) ||
                         !files.TryAdd(file.Path, new RepositoryFile(file.Path, file.Size, file.Hash))) {
@@ -224,7 +225,7 @@ namespace DProjects.XShell.Services.Packaging {
         }
         private static void ValidateVersion(string version, string context) {
             // Validate the full semantic version key before parsing its directory.
-            if (!ModuleManifest.IsValidVersion(version)) throw new InvalidOperationException($"{context} must use a valid semantic version.");
+            if (!ModuleIndex.IsValidVersion(version)) throw new InvalidOperationException($"{context} must use a valid semantic version.");
         }
         private static void ValidateGenerationHash(string hash, string context) {
             // Check the production hash used to address the immutable package.

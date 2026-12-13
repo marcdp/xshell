@@ -20,17 +20,17 @@ const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", i
 const reference = "esm:x-oidc:identity-provider";
 
 test("the optional OIDC module contributes a local implementation for explicit, independent registrations", async () => {
-    const readManifest = async id => JSON.parse((await readFile(new URL(id + "/manifest.jsonc", root), "utf8"))
+    const readManifest = async id => JSON.parse((await readFile(new URL(id + "/index.jsonc", root), "utf8"))
         .replace(/^\s*\/\/[^\r\n]*/gm, ""));
     const make = (name, manifest) => {
         const module = {name, version:"0.9.0", hash:"dev", assetsPath:`/_assets/${name}/0.9.0.dev`,
-            manifestUrl:`https://example.test/${name}/manifest.json`, assetsUrl:`https://example.test/${name}/`,
-            dependencies:manifest.modules?.[name]?.dependencies ?? {}};
-        if (name === "x-oidc") manifest.modules[name].files = [];
+            manifestUrl:`https://example.test/${name}/index.json`, assetsUrl:`https://example.test/${name}/`,
+            dependencies:manifest.dependencies ?? {}};
+        if (name === "x-oidc") manifest.files = [];
         return {...module, manifest:normalizeManifest(manifest, module)};
     };
     const [framework, core, oidc] = await Promise.all(["xshell", "x", "x-oidc"].map(async id => make(id, await readManifest(id))));
-    const makeApp = (extensions, providers = {}) => make("product", {modules:{product:{dependencies:{x:"module:x:latest", ...extensions}}},
+    const makeApp = (extensions, providers = {}) => make("product", {id:"product", dependencies:{x:"module:x:latest", ...extensions},
         xshell:{services:{identities:{options:{providers}}}}});
     const rootOnly = makeApp({}), jsonValidator = new JsonValidator();
     const base = mergeManifests([framework, core, rootOnly], rootOnly);

@@ -11,7 +11,9 @@ XShell's human-authored configuration benefits from comments. Earlier checked-in
 `app.jsonc` convention. Later bootstrap code used one local `modules.<id>` definition plus external `configUrl` references. Neither legacy form is
 the current browser discovery model.
 
-## Decision retained
+## Decision
+
+[ADR-0020](0020-unified-module-indexes.md) supersedes the module descriptor filename described in this record. retained
 
 Use JSONC for human-authored module and framework manifests. Compose nested `app`, `modules`, and `xshell` objects into one effective configuration.
 Merge plain objects recursively, concatenate arrays, and let later scalar values replace earlier ones. Dependencies precede their dependents, with

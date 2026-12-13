@@ -11,14 +11,13 @@ using DProjects.XShell.Services.Modules;
 
 namespace DProjects.XShell.Services.Packaging {
 
-    internal sealed record SourceModule(string Id, string Version, string DescriptorPath, JsonObject Configuration, DescriptorKind Kind,
+    internal sealed record SourceModule(string Id, string Version, string DescriptorPath, JsonObject Configuration,
         IReadOnlyList<KeyValuePair<string, string>> Dependencies, IReadOnlyList<string> PublishedFiles);
     internal sealed record BuiltPackage(string Id, string Version, string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies,
-        string StagedDirectory, FileIndexItem ManifestFile, FileIndexItem ZipFile, IReadOnlyList<string> PublishedFiles, IReadOnlyList<FileIndexItem> PublishedInventory) {
+        string StagedDirectory, FileIndexItem ModuleIndexFile, FileIndexItem ZipFile, IReadOnlyList<string> PublishedFiles, IReadOnlyList<FileIndexItem> PublishedInventory) {
 
         // props
         public string RelativeDirectory => Path.Combine(Id, $"{Version}.{Hash}");
-        public DescriptorKind Kind => Id == "xshell" ? DescriptorKind.XShell : DescriptorKind.Module;
     }
 
     // Builds immutable module generations and verifies their manifests and archives.
@@ -41,42 +40,32 @@ namespace DProjects.XShell.Services.Packaging {
             // use the authored identity and validate descriptor ownership before staging
             var sourceRoot = PhysicalPaths.ResolveLinks(new DirectoryInfo(directory));
             RequireContainedSourceEntry(new FileInfo(Path.Combine(sourceRoot, Path.GetFileName(descriptorPath))), sourceRoot);
-            var kind = DescriptorClassifier.GetKind(descriptorPath);
-            var document = await ModuleManifest.ReadManifestDocumentAsync(descriptorPath, cancellationToken);
-            var info = ModuleManifest.ReadManifest(document, descriptorPath, kind, requireMatchingDirectoryName: false);
+            var document = await ModuleIndex.ReadIndexDocumentAsync(descriptorPath, cancellationToken);
+            var info = ModuleIndex.ReadIndex(document, descriptorPath, requireMatchingDirectoryName: false);
             var root = JsonObject.Create(document)!;
-            if (root.ContainsKey("app")) throw new InvalidOperationException($"Authored configuration '{descriptorPath}' must not define top-level app.");
-            if (kind == DescriptorKind.XShell) ValidateFrameworkDescriptor(root);
-            else ValidateModuleDescriptor(root, info.Module, descriptorPath);
-            DescriptorInventory.ValidatePhysicalAssetInputs(root, descriptorPath);
-            return new SourceModule(info.Module, info.Version, descriptorPath, root, kind, info.Dependencies, info.PublishedFiles);
+            return new SourceModule(info.Module, info.Version, descriptorPath, root, info.Dependencies, info.PublishedFiles);
         }
         internal async Task<BuiltPackage> BuildAsync(SourceModule module, string stagingPath, CancellationToken cancellationToken) {
             // stage the source and prepare the canonical descriptor
             cancellationToken.ThrowIfCancellationRequested();
             var workPath = Path.Combine(stagingPath, "work", module.Id);
             CopyDirectory(Path.GetDirectoryName(module.DescriptorPath)!, workPath, cancellationToken);
-            var stagedDescriptor = Path.Combine(workPath, ManifestFileNames.Json);
-            var sourceOwner = GetOwner(module.Configuration, module.Kind, module.Id)!;
-            var root = (JsonObject)Canonicalize(module.Configuration, sourceOwner["dependencies"] as JsonObject)!;
-            var owner = GetOwner(root, module.Kind, module.Id)!;
-            if (module.Kind == DescriptorKind.Module) {
-                foreach (var item in (JsonObject)root["modules"]!) (item.Value as JsonObject)?.Remove("builtAt");
-            } else {
-                owner.Remove("builtAt");
-            }
+            var stagedDescriptor = Path.Combine(workPath, ModuleIndexFileNames.Json);
+            var owner = (JsonObject)Canonicalize(module.Configuration, module.Configuration["dependencies"] as JsonObject)!;
+            owner.Remove("builtAt");
+            if (owner["assets"] is JsonObject { Count: 0 }) owner.Remove("assets");
             owner.Remove("files");
             owner["hash"] = "";
-            await File.WriteAllTextAsync(stagedDescriptor, root.ToJsonString(JsonOptions), cancellationToken);
-            var jsoncPath = Path.Combine(workPath, ManifestFileNames.Jsonc);
+            await File.WriteAllTextAsync(stagedDescriptor, owner.ToJsonString(JsonOptions), cancellationToken);
+            var jsoncPath = Path.Combine(workPath, ModuleIndexFileNames.Jsonc);
             if (File.Exists(jsoncPath)) File.Delete(jsoncPath);
 
             // compile normal modules and generate the owning definition's inventory from the staged files
-            if (module.Kind == DescriptorKind.Module) await CompileResourcesAsync(workPath, stagedDescriptor, cancellationToken);
+            if (module.Id != "xshell") await CompileResourcesAsync(workPath, stagedDescriptor, cancellationToken);
             var inventory = await new FilesIndexer().CreateAsync(workPath, cancellationToken);
             var enrichedInventory = await new ResourceMetadataBuilder().EnrichAsync(workPath, inventory, cancellationToken);
             owner["files"] = DescriptorInventory.CreateJsonArray(enrichedInventory);
-            await File.WriteAllTextAsync(stagedDescriptor, root.ToJsonString(JsonOptions), cancellationToken);
+            await File.WriteAllTextAsync(stagedDescriptor, owner.ToJsonString(JsonOptions), cancellationToken);
 
             // Match exact canonical paths after compilation has finished.
             var publishedInventory = new List<FileIndexItem>();
@@ -106,10 +95,9 @@ namespace DProjects.XShell.Services.Packaging {
             // Record physical ZIP metadata and write the external manifest.
             var zipFile = await FilesIndexer.ReadFileAsync(zipPath, RepositoryIndexBuilder.ArchivePath, cancellationToken);
             owner["hash"] = hash;
-            if (module.Kind == DescriptorKind.Module && owner["assets"] is JsonObject { Count: 0 }) owner.Remove("assets");
             owner["builtAt"] = UtcTimestamp();
-            var manifestBytes = Encoding.UTF8.GetBytes(root.ToJsonString(JsonOptions));
-            await File.WriteAllBytesAsync(Path.Combine(packageDirectory, ManifestFileNames.Json), manifestBytes, cancellationToken);
+            var manifestBytes = Encoding.UTF8.GetBytes(owner.ToJsonString(JsonOptions));
+            await File.WriteAllBytesAsync(Path.Combine(packageDirectory, ModuleIndexFileNames.Json), manifestBytes, cancellationToken);
 
             // Publish additional physical copies of the same files that went into the ZIP.
             foreach (var file in module.PublishedFiles) {
@@ -119,20 +107,19 @@ namespace DProjects.XShell.Services.Packaging {
                 File.Copy(Path.Combine(workPath, file), target);
             }
             return new BuiltPackage(module.Id, module.Version, hash, module.Dependencies, packageDirectory,
-                new FileIndexItem(RepositoryIndexBuilder.ManifestPath, manifestBytes.LongLength, Convert.ToHexStringLower(SHA256.HashData(manifestBytes))),
+                new FileIndexItem(RepositoryIndexBuilder.ModuleIndexPath, manifestBytes.LongLength, Convert.ToHexStringLower(SHA256.HashData(manifestBytes))),
                 zipFile, module.PublishedFiles, publishedInventory);
         }
-        internal async Task<(FileIndexItem ManifestFile, FileIndexItem ZipFile)> ValidateExistingPackageAsync(string target, BuiltPackage package, RepositoryVersionEntry? indexedEntry,
+        internal async Task<(FileIndexItem ModuleIndexFile, FileIndexItem ZipFile)> ValidateExistingPackageAsync(string target, BuiltPackage package, RepositoryVersionEntry? indexedEntry,
             CancellationToken cancellationToken) {
             // Compare logical metadata independently of the original build time and archive representation.
-            var (existing, owner, manifestFile, files) = await ReadPublishedPackageAsync(target, package.Id, indexedEntry?.Files[RepositoryIndexBuilder.ManifestPath], cancellationToken);
+            var (existing, manifestFile, files) = await ReadPublishedPackageAsync(target, package.Id, indexedEntry?.Files[RepositoryIndexBuilder.ModuleIndexPath], cancellationToken);
             var publishedInventory = indexedEntry == null ? package.PublishedInventory : GetPublishedInventory(indexedEntry);
-            ValidatePublishedInventory(owner, files, publishedInventory, target);
-            var expected = await ReadJsonObjectAsync(Path.Combine(package.StagedDirectory, ManifestFileNames.Json), cancellationToken);
-            var expectedOwner = GetOwner(expected, package.Kind, package.Id)!;
-            owner.Remove("builtAt");
-            expectedOwner.Remove("builtAt");
-            if (!JsonNode.DeepEquals(existing, expected) || !MatchesDependencies(owner, package.Dependencies)) {
+            ValidatePublishedInventory(existing, files, publishedInventory, target);
+            var expected = await ReadJsonObjectAsync(Path.Combine(package.StagedDirectory, ModuleIndexFileNames.Json), cancellationToken);
+            existing.Remove("builtAt");
+            expected.Remove("builtAt");
+            if (!JsonNode.DeepEquals(existing, expected) || !MatchesDependencies(existing, package.Dependencies)) {
                 throw new InvalidOperationException($"Existing immutable package identity collides with different or damaged content: {target}");
             }
 
@@ -154,11 +141,11 @@ namespace DProjects.XShell.Services.Packaging {
         }
         internal async Task ValidateSelectedPackageAsync(string target, string id, string version, RepositoryVersionEntry entry, CancellationToken cancellationToken) {
             // Validate indexed identity before checking separately published representations.
-            var (published, owner, _, files) = await ReadPublishedPackageAsync(target, id, entry.Files[RepositoryIndexBuilder.ManifestPath], cancellationToken);
+            var (published, _, files) = await ReadPublishedPackageAsync(target, id, entry.Files[RepositoryIndexBuilder.ModuleIndexPath], cancellationToken);
             var expectedZip = entry.Files[RepositoryIndexBuilder.ArchivePath];
-            ValidatePublishedInventory(owner, files, GetPublishedInventory(entry), target);
-            if (!JsonNode.DeepEquals(owner["version"], (JsonNode?)version) || !JsonNode.DeepEquals(owner["hash"], (JsonNode?)entry.Hash) ||
-                !MatchesDependencies(owner, entry.Dependencies)) {
+            ValidatePublishedInventory(published, files, GetPublishedInventory(entry), target);
+            if (!JsonNode.DeepEquals(published["version"], (JsonNode?)version) || !JsonNode.DeepEquals(published["hash"], (JsonNode?)entry.Hash) ||
+                !MatchesDependencies(published, entry.Dependencies)) {
                 throw new InvalidOperationException($"Selected immutable package metadata does not match the repository index: {target}");
             }
             // Check the installed archive even when the generation advertises no authored files.
@@ -174,11 +161,11 @@ namespace DProjects.XShell.Services.Packaging {
         }
         internal async Task ValidateCopiedPackageAsync(string target, BuiltPackage package, CancellationToken cancellationToken) {
             // Verify the exact copied manifest and ZIP against the digests produced during the build.
-            var manifestFile = package.ManifestFile;
-            var (published, owner, _, files) = await ReadPublishedPackageAsync(target, package.Id,
+            var manifestFile = package.ModuleIndexFile;
+            var (published, _, files) = await ReadPublishedPackageAsync(target, package.Id,
                 new RepositoryFile(manifestFile.Path, manifestFile.Size, manifestFile.Hash), cancellationToken);
             var archive = Path.Combine(target, ArchiveName);
-            ValidatePublishedInventory(owner, files, package.PublishedInventory, target);
+            ValidatePublishedInventory(published, files, package.PublishedInventory, target);
             var zipFile = await FilesIndexer.ReadFileAsync(archive, RepositoryIndexBuilder.ArchivePath, cancellationToken);
             if (zipFile != package.ZipFile) {
                 throw new InvalidOperationException($"Copied package ZIP integrity or size does not match the completed build: {archive}");
@@ -191,7 +178,7 @@ namespace DProjects.XShell.Services.Packaging {
                 throw new InvalidOperationException($"Immutable package has an incomplete or unrecognized representation: {path}");
             }
             var expected = new Dictionary<string, bool>(StringComparer.Ordinal) {
-                [ManifestFileNames.Json] = false,
+                [ModuleIndexFileNames.Json] = false,
                 [ArchiveName] = false
             };
             foreach (var file in files) {
@@ -218,30 +205,28 @@ namespace DProjects.XShell.Services.Packaging {
             CancellationToken cancellationToken) {
             // A partial manifest is possible only before copying any non-base artifacts.
             IReadOnlyList<string> files = [];
-            if (directory.EnumerateFileSystemInfos().Any(entry => entry is not FileInfo || entry.Name is not (ManifestFileNames.Json or ArchiveName))) {
-                var path = Path.Combine(directory.FullName, ManifestFileNames.Json);
+            if (directory.EnumerateFileSystemInfos().Any(entry => entry is not FileInfo || entry.Name is not (ModuleIndexFileNames.Json or ArchiveName))) {
+                var path = Path.Combine(directory.FullName, ModuleIndexFileNames.Json);
                 var manifest = await ReadJsonObjectAsync(path, cancellationToken);
-                var kind = GetKind(id);
-                var owner = GetOwner(manifest, kind, id);
-                if (owner == null || !JsonNode.DeepEquals(owner["version"], (JsonNode?)version) || !JsonNode.DeepEquals(owner["hash"], (JsonNode?)hash)) {
+                if (ModuleIndex.ValidateDefinition(manifest, path) != id || !JsonNode.DeepEquals(manifest["version"], (JsonNode?)version) || !JsonNode.DeepEquals(manifest["hash"], (JsonNode?)hash)) {
                     throw new InvalidOperationException($"Staged package manifest does not match the generation identity: {path}");
                 }
-                files = PackagePublication.Read(manifest, kind, id, path);
+                files = PackagePublication.Read(manifest, path);
             }
             ValidatePackageFiles(directory.FullName, files, allowIncomplete: true);
         }
 
         // methods private
-        private static async Task<(JsonObject Manifest, JsonObject Owner, FileIndexItem ManifestFile, IReadOnlyList<string> Files)>
+        private static async Task<(JsonObject ModuleIndex, FileIndexItem ModuleIndexFile, IReadOnlyList<string> Files)>
             ReadPublishedPackageAsync(string target, string id, RepositoryFile? indexedManifest, CancellationToken cancellationToken) {
             // Verify indexed manifest bytes before consuming descriptor metadata.
-            var descriptor = Path.Combine(target, ManifestFileNames.Json);
+            var descriptor = Path.Combine(target, ModuleIndexFileNames.Json);
             if (!Directory.Exists(target) || PhysicalPaths.HasRedirectedPath(new DirectoryInfo(target)) || !File.Exists(descriptor) ||
                 (File.GetAttributes(descriptor) & FileAttributes.ReparsePoint) != 0) {
                 throw new InvalidOperationException($"Immutable package has an incomplete or unrecognized representation: {target}");
             }
             var bytes = await File.ReadAllBytesAsync(descriptor, cancellationToken);
-            var manifestFile = new FileIndexItem(RepositoryIndexBuilder.ManifestPath, bytes.LongLength, Convert.ToHexStringLower(SHA256.HashData(bytes)));
+            var manifestFile = new FileIndexItem(RepositoryIndexBuilder.ModuleIndexPath, bytes.LongLength, Convert.ToHexStringLower(SHA256.HashData(bytes)));
             if (indexedManifest != null && !MatchesFile(manifestFile, indexedManifest)) {
                 throw new InvalidOperationException($"Existing immutable package manifest integrity or size does not match the repository index: {descriptor}");
             }
@@ -253,35 +238,27 @@ namespace DProjects.XShell.Services.Packaging {
                 throw new InvalidOperationException($"Existing immutable package has an invalid published manifest: {descriptor}", exception);
             }
 
-            var kind = GetKind(id);
-            var owner = GetOwner(manifest, kind, id);
-            if (owner == null || (kind == DescriptorKind.Module && owner.ContainsKey("configUrl"))) {
-                throw new InvalidOperationException($"Existing immutable package has no local definition: {target}");
+            if (ModuleIndex.ValidateDefinition(manifest, descriptor) != id) {
+                throw new InvalidOperationException($"Existing immutable package module index identity does not match the repository: {target}");
             }
-            if (owner.TryGetPropertyValue("builtAt", out var builtAt) &&
+            if (manifest.TryGetPropertyValue("builtAt", out var builtAt) &&
                 (builtAt is not JsonValue value || !value.TryGetValue<string>(out var timestamp) ||
                 !DateTimeOffset.TryParseExact(timestamp, "yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture,
                     DateTimeStyles.AssumeUniversal, out _))) {
                 throw new InvalidOperationException($"Existing immutable package has an invalid builtAt timestamp: {target}");
             }
-            // Reject incompatible immutable manifests before trying to reuse an identical generation name.
-            DescriptorInventory.ValidatePhysicalAssetInputs(manifest, descriptor, published: true);
-            var files = PackagePublication.Read(manifest, kind, id, descriptor);
+            var files = PackagePublication.Read(manifest, descriptor);
             ValidatePackageFiles(target, files);
-            return (manifest, owner, manifestFile, files);
+            return (manifest, manifestFile, files);
         }
         private static IReadOnlyList<FileIndexItem> GetPublishedInventory(RepositoryVersionEntry entry) {
             // Select the repository metadata for individually published canonical resources.
-            return entry.Files.Values.Where(file => file.Path is not (RepositoryIndexBuilder.ManifestPath or RepositoryIndexBuilder.ArchivePath))
+            return entry.Files.Values.Where(file => file.Path is not (RepositoryIndexBuilder.ModuleIndexPath or RepositoryIndexBuilder.ArchivePath))
                 .Select(file => new FileIndexItem(file.Path, file.Size!.Value, file.Hash!)).ToArray();
         }
         private static bool MatchesFile(FileIndexItem actual, RepositoryFile expected) {
             // Compare exact physical artifact metadata.
             return actual.Size == expected.Size && actual.Hash == expected.Hash;
-        }
-        private static DescriptorKind GetKind(string id) {
-            // Published generations carry their module identity in the repository path.
-            return id == "xshell" ? DescriptorKind.XShell : DescriptorKind.Module;
         }
         private static bool MatchesDependencies(JsonObject owner, IReadOnlyList<KeyValuePair<string, string>> expected) {
             // published manifests may omit an empty declaration
@@ -289,52 +266,6 @@ namespace DProjects.XShell.Services.Packaging {
             return declared is JsonObject dependencies && dependencies.Count == expected.Count &&
                 dependencies.Zip(expected).All(pair => pair.First.Key == pair.Second.Key &&
                     JsonNode.DeepEquals(pair.First.Value, (JsonNode?)pair.Second.Value));
-        }
-        private static JsonObject? GetOwner(JsonObject root, DescriptorKind kind, string id) {
-            // Identify the descriptor that owns the input package files.
-            return kind == DescriptorKind.XShell ? root["xshell"] as JsonObject : (root["modules"] as JsonObject)?[id] as JsonObject;
-        }
-        private static void ValidateModuleDescriptor(JsonObject root, string id, string descriptorPath) {
-            // only the local definition owns asset and inventory metadata
-            if (root["xshell"] is JsonObject xshell && xshell.ContainsKey("files")) {
-                throw new InvalidOperationException($"Module configuration '{descriptorPath}' cannot define xshell.files; files are generated by the XShell framework descriptor.");
-            }
-            var modules = (JsonObject)root["modules"]!;
-            var local = (JsonObject)modules[id]!;
-            if (local.ContainsKey("assetsUrl")) throw new InvalidOperationException($"Module '{id}' uses obsolete assetsUrl; physical assets are repository-derived.");
-            if (local.ContainsKey("assetsPath")) throw new InvalidOperationException($"Module '{id}' uses obsolete generated assetsPath; assets.path is generated.");
-            if (local["assets"] is JsonObject assets) {
-                if (assets.ContainsKey("path")) throw new InvalidOperationException($"Module '{id}' cannot author assets.path; it is generated.");
-                if (assets.ContainsKey("basePath")) throw new InvalidOperationException($"Module '{id}' cannot author assets.basePath.");
-            } else if (local.ContainsKey("assets")) {
-                throw new InvalidOperationException($"Module '{id}' assets must be an object.");
-            }
-
-            // validate authored contributions without interpreting their URLs as dependencies
-            foreach (var item in modules) {
-                if (item.Key == id) continue;
-                if (!ModuleIds.IsValid(item.Key) || item.Key == "xshell") throw new InvalidOperationException($"Invalid or reserved module id '{item.Key}'.");
-                var reference = (JsonObject)item.Value!;
-                if (reference.ContainsKey("assets")) throw new InvalidOperationException($"Module reference '{item.Key}' cannot override assets; it is owned by the local definition.");
-                if (reference.ContainsKey("files")) throw new InvalidOperationException($"Module reference '{item.Key}' cannot define files; files are generated by the referenced local definition.");
-                if (reference.ContainsKey("assetsUrl")) throw new InvalidOperationException($"Module reference '{item.Key}' uses obsolete assetsUrl; references cannot override assets.");
-                if (reference.ContainsKey("assetsPath")) throw new InvalidOperationException($"Module reference '{item.Key}' uses obsolete generated assetsPath; references cannot override assets.");
-                if (reference["configUrl"] is not JsonValue url || !url.TryGetValue<string>(out var value) || string.IsNullOrWhiteSpace(value)) {
-                    throw new InvalidOperationException($"Module reference '{item.Key}' in '{descriptorPath}' must declare a non-empty configUrl.");
-                }
-            }
-        }
-        private static void ValidateFrameworkDescriptor(JsonObject root) {
-            // enforce framework asset ownership and reject obsolete generated fields
-            var framework = (JsonObject)root["xshell"]!;
-            if (framework.ContainsKey("assetsBasePath")) throw new InvalidOperationException("XShell configuration uses obsolete xshell.assetsBasePath; use xshell.assets.basePath.");
-            if (framework.ContainsKey("assetsPath")) throw new InvalidOperationException("XShell configuration uses obsolete generated xshell.assetsPath; xshell.assets.path is generated.");
-            if (framework.ContainsKey("assetsUrl")) throw new InvalidOperationException("XShell configuration uses obsolete xshell.assetsUrl; physical assets are repository-derived.");
-            if (framework["assets"] is JsonObject frameworkAssets) {
-                if (frameworkAssets.ContainsKey("path")) throw new InvalidOperationException("XShell configuration cannot author xshell.assets.path; it is generated.");
-            } else if (framework.ContainsKey("assets")) {
-                throw new InvalidOperationException("XShell configuration xshell.assets must be an object.");
-            }
         }
         private static void ValidatePublishedInventory(JsonObject owner, IReadOnlyList<string> files, IReadOnlyList<FileIndexItem> published, string target) {
             // Derive the exact artifact selection from the owning descriptor and canonical inventory.
@@ -357,7 +288,7 @@ namespace DProjects.XShell.Services.Packaging {
             IReadOnlyList<string> files, CancellationToken cancellationToken) {
             // Match the canonical inventory and publication declaration with the published descriptor.
             using var archive = ZipFile.OpenRead(archivePath);
-            var descriptorEntry = archive.GetEntry(ManifestFileNames.Json) ??
+            var descriptorEntry = archive.GetEntry(ModuleIndexFileNames.Json) ??
                 throw new InvalidOperationException($"Existing immutable package has an incomplete canonical archive: {target}");
             JsonObject canonical;
             try {
@@ -366,17 +297,14 @@ namespace DProjects.XShell.Services.Packaging {
             } catch (JsonException exception) {
                 throw new InvalidOperationException($"Existing immutable package has an invalid canonical descriptor: {target}", exception);
             }
-            var canonicalLocal = GetOwner(canonical, GetKind(id), id);
-            if (canonicalLocal == null || canonicalLocal["hash"]?.GetValue<string>() != "" || canonicalLocal.ContainsKey("builtAt") ||
-                canonicalLocal["files"] is not JsonArray canonicalFiles) {
+            if (ModuleIndex.ValidateDefinition(canonical, archivePath) != id || canonical["hash"]?.GetValue<string>() != "" || canonical.ContainsKey("builtAt") ||
+                canonical["files"] is not JsonArray canonicalFiles) {
                 throw new InvalidOperationException($"Existing immutable package has an invalid canonical descriptor: {target}");
             }
             // Remove differences specific to external publication before comparing the descriptors.
             var normalized = published.DeepClone().AsObject();
-            var normalizedLocal = GetOwner(normalized, GetKind(id), id)!;
-            normalizedLocal["hash"] = "";
-            normalizedLocal.Remove("builtAt");
-            if (id != "xshell" && canonicalLocal["assets"] is JsonObject { Count: 0 }) canonicalLocal.Remove("assets");
+            normalized["hash"] = "";
+            normalized.Remove("builtAt");
             if (!JsonNode.DeepEquals(canonical, normalized)) {
                 throw new InvalidOperationException($"Existing immutable package manifest does not match its canonical ZIP descriptor: {target}");
             }

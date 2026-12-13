@@ -80,8 +80,8 @@ const sampleMenu = [{ id: "console", href: "/console.js", children: [
 test("optional x-logs contributions compose with Diagnostics Runtime and keep their own resource paths", async () => {
     const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
     const module = name => {
-        const entry = { name, assetsPath: "/_assets/" + name, manifestUrl: "https://example.test/" + name + "/manifest.json" };
-        const authored = JSON.parse(readFileSync(new URL(name + "/manifest.jsonc", root), "utf8").replace(/^\s*\/\/[^\r\n]*/gm, ""));
+        const entry = { name, assetsPath: "/_assets/" + name, manifestUrl: "https://example.test/" + name + "/index.json" };
+        const authored = JSON.parse(readFileSync(new URL(name + "/index.jsonc", root), "utf8").replace(/^\s*\/\/[^\r\n]*/gm, ""));
         return { ...entry, manifest: normalizeManifest(authored, entry) };
     };
     const diagnostics = module("xshell-diagnostics"), logs = module("x-logs");
@@ -191,14 +191,14 @@ test("Modules diagnostics displays and filters the framework alongside the modul
         label: "XShell", description: "Core application framework and runtime.", tags: Object.freeze(["framework", "runtime", "infrastructure"]),
         icon: "x-xshell", version: "0.9.0", builtAt: "2026-11-20T10:00:00Z", repositoryId: "core",
         assets: Object.freeze({ basePath: "/_assets", path: assetsPath, url: "https://repo.example/xshell/0.9.0.release/xshell.zip" }),
-        configUrl: "https://repo.example/xshell/0.9.0.release/manifest.json",
+        configUrl: "https://repo.example/xshell/0.9.0.release/index.json",
         files: Object.freeze(["pages/index.js", "components/x-page.js", "services/modules.js", "contracts/modules.json", "xshell.js"]
             .map((path, index) => Object.freeze({ path: assetsPath + "/" + path, size: 10 * index, hash: `file-${index}` })))
     });
-    const archive = { id: "z-archive", version: "1.0.0", assets: { path: "/_assets/z-archive" }, configUrl: "/archive/manifest.json", files: [] };
+    const archive = { id: "z-archive", version: "1.0.0", assets: { path: "/_assets/z-archive" }, configUrl: "/archive/index.json", files: [] };
     const orders = {
         id: "orders", label: "Orders", description: "Manage orders.", tags: ["commerce"], icon: "x-shop", version: "2.0.0",
-        assets: { path: "/_assets/orders", url: "https://repo.example/orders/" }, configUrl: "/orders/manifest.json",
+        assets: { path: "/_assets/orders", url: "https://repo.example/orders/" }, configUrl: "/orders/index.json",
         files: [{ path: "/_assets/orders/pages/index.js", size: 12 }]
     };
     const modules = Object.freeze({ registry: Object.freeze([Object.freeze(archive), Object.freeze(orders)]) });
@@ -217,13 +217,13 @@ test("Modules diagnostics displays and filters the framework alongside the modul
         id: "xshell", label: framework.label, description: framework.description, tags: framework.tags, icon: framework.icon,
         repositoryId: "core", statuses: ["XShell framework"],
         version: framework.version, builtAt: framework.builtAt, assets: { path: assetsPath, url: framework.assets.url },
-        configUrl: framework.configUrl, configUrlName: "manifest.json", status: "loaded",
+        configUrl: framework.configUrl, configUrlName: "index.json", status: "loaded",
         files: { all: 5, pages: 1, components: 1, services: 1, contracts: 1, others: 1 }, size: 100
     });
     assert.deepEqual(state.modules[0], {
         id: orders.id, label: orders.label, description: orders.description, tags: orders.tags, icon: orders.icon,
         repositoryId: "business", statuses: ["Application root"],
-        version: orders.version, builtAt: "", assets: orders.assets, configUrl: orders.configUrl, configUrlName: "manifest.json", status: "loaded",
+        version: orders.version, builtAt: "", assets: orders.assets, configUrl: orders.configUrl, configUrlName: "index.json", status: "loaded",
         files: { all: 1, pages: 1, components: 0, services: 0, contracts: 0, others: 0 }, size: 12
     });
     assert.deepEqual(state.modules[2].statuses, ["Required by application", "User selected"]);
@@ -235,7 +235,7 @@ test("Modules diagnostics displays and filters the framework alongside the modul
     // Each existing filter can include the framework, exclude it, and restore the full inventory.
     for (const [key, query] of Object.entries({
         id: "xshell", version: "0.9", label: "XShell", description: "framework and runtime", tags: "STRUCT", assetPath: assetsPath,
-        configUrl: "https://repo.example/xshell/0.9.0.release/manifest.json"
+        configUrl: "https://repo.example/xshell/0.9.0.release/index.json"
     })) {
         for (const [value, expected] of [[query, ["xshell"]], ["unmatched", []], ["", ["orders", "xshell", "z-archive"]]]) {
             state[key] = value;
@@ -277,11 +277,11 @@ test("Modules diagnostics preserves module filters and handles legacy framework 
     const state = { id: "", version: "", label: "", tags: "MER", assetPath: "/_assets/orders", configUrl: "", modules: [] };
     const modules = { registry: [{
         id: "orders", label: "Orders", version: "", tags: ["commerce", "orders"], assets: { path: "/_assets/orders", url: "https://example.test/orders/" },
-        configUrl: "/orders/manifest.jsonc", files: []
+        configUrl: "/orders/index.jsonc", files: []
     }] };
     const config = { xshell: {
         version: "0.9.0", assets: { path: "/_assets/xshell", url: "https://example.test/xshell/" },
-        configUrl: "https://example.test/xshell/manifest.json", files: []
+        configUrl: "https://example.test/xshell/index.json", files: []
     } };
     const controller = ModulesPage.controller({ state, modules, config });
 
@@ -301,7 +301,7 @@ test("Modules diagnostics preserves module filters and handles legacy framework 
     assert.deepEqual(state.modules, [{
         id: "xshell", label: "XShell", description: "", tags: [], icon: "x-module", version: "0.9.0", builtAt: "",
         repositoryId: "", statuses: ["XShell framework"],
-        assets: config.xshell.assets, configUrl: config.xshell.configUrl, configUrlName: "manifest.json", status: "loaded",
+        assets: config.xshell.assets, configUrl: config.xshell.configUrl, configUrlName: "index.json", status: "loaded",
         files: { all: 0, pages: 0, components: 0, services: 0, contracts: 0, others: 0 }, size: 0
     }]);
 

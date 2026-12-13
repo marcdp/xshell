@@ -242,7 +242,7 @@ After reverse route generation, path mode prepends `App.BasePath` directly. With
 }
 ```
 
-The nested names match `manifest.jsonc`; its checked-in default is currently `path`. Navigation is a declaratively configured service, and its
+The nested names match `index.jsonc`; its checked-in default is currently `path`. Navigation is a declaratively configured service, and its
 implementation-owned static `optionsSchema` validates `mode` and the type of `globalPrefix` before lazy construction through
 `Services.initialize("navigation")`. Areas validates the reserved prefix against the effective Area definitions and asset namespace during startup.
 

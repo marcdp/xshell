@@ -31,7 +31,7 @@ const moduleDefinition = () => ({
     version: "1.0.0",
     copyright: "",
     icon: "",
-    configUrl: "https://example.test/test/manifest.jsonc",
+    configUrl: "https://example.test/test/index.jsonc",
     assets: { path: "/_assets/test", url: "https://example.test/test/" },
     files: [{ path: "/_assets/test/pages/index.js", size: 123, hash: "test-hash" }],
     defaults: {
@@ -62,12 +62,12 @@ function configuration(module) {
             },
             resolver: {},
             ui: { layouts: {}, components: {} },
-            configUrl: "https://example.test/xshell/manifest.json",
+            configUrl: "https://example.test/xshell/index.json",
             serviceWorker: { mappings: [
                 { src: "https://example.test/_assets/xshell", dst: "https://example.test/xshell/", version: "1.0.0", name: "xshell",
-                    exceptions: ["https://example.test/xshell/manifest.json"] },
+                    exceptions: ["https://example.test/xshell/index.json"] },
                 { src: "https://example.test/_assets/test", dst: "https://example.test/test/", version: "1.0.0", name: "test",
-                    exceptions: ["https://example.test/test/manifest.jsonc"] }
+                    exceptions: ["https://example.test/test/index.jsonc"] }
             ] },
             files: [{ path: "/_assets/xshell/xshell.js", size: 456, hash: "xshell-hash" }]
         }
@@ -134,7 +134,7 @@ test("effective schema rejects obsolete module-level routes", () => {
 });
 
 test("representative normal module authors stable classification tags", () => {
-    const path = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/manifest.jsonc", import.meta.url);
+    const path = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/index.jsonc", import.meta.url);
     const source = readFileSync(path, "utf8");
 
     assert.match(source, /"tags"\s*:\s*\["filesystem",\s*"files",\s*"storage"\]/);

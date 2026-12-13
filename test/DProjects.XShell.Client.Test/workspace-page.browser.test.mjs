@@ -195,10 +195,10 @@ async function verifyFilesystems() {
     const defaults = { renderEngine: "x-client", stateEngine: "proxy" };
     // Use the actual manifest shortcuts and inventory-derived Area homes.
     const readEntry = async (id, areaId, extension) => {
-        const response = await fetch(`/resources/${id}/manifest.jsonc`);
+        const response = await fetch(`/resources/${id}/index.jsonc`);
         const source = (await response.text()).replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, "");
         const manifest = JSON.parse(source);
-        const definition = manifest.modules[id];
+        const definition = manifest;
         const assetsPath = `/_assets/${id}/${definition.version}.dev`;
         const home = assetsPath + "/pages/index." + extension;
         const area = manifest.xshell.services.areas.options.definitions[areaId];
@@ -243,7 +243,7 @@ async function verifyFilesystems() {
         document.body.style.setProperty("--x-contextmenu-width", "20em");
         document.body.style.setProperty("--x-layout-main-drawer-width", "19em");
         // Use the bundled Search item with the same resource normalization performed by bootstrap.
-        const source = await (await fetch("/resources/x/manifest.jsonc")).text();
+        const source = await (await fetch("/resources/x/index.jsonc")).text();
         const manifest = JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, ""));
         const items = manifest.xshell.services.menus.options.definitions.global.items;
         const search = items.find(item => item.id === "search");

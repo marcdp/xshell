@@ -22,7 +22,7 @@ import LogReader from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-l
 import { fillModuleDefaults, fillResolverRules, loadRepositories, mergeManifests, normalizeManifest } from "./helpers/manifest-composition.mjs";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
-const manifest = JSON.parse(readFileSync(new URL("xshell/manifest.jsonc", resources), "utf8").replace(/^\s*\/\/[^\r\n]*/gm, ""));
+const manifest = JSON.parse(readFileSync(new URL("xshell/index.jsonc", resources), "utf8").replace(/^\s*\/\/[^\r\n]*/gm, ""));
 const {logger: registration} = manifest.xshell.services;
 const levels = ["trace", "debug", "info", "warn", "error"];
 const appBaseUrl = "https://example.test/app/";
@@ -43,7 +43,7 @@ function composeLogger(selection = omitted, providers = {}, overrides = {}, othe
     }}}});
     const module = (name, xshell, dependencies = {}) => {
         const assetsPath = `/_assets/${name}/1.dev`;
-        return {name, assetsPath, dependencies, manifestUrl: appBaseUrl + name + "/manifest.json",
+        return {name, assetsPath, dependencies, manifestUrl: appBaseUrl + name + "/index.json",
             manifest: {modules: name === "xshell" ? {} : {[name]: {files: []}}, xshell}};
     };
     const framework = module("xshell", {resolver: manifest.xshell.resolver, services: {logger: registration}});
@@ -309,20 +309,20 @@ test("LoggerConsole synchronously forwards the original arguments to the matchin
 
 test("x-logs providers are selected, configured or disabled by the application", async t => {
     // Compose the authored module manifest with the framework and an application selecting the provider.
-    const authored = JSON.parse(readFileSync(new URL("x-logs/manifest.jsonc", resources), "utf8").replace(/^\s*\/\/[^\r\n]*/gm, ""));
-    const module = authored.modules["x-logs"];
+    const authored = JSON.parse(readFileSync(new URL("x-logs/index.jsonc", resources), "utf8").replace(/^\s*\/\/[^\r\n]*/gm, ""));
+    const module = authored;
     const providerFile = "/providers/logger-console.js";
     const indexedDBFile = "/providers/logger-indexeddb.js";
     const assetsPath = `/_assets/x-logs/${module.version}.dev`;
     const implementation = assetsPath + providerFile;
     const reference = "module:x-logs:latest";
-    const loggerManifest = {...authored, modules: {"x-logs": {...module, files: []}}};
+    const loggerManifest = {...authored, files: []};
     // Resolve the dependency with the production bootstrap and the standard development index response shape.
     const catalogUrl = appBaseUrl + "index.json";
     const fetch = t.mock.method(globalThis, "fetch", async url => {
         assert.equal(url, catalogUrl);
         return Response.json({ modules: { "x-logs": { versions: { [module.version]: {
-            baseUrl: `x-logs/${module.version}.dev/`, dependencies: module.dependencies, files: [{ path: "/manifest.json", size: null, hash: null }]
+            baseUrl: `x-logs/${module.version}.dev/`, dependencies: module.dependencies, files: [{ path: "/index.json", size: null, hash: null }]
         } } } } });
     });
     const { resolveVersion } = await loadRepositories([catalogUrl], appBaseUrl);

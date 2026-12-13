@@ -1,30 +1,8 @@
 # Specifications
 
-XShell authors configuration as JSONC. The root module uses the same `manifest.jsonc` model as other modules; there is no separate authored
-application format. All descriptors use `manifest.json` or `manifest.jsonc`. A descriptor directly inside `xshell/` is an XShell framework
-descriptor; a descriptor in every other directory is a module descriptor. Its extension selects the parser, and classification selects the
-framework or module structure. See [Root Module and Application Metadata](application.md) for the generated `app` section and [Module](module.md)
-for local definitions, repository dependency references, and asset locations.
-The root also composes [Areas](../30-subsystems/10-areas.md) from module ids. Areas select named Menus definitions independently of module placement.
-
-The validation boundary is the complete effective configuration after repository resolution, descriptor and embedded-inventory normalization,
-merge, Module engine default completion, worker mapping, and resolver generation. The framework Bootstrap imports XShell, deep-freezes the object, and
-calls `xshell.init(config)`.
-Initialization creates Resolver and Loader and then validates against `xshell/schemas/config.schema.json` before constructing the remaining runtime
-services. There is no separate host-side `xshell.validateConfig(config)` call.
-The X module currently includes a `module.js` controller; configuration validation remains a separate bootstrap and initialization responsibility.
-
-The schema defines `app`, `modules`, and `xshell`, including module `configUrl`, nested `assets`, defaults, optional service `requires`, and named
-`xshell.services`. The configuration schema checks service registration shape; [Services](../10-architecture/100-services.md) checks configured
-options against each implementation's static schema during registration. Instance-level checks remain lazy, including validation of Area route syntax.
-
-Authored and published manifests may omit or partially specify [Module defaults](module.md#authored-local-definition). Bootstrap fills omitted
-render and state engines with `x` and `proxy` respectively. The effective schema still requires non-empty names for both engines in both
-`modules.<id>.defaults` groups (`page` and `component`). A resource's `meta` engine selection takes precedence over its Module default. The separate
-**XShell defaults** object, `xshell.ui`, requires `layout`, `component`, and `dialog` groups for global UI infrastructure: layout contexts,
-lazy/error/Markdown components, and standard dialog pages. It does not provide render or state engines for modules.
-
-See [Configuration](../10-architecture/20-configuration.md) and [ADR-0002](../60-adr/0002-jsonc-specifications.md).
+Each module has one owning index with a root-level `id` and `version`. Author it as strict `index.json` or JSONC `index.jsonc`. Development
+and Production expose the module's strict `index.json` beneath its generation directory. Repository and module indexes are separate documents.
+The selected root uses the same module contract. Application startup still comes from host inputs. See [Application metadata](application.md) and [Module configuration](module.md).
 
 ## Repository index schemas
 
@@ -40,7 +18,7 @@ The generated `modules` map has a `versions` map for each Module and the framewo
 Production sizes are non-negative safe integers and hashes are complete lowercase hexadecimal SHA-256. Development uses null for both
 metadata values. Paths are unique and resolve within the selected generation directory.
 
-Every entry lists `/manifest.json` and the files declared by the owning manifest's `package.publish`. Production also lists
+Every entry lists `/index.json` and the files declared by the owning manifest's `package.publish`. Production also lists
 `/module.zip`, whose location, size, and hash are supplied by the catalog. The repository inventory describes directly
 accessible files. The [manifest inventory](module.md) describes canonical resources. Browser consumers convert individual file hashes
 to padded Base64 SRI when calling native integrity APIs.

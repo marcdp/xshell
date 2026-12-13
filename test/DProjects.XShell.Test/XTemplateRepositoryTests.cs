@@ -20,8 +20,8 @@ namespace DProjects.XShell.Test {
             foreach (var path in Directory.EnumerateFiles(resourceDirectory, "*.html", SearchOption.AllDirectories)) {
                 // compile authored HTML modules through the same SFC path used by pack and development hosting
                 var moduleDirectory = Path.Combine(resourceDirectory, Path.GetRelativePath(resourceDirectory, path).Split(Path.DirectorySeparatorChar)[0]);
-                var descriptor = File.Exists(Path.Combine(moduleDirectory, "manifest.json")) ? Path.Combine(moduleDirectory, "manifest.json") :
-                    Path.Combine(moduleDirectory, "manifest.jsonc");
+                var descriptor = File.Exists(Path.Combine(moduleDirectory, "index.json")) ? Path.Combine(moduleDirectory, "index.json") :
+                    Path.Combine(moduleDirectory, "index.jsonc");
                 if (!File.Exists(descriptor)) continue;
                 try {
                     _ = await new ModuleFileCompiler().CompileAsync(descriptor, path, TestContext.Current.CancellationToken);
@@ -60,13 +60,13 @@ namespace DProjects.XShell.Test {
             await RequireCompiledTemplate("x-filesystem", "pages/editor-text.js");
             await RequireCompiledTemplate("x-filesystem", "pages/editor-image.js");
             await RequireCompiledTemplate("x-filesystem", "pages/preferences/filesystems-detail.js");
-            var manifest = Path.Combine(GetResourceDirectory(), "x-filesystem", "manifest.jsonc");
-            var descriptor = await new DescriptorInventory().CreateJsonAsync(manifest, DescriptorKind.Module, TestContext.Current.CancellationToken);
+            var manifest = Path.Combine(GetResourceDirectory(), "x-filesystem", "index.jsonc");
+            var descriptor = await new DescriptorInventory().CreateJsonAsync(manifest,  TestContext.Current.CancellationToken);
             using var document = JsonDocument.Parse(descriptor);
             var root = document.RootElement;
             var filter = root.GetProperty("xshell").GetProperty("services").GetProperty("filesystems").GetProperty("options")
                 .GetProperty("filters").GetProperty("aes").GetProperty("implementation").GetString();
-            var files = root.GetProperty("modules").GetProperty("x-filesystem").GetProperty("files").EnumerateArray()
+            var files = root.GetProperty("files").EnumerateArray()
                 .Select(file => file.GetProperty("path").GetString()).ToArray();
             Assert.Equal("/providers/filter-filesystem-aes.js", filter);
             Assert.Contains(filter, files);
@@ -79,15 +79,15 @@ namespace DProjects.XShell.Test {
             var compiler = new ModuleFileCompiler();
             var pages = new[] { "vault.js", "vault-secret.js", "vault-passkey.js", "vault-key.js", "vault-certificate.js", "vault-unlock.js", "vault-connection.js" };
             foreach (var file in pages) {
-                var result = await compiler.CompileAsync(Path.Combine(directory, "manifest.jsonc"),
+                var result = await compiler.CompileAsync(Path.Combine(directory, "index.jsonc"),
                     Path.Combine(directory, "pages", "preferences", file), TestContext.Current.CancellationToken);
                 Assert.Contains("templateRenderer:", result.Content, StringComparison.Ordinal);
             }
             // Confirm every Preferences Vault Page is discoverable in the generated x module inventory.
-            var manifest = Path.Combine(directory, "manifest.jsonc");
-            var descriptor = await new DescriptorInventory().CreateJsonAsync(manifest, DescriptorKind.Module, TestContext.Current.CancellationToken);
+            var manifest = Path.Combine(directory, "index.jsonc");
+            var descriptor = await new DescriptorInventory().CreateJsonAsync(manifest,  TestContext.Current.CancellationToken);
             using var document = JsonDocument.Parse(descriptor);
-            var files = document.RootElement.GetProperty("modules").GetProperty("x").GetProperty("files").EnumerateArray();
+            var files = document.RootElement.GetProperty("files").EnumerateArray();
             var paths = files.Select(file => file.GetProperty("path").GetString()).ToHashSet();
             foreach (var page in pages) Assert.Contains($"/pages/preferences/{page}", paths);
         }
@@ -97,7 +97,7 @@ namespace DProjects.XShell.Test {
         public async Task QueryInvocationPagesCompile(string module, string relativePath) {
             // Compile the diagnostics and invocation Pages through the hosting pipeline.
             var directory = Path.Combine(GetResourceDirectory(), module);
-            var result = await new ModuleFileCompiler().CompileAsync(Path.Combine(directory, "manifest.jsonc"),
+            var result = await new ModuleFileCompiler().CompileAsync(Path.Combine(directory, "index.jsonc"),
                 Path.Combine(directory, relativePath), TestContext.Current.CancellationToken);
             Assert.Contains("templateRenderer:", result.Content, StringComparison.Ordinal);
         }
@@ -192,7 +192,7 @@ namespace DProjects.XShell.Test {
         private static async Task RequireCompiledTemplate(string module, string relativePath) {
             // Compile module templates through the development hosting pipeline.
             var directory = Path.Combine(GetResourceDirectory(), module);
-            var result = await new ModuleFileCompiler().CompileAsync(Path.Combine(directory, "manifest.jsonc"),
+            var result = await new ModuleFileCompiler().CompileAsync(Path.Combine(directory, "index.jsonc"),
                 Path.Combine(directory, relativePath), TestContext.Current.CancellationToken);
             Assert.Contains("templateRenderer:", result.Content, StringComparison.Ordinal);
         }

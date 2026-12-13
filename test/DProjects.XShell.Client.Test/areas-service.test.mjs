@@ -18,7 +18,7 @@ import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell
 const frameworkUrl = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
 
 test("framework manifest registers Areas declaratively with service options", async () => {
-    const source = await readFile(new URL("manifest.jsonc", frameworkUrl), "utf8");
+    const source = await readFile(new URL("index.jsonc", frameworkUrl), "utf8");
 
     const manifest = JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, ""));
     assert.deepEqual(manifest.xshell.services.areas, {

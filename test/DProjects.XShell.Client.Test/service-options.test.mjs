@@ -55,12 +55,12 @@ test("the Cookbook composition validates every repository-authored configured se
     const modules = [], authored = new Set(), checked = new Set();
     for (const id of moduleIds) {
         const directory = new URL(id + "/", resources);
-        const file = readdirSync(directory).find(name => name === "manifest.jsonc" || name === "manifest.json");
+        const file = readdirSync(directory).find(name => name === "index.jsonc" || name === "index.json");
         if (!file) continue;
         const source = readFileSync(new URL(file, directory), "utf8").replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, "");
         const manifest = JSON.parse(source);
-        const module = { name: id, assetsPath: `/_assets/${id}/audit`, manifestUrl: `${appBaseUrl}${id}/manifest.json`,
-            dependencies: manifest.modules?.[id]?.dependencies ?? {} };
+        const module = { name: id, assetsPath: `/_assets/${id}/audit`, manifestUrl: `${appBaseUrl}${id}/index.json`,
+            dependencies: manifest.dependencies ?? {} };
         modules.push({ ...module, manifest: normalizeManifest(manifest, module, appBaseUrl) });
         for (const service of Object.values(manifest.xshell?.services ?? {})) {
             if (service.implementation) authored.add(module.assetsPath + service.implementation);

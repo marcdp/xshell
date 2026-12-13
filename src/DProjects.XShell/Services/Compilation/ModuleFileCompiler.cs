@@ -8,11 +8,7 @@ namespace DProjects.XShell.Services.Compilation {
 
         // inner classes
         public sealed class Config {
-            public Dictionary<string, ModuleConfig> Modules { get; init; } = new();
-        }
-        public sealed class ModuleConfig {
-            public JsonElement ConfigUrl { get; init; }
-            public string Version { get; init; } = "";
+            public string Id { get; init; } = "";
             public Defaults Defaults { get; init; } = new();
         }
         // Match the bootstrap render convention when compiling an authored descriptor.
@@ -41,11 +37,10 @@ namespace DProjects.XShell.Services.Compilation {
             var moduleDescriptorPath = Path.GetFullPath(modulePath);
             var config = await ReadConfigAsync(moduleDescriptorPath, cancellationToken);
             var mimeType = MimeTypeUtils.GetMimeType(Path.GetExtension(filePath));
-            var (moduleId, moduleConfig) = GetLocalModule(config, moduleDescriptorPath);
 
             // Omitted values use the initializers. Explicit nulls and empty engine names are invalid.
-            var defaultsPath = $"modules.{moduleId}.defaults";
-            var defaults = moduleConfig.Defaults ?? throw new InvalidOperationException($"'{defaultsPath}' must be an object.");
+            const string defaultsPath = "defaults";
+            var defaults = config.Defaults ?? throw new InvalidOperationException($"'{defaultsPath}' must be an object.");
             if (defaults.Component == null) throw new InvalidOperationException($"'{defaultsPath}.component' must be an object.");
             if (defaults.Page == null) throw new InvalidOperationException($"'{defaultsPath}.page' must be an object.");
             if (string.IsNullOrEmpty(defaults.Component.RenderEngine)) throw new InvalidOperationException($"'{defaultsPath}.component.renderEngine' must be a non-empty string.");
@@ -54,7 +49,7 @@ namespace DProjects.XShell.Services.Compilation {
             // create the shared compilation context
             var moduleDirectory = Path.GetDirectoryName(moduleDescriptorPath);
             if (moduleDirectory == null) throw new ArgumentException("Module descriptor path must have a containing directory.", nameof(modulePath));
-            var context = new ModuleFileCompilerContext(config, moduleId, moduleDirectory, filePath);
+            var context = new ModuleFileCompilerContext(config, config.Id, moduleDirectory, filePath);
 
             var content = await File.ReadAllTextAsync(context.FilePath, cancellationToken);
 
@@ -70,35 +65,14 @@ namespace DProjects.XShell.Services.Compilation {
             return new FileContent { ContentType = mimeType, Content = content };
         }
         internal static async Task<Config> ReadConfigAsync(string moduleDescriptorPath, CancellationToken cancellationToken) {
-            // parse JSONC with the same comments and trailing-comma support used by module descriptors
-            var configJson = await File.ReadAllTextAsync(moduleDescriptorPath, cancellationToken);
-            using var document = JsonDocument.Parse(configJson, new JsonDocumentOptions {
-                CommentHandling = JsonCommentHandling.Skip,
-                AllowTrailingCommas = true
-            });
-            if (document.RootElement.ValueKind != JsonValueKind.Object || !document.RootElement.TryGetProperty("modules", out var modules) ||
-                modules.ValueKind != JsonValueKind.Object) {
-                throw new InvalidOperationException($"Module configuration '{moduleDescriptorPath}' must contain a modules object.");
-            }
-            return document.RootElement.Deserialize<Config>(new JsonSerializerOptions {
+            // Read the owning index without requiring a source directory name for staged packages.
+            var root = await Modules.ModuleIndex.ReadIndexDocumentAsync(moduleDescriptorPath, cancellationToken);
+            Modules.ModuleIndex.ReadIndex(root, moduleDescriptorPath, requireMatchingDirectoryName: false);
+            return root.Deserialize<Config>(new JsonSerializerOptions {
                 PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
                 ReadCommentHandling = JsonCommentHandling.Skip,
                 AllowTrailingCommas = true
-            }) ?? throw new InvalidOperationException($"Module configuration '{moduleDescriptorPath}' is empty.");
-        }
-        internal static KeyValuePair<string, ModuleConfig> GetLocalModule(Config config, string moduleDescriptorPath) {
-            // identify the single definition owned by this descriptor without relying on property order
-            var localModules = config.Modules
-                .Where(module => module.Value != null && module.Value.ConfigUrl.ValueKind == JsonValueKind.Undefined)
-                .ToArray();
-            if (localModules.Length != 1) {
-                var ids = string.Join(", ", localModules.Select(module => $"'{module.Key}'"));
-                var suffix = ids.Length == 0 ? "." : $": {ids}.";
-                var message = $"Module configuration '{moduleDescriptorPath}' must contain exactly one local module definition, " +
-                    $"but found {localModules.Length}{suffix}";
-                throw new InvalidOperationException(message);
-            }
-            return localModules[0];
+            })!;
         }
     }
 }

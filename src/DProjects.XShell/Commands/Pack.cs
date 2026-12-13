@@ -32,14 +32,14 @@ namespace DProjects.XShell.Commands {
                 throw new InvalidOperationException("Source and output directories must not contain one another.");
             }
 
-            // A manifest at the source root identifies an individual module.
+            // A module index at the source root identifies an individual module.
             cancellationToken.ThrowIfCancellationRequested();
-            var manifest = ModuleManifest.FindManifest(sourcePath);
+            var manifest = ModuleIndex.FindIndex(sourcePath, allowRepositoryMetadata: true);
             var metadata = manifest == null ? await RepositoryIndexBuilder.ReadAuthoredMetadataAsync(sourcePath, cancellationToken) : null;
 
             // Pass the source location so publication can protect it before recovering staging.
             var packages = await new RepositoryPublisher().PublishAsync(outputPath, async (workspace, token) => {
-                // Validate every source manifest before building the canonical packages.
+                // Validate every module index before building the canonical packages.
                 var builder = new PackageBuilder();
                 var modules = await FindSourceModulesAsync(sourcePath, manifest, builder, token);
                 var staged = new List<BuiltPackage>();
@@ -50,27 +50,27 @@ namespace DProjects.XShell.Commands {
                 return staged;
             }, cancellationToken, metadata, KeepGenerations, warning => environment.Err.WriteLineAsync(warning), sourcePath);
             foreach (var package in packages) {
-                await environment.Out.WriteLineAsync(Path.Combine(outputPath, package.RelativeDirectory, ManifestFileNames.Json));
+                await environment.Out.WriteLineAsync(Path.Combine(outputPath, package.RelativeDirectory, ModuleIndexFileNames.Json));
             }
             return 0;
         }
 
         // methods private
         private static async Task<SourceModule[]> FindSourceModulesAsync(string sourcePath, string? manifest, PackageBuilder builder, CancellationToken cancellationToken) {
-            // a manifest in the source directory takes precedence over its immediate children
+            // a module index in the source directory takes precedence over its immediate children
             cancellationToken.ThrowIfCancellationRequested();
             var directories = manifest != null ? [sourcePath] : Directory.GetDirectories(sourcePath).Order(StringComparer.Ordinal).ToArray();
             var modules = new Dictionary<string, SourceModule>(StringComparer.Ordinal);
             foreach (var directory in directories) {
                 cancellationToken.ThrowIfCancellationRequested();
-                var descriptorPath = manifest ?? ModuleManifest.FindManifest(directory);
+                var descriptorPath = manifest ?? ModuleIndex.FindIndex(directory);
                 if (descriptorPath == null) continue;
                 var module = await builder.ReadSourceAsync(descriptorPath, cancellationToken);
                 if (!modules.TryAdd(module.Id, module)) {
                     throw new InvalidOperationException($"Duplicate source module id '{module.Id}' in '{modules[module.Id].DescriptorPath}' and '{descriptorPath}'.");
                 }
             }
-            if (modules.Count == 0) throw new InvalidOperationException($"No source modules with {ManifestFileNames.Json} or {ManifestFileNames.Jsonc} found in '{sourcePath}'.");
+            if (modules.Count == 0) throw new InvalidOperationException($"No source modules with {ModuleIndexFileNames.Json} or {ModuleIndexFileNames.Jsonc} found in '{sourcePath}'.");
             return modules.Values.OrderBy(module => module.Id, StringComparer.Ordinal).ToArray();
         }
         private static StringComparer PathComparer() {

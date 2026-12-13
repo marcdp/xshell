@@ -2,33 +2,27 @@
 export default {
     meta: {
         title: "Creating a Module",
-        description: "Define a Module using manifest.jsonc and inspect its effective runtime configuration."
+        description: "Define a Module using index.jsonc and inspect its effective runtime configuration."
     },
 
     template: `
-        <p>Every Module has a local definition in <code>manifest.jsonc</code>. The definition declares the Module's identity and settings. XShell reads it during application bootstrap.</p>
+        <p>Every Module has a local definition in <code>index.jsonc</code>. The definition declares the Module's identity and settings. XShell reads it during application bootstrap.</p>
 
         <h2>Minimal definition</h2>
-        <p>A Module is defined by an entry in the <code>modules</code> object.</p>
+        <p>The root of a Module index contains its owning definition.</p>
         <x-code language="json" x-pre>{
-    "modules": {
-        "my-module": {
-            "label": "My Module",
-            "version": "1.0.0"
-        }
-    }
+    "id": "my-module",
+    "label": "My Module",
+    "version": "1.0.0"
 }</x-code>
-        <p>The key <code>my-module</code> is the Module ID. The label is intended for display, while the version identifies the declared Module version.</p>
+        <p>The <code>id</code> is the Module identifier. The label is intended for display, while the version identifies the declared Module version.</p>
 
         <h2>The cookbook definition</h2>
         <p>This application defines <code>x-demo</code> locally without declaring engine defaults.</p>
         <x-code language="json" x-pre>{
-    "modules": {
-        "x-demo": {
-            "label": "XShell Cookbook",
-            "version": "0.9.0"
-        }
-    }
+    "id": "x-demo",
+    "label": "XShell Cookbook",
+    "version": "0.9.0"
 }</x-code>
         <p>This is an excerpt from the actual definition. The same document also references other Modules and configures the cookbook Area.</p>
 

@@ -1,16 +1,14 @@
 {
     // Module
-    "modules": {
-        "x-logs": {
-            "label": "x-logs",
-            "version": "0.9.0",
-            "tags": ["logging", "diagnostics", "observability"],
-            "icon": "",
-            "copyright": "",
-            "dependencies": {"x": "module:x:latest"}
-        }
-    },
+    "id": "x-logs",
+    "label": "x-logs",
+    "version": "0.9.0",
+    "tags": ["logging", "diagnostics", "observability"],
+    "icon": "",
+    "copyright": "",
+    "dependencies": {"x": "module:x:latest"},
 
+    // xshell
     "xshell": {
         // Keep the public tag in this module rather than using the generic x-* resolver.
         "resolver": {

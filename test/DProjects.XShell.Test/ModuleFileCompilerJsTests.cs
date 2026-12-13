@@ -37,7 +37,7 @@ namespace DProjects.XShell.Test {
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 CompileAuthoredAsync("pages/example.js", $", \"defaults\": {defaults}", "export default { template: `<p>content</p>` };"));
 
-            Assert.Contains($"'modules.test.{property}'", error.Message);
+            Assert.Contains($"'{property}'", error.Message);
         }
         [Theory]
         [InlineData("[]", "defaults")]
@@ -48,7 +48,7 @@ namespace DProjects.XShell.Test {
             var error = await Assert.ThrowsAsync<JsonException>(() =>
                 CompileAuthoredAsync("pages/example.js", $", \"defaults\": {defaults}", "export default { template: `<p>content</p>` };"));
 
-            Assert.Equal($"$.modules.test.{property}", error.Path);
+            Assert.Equal($"$.{property}", error.Path);
         }
         [Fact]
         public void Compile_MetaRenderEngineX_OverridesModuleDefault() {
@@ -327,12 +327,8 @@ namespace DProjects.XShell.Test {
             var modulePath = Path.Combine(repositoryPath, "src", "DProjects.XShell", "Resources", "DProjects.XShell", "x-demo");
             var filePath = Path.Combine(modulePath, relativePath.Replace('/', Path.DirectorySeparatorChar));
             var config = new ModuleFileCompiler.Config {
-                Modules = new Dictionary<string, ModuleFileCompiler.ModuleConfig> {
-                    ["x-demo"] = new ModuleFileCompiler.ModuleConfig {
-                        Defaults = new ModuleFileCompiler.Defaults {
-                            Page = new ModuleFileCompiler.PageDefaults { RenderEngine = "x" }
-                        }
-                    }
+                Defaults = new ModuleFileCompiler.Defaults {
+                    Page = new ModuleFileCompiler.PageDefaults { RenderEngine = "x" }
                 }
             };
             var context = new ModuleFileCompilerContext(config, "x-demo", modulePath, filePath);
@@ -347,11 +343,11 @@ namespace DProjects.XShell.Test {
             // Create a descriptor and resource as they are read by Development and Pack.
             var workspace = Directory.CreateTempSubdirectory("xshell-render-engine-");
             try {
-                var descriptor = Path.Combine(workspace.FullName, "manifest.jsonc");
+                var descriptor = Path.Combine(workspace.FullName, "index.jsonc");
                 var file = Path.Combine(workspace.FullName, relativePath);
                 Directory.CreateDirectory(Path.GetDirectoryName(file)!);
                 var token = TestContext.Current.CancellationToken;
-                await File.WriteAllTextAsync(descriptor, $$"""{ "modules": { "test": { "version": "1.0.0"{{defaults}} } } }""", token);
+                await File.WriteAllTextAsync(descriptor, $$"""{ "id": "test", "version": "1.0.0"{{defaults}} }""", token);
                 await File.WriteAllTextAsync(file, source, token);
                 return await new ModuleFileCompiler().CompileAsync(descriptor, file, token);
             } finally {
@@ -365,13 +361,9 @@ namespace DProjects.XShell.Test {
         private static ModuleFileCompiler.FileContent Compile(string source, string relativePath, string pageRenderEngine, string componentRenderEngine) {
             // Compile the supplied fixture markup for comparison with the expected output.
             var config = new ModuleFileCompiler.Config {
-                Modules = new Dictionary<string, ModuleFileCompiler.ModuleConfig> {
-                    ["test"] = new ModuleFileCompiler.ModuleConfig {
-                        Defaults = new ModuleFileCompiler.Defaults {
-                            Page = new ModuleFileCompiler.PageDefaults { RenderEngine = pageRenderEngine },
-                            Component = new ModuleFileCompiler.ComponentDefaults { RenderEngine = componentRenderEngine }
-                        }
-                    }
+                Defaults = new ModuleFileCompiler.Defaults {
+                    Page = new ModuleFileCompiler.PageDefaults { RenderEngine = pageRenderEngine },
+                    Component = new ModuleFileCompiler.ComponentDefaults { RenderEngine = componentRenderEngine }
                 }
             };
             var modulePath = Path.GetFullPath(AppContext.BaseDirectory);
@@ -381,12 +373,8 @@ namespace DProjects.XShell.Test {
         private static ModuleFileCompilerContext CreateContext(string relativePath, string renderEngine) {
             // Prepare a module compilation context with the fixture's engine and resource settings.
             var config = new ModuleFileCompiler.Config {
-                Modules = new Dictionary<string, ModuleFileCompiler.ModuleConfig> {
-                    ["test"] = new ModuleFileCompiler.ModuleConfig {
-                        Defaults = new ModuleFileCompiler.Defaults {
-                            Page = new ModuleFileCompiler.PageDefaults { RenderEngine = renderEngine }
-                        }
-                    }
+                Defaults = new ModuleFileCompiler.Defaults {
+                    Page = new ModuleFileCompiler.PageDefaults { RenderEngine = renderEngine }
                 }
             };
             var modulePath = Path.GetFullPath(AppContext.BaseDirectory);

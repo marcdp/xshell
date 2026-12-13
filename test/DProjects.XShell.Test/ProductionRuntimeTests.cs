@@ -93,18 +93,18 @@ namespace DProjects.XShell.Test {
             var workspace = Directory.CreateTempSubdirectory("xshell-production-runtime-");
             try {
                 // Read the actual authored identities and dependencies for the browser fixture.
-                var manifests = new List<ModuleManifest.ManifestInfo>();
+                var manifests = new List<ModuleIndex.IndexInfo>();
                 foreach (var directory in Directory.GetDirectories(resources)) {
-                    var manifest = ModuleManifest.FindManifest(directory);
-                    if (manifest != null) manifests.Add(await ModuleManifest.ReadManifestAsync(manifest, token));
+                    var manifest = ModuleIndex.FindIndex(directory);
+                    if (manifest != null) manifests.Add(await ModuleIndex.ReadIndexAsync(manifest, token));
                 }
                 var app = manifests.Single(module => module.Module == "x-demo");
-                var descriptor = ModuleManifest.FindManifest(Path.Combine(resources, app.Module))!;
+                var descriptor = ModuleIndex.FindIndex(Path.Combine(resources, app.Module))!;
                 using var developmentCatalog = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(resources, token));
                 var dependencies = developmentCatalog.RootElement.GetProperty("modules").GetProperty(app.Module).GetProperty("versions").GetProperty(app.Version).GetProperty("dependencies");
                 Assert.Equal(app.Dependencies, dependencies.EnumerateObject().Select(property => new KeyValuePair<string, string>(property.Name, property.Value.GetString()!)));
-                using var developmentDescriptor = JsonDocument.Parse(await new DescriptorInventory().CreateJsonAsync(descriptor, DescriptorKind.Module, token));
-                var developmentPage = developmentDescriptor.RootElement.GetProperty("modules").GetProperty(app.Module).GetProperty("files")
+                using var developmentDescriptor = JsonDocument.Parse(await new DescriptorInventory().CreateJsonAsync(descriptor,  token));
+                var developmentPage = developmentDescriptor.RootElement.GetProperty("files")
                     .EnumerateArray().Single(file => file.GetProperty("path").GetString() == "/pages/02-pages/02-html-page.html").GetProperty("resource");
                 var expected = Path.Combine(workspace.FullName, "expected.json");
                 await File.WriteAllTextAsync(expected, JsonSerializer.Serialize(new { manifests, catalog = developmentCatalog.RootElement, developmentPage }), token);

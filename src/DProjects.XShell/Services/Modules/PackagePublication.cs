@@ -10,17 +10,9 @@ namespace DProjects.XShell.Services.Modules {
         internal const string ArchiveName = "module.zip";
 
         // methods
-        internal static IReadOnlyList<string> Read(JsonObject root, DescriptorKind kind, string id, string context) {
-            // Only the owning framework or local module definition may declare publication artifacts.
-            var framework = root["xshell"] as JsonObject;
-            var modules = root["modules"] as JsonObject;
-            var foreignModulePackage = modules?.Any(entry => entry.Value is JsonObject definition && definition.ContainsKey("package") &&
-                (kind == DescriptorKind.XShell || entry.Key != id || definition.ContainsKey("configUrl"))) == true;
-            if (root.ContainsKey("package") || (kind == DescriptorKind.Module && framework?.ContainsKey("package") == true) || foreignModulePackage) {
-                throw new InvalidOperationException($"Descriptor '{context}' declares package metadata outside its owning definition.");
-            }
-            var owner = kind == DescriptorKind.XShell ? framework : modules?[id] as JsonObject;
-            if (owner == null || !owner.TryGetPropertyValue("package", out var declared)) return [];
+        internal static IReadOnlyList<string> Read(JsonObject root, string context) {
+            // Publication is owned by the root definition.
+            if (!root.TryGetPropertyValue("package", out var declared)) return [];
             if (declared is not JsonObject package || package.Any(entry => entry.Key != "publish")) {
                 throw new InvalidOperationException($"Descriptor '{context}' package must be an object with only the optional publish property.");
             }
@@ -31,7 +23,7 @@ namespace DProjects.XShell.Services.Modules {
             var files = new List<string>(paths.Count);
             var entries = CreatePathRegistry();
             foreach (var item in paths) {
-                if (item is not JsonValue value || !value.TryGetValue<string>(out var path) || !IsArtifactPath(path)) {
+                if (item is not JsonValue value || !value.TryGetValue<string>(out var path) || path == "/" + ModuleIndexFileNames.Json || !IsArtifactPath(path)) {
                     throw new InvalidOperationException($"Descriptor '{context}' package.publish contains an invalid module-root-relative file path: {item?.ToJsonString() ?? "null"}.");
                 }
                 RegisterPath(entries, path, $"Descriptor '{context}' package.publish");
@@ -45,13 +37,14 @@ namespace DProjects.XShell.Services.Modules {
             if (!FilePath().IsMatch(path) || EncodedOctet().IsMatch(path)) return false;
             var first = path[1..].Split('/')[0];
             return !first.Equals(ArchiveName, StringComparison.OrdinalIgnoreCase) &&
-                (path == "/manifest.json" || !first.Equals(ManifestFileNames.Json, StringComparison.OrdinalIgnoreCase));
+                !first.Equals(ModuleIndexFileNames.Jsonc, StringComparison.OrdinalIgnoreCase) &&
+                (path == "/" + ModuleIndexFileNames.Json || !first.Equals(ModuleIndexFileNames.Json, StringComparison.OrdinalIgnoreCase));
         }
         internal static void ValidateArtifactPaths(IEnumerable<string> paths, string context) {
             // Apply the declaration's collision rules to additional catalog artifacts.
             var entries = CreatePathRegistry();
             foreach (var path in paths) {
-                if (path != "/manifest.json") RegisterPath(entries, path, context);
+                if (path != "/" + ModuleIndexFileNames.Json) RegisterPath(entries, path, context);
             }
         }
 
@@ -59,7 +52,7 @@ namespace DProjects.XShell.Services.Modules {
         private static Dictionary<string, (string Path, bool IsDirectory)> CreatePathRegistry() {
             // Reserve the generated manifest and archive at the package root.
             return new(StringComparer.OrdinalIgnoreCase) {
-                [ManifestFileNames.Json] = (ManifestFileNames.Json, false),
+                [ModuleIndexFileNames.Json] = (ModuleIndexFileNames.Json, false),
                 [ArchiveName] = (ArchiveName, false)
             };
         }

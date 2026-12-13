@@ -103,7 +103,7 @@ function resolvePublishedUrl(baseUrl, path) {
     const segments = path.slice(1).split("/");
     const first = segments[0].toLowerCase();
     if (!path.startsWith("/") || !path.isWellFormed() || /%[0-9a-f]{2}/i.test(path) ||
-        (first === "module.zip" && path !== "/module.zip") || (first === "manifest.json" && path !== "/manifest.json") ||
+        (first === "module.zip" && path !== "/module.zip") || (first === "index.json" && path !== "/index.json" || first === "index.jsonc") ||
         segments.some(segment => !segment || /[\\:*?"<>|#\[\]{}\x00-\x1f\x7f]|[. ]$/u.test(segment) ||
             /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:[ .]|$)/i.test(segment))) {
         throw new Error(`Invalid published artifact path: ${path}`);
@@ -165,12 +165,13 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
         }
         files.set(path, file);
     }
-    if (!files.has("/manifest.json")) throw new Error(`The file inventory must list /manifest.json: ${context}`);
+    if (files.has("/manifest.json")) throw new Error(`Incompatible legacy repository index: ${context}. Regenerate the repository from migrated module indexes.`);
+    if (!files.has("/index.json")) throw new Error(`The file inventory must list /index.json: ${context}`);
     if (hash === "dev" ? files.has("/module.zip") : !files.has("/module.zip")) {
         throw new Error(`Invalid ZIP publication: ${context}. Only Production generations list /module.zip.`);
     }
     return { name, version, hash, baseUrl, repositoryPosition, dependencies: entry.dependencies, files,
-        manifestUrl: resolvePublishedUrl(baseUrl, "/manifest.json") };
+        manifestUrl: resolvePublishedUrl(baseUrl, "/index.json") };
 }
 
 function matchesGeneration(a, b) {
@@ -354,8 +355,8 @@ async function main() {
             if (development) throw new Error(`Development generation in Production: ${development.name}@${development.version}`);
         }
         const bootstrap = await loadPublishedModule(graph.framework, "/bootstrap/index.js");
-        if (bootstrap.bootstrapVersion !== 4 || typeof bootstrap.start !== "function") {
-            throw new Error(`Incompatible XShell Bootstrap: ${graph.framework.baseUrl}. Expected bootstrapVersion 4 and a start function.`);
+        if (bootstrap.bootstrapVersion !== 5 || typeof bootstrap.start !== "function") {
+            throw new Error(`Incompatible XShell Bootstrap: ${graph.framework.baseUrl}. Expected bootstrapVersion 5 and a start function.`);
         }
         timings.record("framework bootstrap imported");
         await bootstrap.start({ appBasePath, appBaseUrl, environment, params, overrides, repositories, graph, resolveVersion, timings });

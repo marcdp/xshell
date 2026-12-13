@@ -1,18 +1,16 @@
 {
     // module
-    "modules": {
-        "x-store": {
-            "label": "x-store",
-            "version": "0.9.0",
-            "icon": "",
-            "copyright": "",
-            "dependencies": {
-                "x": "module:x:latest",
-                "xshell": "module:xshell:latest"
-            }
-        }
+    "id": "x-store",
+    "label": "x-store",
+    "version": "0.9.0",
+    "icon": "",
+    "copyright": "",
+    "dependencies": {
+        "x": "module:x:latest",
+        "xshell": "module:xshell:latest"
     },
 
+    // xshell
     "xshell": {
         "services": {
             "search": {

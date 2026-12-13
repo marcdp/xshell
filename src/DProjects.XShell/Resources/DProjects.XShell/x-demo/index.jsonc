@@ -1,25 +1,24 @@
-// x-demo is a separate application root. Launch it with the x-demo profile.
 {
-    "modules": {
-        "x-demo": {
-            "label": "XShell Cookbook",
-            "version": "0.9.0",
-            "icon": "",
-            "copyright": "",
-            "dependencies": {
-                "x":                    "module:x:latest",
-                "x-chart":             "module:x-chart:latest",
-                "x-filesystem":         "module:x-filesystem:latest",    
-                "x-logs":               "module:x-logs:latest",
-                "x-store":              "module:x-store:latest",
-                "x-vault":              "module:x-vault:latest",
-                "xshell":               "module:xshell:latest",
-                "xshell-diagnostics":   "module:xshell-diagnostics:latest",
-                "xshell-docs":          "module:xshell-docs:latest",
-                "codemirror":           "module:codemirror:latest"
-            }
-        }
+    // module
+    "id": "x-demo",
+    "label": "XShell Cookbook",
+    "version": "0.9.0",
+    "icon": "",
+    "copyright": "",
+    "dependencies": {
+        "x":                    "module:x:latest",
+        "x-chart":             "module:x-chart:latest",
+        "x-filesystem":         "module:x-filesystem:latest",
+        "x-logs":               "module:x-logs:latest",
+        "x-store":              "module:x-store:latest",
+        "x-vault":              "module:x-vault:latest",
+        "xshell":               "module:xshell:latest",
+        "xshell-diagnostics":   "module:xshell-diagnostics:latest",
+        "xshell-docs":          "module:xshell-docs:latest",
+        "codemirror":           "module:codemirror:latest"
     },
+
+    // xshell
     "xshell": {
         "services": {
             "areas": {

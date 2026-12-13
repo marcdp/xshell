@@ -133,7 +133,7 @@ test("module details show effective metadata, inventoried files and the ZIP down
     const page = {};
     const config = { app: { repositories: [first] }, modules: { orders: {
         version: "1.0.0", label: "Orders", description: "Ordering", tags: ["business"], repositoryId: first.id,
-        configUrl: "https://example.test/packages/orders/manifest.json", assets: { path: "/_assets/orders/1.0.0.hash", url: zip },
+        configUrl: "https://example.test/packages/orders/index.json", assets: { path: "/_assets/orders/1.0.0.hash", url: zip },
         dependencies: { x: "module:x:latest" }, files: [
             { path: "/_assets/orders/1.0.0.hash/pages/index.js", size: 400 },
             { path: "/_assets/orders/1.0.0.hash/empty.txt", size: 0 }
@@ -218,7 +218,7 @@ test("module details load an inactive exact version from its repository without 
     assert.equal(fetch.mock.callCount(), 0);
 });
 
-const developmentModule = directory => ({ versions: { "1.0.0": { baseUrl: directory + "/1.0.0.dev/", dependencies: {}, files: [{ path: "/manifest.json", size: null, hash: null }] } } });
+const developmentModule = directory => ({ versions: { "1.0.0": { baseUrl: directory + "/1.0.0.dev/", dependencies: {}, files: [{ path: "/index.json", size: null, hash: null }] } } });
 
 function loadPage(t, repositories, fetchIndex) {
     // Exercise the load hook and capture its background work separately from Page startup.
@@ -332,7 +332,7 @@ test("Modules Preferences confirms installation once, stages the selected versio
     assert.equal(state.busy, true);
     assert.equal(modules.resolveInstallation.mock.callCount(), 1);
     const candidate = { id: "addon", reference: exact, version: "1.0.0", repository: second,
-        configUrl: new URL("addon/1.0.0/manifest.json", second.url).href, hash: "a".repeat(64),
+        configUrl: new URL("addon/1.0.0/index.json", second.url).href, hash: "a".repeat(64),
         manifestHash: "01".repeat(32) };
     loaded.resolve(candidate);
     await installing;

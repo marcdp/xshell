@@ -36,7 +36,7 @@ async function verifyDiagnostics() {
         xshell: { assets: { basePath: "/_assets" }, ui: { layouts: { dock: "x-layout-dock", embed: "x-layout-embed" } } },
         modules: { x: { defaults }, [moduleId]: { defaults, assets: { path: assets } } }
     };
-    const manifest = JSON.parse((await (await fetch("/resources/" + moduleId + "/manifest.jsonc")).text()).replace(/^\s*\/\/[^\r\n]*/gm, ""));
+    const manifest = JSON.parse((await (await fetch("/resources/" + moduleId + "/index.jsonc")).text()).replace(/^\s*\/\/[^\r\n]*/gm, ""));
     const { diagnostics } = manifest.xshell.services.menus.options.definitions;
     const menuRoot = diagnostics.items[0];
     menuRoot.href = src;

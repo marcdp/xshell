@@ -32,7 +32,7 @@ namespace DProjects.XShell.Test {
             var staging = Path.Combine(output.Path, ".repository.pack.tmp");
             var legacy = Directory.CreateDirectory(Path.Combine(output.Path, ".repository-pack-previous.tmp"));
             var partial = Directory.CreateDirectory(Path.Combine(staging, "demo", "1.0.0." + new string('a', 64)));
-            File.WriteAllText(Path.Combine(partial.FullName, "manifest.json"), "{\"modules\":");
+            File.WriteAllText(Path.Combine(partial.FullName, "index.json"), "{\"modules\":");
             File.WriteAllText(Path.Combine(partial.FullName, "module.zip"), "partial");
             File.WriteAllText(Path.Combine(staging, "index.json"), "partial catalog");
             var token = TestContext.Current.CancellationToken;
@@ -56,14 +56,14 @@ namespace DProjects.XShell.Test {
                 Assert.False(Directory.Exists(second));
 
                 var package = await BuildAsync(output.Path, "demo", stagingPath: workspace);
-                manifest = File.ReadAllBytes(Path.Combine(package.StagedDirectory, "manifest.json"));
+                manifest = File.ReadAllBytes(Path.Combine(package.StagedDirectory, "index.json"));
                 archive = File.ReadAllBytes(Path.Combine(package.StagedDirectory, "module.zip"));
                 Assert.True(Directory.Exists(Path.Combine(workspace, "work")));
                 Assert.False(Directory.Exists(staging));
                 return [package];
             }, token);
             var installed = Path.Combine(repository, Assert.Single(result).RelativeDirectory);
-            Assert.Equal(manifest, File.ReadAllBytes(Path.Combine(installed, "manifest.json")));
+            Assert.Equal(manifest, File.ReadAllBytes(Path.Combine(installed, "index.json")));
             Assert.Equal(archive, File.ReadAllBytes(Path.Combine(installed, "module.zip")));
             Assert.False(Directory.Exists(first));
             Assert.False(Directory.Exists(staging));
@@ -81,7 +81,7 @@ namespace DProjects.XShell.Test {
             var generation = Path.Combine(staging, "demo", "1.0.0." + hash);
             Directory.CreateDirectory(Path.Combine(generation, "scripts", "helpers"));
             var definition = new { version = "1.0.0", hash, package = new { publish = new[] { "/scripts/site.js", "/scripts/helpers/utility.js" } } };
-            File.WriteAllText(Path.Combine(generation, "manifest.json"), JsonSerializer.Serialize(new { modules = new { demo = definition } }));
+            File.WriteAllText(Path.Combine(generation, "index.json"), JsonSerializer.Serialize(new { id = "demo", definition.version, definition.hash, definition.package }));
             var partial = Path.Combine(generation, "scripts", unexpected ? "unknown.js" : "site.js");
             File.WriteAllText(partial, "partial");
 
@@ -136,14 +136,14 @@ namespace DProjects.XShell.Test {
             using (var archive = ZipFile.Open(archivePath, ZipArchiveMode.Update)) {
                 archive.GetEntry("nested/file.txt")!.Delete();
             }
-            var manifestPath = Path.Combine(generation, "manifest.json");
+            var manifestPath = Path.Combine(generation, "index.json");
             var manifest = JsonNode.Parse(File.ReadAllText(manifestPath))!;
             var zipFile = await FilesIndexer.ReadFileAsync(archivePath, "/module.zip", token);
             File.WriteAllText(manifestPath, manifest.ToJsonString());
             var catalogPath = Path.Combine(repository, "index.json");
             var catalog = JsonNode.Parse(File.ReadAllText(catalogPath))!;
             var files = catalog["modules"]!["demo"]!["versions"]![original.Version]!["files"]!.AsArray();
-            foreach (var item in new[] { zipFile, await FilesIndexer.ReadFileAsync(manifestPath, "/manifest.json", token) }) {
+            foreach (var item in new[] { zipFile, await FilesIndexer.ReadFileAsync(manifestPath, "/index.json", token) }) {
                 var file = files.Single(file => file!["path"]!.GetValue<string>() == item.Path)!;
                 file["size"] = item.Size;
                 file["hash"] = item.Hash;
@@ -174,7 +174,7 @@ namespace DProjects.XShell.Test {
             await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([package]), token, initial);
 
             // Preserve the installed generation and any historical temporary files inside the repository.
-            var manifest = Path.Combine(repository, package.RelativeDirectory, "manifest.json");
+            var manifest = Path.Combine(repository, package.RelativeDirectory, "index.json");
             var publishedBytes = File.ReadAllBytes(manifest);
             var modified = File.GetLastWriteTimeUtc(manifest);
             var historical = Path.Combine(repository, $".index.json.{Guid.NewGuid():N}.tmp");
@@ -223,7 +223,7 @@ namespace DProjects.XShell.Test {
             using var output = new PackTestDirectory();
             var staging = Path.Combine(output.Path, ".repository.pack.tmp");
             var protectedDirectory = Directory.CreateDirectory(Path.Combine(output.Path, "protected")).FullName;
-            var file = Path.Combine(protectedDirectory, "manifest.json");
+            var file = Path.Combine(protectedDirectory, "index.json");
             File.WriteAllText(file, "preserve");
             var link = staging;
             if (!atRoot) {
@@ -387,7 +387,7 @@ namespace DProjects.XShell.Test {
                 }
 
                 await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([package]), token);
-                Assert.Equal("index.json", Path.GetFileName(Assert.Single(Directory.GetFiles(repository, "index.json", SearchOption.AllDirectories))));
+                Assert.Equal("index.json", Path.GetFileName(Assert.Single(Directory.GetFiles(repository, "index.json", SearchOption.TopDirectoryOnly))));
                 Assert.True(File.Exists(lockPath));
             } finally {
                 workspace.Delete(recursive: true);
@@ -454,7 +454,7 @@ namespace DProjects.XShell.Test {
                 var unrelatedHistory = Directory.CreateDirectory(Path.Combine(repository, "unrelated", $"{version}.0000000000000000000000000000000000000000000000000000000000000000"));
                 var unknown = Directory.CreateDirectory(Path.Combine(module, $"{version}.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
                 var legacy = Directory.CreateDirectory(Path.Combine(module, $"{version}.0000000000000000"));
-                var legacyArtifact = Path.Combine(legacy.FullName, "manifest.json");
+                var legacyArtifact = Path.Combine(legacy.FullName, "index.json");
                 File.WriteAllText(legacyArtifact, "legacy generation bytes");
                 var unrelatedFile = Path.Combine(module, $"{version}.1111111111111111111111111111111111111111111111111111111111111111");
                 File.WriteAllText(unrelatedFile, "preserve");
@@ -613,13 +613,13 @@ namespace DProjects.XShell.Test {
                     Assert.Contains("Cannot publish index", error.Message);
                     Assert.Equal(oldCatalog, File.ReadAllBytes(catalogPath));
                     Assert.True(File.Exists(Path.Combine(originalDirectory, "module.zip")));
-                    Assert.True(File.Exists(Path.Combine(repository, incoming.RelativeDirectory, "manifest.json")));
+                    Assert.True(File.Exists(Path.Combine(repository, incoming.RelativeDirectory, "index.json")));
                     Assert.Empty(Directory.GetFiles(repository, "*.tmp", SearchOption.AllDirectories));
                     Assert.False(Directory.Exists(Path.Combine(workspace.FullName, ".repository.pack.tmp")));
                 }
 
                 // rebuild the staging tree and retry without rewriting the completed generation
-                var installedManifest = Path.Combine(repository, incoming.RelativeDirectory, "manifest.json");
+                var installedManifest = Path.Combine(repository, incoming.RelativeDirectory, "index.json");
                 var installedTime = File.GetLastWriteTimeUtc(installedManifest);
                 var retried = await BuildAsync(workspace.FullName, "demo", label: "Replacement");
                 await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([retried]), token);
@@ -692,14 +692,13 @@ namespace DProjects.XShell.Test {
             // prepare a fresh staging directory with an actual package from the builder
             var source = Path.Combine(workspace, $"source-{Guid.NewGuid():N}", id);
             Directory.CreateDirectory(source);
-            var descriptor = Path.Combine(source, "manifest.json");
-            object definition = new { version, label };
+            var descriptor = Path.Combine(source, "index.json");
+            object configuration = new { id, version, label };
             if (publish) {
                 Directory.CreateDirectory(Path.Combine(source, "nested"));
                 File.WriteAllText(Path.Combine(source, "nested", "file.txt"), "canonical");
-                definition = new { version, label, package = new { publish = new[] { "/nested/file.txt" } } };
+                configuration = new { id, version, label, package = new { publish = new[] { "/nested/file.txt" } } };
             }
-            object configuration = id == "xshell" ? new { xshell = definition } : new { modules = new Dictionary<string, object> { [id] = definition } };
             File.WriteAllText(descriptor, JsonSerializer.Serialize(configuration));
             var token = TestContext.Current.CancellationToken;
             var builder = new PackageBuilder();

@@ -11,7 +11,7 @@ export default {
         <h2>Organizing resources</h2>
         <p>A Module can contain different resource types:</p>
         <x-code language="text" x-pre>my-module/
-├── manifest.jsonc
+├── index.jsonc
 ├── module.js
 ├── pages/
 │   └── index.js

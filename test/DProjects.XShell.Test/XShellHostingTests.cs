@@ -242,9 +242,9 @@ namespace DProjects.XShell.Test {
             Assert.Equal(HttpStatusCode.OK, catalog.StatusCode);
             using var repository = JsonDocument.Parse(await catalog.Content.ReadAsStringAsync(cancellationToken));
             var generation = repository.RootElement.GetProperty("modules").GetProperty("xshell").GetProperty("versions").GetProperty("0.9.0");
-            Assert.Equal(JsonValueKind.Null, generation.GetProperty("files").EnumerateArray().Single(file => file.GetProperty("path").GetString() == "/manifest.json").GetProperty("hash").ValueKind);
-            var manifestPath = generation.GetProperty("baseUrl").GetString() + "manifest.json";
-            Assert.Equal("xshell/0.9.0.dev/manifest.json", manifestPath);
+            Assert.Equal(JsonValueKind.Null, generation.GetProperty("files").EnumerateArray().Single(file => file.GetProperty("path").GetString() == "/index.json").GetProperty("hash").ValueKind);
+            var manifestPath = generation.GetProperty("baseUrl").GetString() + "index.json";
+            Assert.Equal("xshell/0.9.0.dev/index.json", manifestPath);
 
             // Verify that the versioned development route serves the manifest and framework asset.
             var manifestUrl = new Uri(repositoryUrl, manifestPath);
@@ -269,7 +269,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal("text/javascript", get.Content.Headers.ContentType?.MediaType);
             Assert.Equal(get.Content.Headers.ContentType, head.Content.Headers.ContentType);
             Assert.True(get.Headers.CacheControl?.NoStore);
-            Assert.Contains("export const bootstrapVersion = 4", await get.Content.ReadAsStringAsync(token));
+            Assert.Contains("export const bootstrapVersion = 5", await get.Content.ReadAsStringAsync(token));
             Assert.Empty(await head.Content.ReadAsByteArrayAsync(token));
         }
         [Fact]

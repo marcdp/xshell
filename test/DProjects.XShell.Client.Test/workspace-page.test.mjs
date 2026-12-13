@@ -125,7 +125,7 @@ test("Workspace validates duplicate IDs across branches and resolves unique sibl
 
 test("bundled manifests select named Area navigation menus and compose global shortcuts", async () => {
     const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
-    const readManifest = id => JSON.parse(readFileSync(new URL(`${id}/manifest.jsonc`, resources), "utf8")
+    const readManifest = id => JSON.parse(readFileSync(new URL(`${id}/index.jsonc`, resources), "utf8")
         .replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
     const ids = ["xshell", "x", "x-filesystem", "xshell-diagnostics", "xshell-docs", "x-demo"];
     const diagnostics = [
@@ -141,8 +141,8 @@ test("bundled manifests select named Area navigation menus and compose global sh
     const modules = ids.map(name => {
         const manifest = readManifest(name);
         const assetsPath = "/_assets/" + name + "/0.9.0.dev";
-        const module = { name, assetsPath, manifestUrl: "https://example.test/" + name + "/manifest.json" };
-        const definition = manifest.modules?.[name];
+        const module = { name, assetsPath, manifestUrl: "https://example.test/" + name + "/index.json" };
+        const definition = manifest;
         if (definition) definition.files = [{ path: name === "xshell-docs" ? "/pages/index.md" : "/pages/index.js" }];
         if (name === "x") definition.files.push(...["identities", "vault"].map(id =>
             ({ path: `/pages/preferences/${id}.js`, resource: { type: "page" } })));
@@ -183,10 +183,10 @@ test("bundled manifests select named Area navigation menus and compose global sh
         ["preferences", "global", "Preferences", "Manage application preferences.", "x-settings"]);
     assert.equal(menu.items[0].href, "/_assets/x/0.9.0.dev/pages/preferences/appearance.js");
     const preferenceIds = menu.items.filter(item => item.href).map(item => item.id);
-    for (const id of ["about", "appearance", "browser-permissions", "filesystems", "i18n", "identities", "keyboard-shortcuts", "modules", "vault"]) {
+    for (const id of ["about", "appearance", "browser-permissions", "filesystems", "i18n", "identities", "keyboard", "modules", "vault"]) {
         assert.ok(preferenceIds.includes(id), `Missing Preferences item: ${id}`);
     }
-    assert.equal(createPage("preferences", "keyboard-shortcuts", menus).navigations[0].href,
+    assert.equal(createPage("preferences", "keyboard", menus).navigations[0].href,
         "/_assets/x/0.9.0.dev/pages/preferences/keyboard-shortcuts.js");
     assert.equal(createPage("preferences", "filesystems", menus).navigations[0].href, "/_assets/x-filesystem/0.9.0.dev/pages/preferences/filesystems.js");
     const identitiesHref = "/_assets/x/0.9.0.dev/pages/preferences/identities.js";

@@ -37,7 +37,7 @@ class CountingTarget extends EventTarget {
 }
 
 test("framework registration and helper contracts declare transient Services", () => {
-    const manifest = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/manifest.jsonc", import.meta.url), "utf8");
+    const manifest = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/index.jsonc", import.meta.url), "utf8");
     assert.match(manifest, /"events"\s*:\s*\{[\s\S]*?"implementation"\s*:\s*"\/services\/events\.js"[\s\S]*?"lifetime"\s*:\s*"transient"/);
     assert.match(manifest, /"timer"\s*:\s*\{[\s\S]*?"implementation"\s*:\s*"\/services\/timer\.js"[\s\S]*?"lifetime"\s*:\s*"transient"/);
 

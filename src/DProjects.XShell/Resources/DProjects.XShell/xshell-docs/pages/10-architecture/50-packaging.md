@@ -9,7 +9,7 @@ uploads the resulting repository. Host-owned application startup is a separate s
 `DevRepositoryMiddleware` [serves development repositories](40-hosting.md#development-repository-endpoints) in the format consumed by bootstrap:
 
 - one repository index at `index.json` relative to the configured mount, with versions and dependencies for each discoverable module;
-- generation URLs such as `/<module-id>/<version>.dev/manifest.json`; and
+- generation URLs such as `/<module-id>/<version>.dev/index.json`; and
 - strict-JSON descriptors with generated physical file inventories.
 
 `FilesIndexer` produces sorted package-relative entries containing `path`, `size`, and a lowercase SHA-256 content hash. A separate
@@ -36,7 +36,7 @@ xshell pack ./resources ./repository
 xshell pack ./resources ./repository --keep-generations
 ```
 
-When the source has a `manifest.json` or `manifest.jsonc`, Pack builds that module. Otherwise, Pack checks the source directory's immediate children
+When the source is a module directory with an owning `index.json` or `index.jsonc`, Pack builds that module. For a repository source, Pack checks its immediate children
 for manifests and skips directories without one, such as `bootstrap`. Pack rejects ambiguous or invalid manifests, duplicate module IDs, and empty
 sources. A manifest in a directory named `xshell` is classified as the framework descriptor.
 
@@ -45,7 +45,7 @@ It enriches the owning descriptor's inventory and hashes the sorted canonical pa
 canonical manifest and every packaged resource. The repository root holds the discovery index.
 
 The optional [`package.publish` declaration](../50-specifications/module.md#package-publication) selects files to publish individually alongside
-`manifest.json` and `module.zip`. Pack uses the same contract for ordinary modules and XShell. Each selected file retains its exact path relative
+`index.json` and `module.zip`. Pack uses the same contract for ordinary modules and XShell. Each selected file retains its exact path relative
 to the generation directory and contains the same canonical bytes as its ZIP entry. When compilation turns an HTML resource into JavaScript,
 declare the generated `.js` path. Without selected files, the immutable generation still contains exactly the manifest and ZIP.
 
@@ -58,7 +58,7 @@ repository/
 ├── index.json
 └── orders/
     └── 1.2.3.<hash>/
-        ├── manifest.json
+        ├── index.json
         ├── module.zip
         ├── initialize.js
         └── images/
@@ -148,14 +148,14 @@ For example, a Production framework entry can look like this:
     "dependencies": {},
     "files": [
         {"path": "/bootstrap/index.js", "size": 83106, "hash": "1ae6f090a24aec367ca3e8a98cd95671a3cc9a85e198e43b6713924e97506ce2"},
-        {"path": "/manifest.json", "size": 123456, "hash": "ca10d532fbf7501215a8275914c87104e55fc70b55028819717a625ca7d3b21b"},
+        {"path": "/index.json", "size": 123456, "hash": "ca10d532fbf7501215a8275914c87104e55fc70b55028819717a625ca7d3b21b"},
         {"path": "/module.zip", "size": 9876543, "hash": "e1fb7698b597ad80ecbc350ed63cbd4380f938a2b1a8180e883cc503d797b1b4"}
     ]
 }
 ```
 
 Production advertises every independently accessible artifact in the generation directory. The catalog automatically includes
-`/manifest.json` and `/module.zip`, plus any files from the owning descriptor's `package.publish`. The catalog carries the digest of the installed ZIP. Pack reuses the already
+`/index.json` and `/module.zip`, plus any files from the owning descriptor's `package.publish`. The catalog carries the digest of the installed ZIP. Pack reuses the already
 computed archive digest and checks the installed
 bytes before reusing a generation or retaining a selection in a new catalog.
 
@@ -223,6 +223,12 @@ through that mapping may fail. Cached ZIPs may still serve requests, but continu
 
 ### Migrating an existing repository
 
+Move each module's owning fields to the root and add its explicit `id`. Rename the source file to `index.json` or `index.jsonc` and keep shared
+framework configuration under `xshell`. Rebuild all required versions into a fresh repository and deploy it alongside the matching host and framework
+Bootstrap version 5. The canonical rename and new bytes produce new generation identities using the same hashing algorithm. Published legacy generations
+stay immutable. Repository catalogs advertising `/manifest.json` require regeneration.
+
+
 Manifests that embed physical asset URLs or ZIP digests are incompatible with repository-owned physical assets. Repack from the original sources into a
 fresh destination. Remove authored physical asset overrides and deploy the new repository at a fresh URL or mount. An unchanged canonical package can
 keep the same generation name while its external manifest bytes and catalog digest change. Reusing the old immutable URL can therefore return stale
@@ -257,8 +263,8 @@ endpoints, including Temp uploads and hosted filesystems.
 
 ## Authoring rules that remain valid
 
-Modules and the framework may be authored as `manifest.json` or `manifest.jsonc`. The host or Pack supplies the generated `files`, `hash`,
+Modules and the framework may be authored as `index.json` or `index.jsonc`. The host or Pack supplies the generated `files`, `hash`,
 `builtAt`, `configUrl`, and `assets.path` fields as applicable. Physical manifests disallow `assets.url`, `assets.integrity`, and `assets.hash`. Bootstrap
-generates the effective `assets.url` and Production `assets.hash` from repository discovery. A module inventory belongs to its local `modules.<id>` definition. Framework inventory belongs to `xshell.files`.
+generates the effective `assets.url` and Production `assets.hash` from repository discovery. The owning module index carries its inventory at the root, including for XShell.
 
 See [Bootstrap](10-bootstrap.md), [Hosting](40-hosting.md), [Modules](30-modules.md), and [Service Worker](110-service-worker.md).

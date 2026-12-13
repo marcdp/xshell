@@ -73,24 +73,28 @@ Use the canonical documentation for detailed behavior:
 
 In particular:
 
-- preserve JSONC manifests and their useful comments;
-- classify a manifest as the XShell framework manifest only when its immediate parent directory is `xshell`; all others are module manifests;
+- preserve JSONC module indexes and their useful comments;
+- identify each module by the explicit `id` at the root of its index, including XShell in its reserved `xshell` directory. Author module
+  indexes as `index.json` or `index.jsonc`. Generated descriptors use strict `index.json`;
+- keep module metadata, dependencies, packaging and generated inventories at the owning index root. Module indexes reject top-level
+  `modules` and `app`. Modules may contribute shared `xshell` settings without overriding framework metadata. Bootstrap assigns each
+  owning definition independently and composes the effective `app`, `modules` and `xshell` configuration;
 - keep the selected root module distinct from `config.app` and from the composed application;
 - keep the host-fixed effective `/_assets` namespace and `xshell.assets.basePath` semantics aligned with ADR-0001;
 - do not describe authored `configUrl` values as browser dependency discovery in the active repository-driven bootstrap;
 - keep module `defaults.component` and `defaults.page` separate from global `xshell.ui` infrastructure;
 - treat Areas as navigation contexts composed from module contributions, not as module instances;
 - keep friendly navigation paths distinct from canonical Page/resource hrefs;
-- repository generation inventories and module manifest inventories share the path, size, and hash vocabulary. Repository files are directly
+- repository generation inventories and module index inventories share the path, size, and hash vocabulary. Repository files are directly
   accessible physical artifacts. Manifest files are canonical module resources. File hashes are complete lowercase hexadecimal SHA-256.
   Browser consumers encode those digest bytes as SRI for native loading APIs. Development repository file sizes and hashes are null.
 - repository version entries advertise generation directories, dependencies, and individually published artifacts. The directory encodes the
-  generation identity. The stable host resolves the root graph and loads the advertised framework Bootstrap without interpreting manifests.
-  The selected framework owns all manifest loading, Profile admission, configuration composition, and runtime initialization. Framework Bootstrap
+  generation identity. The stable host resolves the root graph and loads the advertised framework Bootstrap without interpreting module indexes.
+  The selected framework owns all module index loading, Profile admission, configuration composition, and runtime initialization. Framework Bootstrap
   files are self-contained execution units without supporting module imports or pre-initialization dependencies on runtime infrastructure. Inline
   small helpers where needed.
   Keep duplicated persistence protocols compatible with the runtime and cover them with regression tests. The host still serves the Service Worker.
-- keep Bootstrap manifest normalization independent of service contracts, implementations, and providers. Preserve the implicit module-relative URL
+- keep Bootstrap module index normalization independent of service contracts, implementations, and providers. Preserve the implicit module-relative URL
   conventions and use `literal:` for authored strings that must remain unchanged. New services and providers use the same normalization rules.
 - keep reusable package generation, local repository publication, and Service Worker ZIP consumption distinct. Pack installs immutable production
   packages incrementally and atomically commits their selections in the root repository index. It cleans superseded generations of the published
@@ -100,10 +104,10 @@ In particular:
   Prepare the catalog at `.<repository>.pack.tmp/index.json` and atomically publish it as the root `index.json` under the lock.
   Production generation names use the complete SHA-256 digest of canonical content as 64 lowercase hexadecimal characters. Development uses
   `<version>.dev`. Pack leaves legacy 16-character directories alone. Keep generation identity independent of physical artifact verification.
-  Repository generation inventories own physical artifact locations, sizes and hashes. Module and framework manifests describe configuration and
+  Repository generation inventories own physical artifact locations, sizes and hashes. Module and framework indexes describe configuration and
   canonical resources. Effective asset URLs and Production ZIP hashes come from the selected repository generation. All XShell-owned SHA-256 fields
   use complete lowercase hexadecimal strings. Convert digest bytes to SRI only for native browser integrity APIs. Bootstrap and module inspection
-  verify selected manifests through native Fetch. The worker verifies ZIP network responses through Fetch and cached bytes through Web Crypto,
+  verify selected module indexes through native Fetch. The worker verifies ZIP network responses through Fetch and cached bytes through Web Crypto,
   then runs the existing ZIP checks. Worker package keys use deployment scope, physical URL and ZIP hash. ZIP mappings require the hash from initial
   registration. Development directory mappings omit it. Preserve Chromium and Firefox executable Bootstrap integrity and Cookbook startup coverage.
 - modules and the XShell framework may declare individually published resources through the same `package.publish` contract. Published files
@@ -147,7 +151,7 @@ types, X Template syntax, asset URLs, navigation semantics, and documentation UR
 updates to known consumers, schemas, tests/demo code, documentation, and relevant ADRs.
 
 Generated file inventories belong to the owning module or framework descriptor. Do not manually maintain generated `files` metadata in authored
-manifests, put `files` on module references, or contribute `xshell.files` from module/root descriptors.
+module indexes, put `files` on references, or contribute framework inventory through shared `xshell` configuration.
 
 ## Server-side project and service organization
 

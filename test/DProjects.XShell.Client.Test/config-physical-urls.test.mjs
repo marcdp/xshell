@@ -3,7 +3,7 @@ import test from "node:test";
 import { normalizeManifest } from "./helpers/manifest-composition.mjs";
 
 test("configuration URL expressions distinguish manifest, virtual asset, and application URLs", () => {
-    const module = { name: "app", manifestUrl: "https://cdn.test/config/app/manifest.json", assetsPath: "/_assets/app/1.0.0.dev" };
+    const module = { name: "app", manifestUrl: "https://cdn.test/config/app/index.json", assetsPath: "/_assets/app/1.0.0.dev" };
     const normalized = normalizeManifest({
         physical: "url:./theme.css",
         shared: "url:../shared.css",
