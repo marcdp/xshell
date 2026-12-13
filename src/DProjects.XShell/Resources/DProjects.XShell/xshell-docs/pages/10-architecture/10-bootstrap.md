@@ -12,7 +12,7 @@ The host supplies these meta values:
 <meta name="xshell:app.basePath" content="">
 <meta name="xshell:app.params" content="">
 <meta name="xshell:app.environment" content="Development">
-<meta name="xshell:app.repository" content="/_resources/DProjects.XShell/index.json">
+<meta name="xshell:app.repository" content="/_repositories/xshell/index.json">
 <meta name="xshell:services.temp.options.url" content="&quot;/api/temp&quot;">
 ```
 

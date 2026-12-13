@@ -176,7 +176,7 @@ test("the checked-in demo starts with its repository and API mounts", async () =
     });
     try {
         // Validate the catalog and follow the selected manifests for the demo and framework.
-        const catalogUrl = url + "/_resources/DProjects.XShell/index.json";
+        const catalogUrl = url + "/_repositories/xshell/index.json";
         const catalog = await (await fetch(catalogUrl)).json();
         const repositoryValidator = new Validator(RepositoryIndexSchema, "2020-12");
         repositoryValidator.addSchema(ContractSchema, ContractSchema.$id);
@@ -205,7 +205,7 @@ test("the checked-in demo starts with its repository and API mounts", async () =
             tags: ["framework"]
         });
         const html = await (await fetch(url + "/")).text();
-        assert.match(html, /name="xshell:app.repository" content="\/_resources\/DProjects.XShell\/index.json"/);
+        assert.match(html, /name="xshell:app.repository" content="\/_repositories\/xshell\/index.json"/);
         assert.match(html, /name="xshell:services.temp.options.url" content="&quot;\/api\/temp&quot;"/);
         assert.equal((await fetch(url + "/api/temp/missing.txt")).status, 404);
         const document = await (await fetch(url + "/api/temp/openapi.json")).json();
@@ -282,7 +282,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         }],
         middlewares: [{
             handler: dynamicResourcesHandler,
-            path: "/demo/_resources/DProjects.XShell",
+            path: "/demo/_repositories/xshell",
             options: { directory: relative(directory, join(projectDirectory, "Resources", "DProjects.XShell")) }
         }, {
             handler: staticFilesHandler,
@@ -299,7 +299,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         }, {
             handler: webHandler, path: "/demo",
             options: {
-                module: "module:x-demo:0.9.0", repositories: ["/demo/_resources/DProjects.XShell/index.json"],
+                module: "module:x-demo:0.9.0", repositories: ["/demo/_repositories/xshell/index.json"],
                 description: "Hosted demo", params: { tenant: "north" }, contentSecurityPolicy: "default-src 'self'",
                 unhandledPrefixes: ["/private-api", "/_", "/api"], client: { "services.navigation.options.mode": "hash" }
             }
@@ -321,7 +321,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.match(html, /name="xshell:app.params" content="tenant=north"/);
         assert.match(html, /name="xshell:app.environment" content="Development"/);
         assert.ok(html.includes('http-equiv="Content-Security-Policy" content="default-src &#39;self&#39;"'));
-        assert.match(html, /name="xshell:app.repository" content="\/demo\/_resources\/DProjects.XShell\/index.json"/);
+        assert.match(html, /name="xshell:app.repository" content="\/demo\/_repositories\/xshell\/index.json"/);
         assert.match(html, /name="xshell:services.navigation.options.mode" content="&quot;hash&quot;"/);
         assert.match(html, /name="xshell:services.temp.options.url" content="&quot;\/demo\/api\/temp&quot;"/);
         assert.equal(html.match(/name="xshell:services.temp.options.url"/g).length, 1);
@@ -333,7 +333,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.equal((await fetch(url + "/openapi/v1.json")).status, 404);
         assert.equal((await fetch(base + "/private-api/missing")).status, 404);
 
-        const resources = base + "/_resources/DProjects.XShell";
+        const resources = base + "/_repositories/xshell";
         const catalog = await (await fetch(resources + "/index.json")).json();
         assert.ok(catalog.modules["x-demo"]);
         const published = await fetch(base + "/published/index.json");
@@ -441,7 +441,7 @@ test("server preserves explicit repositories and starts without a local reposito
         assert.doesNotMatch(html, /xshell:services.temp.options.url/);
         assert.equal((await fetch(url + "/api/temp", { method: "POST" })).status, 404);
         assert.equal((await fetch(url + "/api/filesystems/missing.txt")).status, 404);
-        assert.equal((await fetch(url + "/_resources/DProjects.XShell/xshell/xshell.js")).status, 404);
+        assert.equal((await fetch(url + "/_repositories/xshell/xshell/xshell.js")).status, 404);
     } finally {
         await stopServer(child);
     }

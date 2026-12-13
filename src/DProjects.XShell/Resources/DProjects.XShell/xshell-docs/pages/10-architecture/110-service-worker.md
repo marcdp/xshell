@@ -129,7 +129,7 @@ Development generation identity is `<version>.dev`, for example `/_assets/orders
 loads current resource bytes through URL rewriting. Published `<version>.<hash>` generations use verified ZIP packages with immutable contents.
 
 A development mapping is immutable once registered, but the files behind its physical development destination are mutable. For example,
-`/_assets/orders/1.4.0.dev` may stably map to `/_resources/.../orders/` while a developer changes files in that directory. The mapping remains the
+`/_assets/orders/1.4.0.dev` may stably map to `/_repositories/.../orders/` while a developer changes files in that directory. The mapping remains the
 same `src → dst` relationship: registering the same source and destination is idempotent, and registering the same source with another destination
 is an immutable mapping conflict. Development mappings are never remapped to reflect source edits.
 

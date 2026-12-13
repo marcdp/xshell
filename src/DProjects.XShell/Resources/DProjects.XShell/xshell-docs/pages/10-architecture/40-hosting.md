@@ -53,7 +53,7 @@ The generated HTML uses these current interfaces:
 <meta name="xshell:app.basePath" content="/prefix">
 <meta name="xshell:app.params" content="tenant=acme">
 <meta name="xshell:app.environment" content="Development">
-<meta name="xshell:app.repository" content="/prefix/_resources/DProjects.XShell/index.json">
+<meta name="xshell:app.repository" content="/prefix/_repositories/xshell/index.json">
 <meta name="xshell:services.temp.options.url" content="&quot;/prefix/api/temp&quot;">
 <script type="module" src="/prefix/index.js"></script>
 ```
@@ -124,7 +124,7 @@ Declare `DProjects.XShell.Middlewares.DevRepositoryMiddleware` to expose a repos
 ```jsonc
 {
     "handler": "DProjects.XShell.Middlewares.DevRepositoryMiddleware",
-    "path": "/_resources/DProjects.XShell",
+    "path": "/_repositories/xshell",
     "options": {
         "directory": "../src/DProjects.XShell/Resources/DProjects.XShell"
     }
@@ -180,9 +180,11 @@ redirects to the trailing-slash URL with its query string intact. Requests outsi
 Within the mount, unhandled GET and HEAD requests fall back to `index.html`. Selected ASP.NET Core endpoints, the virtual `/_assets` namespace,
 and URLs matching `options.unhandledPrefixes` bypass the fallback.
 
-For a root application, use `/` for application hosting and navigation, `/_assets` for virtual module assets, `/_resources` for module repositories,
-and `/api` for backend HTTP capabilities. Middleware can mount at any valid path. For a backend outside `/api`, add its path relative to the application
-mount to `options.unhandledPrefixes` if requests that reach the application handler should bypass the fallback. An explicit list replaces the defaults.
+For a root application, use `/` for application hosting and navigation. The host uses `/_assets` for virtual module assets and `/_bootstrap`
+for Bootstrap support resources. The demo uses `/_repositories/` for physical module repositories and `/api/` for backend HTTP capabilities.
+Repository middleware can mount at any valid path, independent of the authored repository ID. For a backend outside `/api`, add its path
+relative to the application mount to `options.unhandledPrefixes` if requests that reach the application handler should bypass the fallback.
+An explicit list replaces the defaults.
 Exclusions match the beginning of the path case-insensitively. The reserved `/_assets` namespace is excluded even with a custom list.
 
 In CLI hosting, `server.environment` sets the ASP.NET Core host environment at construction, including environment-specific ASP.NET Core
@@ -199,7 +201,7 @@ Set the demo's environment variables using the [localhost setup](../30-subsystem
 xshell server --config config/server.demo.jsonc
 ```
 
-The demo serves the application at `/`, the development repository at `/_resources/DProjects.XShell`, temporary files at `/api/temp`, and an in-memory
+The demo serves the application at `/`, the development repository at `/_repositories/xshell`, temporary files at `/api/temp`, and an in-memory
 filesystem at `/api/filesystems/documents`. The Temp endpoint publishes its configured URL to the browser.
 
 The `server` section can set the host `environment` and trusted proxy addresses. `middlewares` lists handlers in declaration order.

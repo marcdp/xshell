@@ -37,7 +37,7 @@ namespace DProjects.XShell.Test {
                 if (appBasePath.Length == 0 || (appBasePath.StartsWith('/') && !appBasePath.EndsWith('/'))) {
                     middleware.Add(new ServerConfiguration.Middleware {
                         Handler = typeof(DevRepositoryMiddleware).FullName!,
-                        Path = appBasePath + "/_resources/DProjects.XShell",
+                        Path = appBasePath + "/_repositories/xshell",
                         Options = JsonSerializer.SerializeToElement(new { directory = AppMiddleware.GetResourcePath(true) })
                     });
                 }
@@ -46,7 +46,7 @@ namespace DProjects.XShell.Test {
                     Path = appBasePath,
                     Options = JsonSerializer.SerializeToElement(new {
                         module = "module:x-demo:0.9.0",
-                        repositories = repositories ?? [appBasePath + "/_resources/DProjects.XShell/index.json"],
+                        repositories = repositories ?? [appBasePath + "/_repositories/xshell/index.json"],
                         unhandledPrefixes = unhandledPrefixes ?? new AppMiddleware.Options().UnhandledPrefixes
                     })
                 });
@@ -223,9 +223,9 @@ namespace DProjects.XShell.Test {
         public async Task ResourceNamespace_ServesResourceWithoutClaimingAppIndex(string appBasePath) {
             // Verify that resource namespace serves resource without claiming app index.
             await using var host = await HostingApplication.StartAsync(appBasePath: appBasePath);
-            var resourcesBasePath = appBasePath + "/_resources/DProjects.XShell";
+            var repositoryBasePath = appBasePath + "/_repositories/xshell";
 
-            using var response = await host.Client.GetAsync(resourcesBasePath + "/xshell/xshell.js",
+            using var response = await host.Client.GetAsync(repositoryBasePath + "/xshell/xshell.js",
                 TestContext.Current.CancellationToken);
             using var index = await host.Client.GetAsync(appBasePath + "/index.html", TestContext.Current.CancellationToken);
 
@@ -239,7 +239,7 @@ namespace DProjects.XShell.Test {
         public async Task Repository_ResolvesThroughDevelopmentResourceRoute(string appBasePath) {
             // Read the configured repository URL from the generated bootstrap HTML.
             var cancellationToken = TestContext.Current.CancellationToken;
-            var repositoryPath = appBasePath + "/_resources/DProjects.XShell/index.json";
+            var repositoryPath = appBasePath + "/_repositories/xshell/index.json";
             await using var host = await HostingApplication.StartAsync(appBasePath: appBasePath, repositories: [repositoryPath]);
             using var html = await host.Client.GetAsync(appBasePath + "/index.html", cancellationToken);
             var body = await html.Content.ReadAsStringAsync(cancellationToken);
@@ -266,7 +266,7 @@ namespace DProjects.XShell.Test {
         [Fact]
         public async Task Repository_InvalidRouteIsNotRewritten() {
             // Verify that repository invalid route is not rewritten.
-            const string repositoryUrl = "/prefix/_resources/Other/index.json";
+            const string repositoryUrl = "/prefix/_repositories/other/index.json";
             await using var host = await HostingApplication.StartAsync(appBasePath: "/prefix", repositories: [repositoryUrl]);
             using var html = await host.Client.GetAsync("/prefix/index.html", TestContext.Current.CancellationToken);
             Assert.Contains(repositoryUrl, await html.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
@@ -414,7 +414,7 @@ namespace DProjects.XShell.Test {
             Assert.Matches("name=\"xshell:app.module\"\\s+content=\"module:x-demo:0.9.0\"", body);
             Assert.Matches("name=\"xshell:app.environment\"\\s+content=\"Development\"", body);
             Assert.Contains("src=\"/app/index.js\"", body);
-            Assert.Contains("content=\"/app/_resources/DProjects.XShell/index.json\"", body);
+            Assert.Contains("content=\"/app/_repositories/xshell/index.json\"", body);
         }
 
         // methods private
