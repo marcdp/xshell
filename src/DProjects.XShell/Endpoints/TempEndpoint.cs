@@ -28,7 +28,7 @@ namespace DProjects.XShell.Endpoints {
         public sealed class Options {
             public string Directory { get; init; } = "";
             public TimeSpan ExpirationTime { get; init; } = TimeSpan.FromHours(1);
-            public long FileSizeLimit { get; init; } = 100 * 1024 * 1024;
+            public long FileSizeLimit { get; init; } = 1 * 1024 * 1024 * 1024;
             public int PartSizeLimit { get; init; } = 4 * 1024 * 1024;
         }
         private sealed record InitializeRequest {
