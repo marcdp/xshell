@@ -49,7 +49,7 @@ namespace DProjects.XShell.Test {
 
             // keep hosting and compiler implementation details out of the exported surface
             foreach (var type in new[] {
-                typeof(BootstrapFilesBuilder), typeof(PhysicalPaths), typeof(RequestPaths), typeof(ClientConfiguration),
+                typeof(BootstrapFilesBuilder), typeof(PhysicalPaths), typeof(RequestPaths), typeof(XShellConfigurationContributions),
                 typeof(MiddlewareRegistration), typeof(EndpointRegistration), typeof(ConfiguredType), typeof(IdentityStoreRegistration), typeof(FilesIndexer), typeof(ModuleFileCompiler),
                 typeof(ModuleFileCompilerContext), typeof(ModuleFileCompilerJs), typeof(ModuleFileCompilerCss),
                 typeof(ModuleFileCompilerHtml), typeof(ModuleFileCompilerHtmlSfc)

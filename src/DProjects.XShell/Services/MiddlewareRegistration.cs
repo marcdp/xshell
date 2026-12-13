@@ -14,7 +14,7 @@ namespace DProjects.XShell.Services {
     internal sealed class MiddlewareRegistration(Type handler, PathString mountPath, object[] arguments, ParameterInfo[] invocationDependencies, string? authorization) {
 
         // inner classes
-        internal sealed record Prepared(MiddlewareRegistration[] Registrations, IReadOnlyDictionary<string, JsonElement> ClientConfiguration);
+        internal sealed record Prepared(MiddlewareRegistration[] Registrations, IReadOnlyDictionary<string, JsonElement> XShellConfiguration);
 
         // props
         internal string? Authorization => authorization;
@@ -23,11 +23,11 @@ namespace DProjects.XShell.Services {
         // methods
         internal static Prepared Prepare(ServerConfiguration.Middleware[] declarations) {
             // Validate middleware declarations and prepare their private options for activation.
-            var contributions = new Dictionary<string, (JsonElement Value, string Source)>(StringComparer.Ordinal);
-            return new Prepared(Prepare(declarations, contributions), ClientConfiguration.Snapshot(contributions));
+            var contributions = new XShellConfigurationContributions();
+            return new Prepared(Prepare(declarations, contributions), contributions.Snapshot());
         }
         internal static MiddlewareRegistration[] Prepare(ServerConfiguration.Middleware[] declarations,
-            Dictionary<string, (JsonElement Value, string Source)> contributions) {
+            XShellConfigurationContributions contributions) {
             // Resolve and bind every declaration before any middleware can be initialized.
             ValidateMiddlewares(declarations);
             var registrations = new MiddlewareRegistration[declarations.Length];
@@ -39,7 +39,7 @@ namespace DProjects.XShell.Services {
                 var mountPath = new PathString(declaration.Path);
                 var optionsType = type.GetNestedType("Options", BindingFlags.Public | BindingFlags.NonPublic);
                 var arguments = BindArguments(type, optionsType, declaration.Options, field);
-                ClientConfiguration.Collect(type, optionsType, declaration.Path, arguments, field, contributions);
+                contributions.Collect(type, optionsType, declaration.Path, arguments, field);
                 registrations[index] = new MiddlewareRegistration(type, mountPath, arguments, dependencies, declaration.Authorization);
             }
             return registrations;
@@ -200,6 +200,10 @@ namespace DProjects.XShell.Services {
             var constructors = type.GetConstructors();
             if (constructors.Length != 1) {
                 throw new ServerConfigurationException($"{field}.handler: Expected a single public middleware constructor.");
+            }
+            if (type == typeof(Middlewares.AppMiddleware) && options.EnumerateObject().Any(property =>
+                property.Name.Equals("client", StringComparison.OrdinalIgnoreCase))) {
+                throw new ServerConfigurationException($"{field}.options.client has been removed. Use options.xshell with nested configuration objects.");
             }
             var parameters = constructors[0].GetParameters().Select(parameter => parameter.ParameterType).ToArray();
             if (parameters.Count(parameter => parameter == typeof(RequestDelegate)) != 1 ||

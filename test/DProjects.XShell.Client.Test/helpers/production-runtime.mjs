@@ -1705,7 +1705,7 @@ async function runHostedCookbook({packed = false} = {}) {
     }
     const chartApp = {handler:"DProjects.XShell.Middlewares.AppMiddleware",
         options:{module:`module:x-demo:${expected.get("x-demo").Version}`, repositories,
-            params:{integration:"hosted + JSON"}, client:{"services.logger.options.provider":"console"},
+            params:{integration:"hosted + JSON"}, xshell:{services:{logger:{options:{provider:"console"}}}},
             contentSecurityPolicy:"default-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
                 "connect-src 'self' " + productionOrigin + "; object-src 'none'; base-uri 'self'; frame-src 'self' blob:"}};
     await writeFile(configPath, JSON.stringify({

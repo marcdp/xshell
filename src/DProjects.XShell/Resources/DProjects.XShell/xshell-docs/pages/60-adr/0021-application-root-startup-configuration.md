@@ -5,6 +5,8 @@
 Implemented. Supersedes the HTML startup contract in [ADR-0006](0006-repository-resolution-and-host-bootstrap.md) and
 [ADR-0016](0016-versioned-framework-bootstrap.md), and the Bootstrap compatibility version in [ADR-0020](0020-unified-module-indexes.md).
 
+[ADR-0022](0022-structured-application-configuration.md) supersedes the flattened contribution and Bootstrap version described here.
+
 ## Context
 
 The stable host previously extracted startup inputs from XShell-specific HTML metadata. Parameters required a query-string round trip and typed

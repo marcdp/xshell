@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using DProjects.Utils;
 using DProjects.XShell.Configuration;
@@ -22,7 +23,8 @@ namespace DProjects.XShell.Middlewares {
             public string Description { get; init; } = "";
             public string[] Repositories { get; init; } = [];
             public Dictionary<string, string> Params { get; init; } = new();
-            public Dictionary<string, JsonElement> Client { get; init; } = new();
+            [JsonPropertyName("xshell")]
+            public Dictionary<string, JsonElement> XShell { get; init; } = new();
             public string ContentSecurityPolicy { get; init; } = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:";
             public string[] UnhandledPrefixes { get; init; } = ["/_", "/api"];
         }
@@ -37,7 +39,7 @@ namespace DProjects.XShell.Middlewares {
 
         // ctor
         public AppMiddleware(RequestDelegate next, Options options, IHostEnvironment environment,
-            [FromKeyedServices(ClientConfiguration.Key)] IReadOnlyDictionary<string, JsonElement> contributions,
+            [FromKeyedServices(XShellConfigurationContributions.Key)] IReadOnlyDictionary<string, JsonElement> contributions,
             ServerConfigurationContext? configuration = null) {
             Validate(options);
             mNext = next;
@@ -51,7 +53,7 @@ namespace DProjects.XShell.Middlewares {
             }
 
             // Snapshot startup inputs and bundled files. Render the HTML against the current request base.
-            mApplicationIndex = BootstrapFilesBuilder.BuildApplicationIndex(options, environment.EnvironmentName, ClientConfiguration.Merge(options.Client, contributions));
+            mApplicationIndex = BootstrapFilesBuilder.BuildApplicationIndex(options, environment.EnvironmentName, XShellConfigurationContributions.Compose(options.XShell, contributions));
             mBootstrapFiles = BootstrapFilesBuilder.Load(mBootstrapPath);
             if (mBootstrapFiles.ContainsKey("/index.json")) throw new InvalidOperationException("The bundled bootstrap cannot supply the generated application index.json.");
             if (!mBootstrapFiles.ContainsKey("/index.html")) throw new InvalidOperationException("The bundled bootstrap is missing index.html.");

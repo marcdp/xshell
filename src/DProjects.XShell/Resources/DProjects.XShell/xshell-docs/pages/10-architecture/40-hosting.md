@@ -33,7 +33,7 @@ app.UseXShell();
 app.Run();
 ```
 
-`AddXShell` prepares declarations and snapshots client contributions before the host is built. `UseXShell` installs the middleware and maps the endpoints.
+`AddXShell` prepares declarations and snapshots XShell configuration contributions before the host is built. `UseXShell` installs the middleware and maps the endpoints.
 The application handler uses its public request path base, including any upstream path base, for bootstrap URLs and the Service Worker scope.
 
 ## Generated startup files
@@ -46,10 +46,10 @@ The application handler serves the startup files at its mount.
 - `sw.js` is the stable application Service Worker.
 - `favicon.svg` is the default application icon.
 
-`AppMiddleware` generates `index.json` automatically from its existing options, host environment, and merged client configuration.
+`AppMiddleware` generates `index.json` automatically from its existing options, host environment, and composed XShell configuration.
 GET and HEAD return UTF-8 `application/json` with `Cache-Control: no-store`. The application handler serves it before SPA fallback. If an ASP.NET
 Core endpoint owns the route, the registered endpoint takes precedence and the application handler logs the conflict. Keep private server
-configuration outside published directories and put only browser-facing values in `params` and `client`.
+configuration outside published directories and put only browser-facing values in `params` and `xshell`.
 
 The stable script derives the application root from its own URL, independently of navigation. The repository serves the selected self-contained
 framework Bootstrap, which admits the Profile, composes effective configuration, registers the worker, and initializes the runtime.
@@ -57,7 +57,7 @@ framework Bootstrap, which admits the Profile, composes effective configuration,
 ## Static production hosting
 
 For the repository-owned physical asset contract, regenerate legacy packages into a fresh destination and publish them at a new repository URL.
-Deploy the stable host and framework Bootstrap together with compatibility version 6. Deploy the host worker alongside the stable entry.
+Deploy the stable host and framework Bootstrap together with compatibility version 7. Deploy the host worker alongside the stable entry.
 See [repository migration](50-packaging.md#migrating-an-existing-repository) and [mapping persistence](110-service-worker.md#mapping-persistence).
 
 From the repository root, build the local production repository and copy the existing host assets.
@@ -78,8 +78,7 @@ without a trailing slash. Use an empty base path for an origin-root app. Author 
 }
 ```
 
-This example uses the repository published at `www/repository`. Add `params` or `client` only when needed. For example, a host with a Temp endpoint
-can add `"client": { "services.temp.options.providers.default.options.url": "/api/temp" }`.
+This example uses the repository published at `www/repository`. Add `params` or a structured `xshell` contribution as needed. See [Application contributions](20-configuration.md#application-contributions).
 
 Set `{contentSecurityPolicy}` to the host default.
 
@@ -223,7 +222,7 @@ See [server authentication and access policies](../30-subsystems/65-server-authe
                 "module": "module:x-demo:0.9.0",
                 "repositories": ["/repository/index.json"],
                 "params": { "tenant": "acme" },
-                "client": { "services.navigation.options.mode": "hash" }
+                "xshell": { "services": { "navigation": { "options": { "mode": "hash" } } } }
             }
         }
     ]
@@ -238,7 +237,7 @@ See [server authentication and access policies](../30-subsystems/65-server-authe
 | `repositories` | Required ordered repository index URLs. Supports application-relative, origin-relative, and absolute HTTP(S) URLs. |
 | `description` | Optional HTML description, empty by default. |
 | `params` | String map of application parameters, empty by default. |
-| `client` | Typed JSON values keyed by paths relative to `config.xshell`, empty by default. |
+| `xshell` | Structured application contribution to `config.xshell`, empty by default. |
 | `contentSecurityPolicy` | HTML CSP meta value. The default allows same-origin resources, data and blob images, and same-origin and blob frames. |
 | `unhandledPrefixes` | SPA exclusions. Defaults to `["/_", "/api"]`. |
 
@@ -246,13 +245,14 @@ For multiple applications, declare a handler per mount with its own options. Put
 whose fallback could otherwise handle their URLs. Registered ASP.NET Core routes bypass the SPA fallback. A standalone server can declare only `StaticFilesMiddleware` at `/` with a `directory` such as
 `./wwwroot`, or only `DevRepositoryMiddleware` at `/repository` with its source directory. These servers start without bundled bootstrap resources.
 
-This startup change keeps the existing server configuration fields. Upgrade the host and framework together. Server-hosted applications receive
-the generated application index automatically. Static applications must replace the old XShell HTML startup metadata with an authored application
-index. Repository and module index contracts and the Service Worker mapping protocol are unchanged.
+Replace flat `options.client` in server application declarations and `client` in static application indexes with a nested `xshell` object.
+Convert each former dotted path into successive object members. Update custom publishers to `GetXShellConfiguration` and return a structured
+fragment. Deploy compatible Bootstrap 7 scripts together. The server generates the index automatically and static deployments provide it directly.
+Repository and module index contracts and the Service Worker mapping protocol are unchanged.
 
 To migrate the former server file, move `app.module`, `app.description`, and `app.params` into the application handler’s options. Move the former
 `app.sources` list to `options.repositories`.
-Use the declaration’s `path` for the former `app.basePath`. Move root-level `overrides` to `options.client` using real JSON values. Move
+Use the declaration’s `path` for the former `app.basePath`. Convert root-level `overrides` into a structured object under `options.xshell`. Move
 `server.contentSecurityPolicy` and `server.unhandledPrefixes` into the handler’s options. The strict loader rejects the old fields.
 
 JSONC supports comments and trailing commas. Repository URLs, request paths
@@ -261,7 +261,7 @@ the variable is missing. References are expanded once as text after JSON parsing
 literal configuration types.
 
 Store the configuration outside directories exposed by resources, hosted filesystems, or external static hosts. Use private fields such as
-`options.filesystemUrl` on a hosted filesystem for credentials. The application HTML exposes the description and CSP. The application index exposes startup inputs and merged browser-facing client values.
+`options.filesystemUrl` on a hosted filesystem for credentials. The application HTML exposes the description and CSP. The application index exposes startup inputs and composed browser-facing XShell configuration.
 
 ## Declarative middleware
 
@@ -306,7 +306,7 @@ nested `Options` class parameter when that convention is used. It exposes one pu
 
 The optional `options` object defaults to `{}`. The host binds it using camelCase property names and the option class's defaults. Unknown
 properties, duplicate keys, and invalid types fail startup. Typed string properties support `${env:NAME}` references. Strings inside opaque JSON
-values such as `options.client` are kept as authored. Enum options use .NET string enum binding with
+values such as `options.xshell` are kept as authored. Enum options use .NET string enum binding with
 camelCase names. Names are case-insensitive, and unknown names and numbers are rejected. A top-level enum option takes one name unless its type
 has `[Flags]`, which allows comma-separated names. Implementations validate their own option values and resolve physical paths according to their
 own rules. Middleware without a nested `Options` class accepts only empty options.
@@ -393,7 +393,7 @@ demo's anonymous access. With OpenAPI disabled, `/openapi.json` remains availabl
 [HTTP filesystem protocol](../30-subsystems/130-filesystems.md#hosted-http-filesystems).
 
 The server registers filesystem factories through native DI and disposes each endpoint's provider when it disposes the endpoint. Hosted filesystems
-publish no client configuration. Keep the private config outside
+publish no XShell configuration. Keep the private config outside
 all shared folders and any storage reachable through symbolic links, hard links, or composite providers. Filesystem providers control how links
 are followed during file operations.
 
@@ -437,49 +437,39 @@ Serve production Temp traffic over HTTPS. For cross-origin use, configure CORS t
 responses from HTTP and proxy logs.
 
 An empty or root mount publishes `/`, relative to the origin. A root-mounted Temp can take precedence over XShell's bootstrap and SPA fallback.
-`options.name` defaults to `default`. Publication names must be unique. For a provider named `large`, the endpoint publishes
-`services.temp.options.providers.large.implementation` and `services.temp.options.providers.large.options.url`. Explicit app overrides can replace
-those settings or set `services.temp.options.default` to change the default upload provider.
+`options.name` defaults to `default`. Distinct provider names compose within `services.temp.options.providers`. Each endpoint contributes the HTTP provider implementation and the
+mount URL for its own name. An application can add provider options or set `services.temp.options.default` to select the default provider.
 
 Temp endpoints require separate, non-overlapping physical roots, including aliases through symbolic links. Keep each root separate from the
 private server configuration and keep its `.uploads` directory outside published filesystem and static resource trees, including storage
 reachable through links or composite providers. See
 [Temporary Files](../30-subsystems/50-temp.md) for client migration and provider configuration.
 
-## Middleware client configuration
+## Handler configuration contributions
 
-Middleware and endpoints can publish client values through one optional public static `GetClientConfiguration` method. The method receives the configured
-mount path as authored, or an empty string when omitted. When a handler declares a nested `Options` class, the same instance is passed to the method and to
-the constructor. The host calls the method once per declaration during preparation, before activating handlers.
-
-```csharp
-public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) => new() {
-    ["services.example.options.url"] = path,
-    ["services.example.options.enabled"] = true
-};
-```
-
-A handler without options uses the one-parameter signature. A contribution may replace a complete object.
+Middleware and endpoints may expose browser-facing configuration through one public static `GetXShellConfiguration` method. The method takes
+the configured mount path and, when declared, the same nested `Options` instance used to activate the handler. Handlers without options use
+`GetXShellConfiguration(string path)`. The host calls the method once per declaration and snapshots the returned `Dictionary<string, object?>`
+as JSON. Return the structured members of `config.xshell` directly.
 
 ```csharp
-public static Dictionary<string, object?> GetClientConfiguration(string path) => new() {
-    ["services.example.options"] = new { url = path, limit = 100, features = new[] { "upload", "download" } }
-};
+public static Dictionary<string, object?> GetXShellConfiguration(string path, Options options) {
+    // Publish the mount and browser settings used by the example service.
+    return new() {
+        ["services"] = new { example = new { options = new { url = path, enabled = true } } }
+    };
+}
 ```
 
-Keys are dotted paths relative to `config.xshell`. Values may be strings, numbers, booleans, null, arrays, dictionaries, serializable objects,
-or JSON elements. An empty dictionary publishes nothing. The host snapshots the returned values as JSON and HTML-encodes them in the existing
-metadata transport so strings resembling JSON literals retain their string type. Return public data only.
+Contribute public settings only. Values can be strings, numbers, booleans, null, arrays, dictionaries, serializable objects, or JSON elements.
+Independent fragments compose recursively when their object properties are disjoint or equal. Arrays are complete values at this stage. Different
+values, including incompatible types or unequal arrays, fail with both declaration locations and the conflicting member.
 
-Equal contributions to the same path coexist, including objects whose keys appear in different orders. Different values at the same path and
-ancestor/descendant paths fail startup. Host metadata paths, paths prefixed with `xshell`, and prototype-sensitive keys in paths or nested values
-are rejected. The host checks these conflicts before applying explicit application overrides.
+## Application settings
 
-## Configuration overrides
-
-Use typed JSON values under the application handler’s `options.client`, keyed by dotted paths relative to `config.xshell`. An exact path in
-that map overrides a middleware or endpoint contribution. Parent/child overlaps fail startup, and contribution conflicts are checked before applying
-application settings. Bootstrap applies the resulting values after module index merging and resolver generation, before initialization.
-See [Configuration](20-configuration.md#host-overrides) for the browser metadata format.
+The server applies `options.xshell` after combining handler fragments. Objects merge recursively, scalar and null values take precedence, and
+arrays merge objects by nonempty string ID and append other entries in order. The server exposes the result as the application index's `xshell`
+object. The versioned Bootstrap uses those same generic merge rules for the final authored layer.
+See [Configuration](20-configuration.md#application-contributions).
 
 See [Bootstrap](10-bootstrap.md), [Packaging](50-packaging.md), [Service Worker](110-service-worker.md), and [Temp](../30-subsystems/50-temp.md).

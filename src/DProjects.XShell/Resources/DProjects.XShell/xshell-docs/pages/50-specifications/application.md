@@ -11,7 +11,7 @@ The application mount's `index.json` is the authoritative browser startup docume
   "environment": "Development",
   "repositories": ["/_repositories/xshell/index.json"],
   "params": { "tenant": "acme" },
-  "client": { "services.logger.options.provider": "console" }
+  "xshell": { "services": { "logger": { "options": { "provider": "console" } } } }
 }
 ```
 
@@ -21,7 +21,7 @@ The application mount's `index.json` is the authoritative browser startup docume
 | `environment` | Required nonempty hosting environment string. |
 | `repositories` | Required nonempty ordered array of credential-free HTTP(S) index URLs ending in `index.json`. |
 | `params` | Optional object with string values and authored keys. Defaults to `{}`. |
-| `client` | Optional object with dotted paths relative to `config.xshell` and native JSON values. Defaults to `{}`. |
+| `xshell` | Optional structured deployment contribution to `config.xshell` with native JSON values. Defaults to `{}`. |
 
 The stable script derives the mount from its own module URL. Relative repository references resolve against that mount across all SPA routes.
 Repository-relative generation locations resolve against their repository index URLs. The application index declares what to start, repository
@@ -125,9 +125,10 @@ selection and safe mode fields.
 
 ## Hosting inputs
 
-Bootstrap 6 reads the application index before repository discovery. The application HTML carries the mount-relative entry script, description,
-and CSP. Existing server options generate the document automatically. Static deployments replace XShell-specific HTML startup metadata with
-an application index and deploy matching host and framework Bootstrap versions.
+Bootstrap 7 reads the application index before repository discovery. The versioned framework merges `xshell` as its final authored layer and
+preserves the application's resource strings. The server generates this object from its native handler contributions and `options.xshell`.
+Static deployments author `xshell` directly in the application index. Replace the former flat `client` object with nested members and deploy both
+Bootstrap scripts with compatibility version 7. See [Configuration](../10-architecture/20-configuration.md#application-contributions).
 
 Pack publishes reusable module packages. Production application startup remains a host responsibility.
 

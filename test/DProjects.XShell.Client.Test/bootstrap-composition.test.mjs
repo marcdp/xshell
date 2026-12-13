@@ -1,12 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import vm from "node:vm";
-import { frameworkPath, frameworkScript, composeModuleIndexes, normalizeConfiguration } from "./helpers/module-index-composition.mjs";
+import { composeModuleIndexes, normalizeConfiguration } from "./helpers/module-index-composition.mjs";
 import Areas from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/areas.js";
 
-const source = frameworkScript + "\nfillXShellOverrides;";
-const apply = new vm.Script(source, { filename: frameworkPath.pathname }).runInNewContext(vm.createContext({}));
 const plain = value => JSON.parse(JSON.stringify(value));
 
 test("manifest arrays merge by ID in bootstrap precedence order", () => {
@@ -210,74 +207,47 @@ test("inventory paths normalize while generated resource metadata remains verbat
     assert.deepEqual(module.unrelated.prefixes, ["/_assets/x/1.0.0.dev/ordinary.js"]);
 });
 
-test("override values preserve native JSON and strings resembling JSON literals", () => {
-    const values = {
-        enabled: true, count: 123, empty: null, object: { key: "value" }, items: [1, "two", false],
-        strings: ["true", "123", "null", '{"key":"value"}', "[1,2]", "/temp"]
-    };
-    const config = { xshell: { flags: {} } };
-
-    apply(config, Object.fromEntries(Object.entries(values).map(([key, value]) => ["flags." + key, value])));
-
-    assert.deepEqual(plain(config.xshell.flags), values);
-});
-
-test("multiple overrides are applied in declaration order", () => {
-    const config = { xshell: { services: {
-        navigation: { options: { mode: "path" } },
+test("application contributions merge objects, preserve JSON values, and add service options", () => {
+    const framework = { name: "xshell", manifest: { xshell: {
+        resolver: { esm: { xshell: { src: "/xshell.js" } } },
+        services: { commands: { contract: "commands", implementation: "/commands.js" } }
+    } } };
+    const app = { name: "shop", manifest: { xshell: { services: {
+        navigation: { options: { mode: "path", keep: true, clear: "old" } },
         areas: { options: { definitions: { shop: { routes: { "/old": "/_assets/shop/1.0.0.dev/pages/old.js" } } } } }
-    }, flags: {} } };
+    } } } };
     const routes = { "/orders/{id}": "/_assets/shop/1.0.0.dev/pages/order.js" };
+    const values = { enabled: true, count: 123, empty: null, object: { key: "value" }, items: [1, "two", false],
+        strings: ["true", "123", "null", '{"key":"value"}', "[1,2]", "/temp"] };
 
-    apply(config, {
-        "services.navigation.options.mode": "hash",
-        "services.areas.options.definitions.shop.routes": routes,
-        "flags.enabled": true,
-        "flags.values": [1, 2],
-        "flags.label": "literal:/host"
+    const config = composeModuleIndexes([app, framework], app, { services: {
+        navigation: { options: { mode: "hash", clear: null } },
+        areas: { options: { definitions: { shop: { routes } } } },
+        commands: { options: { timeout: 30, values } }
+    } });
+    assert.deepEqual(plain(config.xshell.services.navigation.options), { mode: "hash", keep: true, clear: null });
+    assert.deepEqual(plain(config.xshell.services.commands.options), { timeout: 30, values });
+    assert.deepEqual(plain(config.xshell.services.areas.options.definitions.shop.routes),
+        { "/old": "/_assets/shop/1.0.0.dev/pages/old.js", ...routes });
+});
+
+test("the deployment may extend Identity Provider options while module registrations retain ownership", () => {
+    const framework = { name: "xshell", manifest: { xshell: { resolver: { esm: { xshell: { src: "/xshell.js" } } } } } };
+    const app = { name: "shop", manifest: { xshell: { services: { identities: { options: { providers: {
+        local: { implementation: "/module-provider.js", options: { keep: true } }
+    } } } } } } };
+    const identities = providers => ({ services: { identities: { options: { providers } } } });
+    const contribution = identities({
+        local: { options: { enabled: false } }, deployment: { implementation: "/host-provider.js" }
     });
-
-    assert.deepEqual(plain(config.xshell), {
-        services: { navigation: { options: { mode: "hash" } }, areas: { options: { definitions: { shop: { routes } } } } },
-        flags: { enabled: true, values: [1, 2], label: "literal:/host" }
+    const config = composeModuleIndexes([app, framework], app, contribution);
+    assert.deepEqual(plain(config.xshell.services.identities.options.providers), {
+        local: { implementation: "/module-provider.js", options: { keep: true, enabled: false } },
+        deployment: { implementation: "/host-provider.js" }
     });
-});
-
-test("an existing service gains options when an override traverses it", () => {
-    const config = { xshell: { services: { commands: { contract: "commands", implementation: "/commands.js", lifetime: "singleton" } } } };
-
-    apply(config, { "services.commands.options.timeout": 30 });
-
-    assert.deepEqual(plain(config.xshell.services.commands.options), { timeout: 30 });
-});
-
-test("unknown services and arbitrary missing intermediate paths remain rejected", () => {
-    const config = { xshell: { services: { commands: { contract: "commands", implementation: "/commands.js", lifetime: "singleton" }, navigation: { options: {} } } } };
-
-    assert.throws(() => apply(config, { "services.unknown.options.timeout": 30 }),
-        /Unknown configuration path: services\.unknown\.options\.timeout/);
-    assert.throws(() => apply(config, { "services.navigation.options.missing.value": 30 }),
-        /Unknown configuration path: services\.navigation\.options\.missing\.value/);
-});
-
-test("invalid paths, incompatible intermediates, and prototype-pollution segments are rejected", () => {
-    const config = { xshell: { services: { navigation: { options: { mode: "path" } } }, values: [] } };
-
-    assert.throws(() => apply(config, { "services.navigation.options..mode": "hash" }), /Invalid configuration override/);
-    assert.throws(() => apply(config, { "values.0.name": "value" }), /Invalid configuration path/);
-    for (const segment of ["__proto__", "prototype", "constructor"]) {
-        assert.throws(() => apply(config, { [`services.navigation.options.${segment}.polluted`]: "true" }), /Invalid configuration override/);
+    for (const invalid of [identities({ local: { implementation: "/host.js" } }), identities({ local: null }), identities(null), { services: null }]) {
+        assert.throws(() => composeModuleIndexes([app, framework], app, invalid), /owned Identity Provider registration/);
     }
-    assert.equal({}.polluted, undefined);
-});
-
-test("bootstrap applies overrides before XShell initialization and configuration validation", () => {
-    const applyIndex = frameworkScript.indexOf("config = fillXShellOverrides(config, client)");
-    const initIndex = frameworkScript.indexOf("await xshell.init(deepFreeze(config), timings,");
-
-    assert.notEqual(applyIndex, -1);
-    assert.notEqual(initIndex, -1);
-    assert.ok(applyIndex < initIndex);
 });
 
 test("manifest merging recursively applies value precedence inside matching array elements", () => {
@@ -307,14 +277,18 @@ test("manifest merging recursively applies value precedence inside matching arra
     assert.deepEqual(modules, original);
 });
 
-test("menu overrides use the normal service options path and replacement rules", () => {
-    const config = { xshell: { services: { menus: { options: { definitions: {
-        global: { scope: "global", label: "Before", items: [{ label: "Original" }] }
-    } } } } } };
-    apply(config, {
-        "services.menus.options.definitions.global.label": "After",
-        "services.menus.options.definitions.global.items": [{ label: "Replacement" }]
+test("application menu items merge by ID and append entries in declaration order", () => {
+    const framework = { name: "xshell", manifest: { xshell: { resolver: { esm: { xshell: { src: "/xshell.js" } } } } } };
+    const app = { name: "shop", manifest: { xshell: { services: { menus: { options: { definitions: {
+        global: { scope: "global", label: "Before", items: [{ id: "original", label: "Original", icon: "home" }, { label: "Before" }] }
+    } } } } } } };
+    const xshell = { services: { menus: { options: { definitions: {
+        global: { label: "After", items: [{ id: "original", label: "Updated" }, { id: "new", label: "New" }, { label: "After" }] }
+    } } } } };
+    const config = composeModuleIndexes([app, framework], app, xshell);
+    assert.deepEqual(plain(config.xshell.services.menus.options.definitions.global), {
+        scope: "global", label: "After", items: [
+            { id: "original", label: "Updated", icon: "home" }, { label: "Before" }, { id: "new", label: "New" }, { label: "After" }
+        ]
     });
-    assert.deepEqual(plain(config.xshell.services.menus.options.definitions.global),
-        { scope: "global", label: "After", items: [{ label: "Replacement" }] });
 });

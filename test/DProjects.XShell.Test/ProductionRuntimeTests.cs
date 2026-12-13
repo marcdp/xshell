@@ -1,6 +1,7 @@
 using DProjects.XShell.Middlewares;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 using DProjects.XShell.Services;
 using DProjects.XShell.Services.Modules;
@@ -128,22 +129,22 @@ namespace DProjects.XShell.Test {
                         }
                         var options = new AppMiddleware.Options {
                             Module = $"module:{app.Module}:{app.Version}", Repositories = [repositoryUrl], ContentSecurityPolicy = csp,
-                            Params = new Dictionary<string, string> { ["integration"] = "packed + static" },
-                            Client = new() {
-                                ["services.temp.options.providers.default.implementation"] = JsonSerializer.SerializeToElement("/providers/temp-http.js"),
-                                ["services.temp.options.providers.default.options.url"] = JsonSerializer.SerializeToElement(basePath + "/temp")
-                            }
+                            Params = new Dictionary<string, string> { ["integration"] = "packed + static" }
+                        };
+                        var services = new JsonObject {
+                            ["temp"] = JsonSerializer.SerializeToNode(new { options = new { providers = new { @default = new {
+                                implementation = "/providers/temp-http.js", options = new { url = basePath + "/temp" }
+                            } } } })
                         };
                         if (scenario == "filesystem-authentication") {
-                            options.Client["services.filesystems.options.definitions"] =
-                                JsonSerializer.SerializeToElement(new { scratch = new { provider = "mem" } });
+                            services["filesystems"] = JsonSerializer.SerializeToNode(new { options = new { definitions = new { scratch = new { provider = "mem" } } } });
                         }
                         var folder = Path.Combine(workspace.FullName, name);
                         Directory.CreateDirectory(folder);
                         var files = BootstrapFilesBuilder.Load(Path.Combine(resources, "bootstrap"));
                         files["/index.html"] = BootstrapFilesBuilder.RenderIndex(files["/index.html"], options, basePath);
                         await File.WriteAllBytesAsync(Path.Combine(folder, "index.json"),
-                            BootstrapFilesBuilder.BuildApplicationIndex(options, "Production", options.Client), token);
+                            BootstrapFilesBuilder.BuildApplicationIndex(options, "Production", new() { ["services"] = services }), token);
                         foreach (var (path, content) in files) {
                             var target = Path.Combine(folder, path.TrimStart('/'));
                             Directory.CreateDirectory(Path.GetDirectoryName(target)!);

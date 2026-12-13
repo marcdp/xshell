@@ -193,7 +193,7 @@ in the remainder survive verbatim. Service implementations receive the resulting
 
 The convention applies to authored values that go through URL normalization, including nested object and array values. Property names,
 framework display text and tags, module engine defaults, and generated `files[].resource` metadata retain their values directly.
-Generated inventory paths still resolve into the generation's virtual namespace. Host overrides, runtime values, and module source code use
+Generated inventory paths still resolve into the generation's virtual namespace. Application contributions, runtime values, and module source code use
 their own rules. The authored and published module indexes exclude the repository-derived fields `assets.url` and `assets.hash` and the obsolete `assets.integrity`.
 
 ## Inventories and conventional resources

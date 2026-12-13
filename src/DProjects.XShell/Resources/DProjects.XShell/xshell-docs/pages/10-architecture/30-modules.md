@@ -74,7 +74,7 @@ mount, and root. **Effective modules** are the resolved composition of one runti
 still required by the root or another selection. Switch profiles to manage each environment in **Preferences → Modules**; composition changes
 take effect only on reload. See [Profiles](../30-subsystems/170-profiles.md) and [ADR-0008](../60-adr/0008-user-installed-modules.md).
 
-Merge order is framework, root dependencies, user-selected modules and their dependencies, then the root. Host overrides apply afterward.
+Merge order is framework, root dependencies, user-selected modules and their dependencies, then the root. The application index contributes the final authored `xshell` layer.
 Objects merge recursively and later scalar values replace earlier values. Array entries with the same non-empty string ID merge at the
 original position. Other entries are appended.
 See [Configuration precedence](20-configuration.md#merge-and-precedence).

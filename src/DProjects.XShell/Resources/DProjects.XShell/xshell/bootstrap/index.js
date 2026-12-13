@@ -1,5 +1,5 @@
 // The host and the framework negotiate this interface before Profile admission.
-export const bootstrapVersion = 6;
+export const bootstrapVersion = 7;
 
 function showBootstrapError(error, safeMode, rolledBack, appBasePath) {
     const render = () => {
@@ -65,40 +65,6 @@ function showStartupNotice(safeMode, rolledBack) {
     }`);
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, stylesheet];
     document.body.append(notice);
-}
-
-function fillXShellOverrides(config, client) {
-    // Apply host values to the composed configuration in declaration order.
-    const forbidden = new Set(["__proto__", "prototype", "constructor"]);
-    for (const [path, value] of Object.entries(client)) {
-        const keys = path.split(".");
-        if (keys.some(key => !key || forbidden.has(key))) {
-            throw new Error(`Invalid configuration override: ${path}`);
-        }
-
-        let target = config.xshell;
-        const tempProvider = keys[0] === "services" && keys[1] === "temp" && keys[2] === "options" && keys[3] === "providers";
-
-        for (const [index, key] of keys.slice(0, -1).entries()) {
-            if (!Object.hasOwn(target, key)) {
-                const missingServiceOptions = index === 2 && key === "options" && keys[0] === "services";
-                // Temp host publications can introduce a registration and its private options.
-                const missingTempProvider = tempProvider && (index === 3 || index === 4 || (index === 5 && key === "options"));
-                if (!missingServiceOptions && !missingTempProvider) throw new Error(`Unknown configuration path: ${path}`);
-                target[key] = {};
-            }
-
-            target = target[key];
-
-            if (!target || typeof target !== "object" || Array.isArray(target)) {
-                throw new Error(`Invalid configuration path: ${path}`);
-            }
-        }
-
-        target[keys.at(-1)] = value;
-    }
-
-    return config;
 }
 
 
@@ -875,9 +841,7 @@ async function loadModuleIndex(module, signal) {
         throw new Error(`Module index cannot define repository-derived configuration: ${module.indexUrl}`);
     }
     if (Object.hasOwn(index, "xshell") && !isRecord(shared)) throw new Error(`Invalid xshell contribution: ${module.indexUrl}`);
-    const owningFields = ["id", "version", "label", "description", "copyright", "icon", "tags", "dependencies", "requires", "defaults",
-        "params", "package", "files", "hash", "builtAt", "configUrl", "repositoryId", "modules", "app"];
-    if (owningFields.some(key => Object.hasOwn(shared ?? {}, key))) {
+    if (frameworkOwnedFields.some(key => Object.hasOwn(shared ?? {}, key))) {
         throw new Error(`Module index xshell contribution cannot define framework-owned metadata: ${module.indexUrl}`);
     }
     for (const [config, frameworkAssets] of [[definition, false], [shared ?? {}, id === "xshell"]]) {
@@ -962,15 +926,17 @@ function extendModuleGraph({ root, order: rootOrder }, installed, resolveVersion
 }
 
 // configuration merge
-function composeConfiguration(order) {
-    // Shared XShell contributions merge in dependency order. Each module definition belongs to one index.
-    const [framework] = order;
-    const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const frameworkOwnedFields = ["id", "version", "label", "description", "copyright", "icon", "tags", "dependencies", "requires", "defaults",
+    "params", "package", "files", "hash", "builtAt", "configUrl", "repositoryId", "modules", "app"];
+const isConfigurationObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+
+function mergeConfiguration(target, source) {
+    // Recursively compose structured contributions, retaining the existing array and value precedence.
     const mergeArray = (target, source) => {
         // Index existing contributions at their first occurrence.
         const result = [...target];
         const indexes = new Map();
-        const getId = item => isObject(item) && typeof item.id === "string" && item.id ? item.id : null;
+        const getId = item => isConfigurationObject(item) && typeof item.id === "string" && item.id ? item.id : null;
         for (let i = 0; i < result.length; i++) {
             const id = getId(result[i]);
             if (id !== null && !indexes.has(id)) indexes.set(id, i);
@@ -991,7 +957,7 @@ function composeConfiguration(order) {
     };
     const mergeValue = (target, source) => {
         if (Array.isArray(source)) return mergeArray(Array.isArray(target) ? target : [], source);
-        if (isObject(source)) return merge(isObject(target) ? target : {}, source);
+        if (isConfigurationObject(source)) return merge(isConfigurationObject(target) ? target : {}, source);
         return source;
     };
     const merge = (target, source) => {
@@ -1002,23 +968,66 @@ function composeConfiguration(order) {
         }
         return target;
     };
+    return merge(target, source);
+}
+
+function validateApplicationContribution(xshell, identityProviders) {
+    // Protect the selected framework and the objects that hold generated infrastructure.
+    const owned = [...frameworkOwnedFields, "xshell", "assetsUrl", "assetsPath", "assetsBasePath"];
+    const protect = (record, path, keys) => {
+        if (!isConfigurationObject(record)) throw new Error(`Application xshell.${path} must be an object.`);
+        for (const key of keys) {
+            if (Object.hasOwn(record, key)) throw new Error(`Application xshell.${path}.${key} is framework-owned configuration.`);
+        }
+    };
+    for (const key of owned) {
+        if (Object.hasOwn(xshell, key)) throw new Error(`Application xshell.${key} is framework-owned configuration.`);
+    }
+    if (Object.hasOwn(xshell, "assets")) protect(xshell.assets, "assets", ["url", "path", "basePath", "hash", "integrity"]);
+    if (Object.hasOwn(xshell, "serviceWorker")) protect(xshell.serviceWorker, "serviceWorker", ["mappings"]);
+    if (Object.hasOwn(xshell, "resolver")) {
+        protect(xshell.resolver, "resolver", []);
+        if (Object.hasOwn(xshell.resolver, "esm")) protect(xshell.resolver.esm, "resolver.esm", ["xshell"]);
+    }
+
+    // Existing Identity Provider registrations may receive options while retaining their owners.
+    if (!identityProviders.size) return;
+    let providers = xshell;
+    for (const key of ["services", "identities", "options", "providers"]) {
+        if (!Object.hasOwn(providers, key)) return;
+        providers = providers[key];
+        if (!isConfigurationObject(providers)) throw new Error("Application xshell cannot replace objects that contain owned Identity Provider registrations.");
+    }
+    for (const [id, provider] of Object.entries(providers)) {
+        if (identityProviders.has(id) && (!isConfigurationObject(provider) || Object.keys(provider).some(key => key !== "options"))) {
+            throw new Error(`Application xshell cannot replace owned Identity Provider registration '${id}'.`);
+        }
+    }
+}
+
+function composeConfiguration(order, applicationXShell = {}) {
+    // Combine the shared XShell layers while keeping each module definition owned by its own index.
+    const [framework] = order;
     // Identity Provider identifiers own records. A second declaration would silently change that ownership.
     const identityProviders = new Set();
     const config = { xshell: {}, modules: {} };
     for (const module of order) {
         const providers = module.shared.services?.identities?.options?.providers;
-        if (providers !== undefined && !isObject(providers)) throw new Error("Identity Provider registrations must be an object.");
+        if (providers !== undefined && !isConfigurationObject(providers)) throw new Error("Identity Provider registrations must be an object.");
         for (const id of Object.keys(providers ?? {})) {
             if (identityProviders.has(id)) throw new Error(`Duplicate Identity Provider registration '${id}'.`);
             identityProviders.add(id);
         }
-        merge(config.xshell, module.shared);
+        mergeConfiguration(config.xshell, module.shared);
         if (module !== framework) Object.defineProperty(config.modules, module.name, {
             value: module.definition, enumerable: true, writable: true, configurable: true
         });
     }
 
-    // Expose framework-owned metadata and preserve its selected runtime entry point.
+    // Apply the final authored layer verbatim, then project framework-owned metadata and its selected runtime entry.
+    validateApplicationContribution(applicationXShell, identityProviders);
+    mergeConfiguration(config.xshell, applicationXShell);
+
     const frameworkEntry = framework.shared.resolver?.esm?.xshell;
     if (typeof frameworkEntry?.src !== "string" || !frameworkEntry.src) throw new Error("Selected XShell framework does not define resolver.esm.xshell.src");
     config.xshell.resolver.esm.xshell = structuredClone(frameworkEntry);
@@ -1047,7 +1056,7 @@ function fillModuleDefaults(config) {
 }
 
 // application startup
-export async function start({ appBasePath, appBaseUrl, environment, params, client, repositories, graph, resolveVersion, timings }) {
+export async function start({ appBasePath, appBaseUrl, environment, params, applicationXShell, repositories, graph, resolveVersion, timings }) {
     // Admit the tab to its Profile before reading its optional module selection.
     const safeMode = new URL(location.href).searchParams.get("xshell.safe") === "true";
     const { root: app } = graph;
@@ -1129,7 +1138,7 @@ export async function start({ appBasePath, appBaseUrl, environment, params, clie
         timings.record("modules normalized");
 
         console.log("bootstrap: composing module indexes ...");
-        let config = composeConfiguration(order);
+        let config = composeConfiguration(order, applicationXShell);
         const effectiveRoot = config.modules[app.name];
         if (!effectiveRoot) throw new Error(`Root module '${app.name}' not found.`);
         effectiveRoot.params = params;
@@ -1521,13 +1530,6 @@ export async function start({ appBasePath, appBaseUrl, environment, params, clie
         config = fillXShell(config);
         config = fillModuleDefaults(config);
         config = fillXShellResolverRules(config);
-        const { url, path, basePath, hash } = config.xshell.assets;
-        config = fillXShellOverrides(config, client);
-
-        // Keep the host-fixed namespace and the verified framework container after applying host overrides.
-        Object.assign(config.xshell.assets, { url, path, basePath });
-        if (hash === undefined) delete config.xshell.assets.hash;
-        else config.xshell.assets.hash = hash;
 
         // Keep the repository selected by resolution even when it points to an externally hosted module index.
         for (const module of order) {

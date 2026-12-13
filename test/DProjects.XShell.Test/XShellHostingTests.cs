@@ -29,7 +29,7 @@ namespace DProjects.XShell.Test {
 
             public static async Task<HostingApplication> StartAsync(string appBasePath = "/app", string[]? unhandledPrefixes = null, string[]? repositories = null,
                 Action<WebApplication>? configureEndpoints = null, bool enableTemp = false, Dictionary<string, string>? startupParams = null,
-                Dictionary<string, JsonElement>? client = null) {
+                Dictionary<string, JsonElement>? xshell = null) {
                 // Start the start async and return the result to the test.
                 var tempPath = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
                 var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
@@ -47,7 +47,7 @@ namespace DProjects.XShell.Test {
                     Path = appBasePath,
                     Options = JsonSerializer.SerializeToElement(new {
                         module = "module:x-demo:0.9.0",
-                        @params = startupParams ?? new(), client = client ?? new(),
+                        @params = startupParams ?? new(), xshell = xshell ?? new(),
                         repositories = repositories ?? [appBasePath + "/_repositories/xshell/index.json"],
                         unhandledPrefixes = unhandledPrefixes ?? new AppMiddleware.Options().UnhandledPrefixes
                     })
@@ -271,7 +271,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal("text/javascript", get.Content.Headers.ContentType?.MediaType);
             Assert.Equal(get.Content.Headers.ContentType, head.Content.Headers.ContentType);
             Assert.True(get.Headers.CacheControl?.NoStore);
-            Assert.Contains("export const bootstrapVersion = 6", await get.Content.ReadAsStringAsync(token));
+            Assert.Contains("export const bootstrapVersion = 7", await get.Content.ReadAsStringAsync(token));
             Assert.Empty(await head.Content.ReadAsByteArrayAsync(token));
         }
         [Fact]
@@ -422,8 +422,11 @@ namespace DProjects.XShell.Test {
             string[] repositories = ["./repositories/index.json", "/_repositories/xshell/index.json", "https://cdn.example.test/repo/index.json"];
             await using var host = await HostingApplication.StartAsync(appBasePath: mount, unhandledPrefixes: ["/"], repositories: repositories, enableTemp: true,
                 startupParams: new() { ["España"] = "música & + \"quoted\"" },
-                client: new() {
-                    ["services.logger.options"] = JsonSerializer.SerializeToElement(new { enabled = true, count = 50000, values = new object?[] { null, "true", 1 } })
+                xshell: new() {
+                    ["services"] = JsonSerializer.SerializeToElement(new {
+                        logger = new { options = new { enabled = true, count = 50000, values = new object?[] { null, "true", 1 } } },
+                        temp = new { options = new { providers = new { @default = new { options = new { customOption = true } } } } }
+                    })
                 });
 
             // GET and HEAD share the same response headers and only GET carries a body.
@@ -445,13 +448,14 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain("DProjects.XShell.Test", json);
             using var document = JsonDocument.Parse(json);
             var startup = document.RootElement;
-            Assert.Equal(["module", "environment", "repositories", "params", "client"], startup.EnumerateObject().Select(property => property.Name));
+            Assert.Equal(["module", "environment", "repositories", "params", "xshell"], startup.EnumerateObject().Select(property => property.Name));
             Assert.Equal("module:x-demo:0.9.0", startup.GetProperty("module").GetString());
             Assert.Equal("Development", startup.GetProperty("environment").GetString());
             Assert.Equal(repositories, startup.GetProperty("repositories").EnumerateArray().Select(repository => repository.GetString()));
             Assert.Equal("música & + \"quoted\"", startup.GetProperty("params").GetProperty("España").GetString());
-            var client = startup.GetProperty("client");
-            var logger = client.GetProperty("services.logger.options");
+            Assert.False(startup.TryGetProperty("client", out _));
+            var services = startup.GetProperty("xshell").GetProperty("services");
+            var logger = services.GetProperty("logger").GetProperty("options");
             Assert.True(logger.GetProperty("enabled").GetBoolean());
             Assert.Equal(50000, logger.GetProperty("count").GetInt32());
             var values = logger.GetProperty("values").EnumerateArray().ToArray();
@@ -459,14 +463,17 @@ namespace DProjects.XShell.Test {
             Assert.Equal(JsonValueKind.Null, values[0].ValueKind);
             Assert.Equal("true", values[1].GetString());
             Assert.Equal(1, values[2].GetInt32());
-            Assert.Equal("/temp", client.GetProperty("services.temp.options.providers.default.options.url").GetString());
+            var provider = services.GetProperty("temp").GetProperty("options").GetProperty("providers").GetProperty("default");
+            Assert.Equal("/providers/temp-http.js", provider.GetProperty("implementation").GetString());
+            Assert.Equal("/temp", provider.GetProperty("options").GetProperty("url").GetString());
+            Assert.True(provider.GetProperty("options").GetProperty("customOption").GetBoolean());
 
             // POST retains the host response for an unsupported method.
             using var post = await host.Client.PostAsync(mount + "/index.json", null, token);
             Assert.Equal(HttpStatusCode.NotFound, post.StatusCode);
         }
         [Fact]
-        public async Task ApplicationIndex_UsesEmptyObjectsWhenNoParamsOrClientAreConfigured() {
+        public async Task ApplicationIndex_UsesEmptyObjectsWhenNoParamsOrXShellAreConfigured() {
             // Empty optional values are explicit JSON objects for generated indexes.
             var token = TestContext.Current.CancellationToken;
             await using var host = await HostingApplication.StartAsync();
@@ -474,7 +481,7 @@ namespace DProjects.XShell.Test {
             using var document = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
 
             Assert.Equal("{}", document.RootElement.GetProperty("params").GetRawText());
-            Assert.Equal("{}", document.RootElement.GetProperty("client").GetRawText());
+            Assert.Equal("{}", document.RootElement.GetProperty("xshell").GetRawText());
         }
         [Fact]
         public async Task ApplicationIndex_PreservesRegisteredEndpointPrecedence() {

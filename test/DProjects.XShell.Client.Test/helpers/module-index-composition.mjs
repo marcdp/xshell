@@ -25,7 +25,7 @@ const resolverRules = frameworkScript.slice(
 
 export const fillResolverRules = vm.runInNewContext("(" + resolverRules + ")");
 
-export function composeModuleIndexes(modules, app) {
+export function composeModuleIndexes(modules, app, applicationXShell) {
     const selected = new Map(modules.map(module => [module.name, module]));
     const order = [selected.get("xshell")], visited = new Set(["xshell"]);
     function visit(module) {
@@ -43,7 +43,7 @@ export function composeModuleIndexes(modules, app) {
         }
         if (module.indexUrl !== undefined) definition.configUrl = module.indexUrl;
         return { ...module, shared, definition };
-    }));
+    }), applicationXShell);
 }
 
 export function normalizeConfiguration(manifest, module, appBaseUrl = "https://example.test/", declaringPath) {

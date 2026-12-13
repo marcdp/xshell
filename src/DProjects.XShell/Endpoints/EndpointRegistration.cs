@@ -22,8 +22,8 @@ namespace DProjects.XShell.Endpoints {
 
         // methods
         internal static EndpointRegistration[] Prepare(ServerConfiguration.Endpoint[] declarations,
-            Dictionary<string, (JsonElement Value, string Source)> contributions) {
-            // Validate mounts as literal paths before collecting client contributions.
+            XShellConfigurationContributions contributions) {
+            // Validate mounts as literal paths before collecting configuration contributions.
             if (declarations == null) throw new ServerConfigurationException("endpoints must be an array.");
             for (var index = 0; index < declarations.Length; index++) {
                 var field = $"endpoints[{index}]";
@@ -46,7 +46,7 @@ namespace DProjects.XShell.Endpoints {
                 var optionsType = type.GetNestedType("Options", BindingFlags.Public | BindingFlags.NonPublic);
                 var parameters = constructors[0].GetParameters().Select(parameter => parameter.ParameterType).ToArray();
                 var arguments = ConfiguredType.BindHandlerOptions(optionsType, parameters, declaration.Options, field, "endpoint");
-                ClientConfiguration.Collect(type, optionsType, declaration.Path, arguments, field, contributions);
+                contributions.Collect(type, optionsType, declaration.Path, arguments, field);
                 var mount = declaration.Path == "/" ? "" : declaration.Path;
                 var document = declaration.OpenApi ? new EndpointOpenApi(index, mount, type) : null;
                 registrations[index] = new EndpointRegistration(field, mount, type, arguments, declaration.Authorization, document);

@@ -84,7 +84,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal(Features.Metadata | Features.Read, options.Features);
         }
         [Fact]
-        public async Task LoadAsync_ReadsJsoncAndPreservesHostAndClientSettings() {
+        public async Task LoadAsync_ReadsJsoncAndPreservesHostAndXShellSettings() {
             // Exercise the file representation of the existing hosting options.
             using var file = new ConfigFile("""
                 {
@@ -98,7 +98,10 @@ namespace DProjects.XShell.Test {
                             "params": { "tenant": "North", "mode": "a=b", },
                             "repositories": ["./catalog/index.json", "https://example.test/index.json"],
                             "contentSecurityPolicy": "default-src 'none'", "unhandledPrefixes": ["/external/"],
-                            "client": { "services.navigation.options.mode": "hash", "services.temp.options.providers.default.options.url": "/custom-uploads" }
+                            "xshell": { "services": {
+                                "navigation": { "options": { "mode": "hash" } },
+                                "temp": { "options": { "providers": { "default": { "options": { "url": "/custom-uploads" } } } } }
+                            } }
                         }
                     }],
                     "endpoints": [{
@@ -123,6 +126,10 @@ namespace DProjects.XShell.Test {
             Assert.Equal("a=b", app.Params["mode"]);
             Assert.Equal(["./catalog/index.json", "https://example.test/index.json"], app.Repositories);
             Assert.Equal("Custom", config.Server.Environment);
+            var services = app.XShell["services"];
+            Assert.Equal("hash", services.GetProperty("navigation").GetProperty("options").GetProperty("mode").GetString());
+            Assert.Equal("/custom-uploads", services.GetProperty("temp").GetProperty("options").GetProperty("providers")
+                .GetProperty("default").GetProperty("options").GetProperty("url").GetString());
             Assert.Equal("default-src 'none'", app.ContentSecurityPolicy);
             Assert.Equal(["/external/"], app.UnhandledPrefixes);
             var declaration = Assert.Single(config.Endpoints);
@@ -135,8 +142,6 @@ namespace DProjects.XShell.Test {
             Assert.True(declaration.OpenApi);
             Assert.False(filesystemOptions.AllowIfNotModifiedHeader);
             Assert.True(filesystemOptions.AllowDefaultDocument);
-            Assert.Equal("hash", app.Client["services.navigation.options.mode"].GetString());
-            Assert.Equal("/custom-uploads", app.Client["services.temp.options.providers.default.options.url"].GetString());
         }
         [Fact]
         public async Task LoadAsync_AllowsAnEmptyServerConfiguration() {

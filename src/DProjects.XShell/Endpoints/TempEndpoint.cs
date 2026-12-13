@@ -180,14 +180,13 @@ namespace DProjects.XShell.Endpoints {
                 } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
         }
-        public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) {
+        public static Dictionary<string, object?> GetXShellConfiguration(string path, Options options) {
             // Publish only the named HTTP provider registration and its mount.
             ValidateName(options.Name);
-            var prefix = $"services.temp.options.providers.{options.Name}";
-            return new() {
-                [$"{prefix}.implementation"] = "/providers/temp-http.js",
-                [$"{prefix}.options.url"] = string.IsNullOrEmpty(path) ? "/" : path
+            var providers = new Dictionary<string, object> {
+                [options.Name] = new { implementation = "/providers/temp-http.js", options = new { url = string.IsNullOrEmpty(path) ? "/" : path } }
             };
+            return new() { ["services"] = new { temp = new { options = new { providers } } } };
         }
         public void Map(IEndpointRouteBuilder endpoints) {
             // Advertise configured limits independently of upload sessions.

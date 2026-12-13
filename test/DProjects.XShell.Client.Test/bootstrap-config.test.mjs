@@ -83,14 +83,14 @@ function application(root = {}, modules = {}) {
 
 async function start(documents, { repositories = [repositoryUrl], root = "module:app:latest", basePath = "/app", environment = "Development",
     controller = true, reply = { type: "registered", mappingVersion: 2 }, storage = new Map(), history = { state: null }, unavailable = false,
-    href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {}, fetchFailure, overrides, bootstrapError, bootstrapVersion = 6, missingStart = false, preserveManifestSize = false,
+    href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {}, fetchFailure, applicationXShell, bootstrapError, bootstrapVersion = 7, missingStart = false, preserveManifestSize = false,
     params = { mode: "host", theme: "dark" }, applicationResponse } = {}) {
     const calls = [], requests = [], errors = [], warnings = [], worker = { reloads: 0 };
     const applicationUrl = origin + basePath + "/index.json";
-    const applicationIndex = { module: root, environment, repositories, params, client: {
-        "services.temp.options.providers.default.implementation": "/providers/temp-http.js",
-        "services.temp.options.providers.default.options.url": basePath + "/api/temp", ...overrides
-    } };
+    const xshell = applicationXShell ?? { services: { temp: { options: { providers: {
+        default: { implementation: "/providers/temp-http.js", options: { url: basePath + "/api/temp" } }
+    } } } } };
+    const applicationIndex = { module: root, environment, repositories, params, xshell };
     let config, imported, delegated, errorPage, notice;
     const phases = [];
     const listeners = [];
@@ -222,9 +222,11 @@ test("invalid application indexes fail before repository discovery without readi
             [{ repositories: [repositoryUrl, "file:///repo/index.json"] }, /repositories\[1\]/],
             [{ repositories: ["https://user:pass@repo.test/index.json"] }, /credentials/],
             [{ repositories: [null] }, /repositories/], [{ params: { count: 1 } }, /params/], [{ params: [] }, /params/],
-            [{ client: null }, /client overrides/], [{ client: { "app.environment": true } }, /client overrides/],
-            [{ client: { "xshell.services": {} } }, /client overrides/], [{ client: { "services..value": 1 } }, /client overrides/],
-            [{ client: { "services.a.options": JSON.parse('{"__proto__":{}}') } }, /client overrides/]
+            [{ client: { "services.logger.options.provider": "console" } }, /client has been removed/],
+            [{ xshell: null }, /xshell must be an object/], [{ xshell: [] }, /xshell must be an object/],
+            [{ xshell: { services: [JSON.parse('{"__proto__":{}}')] } }, /safe property names/],
+            [{ xshell: { services: JSON.parse('{"nested":{"constructor":{}}}') } }, /safe property names/],
+            [{ xshell: { services: JSON.parse('{"nested":{"prototype":{}}}') } }, /safe property names/]
         ].map(([properties, error]) => [() => Response.json({ ...index, ...properties }), error])
     ];
 
@@ -236,7 +238,7 @@ test("invalid application indexes fail before repository discovery without readi
     }
 });
 
-test("static indexes can omit params and client and use each supported version selector", async () => {
+test("static indexes can omit params and xshell and use each supported version selector", async () => {
     for (const selector of ["latest", "1.0.0", "^1.0.0", "~1.0.0"]) {
         const applicationResponse = () => Response.json({ module: "module:app:" + selector, environment: "Production", repositories: [repositoryUrl] });
         const result = await start(application({ params: { authored: true } }), { basePath: "", applicationResponse });
@@ -330,7 +332,7 @@ test("the host rejects invalid framework startup before admitting a Profile", as
     for (const [options, expected] of [
         [{ bootstrapError: new TypeError("HTTP 404") }, /Cannot import the selected XShell Bootstrap.*bootstrap\/index.js/],
         [{ bootstrapError: new SyntaxError("Invalid module") }, /Cannot import the selected XShell Bootstrap/],
-        [{ bootstrapVersion: 5 }, /Incompatible XShell Bootstrap/],
+        [{ bootstrapVersion: 6 }, /Incompatible XShell Bootstrap/],
         [{ missingStart: true }, /Incompatible XShell Bootstrap/]
     ]) {
         const failed = await start(application(), options);
@@ -457,7 +459,7 @@ test("the framework Bootstrap has only the final runtime import", async () => {
     assert.doesNotMatch(source, /^\s*import\b(?!\s*\()/m);
     assert.doesNotMatch(source, /^\s*export\s+(?:\*[^\n]*|\{[^}]*\})\s+from\b/m);
     assert.deepEqual(source.match(/\bimport\s*\([^)]*\)/g), ["import(xshellUrl)"]);
-    assert.equal((await import(frameworkPath.href)).bootstrapVersion, 6);
+    assert.equal((await import(frameworkPath.href)).bootstrapVersion, 7);
 });
 
 const standardEngines = {renderEngine: "x", stateEngine: "proxy"};
@@ -941,9 +943,7 @@ test("production uses indexed hashes and sends the generated application-relativ
     const rootUrl = manifestHref("app", "1.0.0");
     const frameworkUrl = manifestHref("xshell", "0.9.0");
     for (const basePath of ["", "/app"]) {
-        const { config, worker, errors } = await start(docs, { basePath, environment: "Production", overrides: {
-            "assets.url": "https://override.test/other.zip", "assets.hash": rawHash(manifestIntegrity), "assets.basePath": "/replaced"
-        } });
+        const { config, worker, errors } = await start(docs, { basePath, environment: "Production" });
         assert.deepEqual(errors, []);
         assert.deepEqual(worker.registration, [basePath + "/sw.js", { scope: basePath + "/" }]);
         const rules = [
@@ -961,6 +961,53 @@ test("production uses indexed hashes and sends the generated application-relativ
         assert.equal(config.xshell.assets.hash, rawHash(zipIntegrity));
         assert.equal(config.xshell.assets.basePath, "/_assets");
     }
+});
+
+test("application contributions cannot redefine the selected framework or generated infrastructure", async () => {
+    const attempts = [
+        [{ app: {} }, /xshell\.app/], [{ modules: {} }, /xshell\.modules/], [{ label: "host" }, /xshell\.label/],
+        [{ version: "2.0.0" }, /xshell\.version/], [{ hash: "host" }, /xshell\.hash/], [{ files: [] }, /xshell\.files/],
+        [{ repositoryId: "host" }, /xshell\.repositoryId/], [{ configUrl: "/other/index.json" }, /xshell\.configUrl/],
+        [{ assets: { url: "https://override.test/other.zip" } }, /xshell\.assets\.url/], [{ assets: null }, /xshell\.assets must be an object/],
+        [{ assets: { path: "/replaced" } }, /xshell\.assets\.path/], [{ assets: { hash: rawHash(manifestIntegrity) } }, /xshell\.assets\.hash/],
+        [{ assets: { basePath: "/replaced" } }, /xshell\.assets\.basePath/], [{ serviceWorker: { mappings: [] } }, /xshell\.serviceWorker\.mappings/],
+        [{ resolver: { esm: { xshell: { src: "/unverified.js" } } } }, /xshell\.resolver\.esm\.xshell/],
+        [{ resolver: { esm: null } }, /xshell\.resolver\.esm must be an object/],
+        [{ resolver: { contract: { navigation: { src: "/outside.json" } } } }, /Duplicate contract 'navigation'/]
+    ];
+    const docs = application();
+    docs.get(manifestHref("xshell", "0.9.0")).files.push({ path: "/contracts/navigation.json", size: 10, hash: rawHash(manifestIntegrity) });
+    for (const [applicationXShell, diagnostic] of attempts) {
+        const failed = await start(docs, { applicationXShell });
+        assert.match(failed.errors[0]?.message ?? "", diagnostic);
+        assert.equal(failed.imported, undefined);
+        assert.equal(failed.worker.registration, undefined);
+    }
+});
+
+test("application contributions extend root and Profile-selected configuration using native JSON", async () => {
+    const addon = entry("addon", "1.0.0", { xshell: { services: { temp: { options: { providers: {
+        extra: { implementation: "custom-temp", options: { order: ["optional"], keep: true } }
+    } } } } } });
+    const docs = application({ xshell: { services: { temp: { options: { providers: {
+        extra: { options: { order: ["root"], label: "root" } }
+    } } } } } }, { addon: { "1.0.0": addon } });
+    const applicationXShell = {
+        resolver: { esm: { "host-temp": { src: "/host/temp.js", loader: "esm-js" } } },
+        services: { temp: { options: { providers: {
+            extra: { options: { order: ["application"], label: "true", cleared: null, "literal.key": 50 } },
+            published: { implementation: "/providers/temp-http.js", options: { url: "/api/temp" } }
+        } } } }
+    };
+
+    const { config, errors } = await start(docs, { applicationXShell, storage: storeSelection({ modules: ["module:addon:1.0.0"] }) });
+    assert.deepEqual(errors, []);
+    assert.equal(config.xshell.resolver.esm["host-temp"].src, "/host/temp.js");
+    const providers = config.xshell.services.temp.options.providers;
+    assert.deepEqual(plain(providers.extra.options), {
+        order: ["optional", "root", "application"], keep: true, label: "true", cleared: null, "literal.key": 50
+    });
+    assert.deepEqual(plain(providers.published), { implementation: "/providers/temp-http.js", options: { url: "/api/temp" } });
 });
 
 test("startup requires an integrity-aware controlling worker before importing the runtime", async () => {

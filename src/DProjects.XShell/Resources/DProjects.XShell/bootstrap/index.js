@@ -101,10 +101,13 @@ async function loadApplicationIndex(appBaseUrl) {
 
     // Validate startup input types before using any part of the index.
     const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
-    if (!isObject(application) || Object.keys(application).some(key => !["module", "environment", "repositories", "params", "client"].includes(key))) {
-        throw new Error("Invalid application index. Expected module, environment and repositories, with optional params and client.");
+    if (isObject(application) && Object.hasOwn(application, "client")) {
+        throw new Error("Application index client has been removed. Use a structured xshell contribution.");
     }
-    const { module, environment, repositories, params = {}, client = {} } = application;
+    if (!isObject(application) || Object.keys(application).some(key => !["module", "environment", "repositories", "params", "xshell"].includes(key))) {
+        throw new Error("Invalid application index. Expected module, environment and repositories, with optional params and xshell.");
+    }
+    const { module, environment, repositories, params = {}, xshell = {} } = application;
     if (typeof module !== "string" || module !== module.trim()) throw new Error("Invalid application root module reference.");
     const { version } = parseModuleReference(module);
     matches("0.0.0", version);
@@ -114,14 +117,11 @@ async function loadApplicationIndex(appBaseUrl) {
         throw new Error("Application params must be an object with string values.");
     }
 
-    // Reject unsafe dotted paths and nested keys while retaining native JSON override values.
+    // Keep the XShell contribution opaque and reject unsafe keys throughout its JSON structure.
     const forbidden = new Set(["__proto__", "prototype", "constructor"]);
     const safeValue = value => Array.isArray(value) ? value.every(safeValue) : !isObject(value) ||
         Object.entries(value).every(([key, member]) => !forbidden.has(key) && safeValue(member));
-    if (!isObject(client) || Object.entries(client).some(([path, value]) => {
-        const keys = path.split(".");
-        return ["app", "xshell"].includes(keys[0]) || keys.some(key => !key || forbidden.has(key)) || !safeValue(value);
-    })) throw new Error("Application client overrides must be an object with safe dotted paths and JSON values.");
+    if (!isObject(xshell) || !safeValue(xshell)) throw new Error("Application xshell must be an object with safe property names.");
 
     // Resolve every catalog URL against the application root, preserving order and duplicates.
     const repositoryUrls = repositories.map((reference, position) => {
@@ -131,7 +131,7 @@ async function loadApplicationIndex(appBaseUrl) {
         }
         return url.href;
     });
-    return { module, environment, repositoryUrls, params, client };
+    return { module, environment, repositoryUrls, params, xshell };
 }
 
 function resolvePublishedUrl(baseUrl, path) {
@@ -376,7 +376,7 @@ async function main() {
     try {
         const appBaseUrl = new URL("./", import.meta.url).href;
         const appBasePath = new URL(appBaseUrl).pathname.replace(/\/+$/, "");
-        const { module, environment, repositoryUrls, params, client } = await loadApplicationIndex(appBaseUrl);
+        const { module, environment, repositoryUrls, params, xshell } = await loadApplicationIndex(appBaseUrl);
         timings.record("application index loaded");
         const { repositories, resolveVersion } = await loadRepositories(repositoryUrls);
         timings.record("repositories loaded");
@@ -389,11 +389,11 @@ async function main() {
             if (development) throw new Error(`Development generation in Production: ${development.name}@${development.version}`);
         }
         const bootstrap = await loadPublishedModule(graph.framework, "/bootstrap/index.js");
-        if (bootstrap.bootstrapVersion !== 6 || typeof bootstrap.start !== "function") {
-            throw new Error(`Incompatible XShell Bootstrap: ${graph.framework.baseUrl}. Expected bootstrapVersion 6 and a start function.`);
+        if (bootstrap.bootstrapVersion !== 7 || typeof bootstrap.start !== "function") {
+            throw new Error(`Incompatible XShell Bootstrap: ${graph.framework.baseUrl}. Expected bootstrapVersion 7 and a start function.`);
         }
         timings.record("framework bootstrap imported");
-        await bootstrap.start({ appBasePath, appBaseUrl, environment, params, client, repositories, graph, resolveVersion, timings });
+        await bootstrap.start({ appBasePath, appBaseUrl, environment, params, applicationXShell: xshell, repositories, graph, resolveVersion, timings });
     } catch (error) {
         // Report failures before the selected framework can provide its recovery UI.
         timings.record("Failed phase");

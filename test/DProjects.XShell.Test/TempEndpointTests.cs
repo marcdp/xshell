@@ -142,6 +142,23 @@ namespace DProjects.XShell.Test {
 
         // methods
         [Theory]
+        [InlineData("", "/")]
+        [InlineData("/", "/")]
+        [InlineData("/uploads", "/uploads")]
+        [InlineData("/demo/documents/temp", "/demo/documents/temp")]
+        public void GetXShellConfiguration_PublishesOnlyTheNamedProviderAndMount(string path, string expected) {
+            // Publish the browser-facing native Temp fragment without exposing storage or capability settings.
+            var options = new TempEndpoint.Options { Name = "documents", Directory = "private-marker", FileSizeLimit = 1024, PartSizeLimit = 128 };
+            var actual = JsonSerializer.SerializeToElement(TempEndpoint.GetXShellConfiguration(path, options));
+            var provider = actual.GetProperty("services").GetProperty("temp").GetProperty("options").GetProperty("providers").GetProperty("documents");
+            Assert.Equal(["implementation", "options"], provider.EnumerateObject().Select(property => property.Name));
+            Assert.Equal("/providers/temp-http.js", provider.GetProperty("implementation").GetString());
+            var url = Assert.Single(provider.GetProperty("options").EnumerateObject());
+            Assert.Equal("url", url.Name);
+            Assert.Equal(expected, url.Value.GetString());
+            Assert.DoesNotContain("private-marker", actual.GetRawText());
+        }
+        [Theory]
         [InlineData(2, 2, 4)]
         [InlineData(8, 8, 1)]
         [InlineData(9, 8, 1)]

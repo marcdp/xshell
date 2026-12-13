@@ -39,32 +39,31 @@ namespace DProjects.XShell.Test {
                 ["a&b"] = "value", ["injection"] = "value\" data-injected=\"true"
             };
             var options = new AppMiddleware.Options { Params = parameters };
-            using var index = JsonDocument.Parse(BootstrapFilesBuilder.BuildApplicationIndex(options, "Development", options.Client));
+            using var index = JsonDocument.Parse(BootstrapFilesBuilder.BuildApplicationIndex(options, "Development", new()));
 
             Assert.Equal(parameters, index.RootElement.GetProperty("params").Deserialize<Dictionary<string, string>>());
         }
         [Fact]
-        public async Task BuildApplicationIndex_ContributedJsonRetainsItsTypesThroughFrameworkOverrides() {
+        public async Task BuildApplicationIndex_ContributedJsonRetainsItsTypesThroughFrameworkComposition() {
             // Check that the browser reads the contributed values with their original JSON types.
             var config = new AppMiddleware.Options {
-                Client = new() {
-                    ["services.other.options.value"] = JsonSerializer.SerializeToElement("true"),
-                    ["services.other.options.settings"] = JsonSerializer.SerializeToElement(new {
-                        enabled = true, count = 100, categories = new object?[] { "documents", null }
-                    })
-                }
+                XShell = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""
+                    {"services":{"other":{"options":{"value":"true","settings":{"enabled":true,"count":100,"categories":["documents",null]}}}}}
+                    """)!
             };
             const string markup = "<img onload=\"example\"> &";
             var contributions = new Dictionary<string, JsonElement> {
-                ["services.example.options"] = JsonSerializer.SerializeToElement(new {
-                    truth = "true", number = "123", nullText = "null", json = "[1]", objectText = "{\"data\":1}",
-                    empty = "", missing = (string?)null, flags = new object[] { true, 123, new { markup } }, mode = 123
-                }),
-                ["services.other.options.value"] = JsonSerializer.SerializeToElement(false)
+                ["services"] = JsonSerializer.SerializeToElement(new {
+                    example = new { options = new {
+                        truth = "true", number = "123", nullText = "null", json = "[1]", objectText = "{\"data\":1}",
+                        empty = "", missing = (string?)null, flags = new object[] { true, 123, new { markup } }, mode = 123
+                    } },
+                    other = new { options = new { value = false } }
+                })
             };
-            var index = BootstrapFilesBuilder.BuildApplicationIndex(config, "Development", ClientConfiguration.Merge(config.Client, contributions));
+            var index = BootstrapFilesBuilder.BuildApplicationIndex(config, "Development", XShellConfigurationContributions.Compose(config.XShell, contributions));
 
-            // Consume the generated JSON with the versioned Bootstrap's override logic.
+            // Consume the generated JSON with the versioned Bootstrap's composition logic.
             var directory = Directory.CreateTempSubdirectory("xshell-middleware-bootstrap-");
             try {
                 File.Copy(Path.Combine(GetBootstrapPath(), "..", "xshell", "bootstrap", "index.js"), Path.Combine(directory.FullName, "bootstrap.js"));
@@ -75,10 +74,10 @@ namespace DProjects.XShell.Test {
                     import { runInNewContext } from "node:vm";
 
                     const load = name => readFileSync(new URL(name, import.meta.url), "utf8");
-                    const { client } = JSON.parse(load("index.json"));
+                    const { xshell } = JSON.parse(load("index.json"));
                     const source = load("bootstrap.js").replace(/^export /gm, "") +
-                        '\nfillXShellOverrides({ xshell: { services: { example: {}, other: {} } } }, client).xshell.services;';
-                    const services = runInNewContext(source, { client });
+                        '\nmergeConfiguration({}, xshell).services;';
+                    const services = runInNewContext(source, { xshell });
                     console.log(JSON.stringify(services));
                     """);
                 var token = TestContext.Current.CancellationToken;
@@ -238,7 +237,7 @@ namespace DProjects.XShell.Test {
                     .ToDictionary(path => "/repo/" + Path.GetRelativePath(repository, path).Replace('\\', '/'), File.ReadAllText);
                 File.Copy(Path.Combine(GetBootstrapPath(), "index.js"), Path.Combine(directory.FullName, "bootstrap.js"));
                 var options = new AppMiddleware.Options { Module = "module:app:latest", Repositories = ["/repo/index.json"] };
-                routes["/index.json"] = System.Text.Encoding.UTF8.GetString(BootstrapFilesBuilder.BuildApplicationIndex(options, "Production", options.Client));
+                routes["/index.json"] = System.Text.Encoding.UTF8.GetString(BootstrapFilesBuilder.BuildApplicationIndex(options, "Production", new()));
                 File.WriteAllText(Path.Combine(directory.FullName, "routes.json"), JsonSerializer.Serialize(routes));
                 var harness = Path.Combine(directory.FullName, "harness.mjs");
                 File.WriteAllText(harness, """
@@ -324,7 +323,7 @@ namespace DProjects.XShell.Test {
                     indexes["/second/index.json"] = new { modules = new { xshell = new { versions = JsonSerializer.Deserialize<JsonElement>(secondVersions) } } };
                 }
                 var options = new AppMiddleware.Options { Module = "module:app:1.0.0", Repositories = indexes.Keys.ToArray() };
-                File.WriteAllBytes(Path.Combine(directory, "index.json"), BootstrapFilesBuilder.BuildApplicationIndex(options, "Development", options.Client));
+                File.WriteAllBytes(Path.Combine(directory, "index.json"), BootstrapFilesBuilder.BuildApplicationIndex(options, "Development", new()));
                 File.WriteAllText(Path.Combine(directory, "input.json"), JsonSerializer.Serialize(new { indexes }));
                 File.WriteAllText(Path.Combine(directory, "harness.mjs"), """
                     import { readFileSync } from 'node:fs';
@@ -349,7 +348,7 @@ namespace DProjects.XShell.Test {
                                 return { ok: resource !== undefined, json: async () => resource };
                             },
                             async importBootstrap(url) {
-                                return { bootstrapVersion: 6, start({ graph }) {
+                                return { bootstrapVersion: 7, start({ graph }) {
                                     if (url !== new URL("bootstrap/index.js", graph.framework.baseUrl).href) throw new Error("Unexpected Bootstrap URL: " + url);
                                     modules = graph.order;
                                 } };

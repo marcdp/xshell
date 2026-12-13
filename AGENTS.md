@@ -83,9 +83,13 @@ In particular:
   `modules` and `app`. Modules may contribute shared `xshell` settings without overriding framework metadata. Bootstrap assigns each
   owning definition independently and composes the effective `app`, `modules` and `xshell` configuration;
 - treat the application-root `index.json` as the authoritative browser startup configuration. It declares the root module, environment, ordered
-  repository URLs, application parameters, and client overrides. The stable host derives the mount from its own script URL and resolves relative
+  repository URLs, application parameters, and a deployment-specific `xshell` contribution. The stable host derives the mount from its own script URL and resolves relative
   repositories against it, independent of HTML metadata and current SPA routes. The host resolves and verifies the selected framework Bootstrap,
   which owns module index loading and effective configuration composition;
+- use the same structured `xshell` vocabulary in application and module indexes. Native server handlers publish structured fragments. Compose
+  independent handler settings with conflict detection, then apply explicit application settings. Bootstrap uses the generic object and array merge
+  for the application index as the final authored layer. Preserve deployment resource strings and protect generated framework and repository
+  metadata, the selected runtime entry point, and Identity Provider registration ownership;
 - keep the selected root module distinct from `config.app` and from the composed application;
 - keep the host-fixed effective `/_assets` namespace and `xshell.assets.basePath` semantics aligned with ADR-0001;
 - do not describe authored `configUrl` values as browser dependency discovery in the active repository-driven bootstrap;
@@ -166,7 +170,7 @@ module indexes, put `files` on references, or contribute framework inventory thr
 - Organize cohesive subsystems into responsibility-based directories. Keep supporting types alongside their owning subsystem.
 - Keep server configuration contracts, loading, context, and configured-type resolution together under `Configuration/`.
 - Keep independent, single-file services directly under `Services/`. Keep shared physical filesystem and HTTP request path operations separate.
-- Delegate client configuration processing from middleware registration to the dedicated client configuration implementation.
+- Delegate structured XShell configuration publication and composition to the dedicated configuration contribution implementation.
 - Middleware authorization protects a URL mount. Endpoint authorization protects the operations registered by a service, including its OpenAPI
   document. Independent services must declare their own authorization requirements. Keep generic endpoint hosting independent of endpoint implementations.
 - Align namespaces with their corresponding directories, including for public types.

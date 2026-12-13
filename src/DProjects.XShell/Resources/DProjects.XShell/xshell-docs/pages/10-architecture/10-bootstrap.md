@@ -11,7 +11,7 @@ from its encoded pathname for `appBasePath`. At the origin root, `appBasePath` i
 before loading any repository. This works from deep navigation routes and with any navigation query, fragment, or document base URL.
 
 The [application index](../50-specifications/application.md#application-indexjson) supplies the root module, environment, ordered repository index URLs,
-string parameters, and native JSON client overrides. Relative repository URLs resolve against the application mount. Generation `baseUrl` values
+string parameters, and a structured `xshell` contribution. Relative repository URLs resolve against the application mount. Generation `baseUrl` values
 resolve against their own repository index. A missing or invalid application index stops startup.
 
 ## Startup sequence
@@ -24,7 +24,7 @@ flowchart TD
     V --> B[Import the physical framework Bootstrap and call start]
     B --> P[Admit the Profile and read its module selection]
     P --> M[Extend the pinned graph and fetch every module index]
-    M --> C[Compose configuration, defaults, resolver rules, and host overrides]
+    M --> C[Compose module and application contributions and generate infrastructure]
     C --> W[Register mappings with the host Service Worker]
     W --> I[Import XShell, freeze configuration, and await initialization]
     I --> F[Commit the successful module selection]
@@ -36,11 +36,11 @@ repository can satisfy the request. The framework Bootstrap owns startup notices
 ## Host-to-framework handoff
 
 The host requires the selected framework's catalog entry to advertise `/bootstrap/index.js` in `files[]`. It loads that file relative to
-the generation's `baseUrl` and requires `bootstrapVersion = 6` and an async `start(context)` function. A missing artifact, failed load, or
+the generation's `baseUrl` and requires `bootstrapVersion = 7` and an async `start(context)` function. A missing artifact, failed load, or
 incompatible interface stops startup.
 
-The context is `{ appBasePath, appBaseUrl, environment, params, client, repositories, graph, resolveVersion, timings }`. Parameters and client
-overrides carry the native application index values. `repositories` contains ordered repository metadata, `graph` contains the pinned dependency-first
+The context is `{ appBasePath, appBaseUrl, environment, params, applicationXShell, repositories, graph, resolveVersion, timings }`.
+`applicationXShell` carries the application index's `xshell` object without URL normalization. `repositories` contains ordered repository metadata, `graph` contains the pinned dependency-first
 root graph, and the synchronous `resolveVersion(reference)` uses the initial catalog snapshot. The framework admits the Profile, extends the pinned
 graph, and reads all selected module indexes, including its own. Module inspection after startup opens fresh catalogs.
 
@@ -149,7 +149,7 @@ root, and `./` or `../` resolve from the declaring logical path within that root
 
 Normalization depends on the authored value and its declaring module. A leading `literal:` is removed once before any URL or Resolver template
 processing, so service options such as `literal:/global` arrive as `/global`. Bootstrap preserves framework display text and tags, module engine
-defaults, and generated inventory resource metadata directly. Host overrides are applied later and use effective configuration values.
+defaults, and generated inventory resource metadata directly. Application contributions merge after the normalized module contributions.
 
 Merge behavior is deterministic:
 
@@ -181,9 +181,9 @@ It registers `<app.basePath>/sw.js`, waits for the worker to control the page, s
 acknowledgement from the controlling worker. Bootstrap requires `mappingVersion: 2` in the acknowledgement before runtime import.
 A newly installed worker that does not yet control the page causes a reload. Reload after activation if an earlier worker is still controlling the tab.
 
-Immediately before generating those mappings, Bootstrap applies the application index's `client` overrides to `config.xshell`. It applies them
-after the module index merge and resolver generation and before runtime import, freezing, validation, and initialization. The application retains
-the host-fixed virtual assets namespace and the selected framework's physical asset URL, generation path, and digest.
+Bootstrap merges the application index's `xshell` as the final authored layer before generating resolver rules and worker mappings. It
+preserves the selected framework runtime entry, the fixed virtual assets namespace, and repository-derived metadata. Inventoried exact resolver
+entries retain their collision checks, and authored rules can still supply defaults and additional entries.
 
 Finally, bootstrap resolves the runtime URL from the selected framework's `resolver.esm.xshell.src`, dynamically imports it, recursively freezes the
 effective configuration, and calls:
@@ -225,7 +225,7 @@ The runtime registers the framework Bootstrap's Profile-bound `moduleSelection` 
 Service. Preferences and startup share its storage and repository rules.
 
 The bootstrap error page offers safe mode on the current route and at the application base URL with navigation state cleared. Safe mode composes
-the framework, root and root dependencies using normal host overrides and preserves the selected profile and its saved module selections during startup. Navigation checks the
+the framework, root and root dependencies using the same application contribution and preserves the selected profile and its saved module selections during startup. Navigation checks the
 resolved Page path against its owning file inventory when available, including HTML routes backed by JavaScript files. It trims invalid stack
 entries and falls back to the effective default Area home when the root destination is unavailable. The
 status notice provides an exit link. Preferences can stage the removal of saved selections, including a version that conflicts with an active

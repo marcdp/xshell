@@ -346,7 +346,7 @@ Resources outside protected mounts preserve their declared access rules, includi
 any access checks a handler already performs. Place XShell before terminal middleware that serves the same URL space. XShell checks for
 overlapping built-in physical resource directories, Temp storage, and local `file:` filesystem roots under different policies. Protect aliases
 for custom handlers or remote filesystem providers in their own configuration. Keep the private server configuration and protected data
-outside public directory trees, public module packages, bootstrap metadata, client configuration contributions, and external caches.
+outside public directory trees, public module packages, application indexes, handler configuration contributions, and external caches.
 
 ## Describe the authenticated Identity
 

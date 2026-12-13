@@ -16,8 +16,10 @@ namespace DProjects.XShell.Test {
         [InlineData("basePath", "\"sensitive\"")]
         [InlineData("sources", """["/sensitive/index.json"]""")]
         [InlineData("unknown", "\"sensitive\"")]
-        public void AddXShell_RejectsUnknownApplicationOptions(string property, string json) {
-            // Verify that AddXShell rejects unknown application options.
+        [InlineData("xshell", "null")]
+        [InlineData("xshell", "[]")]
+        public void AddXShell_RejectsUnknownOrInvalidApplicationOptions(string property, string json) {
+            // Reject unknown options and require a structured XShell object during binding.
             var builder = WebApplication.CreateBuilder();
             var declaration = new ServerConfiguration.Middleware {
                 Handler = typeof(AppMiddleware).FullName!,
@@ -37,10 +39,8 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"module":"module:x-demo:0.9.0","repositories":[]}""", "options.repositories")]
         [InlineData("""{"module":"module:x-demo:0.9.0","repositories":[" "]}""", "options.repositories")]
         [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["file:///sensitive/index.json"]}""", "options.repositories[0]")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"client":{"app.environment":"sensitive"}}""", "options.client")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"client":{"app.params.mode":"sensitive"}}""", "options.client")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"client":{"services.temp.options.providers.default.options.url":{"constructor":"sensitive"}}}""", "options.client")]
-        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"client":{"services.temp.options":{},"services.temp.options.providers.default.options.url":"/other"}}""", "overlaps")]
+        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"xshell":{"app":{"environment":"sensitive"}}}""", "framework-owned")]
+        [InlineData("""{"module":"module:x-demo:0.9.0","repositories":["/repository/index.json"],"xshell":{"services":[{"constructor":"sensitive"}]}}""", "safe")]
         public async Task UseXShell_RejectsInvalidApplicationOptionsWithoutEchoingValues(string json, string error) {
             // Verify that UseXShell rejects invalid application options without echoing values.
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
@@ -60,16 +60,29 @@ namespace DProjects.XShell.Test {
             Assert.Contains(error, exception.Message);
             Assert.DoesNotContain("sensitive", exception.Message);
         }
+        [Fact]
+        public void AddXShell_RejectsTheOldClientOptionWithMigrationGuidance() {
+            // The former option is rejected explicitly instead of binding a compatibility alias.
+            var builder = WebApplication.CreateBuilder();
+            var exception = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration {
+                Middlewares = [new() {
+                    Handler = typeof(AppMiddleware).FullName!,
+                    Options = JsonSerializer.Deserialize<JsonElement>("""{"client":{"services.test":"sensitive"}}""")
+                }]
+            }));
+            Assert.Contains("options.client has been removed. Use options.xshell", exception.Message);
+            Assert.DoesNotContain("sensitive", exception.ToString());
+        }
         [Theory]
-        [InlineData("services.navigation.options.mode", "\"hash\"")]
-        [InlineData("services.menus.options.definitions.global.label", "\"Application menu\"")]
-        public async Task UseXShell_PublishesOrdinaryClientOptions(string path, string value) {
-            // Verify that UseXShell publishes ordinary client options.
+        [InlineData("""{"navigation":{"options":{"mode":"hash"}}}""")]
+        [InlineData("""{"menus":{"options":{"definitions":{"global":{"label":"Application menu"}}}}}""")]
+        public async Task UseXShell_PublishesOrdinaryApplicationConfiguration(string services) {
+            // Publish the structured application settings without flattening their member names.
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
+            var expected = JsonSerializer.Deserialize<JsonElement>(services);
             builder.AddXShell(new ServerConfiguration {
-                Middlewares = [Declaration("/", "module:x-demo:0.9.0", "/repository/index.json",
-                    new Dictionary<string, JsonElement> { [path] = JsonSerializer.Deserialize<JsonElement>(value) })]
+                Middlewares = [Declaration("/", "module:x-demo:0.9.0", "/repository/index.json", new() { ["services"] = expected })]
             });
             await using var app = builder.Build();
             app.UseXShell();
@@ -78,7 +91,8 @@ namespace DProjects.XShell.Test {
             using var client = app.GetTestClient();
             using var index = JsonDocument.Parse(await client.GetByteArrayAsync("/index.json", token));
 
-            Assert.Equal(value, index.RootElement.GetProperty("client").GetProperty(path).GetRawText());
+            Assert.True(JsonElement.DeepEquals(expected, index.RootElement.GetProperty("xshell").GetProperty("services")));
+            Assert.False(index.RootElement.TryGetProperty("client", out _));
         }
         [Theory]
         [InlineData(true)]
@@ -88,15 +102,15 @@ namespace DProjects.XShell.Test {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
             IReadOnlyDictionary<string, JsonElement> unrelated = new Dictionary<string, JsonElement> {
-                ["example.path"] = JsonSerializer.SerializeToElement("unrelated")
+                ["example"] = JsonSerializer.SerializeToElement(new { path = "unrelated" })
             };
             if (registerUnrelatedFirst) builder.Services.AddSingleton(unrelated);
             builder.AddXShell(new ServerConfiguration {
                 Middlewares = [
                     new ServerConfiguration.Middleware {
-                        Handler = typeof(MiddlewareClientConfigurationTests.LifecyclePublisher).AssemblyQualifiedName!,
+                        Handler = typeof(MiddlewareXShellConfigurationTests.LifecyclePublisher).AssemblyQualifiedName!,
                         Path = "/site",
-                        Options = JsonSerializer.SerializeToElement(new { key = "example.path" })
+                        Options = JsonSerializer.SerializeToElement(new { key = "path" })
                     },
                     Declaration("/site", "module:x-demo:0.9.0", "/repository/index.json", [])
                 ]
@@ -111,7 +125,7 @@ namespace DProjects.XShell.Test {
             using var index = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
 
             Assert.Equal("1", Assert.Single(response.Headers.GetValues("X-Contribution-Calls")));
-            Assert.Equal("/site", index.RootElement.GetProperty("client").GetProperty("example.path").GetString());
+            Assert.Equal("/site", index.RootElement.GetProperty("xshell").GetProperty("example").GetProperty("path").GetString());
             Assert.Same(unrelated, app.Services.GetRequiredService<IReadOnlyDictionary<string, JsonElement>>());
         }
         [Fact]
@@ -122,9 +136,9 @@ namespace DProjects.XShell.Test {
             builder.AddXShell(new ServerConfiguration {
                 Middlewares = [
                     Declaration("/apps/admin", "module:x-admin:1.0.0", "/repositories/admin/index.json",
-                        new Dictionary<string, JsonElement> { ["services.navigation.options.mode"] = JsonSerializer.SerializeToElement("hash") }),
+                        new Dictionary<string, JsonElement> { ["services"] = JsonSerializer.SerializeToElement(new { navigation = new { options = new { mode = "hash" } } }) }),
                     Declaration("/portal", "module:x-portal:1.0.0", "/repositories/portal/index.json",
-                        new Dictionary<string, JsonElement> { ["services.navigation.options.mode"] = JsonSerializer.SerializeToElement("history") })
+                        new Dictionary<string, JsonElement> { ["services"] = JsonSerializer.SerializeToElement(new { navigation = new { options = new { mode = "history" } } }) })
                 ]
             });
             await using var app = builder.Build();
@@ -144,10 +158,10 @@ namespace DProjects.XShell.Test {
             using var portalIndex = JsonDocument.Parse(await client.GetByteArrayAsync("/gateway/portal/index.json", token));
             Assert.Equal("module:x-admin:1.0.0", adminIndex.RootElement.GetProperty("module").GetString());
             Assert.Equal("/repositories/admin/index.json", adminIndex.RootElement.GetProperty("repositories")[0].GetString());
-            Assert.Equal("hash", adminIndex.RootElement.GetProperty("client").GetProperty("services.navigation.options.mode").GetString());
+            Assert.Equal("hash", adminIndex.RootElement.GetProperty("xshell").GetProperty("services").GetProperty("navigation").GetProperty("options").GetProperty("mode").GetString());
             Assert.Equal("module:x-portal:1.0.0", portalIndex.RootElement.GetProperty("module").GetString());
             Assert.Equal("/repositories/portal/index.json", portalIndex.RootElement.GetProperty("repositories")[0].GetString());
-            Assert.Equal("history", portalIndex.RootElement.GetProperty("client").GetProperty("services.navigation.options.mode").GetString());
+            Assert.Equal("history", portalIndex.RootElement.GetProperty("xshell").GetProperty("services").GetProperty("navigation").GetProperty("options").GetProperty("mode").GetString());
             using var outside = await client.GetAsync("/gateway/apps/admin-other", token);
             Assert.Equal(404, (int)outside.StatusCode);
         }
@@ -171,12 +185,12 @@ namespace DProjects.XShell.Test {
         }
 
         // methods private
-        private static ServerConfiguration.Middleware Declaration(string path, string module, string repositoryUrl, Dictionary<string, JsonElement> client) {
+        private static ServerConfiguration.Middleware Declaration(string path, string module, string repositoryUrl, Dictionary<string, JsonElement> xshell) {
             // Build the middleware declaration passed to the test host.
             return new() {
                 Handler = typeof(AppMiddleware).FullName!,
                 Path = path,
-                Options = JsonSerializer.SerializeToElement(new { module, repositories = new[] { repositoryUrl }, client })
+                Options = JsonSerializer.SerializeToElement(new { module, repositories = new[] { repositoryUrl }, xshell })
             };
         }
     }

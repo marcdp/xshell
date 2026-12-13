@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using DProjects.XShell.Configuration;
@@ -23,14 +22,14 @@ namespace DProjects.XShell {
             ArgumentNullException.ThrowIfNull(builder);
             ArgumentNullException.ThrowIfNull(config);
             ArgumentNullException.ThrowIfNull(config.Server);
-            var contributions = new Dictionary<string, (JsonElement Value, string Source)>(StringComparer.Ordinal);
+            var contributions = new XShellConfigurationContributions();
             var middleware = MiddlewareRegistration.Prepare(config.Middlewares, contributions);
             var endpoints = EndpointRegistration.Prepare(config.Endpoints, contributions);
             AuthRegistration.Add(builder, config);
             foreach (var endpoint in endpoints) endpoint.Add(builder.Services);
             builder.Services.AddSingleton(new HostingSettings(middleware, endpoints, config.Auth.Authentication.Schemes.Keys.ToArray(),
                 config.Auth.Authorization.Policies.Keys.ToArray(), config.Cors != null));
-            builder.Services.AddKeyedSingleton(ClientConfiguration.Key, ClientConfiguration.Snapshot(contributions));
+            builder.Services.AddKeyedSingleton(XShellConfigurationContributions.Key, contributions.Snapshot());
         }
         public static void UseXShell(this WebApplication app) {
             // Register handlers in declaration order. WebApplication owns endpoint routing.

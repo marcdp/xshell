@@ -126,7 +126,7 @@ namespace DProjects.XShell.Test {
         [Theory]
         [InlineData(typeof(ExampleMiddleware), """{"message":"private-marker","message":"second"}""")]
         [InlineData(typeof(DProjects.XShell.Middlewares.AppMiddleware),
-            """{"client":{"example.settings":{"name":"private-marker","name":"second"}}}""")]
+            """{"xshell":{"example":{"settings":{"name":"private-marker","name":"second"}}}}""")]
         public void Prepare_RejectsDuplicatePropertiesInProgrammaticOptions(Type handler, string options) {
             // Verify that the middleware registration code rejects duplicate properties in programmatic options.
             var exception = Assert.Throws<ServerConfigurationException>(() =>

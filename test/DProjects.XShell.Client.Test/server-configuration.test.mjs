@@ -144,7 +144,7 @@ test("the server schema validates Temp names and limits and the host rejects imp
     invalidName.endpoints[0].options.name = "with.dot";
     const invalid = command(["--config", writeConfig("invalid-temp-name.json", invalidName)]);
     assert.equal(invalid.status, 126, invalid.error ?? invalid.stderr);
-    assert.match(invalid.stderr, /endpoints\[0\]\.GetClientConfiguration/);
+    assert.match(invalid.stderr, /endpoints\[0\]\.GetXShellConfiguration/);
     assert.equal(ServerSchema.$defs.tempEndpoint.properties.fileSizeLimit.default, 1024 ** 3);
     const impossible = config(1);
     impossible.endpoints[0].options.fileSizeLimit = 10001;
@@ -162,18 +162,18 @@ test("named Temp endpoints publish independent providers, capabilities, and Open
                 expirationTime: "00:02:00"}}
         ],
         middlewares: [{handler: webHandler, path: "/", options: {
-            module: "module:x-demo:0.9.0", repositories: ["/repository/index.json"], client: {"services.temp.options.default": "large"}
+            module: "module:x-demo:0.9.0", repositories: ["/repository/index.json"], xshell: {services: {temp: {options: {default: "large"}}}}
         }}]
     });
     const {child, url} = await startServer(config);
     try {
         const startup = await (await fetch(url + "/index.json")).json();
-        assert.equal(startup.client["services.temp.options.default"], "large");
+        assert.equal(startup.xshell.services.temp.options.default, "large");
         for (const [name, path, fileSizeLimit, partSizeLimit, expirationTime] of [
             ["default", "/small", 12, 3, 3600], ["large", "/large", 60, 8, 120]
         ]) {
-            assert.equal(startup.client[`services.temp.options.providers.${name}.implementation`], "/providers/temp-http.js");
-            assert.equal(startup.client[`services.temp.options.providers.${name}.options.url`], path);
+            assert.equal(startup.xshell.services.temp.options.providers[name].implementation, "/providers/temp-http.js");
+            assert.equal(startup.xshell.services.temp.options.providers[name].options.url, path);
             const response = await fetch(url + path + "/capabilities");
             assert.equal(response.status, 200);
             assert.equal(response.headers.get("cache-control"), "no-store");
@@ -359,7 +359,7 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         });
         const startup = await (await fetch(url + "/index.json")).json();
         assert.deepEqual(startup.repositories, ["/_repositories/xshell/index.json"]);
-        assert.equal(startup.client["services.temp.options.providers.default.options.url"], "/api/temp");
+        assert.equal(startup.xshell.services.temp.options.providers.default.options.url, "/api/temp");
         assert.equal((await fetch(url + "/api/temp/missing.txt")).status, 404);
         const document = await (await fetch(url + "/api/temp/openapi.json")).json();
         assert.deepEqual(document.servers, [{ url: "/api/temp" }]);
@@ -467,7 +467,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
             options: {
                 module: "module:x-demo:0.9.0", repositories: ["/demo/_repositories/xshell/index.json"],
                 description: "Hosted demo", params: { tenant: "north" }, contentSecurityPolicy: "default-src 'self'",
-                unhandledPrefixes: ["/private-api", "/_", "/api"], client: { "services.navigation.options.mode": "hash" }
+                unhandledPrefixes: ["/private-api", "/_", "/api"], xshell: { services: { navigation: { options: { mode: "hash" } } } }
             }
         }]
     });
@@ -492,8 +492,8 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.equal(startup.environment, "Development");
         assert.deepEqual(startup.params, { tenant: "north" });
         assert.deepEqual(startup.repositories, ["/demo/_repositories/xshell/index.json"]);
-        assert.equal(startup.client["services.navigation.options.mode"], "hash");
-        assert.equal(startup.client["services.temp.options.providers.default.options.url"], "/demo/api/temp");
+        assert.equal(startup.xshell.services.navigation.options.mode, "hash");
+        assert.equal(startup.xshell.services.temp.options.providers.default.options.url, "/demo/api/temp");
         assert.equal(await (await fetch(base + "/cookbook/route")).text(), html);
         const document = await (await fetch(base + "/api/temp/openapi.json")).json();
         assert.deepEqual(document.servers, [{ url: "/demo/api/temp" }]);
@@ -603,7 +603,8 @@ test("server preserves explicit repositories and starts without a local reposito
         const startup = await (await fetch(url + "/index.json")).json();
         assert.equal(startup.environment, "Production");
         assert.deepEqual(startup.repositories, ["/repository/index.json", "https://example.test/other/index.json"]);
-        assert.deepEqual(startup.client, {});
+        assert.deepEqual(startup.xshell, {});
+        assert.equal(Object.hasOwn(startup, "client"), false);
         assert.equal((await fetch(url + "/api/temp", { method: "POST" })).status, 404);
         assert.equal((await fetch(url + "/api/filesystems/missing.txt")).status, 404);
         assert.equal((await fetch(url + "/_repositories/xshell/xshell/xshell.js")).status, 404);
@@ -686,12 +687,12 @@ test("an explicit override cannot hide conflicting Temp publications", () => {
         })),
         middlewares: [{
             handler: webHandler, path: "/",
-            options: { module: "module:x-demo:0.9.0", repositories: ["/repository/index.json"], client: { "services.temp.options.providers.default.options.url": "/override" } }
+            options: { module: "module:x-demo:0.9.0", repositories: ["/repository/index.json"], xshell: { services: { temp: { options: { providers: { default: { options: { url: "/override" } } } } } } } }
         }]
     });
     const result = command(["--config", config]);
     assert.equal(result.status, 126, result.error ?? result.stderr);
-    assert.match(result.stderr, /endpoints\[1\].GetClientConfiguration: Conflicting contribution at 'services.temp.options.providers.default.options.url' from endpoints\[0\]/);
+    assert.match(result.stderr, /endpoints\[1\].GetXShellConfiguration: Conflicting contribution at 'services.temp.options.providers.default.options.url' from endpoints\[0\]/);
     assert.doesNotMatch(result.stdout + result.stderr, /private-storage-marker|Now listening on:/);
 });
 

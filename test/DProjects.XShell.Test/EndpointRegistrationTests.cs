@@ -28,10 +28,10 @@ namespace DProjects.XShell.Test {
                 internal bool Published { get; set; }
             }
 
-            public static Dictionary<string, object?> GetClientConfiguration(string path, Options options) {
-                // Publish the fixture's client options so the test can inspect the resulting snapshot.
+            public static Dictionary<string, object?> GetXShellConfiguration(string path, Options options) {
+                // Publish the fixture's structured configuration so the test can inspect the resulting snapshot.
                 options.Published = true;
-                return new() { [$"services.probe.options.{options.Value}"] = path };
+                return new() { ["services"] = new { probe = new { options = new Dictionary<string, string> { [options.Value] = path } } } };
             }
             public void Map(IEndpointRouteBuilder endpoints) {
                 // Map the fixture route and expose the options used for activation.
@@ -46,9 +46,9 @@ namespace DProjects.XShell.Test {
         public sealed class PublishingMiddleware {
             public PublishingMiddleware(RequestDelegate _) { }
 
-            public static Dictionary<string, object?> GetClientConfiguration(string path) {
-                // Publish the fixture's client options so the test can inspect the resulting snapshot.
-                return new() { ["services.temp.options.providers.default.options.url"] = path };
+            public static Dictionary<string, object?> GetXShellConfiguration(string path) {
+                // Publish the fixture's structured configuration so the test can inspect the resulting snapshot.
+                return new() { ["services"] = new { temp = new { options = new { providers = new { @default = new { options = new { url = path } } } } } } };
             }
             public Task InvokeAsync(HttpContext context) {
                 // Return an empty fixture response after middleware activation.
@@ -91,10 +91,12 @@ namespace DProjects.XShell.Test {
                 Assert.Equal("one:True", await client.GetStringAsync("/first/probe", Cancellation));
                 Assert.Equal("two:True", await client.GetStringAsync("/second/probe", Cancellation));
                 using var index = JsonDocument.Parse(await client.GetByteArrayAsync("/index.json", Cancellation));
-                var configuration = index.RootElement.GetProperty("client");
-                Assert.Equal("/first", configuration.GetProperty("services.probe.options.one").GetString());
-                Assert.Equal("/second", configuration.GetProperty("services.probe.options.two").GetString());
-                Assert.Equal("/legacy", configuration.GetProperty("services.temp.options.providers.default.options.url").GetString());
+                var services = index.RootElement.GetProperty("xshell").GetProperty("services");
+                var probe = services.GetProperty("probe").GetProperty("options");
+                Assert.Equal("/first", probe.GetProperty("one").GetString());
+                Assert.Equal("/second", probe.GetProperty("two").GetString());
+                var provider = services.GetProperty("temp").GetProperty("options").GetProperty("providers").GetProperty("default");
+                Assert.Equal("/legacy", provider.GetProperty("options").GetProperty("url").GetString());
 
                 using var legacy = await client.GetAsync("/legacy", Cancellation);
                 Assert.Equal(HttpStatusCode.NoContent, legacy.StatusCode);
@@ -294,7 +296,7 @@ namespace DProjects.XShell.Test {
                 Middlewares = [new() { Path = "/legacy", Handler = typeof(PublishingMiddleware).AssemblyQualifiedName! }]
             }));
 
-            Assert.Contains("endpoints[0].GetClientConfiguration: Conflicting contribution at 'services.temp.options.providers.default.options.url' from middlewares[0]", exception.Message);
+            Assert.Contains("endpoints[0].GetXShellConfiguration: Conflicting contribution at 'services.temp.options.providers.default.options.url' from middlewares[0]", exception.Message);
         }
         [Fact]
         public async Task ProtectedTempRejectsPublicAliasesOfItsStorage() {

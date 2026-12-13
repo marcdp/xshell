@@ -21,7 +21,7 @@ user-selected modules, their dependencies, the framework, and host values. `conf
 
 The selected framework's [versioned Bootstrap](10-bootstrap.md) composes effective configuration after the stable host selects the
 root dependency graph and loads the advertised framework script. The framework Bootstrap resolves the admitted Profile's module selection, verifies
-and loads the module indexes, then applies the host's configuration overrides. The owning `package.publish` metadata selects physical files for the repository catalog. Bootstrap strips it from effective configuration before normalization. The module index
+and loads the module indexes, then merges the application index's structured `xshell` contribution. The owning `package.publish` metadata selects physical files for the repository catalog. Bootstrap strips it from effective configuration before normalization. The module index
 inventory still describes canonical module resources.
 
 ## Authored module indexes and indexes
@@ -167,7 +167,7 @@ The same value rules apply to every service's options. In an authored module ind
 Objects merge recursively. An incoming scalar, a different value type, or explicit `null` replaces the previous value. Omitted properties keep
 their values. Arrays append in merge order. An incoming object with a matching non-empty string `id` recursively merges into the first existing
 object with that ID, preserving its position. New IDs and unidentified entries append, including duplicate primitive entries. These rules apply
-at every depth, including nested arrays in service options. The merged configuration is independent of its input manifests.
+at every depth, including nested arrays in service options. The merged configuration is independent of its input indexes.
 
 The merge order is:
 
@@ -176,7 +176,7 @@ selected XShell framework
     -> dependencies of the selected root module
     -> user-selected modules and their dependencies
     -> selected root module
-    -> host configuration overrides
+    -> application index xshell contribution
 ```
 
 Dependency traversal follows declaration and saved selection order, deduplicates shared dependencies, and rejects cycles. The root contributes
@@ -186,50 +186,41 @@ these fields during module index composition. Its display text and tags retain t
 
 The application index's string-valued `params` object replaces the root module's effective `params`. The same object becomes `config.app.params`.
 
-## Host overrides
+## Application contributions
 
-The host can override values below `config.xshell` without changing the owning module index. On the server, set typed JSON values in the
-application handler's `options.client` in the [server configuration](40-hosting.md#server-command). Both server-hosted and static applications
-deliver overrides through the application index's `client` object.
+The application index and module indexes use the same `xshell` vocabulary. Set structured XShell settings in the application handler's
+`options.xshell` for [server hosting](40-hosting.md#server-command) or in the static application index's `xshell` object.
 
 ```json
 {
-  "services.logger.options.provider": "indexeddb",
-  "services.logger.options.providers.indexeddb.options.maxEntries": 50000,
-  "services.temp.options.providers.default.options.url": "/uploads"
+  "services": {
+    "logger": {
+      "options": {
+        "provider": "indexeddb",
+        "providers": { "indexeddb": { "options": { "maxEntries": 50000 } } }
+      }
+    }
+  }
 }
 ```
 
-Paths are dotted and relative to `config.xshell`. For example, `services.temp.options.providers.default.options.url=/uploads` targets the
-default Temp provider's URL. The path must not begin with `xshell.`. The host rejects `app.*` override paths because that namespace is
-reserved for application and hosting inputs.
+Bootstrap merges the application contribution after the module contributions. Existing branches keep their unspecified members, a route map
+gains new routes without losing earlier ones, and an item with a matching ID can change selected properties at its existing menu position.
+Use effective resource addresses in application settings. Module-relative URL normalization applies to module indexes, and the application index's
+strings are preserved as supplied. Native JSON values retain their types throughout composition, including strings such as `"true"` and explicit nulls.
 
-Bootstrap applies overrides after module index normalization and merging and after framework and resolver rules are generated. It applies them before
-Service Worker mappings are generated, before the effective configuration is frozen, and before `xshell.init(config)`.
+Application settings reserve the selected framework's identity, version, inventory, generation and repository metadata, asset addressing,
+`resolver.esm.xshell`, and Service Worker mappings. Existing Identity Provider registrations can receive options while their owners retain the
+registration. Keys are literal and case-sensitive. Prototype-sensitive keys are rejected at every depth. `XShell.init()` validates the effective configuration.
 
-Bootstrap assigns JSON values directly. Strings, numbers, booleans, nulls, arrays, and objects retain their types. For example, `"true"`
-produces the string `true`, while `true` produces a boolean. `XShell.init()` then validates the effective configuration.
-
-An override of `services.areas.options.definitions.shop.routes` replaces the entire route map. Supply a JSON object with effective Page
-targets, such as `{"/orders/{id}":"/_assets/shop/1.0.0.dev/pages/order.js"}`.
-
-Override paths have these current restrictions:
-
-- segments are case-sensitive and cannot be empty or named `__proto__`, `prototype`, or `constructor`;
-- every intermediate segment must already be an own property whose value is a non-null, non-array object;
-- arrays cannot be traversed by index. Bootstrap can create missing `options` on an existing service registration, and can create
-  named Temp provider registrations and their immediate options for host publications;
-- the final property is assigned directly and may replace or add a property on the resolved object; and
-- overrides do not rerun module index normalization or resolver-rule generation.
-
-Configured middleware can contribute typed values through [Middleware client configuration](40-hosting.md#middleware-client-configuration).
-The host validates middleware and endpoint contributions together, then applies explicit overrides. Each Temp endpoint publishes the implementation
-and mount for its named provider. The URL for the provider named `default` is `services.temp.options.providers.default.options.url`.
+[Handler configuration contributions](40-hosting.md#handler-configuration-contributions) are combined by the server before it applies authored
+application settings. Independent handlers can add compatible members to the same object and share equal values, including arrays. Different
+values at the same location cause a configuration error. Authored application settings use the recursive object and array merge described above.
 
 ## Generated framework and resolver configuration
 
-Bootstrap fills the fixed effective `xshell.assets.basePath` and adds resolver rules for selected module generations before applying the host
-overrides described above. File inventories also generate exact contract and schema entries.
+After authored composition, Bootstrap fills the fixed `xshell.assets.basePath` and generates resolver rules for selected module generations.
+File inventories supply exact contract, schema, Command, and Query entries with collision checks. Generic generated rules fill missing entries.
 
 ### Module engine defaults
 
@@ -242,9 +233,8 @@ For definition-based resources, each engine is selected independently: resource 
 over the corresponding effective Module default. Module engine defaults are distinct from global UI infrastructure under `xshell.ui`.
 
 Bootstrap then generates `xshell.serviceWorker.mappings`. An authored `mappings` value is replaced, not appended. The effective array describes this
-application startup; the worker's durable registry can contain additional generations. Each ZIP mapping carries `integrity` from the same verified
-module index that supplies its physical `dst`. Directory mappings omit it. Host overrides preserve the production framework's selected asset URL, path,
-and digest.
+application startup. The worker's durable registry can contain additional generations. Each ZIP mapping carries the hexadecimal `hash` of the
+physical ZIP from the repository inventory. Directory mappings omit it.
 
 `config.schema.json` describes the final merged object passed to `xshell.init()`. The framework Bootstrap freezes the configuration and
 calls `xshell.init(config)`. The runtime performs schema and cross-reference validation before constructing the remaining subsystems.

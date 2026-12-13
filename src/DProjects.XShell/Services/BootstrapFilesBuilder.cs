@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using DProjects.XShell.Middlewares;
 
@@ -31,10 +32,10 @@ namespace DProjects.XShell.Services {
                 _ => match.Value
             });
         }
-        internal static byte[] BuildApplicationIndex(AppMiddleware.Options options, string environment, IReadOnlyDictionary<string, JsonElement> client) {
+        internal static byte[] BuildApplicationIndex(AppMiddleware.Options options, string environment, JsonObject xshell) {
             // Serialize only the browser-facing startup inputs.
             return JsonSerializer.SerializeToUtf8Bytes(new {
-                module = options.Module, environment, repositories = options.Repositories, @params = options.Params, client
+                module = options.Module, environment, repositories = options.Repositories, @params = options.Params, xshell
             }, JsonOptions);
         }
 
