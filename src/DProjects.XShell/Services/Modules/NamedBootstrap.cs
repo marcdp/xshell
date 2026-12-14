@@ -29,16 +29,18 @@ namespace DProjects.XShell.Services.Modules {
                 if (config["repositories"] is not JsonArray repositories || repositories.Any(item => item is not JsonValue url || !url.TryGetValue<string>(out _))) {
                     throw new InvalidOperationException($"{field}.repositories must be an array of repository index URLs.");
                 }
-                var parameters = ReadObject("params")?.Deserialize<Dictionary<string, string>>() ?? new();
-                var xshell = ReadObject("xshell")?.Deserialize<Dictionary<string, JsonElement>>() ?? new();
-                var application = BootstrapFilesBuilder.CreateConfiguration($"module:{moduleId}:{version}", ReadString("environment", "Production"),
-                    repositories.Select(url => url!.GetValue<string>()).ToArray(), parameters, xshell, new Dictionary<string, JsonElement>(), field);
+                // Validate the authored mount first so repository references resolve against the deployment path.
                 var mount = ReadString("basePath", "");
-                if (!RequestPaths.IsMountPath(mount) || !MountPath().IsMatch(mount) || mount.Split('/').Select(Uri.UnescapeDataString)
+                if (!RequestPaths.IsMountPath(mount) || !MountPath().IsMatch(mount) || BootstrapFilesBuilder.HasAmbiguousPathEscape(mount) ||
+                    mount.Split('/').Select(Uri.UnescapeDataString)
                     .Any(part => part is "." or ".." || part.IndexOfAny(['/', '\\', '?', '#', '%']) >= 0 || part.Any(char.IsControl))) {
                     throw new InvalidOperationException($"{field}.basePath must be an absolute mount path with URL-safe segments and no trailing slash.");
                 }
                 if (mount == "/") mount = "";
+                var parameters = ReadObject("params")?.Deserialize<Dictionary<string, string>>() ?? new();
+                var xshell = ReadObject("xshell")?.Deserialize<Dictionary<string, JsonElement>>() ?? new();
+                var application = BootstrapFilesBuilder.CreateConfiguration($"module:{moduleId}:{version}", ReadString("environment", "Production"),
+                    repositories.Select(url => url!.GetValue<string>()).ToArray(), parameters, xshell, new Dictionary<string, JsonElement>(), field, mount);
                 var summary = ReadString("description", description);
                 var csp = ReadString("contentSecurityPolicy", BootstrapFilesBuilder.DefaultContentSecurityPolicy);
                 var manifest = config.TryGetPropertyValue("manifest", out var manifestNode)

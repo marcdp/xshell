@@ -1095,7 +1095,8 @@ function readPackageDeclaration(index, indexUrl) {
     const objectFields = ["params", "xshell", "manifest"];
     const supportedFields = [...stringFields, ...objectFields, "repositories"];
     const validMount = path => {
-        if (!/^(?:\/|(?:\/(?:[a-zA-Z0-9._~!$&'()+,;=:@-]|%[a-fA-F0-9]{2})+)*)(?![\s\S])/.test(path)) return false;
+        if (!/^(?:\/|(?:\/(?:[a-zA-Z0-9._~!$&'()+,;=:@-]|%[a-fA-F0-9]{2})+)*)(?![\s\S])/.test(path) ||
+            ambiguousPathEscape.test(path)) return false;
         try {
             return path.split("/").map(decodeURIComponent).every(part => part !== "." && part !== ".." && !/[\\/?#%\x00-\x1f\x7f-\x9f]/.test(part));
         } catch { return false; }
@@ -1106,10 +1107,15 @@ function readPackageDeclaration(index, indexUrl) {
             stringFields.some(key => Object.hasOwn(config, key) && typeof config[key] !== "string") ||
             objectFields.some(key => Object.hasOwn(config, key) && !isConfigurationObject(config[key])) ||
             !Array.isArray(config.repositories) || !config.repositories.length ||
-            !config.repositories.every(reference => resolveRepositoryIndex(reference, "https://localhost/")) ||
             Object.values(config.params ?? {}).some(value => typeof value !== "string") ||
             (Object.hasOwn(config, "environment") && !config.environment.trim()) ||
             (Object.hasOwn(config, "basePath") && !validMount(config.basePath))) {
+            throw new Error(`Invalid Bootstrap configuration '${name}': ${indexUrl}`);
+        }
+        // Resolve repositories below the declared mount while keeping the authored strings in the index.
+        const mount = config.basePath ?? "";
+        const baseUrl = new URL(mount.replace(/\/$/, "") + "/", "https://localhost/");
+        if (!config.repositories.every(reference => resolveRepositoryIndex(reference, baseUrl))) {
             throw new Error(`Invalid Bootstrap configuration '${name}': ${indexUrl}`);
         }
         return `/bootstrap.${name}.zip`;

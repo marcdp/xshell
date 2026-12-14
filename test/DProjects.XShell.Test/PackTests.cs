@@ -241,6 +241,7 @@ namespace DProjects.XShell.Test {
         [Theory]
         [InlineData("")]
         [InlineData("/apps/demo")]
+        [InlineData("/apps/demo%20shop")]
         public async Task NamedBootstrap_ValidatesRepositoryReferencesBeforeReplacingThePublication(string mount) {
             // Publish all valid reference forms, then confirm that invalid edits cannot replace the catalog or generation.
             using var workspace = new TemporaryDirectory();
@@ -263,6 +264,17 @@ namespace DProjects.XShell.Test {
                 WriteBootstrapSource(descriptor, JsonSerializer.Serialize(invalid));
                 var error = await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutePackAsync(source, output));
                 Assert.Contains("package.bootstraps.default.repositories[0]", error.Message);
+                Assert.Equal(committed, File.ReadAllBytes(catalog));
+                Assert.Equal(original, File.ReadAllBytes(archive));
+                Assert.Equal(generation, Assert.Single(Directory.GetDirectories(Path.Combine(output, ModuleId))));
+            }
+
+            // Invalid mounts must leave the published archive and catalog intact too.
+            foreach (var invalidMount in BootstrapFilesBuilderTests.ReadRepositoryReferences("invalidMounts")) {
+                var invalid = new { bootstraps = new { @default = new { basePath = invalidMount, repositories = new[] { "index.json" } } } };
+                WriteBootstrapSource(descriptor, JsonSerializer.Serialize(invalid));
+                var error = await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutePackAsync(source, output));
+                Assert.Contains("package.bootstraps.default.basePath", error.Message);
                 Assert.Equal(committed, File.ReadAllBytes(catalog));
                 Assert.Equal(original, File.ReadAllBytes(archive));
                 Assert.Equal(generation, Assert.Single(Directory.GetDirectories(Path.Combine(output, ModuleId))));

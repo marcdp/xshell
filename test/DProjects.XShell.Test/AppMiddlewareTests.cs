@@ -86,6 +86,38 @@ namespace DProjects.XShell.Test {
             Assert.Equal(repositories, index.RootElement.GetProperty("repositories").Deserialize<string[]>()!);
         }
         [Fact]
+        public async Task UseXShell_ValidatesBothScriptsAtTheUpstreamPublicMount() {
+            // Simulate an upstream host supplying the public prefix before the application middleware runs.
+            using var fixture = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "repository-references.json")));
+            var token = TestContext.Current.CancellationToken;
+            foreach (var scenario in fixture.RootElement.GetProperty("publicMountCases").EnumerateArray()) {
+                var pathBase = scenario[0].GetString()!;
+                var reference = scenario[1].GetString()!;
+                var valid = scenario[2].GetBoolean();
+                var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+                builder.WebHost.UseTestServer();
+                builder.AddXShell(new ServerConfiguration { Middlewares = [Declaration("/", "module:x-demo:0.9.0", reference, [])] });
+                await using var app = builder.Build();
+                app.Use(async (context, next) => {
+                    context.Request.PathBase = new Microsoft.AspNetCore.Http.PathString(pathBase);
+                    await next(context);
+                });
+                app.UseXShell();
+                await app.StartAsync(token);
+                using var client = app.GetTestClient();
+                foreach (var script in new[] { "/index.js", "/sw.js" }) {
+                    using var response = await client.GetAsync(script, token);
+                    var content = await response.Content.ReadAsStringAsync(token);
+                    Assert.True((int)response.StatusCode == (valid ? 200 : 500), $"{pathBase} / {reference} / {script}: {response.StatusCode}");
+                    if (!valid) Assert.Contains("options.repositories[0]", content);
+                    else if (script == "/index.js") {
+                        using var index = BootstrapFilesBuilderTests.ReadEmbeddedConfiguration(content);
+                        Assert.Equal(reference, index.RootElement.GetProperty("repositories")[0].GetString());
+                    } else Assert.Contains(JsonSerializer.Serialize(new[] { reference }), content);
+                }
+            }
+        }
+        [Fact]
         public async Task UseXShell_RejectsInvalidRepositoryReferencesAtStartup() {
             // Reject invalid catalogs before the host serves either startup script.
             foreach (var reference in BootstrapFilesBuilderTests.ReadRepositoryReferences("invalid")) {

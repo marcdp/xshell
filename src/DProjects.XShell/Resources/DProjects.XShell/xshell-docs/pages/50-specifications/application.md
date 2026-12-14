@@ -40,6 +40,11 @@ reference such as `/repository/index.json`, or an absolute URL such as `https://
 Relative references resolve against the application mount, and the configured order and duplicates are preserved. The resolved pathname
 includes any prefix inherited from the mount.
 
+Pack validates named Bootstrap mount paths before resolving their repository references. Use URL-safe path segments, for example
+`/apps/demo%20shop`. Malformed or ambiguous escapes such as `%2e`, `%2f`, `%5c`, and `%25` are rejected in named Bootstrap mounts.
+AppMiddleware checks the authored references at startup and checks them against the public request mount, including upstream
+`PathBase`, before serving either startup script. Rooted and absolute references resolve independently of the mount path.
+
 Use the literal filename and omit credentials, query strings, fragments, backslashes, surrounding whitespace, and control characters.
 Malformed percent escapes and escapes for percent signs, dots, slashes, backslashes, or ASCII control bytes are rejected. Unambiguous
 path escapes such as `%20` for a space are allowed. For example, `/repository/catalog-index.json`, `/repository/INDEX.JSON`, and

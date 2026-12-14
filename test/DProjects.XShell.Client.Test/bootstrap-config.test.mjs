@@ -303,13 +303,25 @@ test("invalid embedded configuration fails before repository discovery without r
         assert.equal(result.delegated, undefined);
     }
 
-    // A relative catalog can inherit a forbidden escape from the actual application mount.
-    const inherited = await start(application(), { basePath: "/app%2fother", repositories: ["index.json"] });
-    assert.match(inherited.errors[0]?.message, /repositories\[0\]/);
-    assert.deepEqual(inherited.calls, []);
     const malformed = await start(application(), { applicationJson: "{" });
     assert.equal(malformed.errors[0]?.name, "SyntaxError");
     assert.deepEqual(malformed.phases, []);
+});
+
+test("the host checks whether a repository inherits an ambiguous public mount", async () => {
+    for (const [basePath, reference, valid] of repositoryReferences.publicMountCases) {
+        const docs = application();
+        const catalogUrl = new URL(reference, origin + basePath + "/").href;
+        if (valid && !docs.has(catalogUrl)) docs.set(catalogUrl, { type: "repository", modules: {} });
+        const result = await start(docs, { basePath, repositories: [reference, repositoryUrl] });
+        if (valid) {
+            assert.deepEqual(result.errors, []);
+            assert.equal(result.calls[0], catalogUrl);
+        } else {
+            assert.match(result.errors[0]?.message, /repositories\[0\]/);
+            assert.deepEqual(result.calls, []);
+        }
+    }
 });
 
 test("both Bootstraps exclude repositories with missing or incompatible document types", async t => {
@@ -641,14 +653,27 @@ test("named Bootstrap archives agree with the selected catalog and stay outside 
     }
 });
 
-test("framework Bootstrap rejects named package configurations with invalid catalog references", async () => {
-    for (const reference of repositoryReferences.invalid) {
+test("framework Bootstrap validates named package mounts and catalog references", async () => {
+    const cases = [
+        ...repositoryReferences.invalid.map(reference => [{ repositories: [reference] }, false]),
+        ...repositoryReferences.invalidMounts.map(basePath => [{ basePath, repositories: ["index.json"] }, false]),
+        ...repositoryReferences.validMounts.map(basePath => [{ basePath, repositories: repositoryReferences.valid }, true])
+    ];
+    for (const [definition, valid] of cases) {
         const docs = application();
         const descriptor = docs.get(moduleIndexHref("app", "1.0.0"));
-        descriptor.package = { bootstraps: { default: { repositories: [reference] } } };
+        descriptor.package = { bootstraps: { default: definition } };
+        if (valid) {
+            const file = fileEntry("/bootstrap.default.zip", zipIntegrity);
+            descriptor.files.push({ ...file });
+            docs.get(repositoryUrl).modules.app.versions["1.0.0"].files.push(file);
+        }
         const result = await start(docs);
-        assert.match(result.errors[0]?.message, /Invalid Bootstrap configuration 'default'/, reference);
-        assert.equal(result.worker.registration, undefined);
+        if (valid) assert.deepEqual(result.errors, []);
+        else {
+            assert.match(result.errors[0]?.message, /Invalid Bootstrap configuration 'default'/, JSON.stringify(definition));
+            assert.equal(result.worker.registration, undefined);
+        }
     }
 });
 

@@ -106,6 +106,18 @@ namespace DProjects.XShell.Middlewares {
 
             // Serve known bootstrap files before considering SPA fallback.
             if (path != "/index.html" && mBootstrapFiles.TryGetValue(path, out var content)) {
+                Uri? repositoryBase = null;
+                if (path is "/index.js" or "/sw.js") {
+                    // Validate both scripts at the public mount, including any upstream PathBase.
+                    var origin = new Uri($"{request.Scheme}://{request.Host.ToUriComponent()}/");
+                    repositoryBase = BootstrapFilesBuilder.GetRepositoryValidationBase(origin, publicBasePath);
+                    if (BootstrapFilesBuilder.FindInvalidRepository(mApplication.Repositories, repositoryBase) is int index) {
+                        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                        context.Response.Headers.CacheControl = "no-store";
+                        await WriteTextAsync(context, $"AppMiddleware options.repositories[{index}] is invalid at the public application mount.", "text/plain");
+                        return;
+                    }
+                }
                 if (mDevelopment && path.EndsWith(".js", StringComparison.OrdinalIgnoreCase)) {
                     var file = PhysicalPaths.ResolveLinks(new FileInfo(Path.Combine(mBootstrapPath, path[1..])));
                     if (!PhysicalPaths.IsInside(file, mBootstrapPath)) {
@@ -121,10 +133,9 @@ namespace DProjects.XShell.Middlewares {
                     context.Response.Headers.CacheControl = mDevelopment ? "no-store" : "no-cache";
                 } else if (path == "/sw.js") {
                     // Serve the same delegate for every registration query at this application mount.
-                    var appBaseUrl = new Uri($"{request.Scheme}://{request.Host.ToUriComponent()}{publicBasePath}/");
                     content = BootstrapFilesBuilder.RenderWorker(content, mApplication);
                     context.Response.Headers.CacheControl = "no-cache";
-                    context.Response.Headers.ContentSecurityPolicy = BootstrapFilesBuilder.WorkerContentSecurityPolicy(mApplication.Repositories, appBaseUrl);
+                    context.Response.Headers.ContentSecurityPolicy = BootstrapFilesBuilder.WorkerContentSecurityPolicy(mApplication.Repositories, repositoryBase!);
                 }
                 await WriteTextAsync(context, content, MimeTypeUtils.GetMimeType(path));
                 return;

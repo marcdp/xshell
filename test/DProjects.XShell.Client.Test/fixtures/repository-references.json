@@ -34,5 +34,27 @@
     "/repository%GG/index.json",
     "/repository/%69ndex.json",
     "https://example.123/index.json"
+  ],
+  "validMounts": ["", "/", "/apps/demo", "/apps/demo%20shop"],
+  "invalidMounts": [
+    "/apps/shop%2eprod",
+    "/apps/shop%2fprod",
+    "/apps/shop%5cprod",
+    "/apps/shop%25prod",
+    "/apps/shop%GG",
+    "/apps/shop%",
+    "/apps/%ff",
+    "/apps/../shop",
+    "/apps//shop"
+  ],
+  "publicMountCases": [
+    ["/apps/shop%20prod", "index.json", true],
+    ["/apps/shop%2eprod", "index.json", false],
+    ["/apps/shop%2fprod", "index.json", false],
+    ["/apps/shop%5cprod", "index.json", false],
+    ["/apps/shop%25prod", "index.json", false],
+    ["/apps/shop%2eprod", "../index.json", true],
+    ["/apps/shop%2eprod", "/repository/index.json", true],
+    ["/apps/shop%2eprod", "https://repository.test/catalog/index.json", true]
   ]
 }

@@ -61,7 +61,7 @@ namespace DProjects.XShell.Services {
         }
         internal static ApplicationConfiguration CreateConfiguration(string root, string environment, string[] repositories,
             Dictionary<string, string> parameters, IReadOnlyDictionary<string, JsonElement>? xshell,
-            IReadOnlyDictionary<string, JsonElement> contributions, string field) {
+            IReadOnlyDictionary<string, JsonElement> contributions, string field, string mount = "") {
             // Validate deployment inputs and snapshot only the browser-facing configuration.
             if (!ModuleReference().IsMatch(root ?? "")) {
                 throw new ServerConfigurationException($"{field}.root is required and must be a module reference, for example module:x-demo:0.9.0.");
@@ -70,14 +70,28 @@ namespace DProjects.XShell.Services {
             if (repositories == null || repositories.Length == 0 || repositories.All(string.IsNullOrWhiteSpace)) {
                 throw new ServerConfigurationException($"{field}.repositories must list at least one repository index URL, for example /repository/index.json.");
             }
-            for (var index = 0; index < repositories.Length; index++) {
-                if (ResolveRepositoryIndex(repositories[index], ValidationBaseUrl) == null) {
-                    throw new ServerConfigurationException($"{field}.repositories[{index}] must resolve to an HTTP(S) URL with a pathname ending in /index.json, " +
-                        "without credentials, query strings, fragments, ambiguous path encodings, backslashes or surrounding whitespace.");
-                }
+            if (FindInvalidRepository(repositories, GetRepositoryValidationBase(ValidationBaseUrl, mount)) is int index) {
+                throw new ServerConfigurationException($"{field}.repositories[{index}] must resolve to an HTTP(S) URL with a pathname ending in /index.json, " +
+                    "without credentials, query strings, fragments, ambiguous path encodings, backslashes or surrounding whitespace.");
             }
             if (parameters == null || parameters.ContainsValue(null!)) throw new ServerConfigurationException($"{field}.params must contain string values.");
             return new(root!, environment, repositories.ToArray(), new(parameters), XShellConfigurationContributions.Compose(xshell, contributions, field + ".xshell"));
+        }
+        internal static bool HasAmbiguousPathEscape(string path) {
+            // Check the raw URL path before System.Uri can unescape it.
+            return AmbiguousPathEscape().IsMatch(path);
+        }
+        internal static Uri GetRepositoryValidationBase(Uri origin, string mount) {
+            // Preserve a forbidden escape through System.Uri normalization so validation can detect inherited segments.
+            // Relative parent traversal can still remove a segment, and rooted or absolute references ignore the mount.
+            return new Uri(origin.GetLeftPart(UriPartial.Authority) + AmbiguousPathEscape().Replace(mount, "%25") + "/");
+        }
+        internal static int? FindInvalidRepository(string[] repositories, Uri appBaseUrl) {
+            // Resolve each authored reference against the supplied application base without replacing it.
+            for (var index = 0; index < repositories.Length; index++) {
+                if (ResolveRepositoryIndex(repositories[index], appBaseUrl) == null) return index;
+            }
+            return null;
         }
         internal static string RenderBootstrap(string template, ApplicationConfiguration application) {
             // Embed JSON text as a JavaScript string so property names retain JSON.parse semantics.

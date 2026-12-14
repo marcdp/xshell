@@ -222,17 +222,17 @@ test("the application worker applies the catalog URL contract at root and nested
     const template = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/sw.js", import.meta.url), "utf8");
     const artifact = `xshell/1.2.3.${"a".repeat(64)}/bootstrap/sw.js`;
     const hash = "b".repeat(64);
+    function execute(parent, reference, src, imported) {
+        // Exercise the real delegator with a single configured reference and an explicit executable URL.
+        const script = template.replace("/* xshell-repositories */ []", JSON.stringify([reference]));
+        const href = parent + "?" + new URLSearchParams({ src, hash });
+        vm.runInNewContext(script, { URL, self: { location: { href } }, importScripts(url) { imported.push(url); } });
+    }
     for (const parent of ["https://example.test/sw.js", "https://example.test/apps/demo%20shop/sw.js"]) {
-        function execute(reference, src, imported) {
-            // Exercise the real delegator with a single configured reference and an explicit executable URL.
-            const script = template.replace("/* xshell-repositories */ []", JSON.stringify([reference]));
-            const href = parent + "?" + new URLSearchParams({ src, hash });
-            vm.runInNewContext(script, { URL, self: { location: { href } }, importScripts(url) { imported.push(url); } });
-        }
         for (const reference of repositoryReferences.valid) {
             const src = new URL(artifact, new URL(reference, parent)).href;
             const imported = [];
-            execute(reference, src, imported);
+            execute(parent, reference, src, imported);
             assert.deepEqual(imported, [src], reference);
         }
         for (const reference of repositoryReferences.invalid) {
@@ -242,8 +242,20 @@ test("the application worker applies the catalog URL contract at root and nested
             source.password = "";
             source.protocol = "https:";
             const imported = [];
-            assert.throws(() => execute(reference, source.href, imported),
+            assert.throws(() => execute(parent, reference, source.href, imported),
                 /Invalid XShell Service Worker|outside the configured executable repositories/, reference);
+            assert.deepEqual(imported, []);
+        }
+    }
+    for (const [mount, reference, valid] of repositoryReferences.publicMountCases) {
+        const parent = "https://example.test" + mount + "/sw.js";
+        const src = new URL(artifact, new URL(reference, parent)).href;
+        const imported = [];
+        if (valid) {
+            execute(parent, reference, src, imported);
+            assert.deepEqual(imported, [src]);
+        } else {
+            assert.throws(() => execute(parent, reference, src, imported), /Invalid XShell Service Worker/);
             assert.deepEqual(imported, []);
         }
     }
