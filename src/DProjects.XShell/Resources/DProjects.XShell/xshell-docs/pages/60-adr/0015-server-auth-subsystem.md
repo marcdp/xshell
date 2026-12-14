@@ -3,8 +3,8 @@
 ## Status
 
 Configuration consolidation, class-based authentication registration, and the optional JSON Identity Store with API key, HTTP Basic, and
-HTTP Message Signature integration are implemented. The Login Provider contract, registration, discovery and programmatic resolution are implemented.
-The shared challenge protocol, HTTP interface and token lifecycle remain proposed.
+HTTP Message Signature integration are implemented. Login Provider registration, discovery, programmatic resolution and the shared interactive
+protocol are implemented. The HTTP interface, production Login Providers, client presentation and token lifecycle remain proposed.
 
 ## Context
 
@@ -102,21 +102,31 @@ changes in the JSON store take effect on restart. The `hash-password` command pr
 
 The Login Provider owns the authentication workflow. Each configured ID selects a registrar and private options. Registrars publish keyed
 `ILoginProvider` instances with native DI lifetimes. `LoginProviders` lists display metadata and resolves instances in the caller's scope.
-Startup validates activation for each configured ID. The transport-independent request and response types carry optional provider-specific JSON data.
+Startup requires exactly one keyed registration for each configured ID and validates activation.
 
-The proposed client owns presentation. The future shared protocol and HTTP interface are intended to support the following operations.
+`RequestAsync` handles every exchange. An empty `LoginRequest` starts the workflow. Requests optionally carry an opaque `Transaction` and an
+object-valued `Data` payload. A `LoginResponse` can carry a user-facing `Message` and object-valued `Data`. `Challenge` requires an interaction and
+can include a continuation reference. `Success` requires a `LoginResult` with the provider's authenticated `ClaimsPrincipal`. `Failure` carries
+neither a challenge nor a result. Both terminal statuses exclude continuation references. The exchange owns its JSON payloads.
 
-1. **Discover:** Return available login methods and safe display metadata.
-2. **Begin:** Select an eligible method and obtain its first challenge.
-3. **Continue:** Submit requested data and receive another challenge, failure, or tokens on success.
-4. **Refresh:** Renew the access token independently of interactive login.
+A challenge has a string `Type` and can carry a `Schema` and challenge-specific `Data`. The implemented `form` type requires a JSON Schema object
+with root `"type": "object"` and preserves standard keywords and annotations. Providers validate submissions, can send different forms at each
+stage, and can request another interaction after recoverable input errors. Future challenge types can use the same exchange contract. The client
+implements presentation and only executes recognized actions.
 
-Start with dynamic form challenges containing field names, types, labels and required flags. Preserve extension points for WebAuthn operations, browser redirects and additional factors. The server enforces allowed methods, sequencing, challenge expiration and single-use behavior where required. Never trust client claims, progress or retry counts. Clients execute only recognized actions, not provider-supplied code. Novel action types may require client support.
+Transaction management belongs to the provider. Stateless providers can omit references. Stateful providers correlate and bound the lifetime of
+their transactions, validate ownership, handle concurrency and cancellation, and prevent reuse after completion. Authentication progress and
+identity come from the server. Providers must account for separate DI instances across exchanges.
+
+`LoginResponse` excludes the internal result from JSON serialization. The proposed HTTP integration will expose discovery and invocation through
+an explicitly mapped public response. Credential issuance and renewal are independent of the provider contract. See the
+[single-stage and multi-stage examples](../30-subsystems/65-server-authentication.md#example-exchanges).
 
 ### Initial implementation
 
-The proposed local Login Provider would use the existing password validator and Identity Store to resolve local subjects, status and claims. Use established
-cryptographic libraries, HTTPS, rate limiting, generic failures and protected signing keys. Do not log credentials or tokens.
+The following Login Provider, token lifecycle and client integration remain proposed. The local Login Provider would use the existing password
+validator and Identity Store to resolve local subjects, status and claims. Use established cryptographic libraries, HTTPS, rate limiting,
+generic failures and protected signing keys. Do not log credentials or tokens.
 
 Issue a short-lived signed JWT access token (for example, 15 minutes) and a separately scoped signed refresh token with fixed expiration (for example, seven days). Lifetimes are configurable. Enforce separate validation rules for token purpose, signature, trusted algorithm, issuer, audience and expiration. Explicit local JWT trust must not require an OIDC discovery server.
 
@@ -154,8 +164,9 @@ Membership administration, registration, account recovery, MFA, passkeys, federa
 2. Implemented the optional Identity Store, JSON persistence, and scheme-scoped API key authentication. Added coverage for custom registration,
    identity lookup, configuration validation, credential isolation, authorization and privacy.
 3. Implemented the shared password source and validator, opt-in HTTP Basic, and interactive password hash provisioning.
-4. Implemented the optional Login Provider contract, named registration, scope-aware discovery and resolution, and programmatic exchanges.
-5. Proposed the shared challenge protocol, transaction handling and HTTP exposure.
+4. Implemented named Login Provider registration, scope-aware discovery and resolution, and startup validation of keyed registrations.
+5. Implemented the shared interactive protocol with form challenges, provider-managed transactions and server-side authentication results.
+   A synthetic multi-stage provider exercises repeated challenges, cancellation and successful completion. HTTP exposure remains proposed.
 6. Proposed token issuance, independent validation, bounded renewal and Vault integration, with regression tests for the interactive flows.
 
 Review the remaining proposal as later phases are implemented and validated.

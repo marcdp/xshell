@@ -21,7 +21,7 @@ This section records significant XShell design decisions, their context, and imp
 - [ADR-0013: First-class Identities and Vault resource ownership](0013-first-class-identities-and-vault-ownership.md) — Accepted and implemented.
   Independent Identities own Vault resources. Profile-scoped generations protect internal replacement.
 - [ADR-0014: Identity Providers](0014-identity-providers.md) — Provider registration, scoped workflows, and recoverable provisioning.
-- [ADR-0015: Server Auth subsystem](0015-server-auth-subsystem.md) — Server Auth configuration and Login Provider infrastructure implemented. Shared challenge protocol and HTTP exposure proposed.
+- [ADR-0015: Server Auth subsystem](0015-server-auth-subsystem.md) — Server Auth configuration, Login Providers and interactive exchange protocol implemented. HTTP exposure proposed.
 - [ADR-0016: Versioned framework Bootstrap](0016-versioned-framework-bootstrap.md) � Stable host selection and self-contained framework startup.
 - [ADR-0017: Repository published artifacts](0017-repository-published-artifacts.md) records catalog-based Bootstrap discovery and native script integrity.
 - [ADR-0018: Repository file inventories](0018-repository-file-inventories.md) records shared file metadata and integrity conversion.

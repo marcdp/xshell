@@ -37,6 +37,14 @@ namespace DProjects.XShell.Test {
             }
         }
 
+        public sealed class DuplicateLoginRegistrar : ILoginProviderRegistrar {
+            public void Register(IServiceCollection services, string id, RegistrarOptions options) {
+                // Install two descriptors whose factories must never run during duplicate validation.
+                services.AddKeyedScoped<ILoginProvider>(id, (_, _) => throw new InvalidOperationException());
+                services.AddKeyedSingleton<ILoginProvider>(id, (_, _) => throw new InvalidOperationException());
+            }
+        }
+
         private sealed class LoginProbe {
             public int Created { get; set; }
             public int Disposed { get; set; }
@@ -55,7 +63,8 @@ namespace DProjects.XShell.Test {
             public ValueTask<LoginResponse> RequestAsync(LoginRequest request, CancellationToken cancellationToken) {
                 // Echo arbitrary data and the bound instance option to make dispatch observable.
                 cancellationToken.ThrowIfCancellationRequested();
-                return ValueTask.FromResult(new LoginResponse(JsonSerializer.SerializeToElement(new { marker = mValue, data = request.Data })));
+                return ValueTask.FromResult(new LoginResponse(LoginStatus.Challenge, challenge: new LoginChallenge("fixture"),
+                    data: JsonSerializer.SerializeToElement(new { marker = mValue, data = request.Data })));
             }
             public ValueTask DisposeAsync() {
                 // Record when DI releases the fixture instance, including its startup validation scope.
@@ -93,6 +102,7 @@ namespace DProjects.XShell.Test {
             var probe = new LoginProbe();
             builder.Services.AddSingleton(probe);
             builder.Services.AddKeyedTransient<ILoginProvider>("unconfigured", (_, _) => throw new InvalidOperationException());
+            builder.Services.AddKeyedTransient<ILoginProvider>("Local", (_, _) => throw new InvalidOperationException());
             builder.AddXShell(config);
             await using var app = builder.Build();
             app.UseXShell();
@@ -120,6 +130,7 @@ namespace DProjects.XShell.Test {
             foreach (var (id, value) in new[] { ("local", "private-local"), ("second", "private-second") }) {
                 var provider = Assert.IsType<FixtureLoginProvider>(login.Get(id));
                 var response = await provider.RequestAsync(request, TestContext.Current.CancellationToken);
+                Assert.Equal(LoginStatus.Challenge, response.Status);
                 Assert.Equal(value, response.Data!.Value.GetProperty("marker").GetString());
                 Assert.True(JsonElement.DeepEquals(request.Data!.Value, response.Data.Value.GetProperty("data")));
             }
@@ -212,6 +223,41 @@ namespace DProjects.XShell.Test {
                 ["empty"] = LoginDeclaration("empty", new { }, typeof(EmptyLoginRegistrar))
             } } }));
             Assert.Contains("auth.loginProviders.empty.handler: Registrar did not register a keyed ILoginProvider under the configured ID.", error.Message);
+        }
+        [Fact]
+        public void LoginProviderRegistrarCannotRegisterTheSameKeyTwice() {
+            // Reject duplicate registrations from a single registrar during configuration.
+            var builder = CreateBuilder();
+            var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration { Auth = new() { LoginProviders = new() {
+                ["duplicate"] = LoginDeclaration("duplicate", new { }, typeof(DuplicateLoginRegistrar))
+            } } }));
+            Assert.Contains("auth.loginProviders.duplicate.handler: Multiple keyed ILoginProvider registrations use the configured ID.", error.Message);
+        }
+        [Fact]
+        public void LoginProviderRegistrarCannotReuseAnExistingKey() {
+            // Ensure a host registration cannot satisfy or shadow the configured provider declaration.
+            var builder = CreateBuilder();
+            builder.Services.AddKeyedScoped<ILoginProvider>("local", (_, _) => throw new InvalidOperationException());
+            var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration { Auth = new() { LoginProviders = new() {
+                ["local"] = LoginDeclaration("local", new { }, typeof(EmptyLoginRegistrar))
+            } } }));
+            Assert.Contains("auth.loginProviders.local.handler: A keyed ILoginProvider is already registered under the configured ID.", error.Message);
+        }
+        [Fact]
+        public async Task LoginProviderStartupRejectsDuplicateKeysAddedAfterConfiguration() {
+            // Catch late additions before DI can activate either descriptor or select the last one.
+            var builder = CreateBuilder();
+            var probe = new LoginProbe();
+            builder.Services.AddSingleton(probe);
+            builder.AddXShell(new ServerConfiguration { Auth = new() { LoginProviders = new() {
+                ["local"] = LoginDeclaration("local", new { value = "configured" })
+            } } });
+            builder.Services.AddKeyedScoped<ILoginProvider>("local", (_, _) => throw new InvalidOperationException("private constructor detail"));
+            await using var app = builder.Build();
+            var error = Assert.Throws<ServerConfigurationException>(app.UseXShell);
+            Assert.Contains("auth.loginProviders.local.handler: Multiple keyed ILoginProvider registrations use the configured ID.", error.Message);
+            Assert.DoesNotContain("private constructor detail", error.ToString());
+            Assert.Equal(0, probe.Created);
         }
         [Fact]
         public async Task LoginProviderIdsAreIndependentOfRequestSchemesAndPolicies() {

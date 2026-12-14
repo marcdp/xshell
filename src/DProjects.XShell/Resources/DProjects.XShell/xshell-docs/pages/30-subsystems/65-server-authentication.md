@@ -178,19 +178,121 @@ Implement `ILoginProvider` and a public, concrete `ILoginProviderRegistrar` with
 or an assembly-qualified name for another assembly that the host's .NET loader can resolve.
 
 In `Register(IServiceCollection services, string id, RegistrarOptions options)`, bind and validate an independent options object with
-`options.Bind<T>()` and register a keyed `ILoginProvider` using the exact `id`. Choose the provider's native DI lifetime. A keyed factory can
-capture the bound options and resolve the provider's dependencies from DI. `UseXShell` checks that each provider can be resolved in a startup
-validation scope. Put required dependencies in the provider's constructor or resolve them in its registration factory so startup can check them.
+`options.Bind<T>()` and register exactly one keyed `ILoginProvider` using the exact `id`. Choose the provider's native DI lifetime. A keyed
+factory can capture the bound options and resolve the provider's dependencies from DI. `UseXShell` checks the final registrations for each
+configured key and resolves the provider in a startup validation scope. Put required dependencies in the constructor or factory so startup can
+check them.
 
 ### Discover and invoke providers
 
 Resolve the scoped `LoginProviders` service from a DI scope. Its `Providers` collection contains the configured `Id`, `Label`, and `Description`
 and is empty when there are no declarations. Reading it does not activate providers. `Get(id)` returns the provider in the same scope or `null`
-for an unknown ID. Invoke `RequestAsync(LoginRequest, CancellationToken)` on the selected instance. The request and response each carry optional
-provider-specific JSON in `Data`.
+for an unknown ID.
 
-This phase provides programmatic access. A common challenge and outcome protocol, transaction persistence, HTTP discovery and invocation,
-and token issuance are future work. See the [interactive authentication proposal](../60-adr/0015-server-auth-subsystem.md#interactive-authentication).
+### Interactive authentication protocol
+
+Server code calls `RequestAsync(LoginRequest, CancellationToken)` on the selected provider for every exchange. An empty `LoginRequest` starts
+a workflow. Pass the caller's cancellation token through each exchange. The provider controls the requested fields, number of interactions,
+and final outcome.
+
+| Request property | Meaning |
+| --- | --- |
+| `Transaction` | Optional opaque reference from the provider. Pass it back unchanged when responding to a challenge that includes one. |
+| `Data` | Optional JSON object with provider-specific input. The provider interprets and validates its contents. |
+
+| Response property | Meaning |
+| --- | --- |
+| `Status` | `Challenge`, `Success`, or `Failure`. |
+| `Transaction` | Optional opaque continuation reference, available only with `Challenge`. |
+| `Message` | Optional user-facing information. |
+| `Challenge` | Required with `Challenge`. Describes the requested client interaction. |
+| `Data` | Optional JSON object with provider-specific information. |
+| `Result` | Required with `Success`. Contains the authoritative server-side `LoginResult`. |
+
+`Challenge` requests another interaction and carries no result. A provider can return another challenge after a recoverable validation failure.
+`Success` ends the workflow with a result. `Failure` ends it without a result. Both terminal statuses prohibit challenges and continuation
+references. Constructors reject inconsistent responses and clone JSON payloads so callers can dispose their source `JsonDocument`.
+
+### Challenges and form schemas
+
+`LoginChallenge.Type` is a nonblank string. The built-in `form` type requires a JSON Schema object in `Schema` with a root `"type": "object"`.
+The contract checks this structure and preserves keywords and annotations such as `properties`, `required`, `writeOnly`, and
+`additionalProperties`. The provider validates submitted values and decides whether they satisfy the workflow. Optional challenge `Data` can
+carry any JSON value. Other challenge types may omit `Schema` or supply a JSON Schema object or boolean.
+
+Additional challenge types can use the same provider interface. A future client interprets recognized challenge types, gathers the requested
+input, and executes only actions it implements. Provider-supplied executable code has no role in the protocol. Client presentation conventions,
+including password input rendering, will be defined with client integration.
+
+### Transactions and authentication results
+
+A stateless provider can omit `Transaction`. A stateful provider owns its transaction references and state. Bound transaction lifetimes,
+correlate each submission with the originating workflow, verify ownership within the selected provider, and keep progress authoritative on the
+server. Handle concurrent submissions and cancellation so a transaction advances consistently, and prevent reuse after completion. Scoped and
+transient provider instances can differ between exchanges, so put cross-request state wherever the provider can reliably retrieve it.
+
+`LoginResult.Principal` must have at least one authenticated `ClaimsIdentity`. The result preserves the native `ClaimsPrincipal` and its claims
+as supplied by the provider. Resolve the authoritative identity and claims from trusted server-side sources after verifying the submitted input.
+`LoginResponse` excludes `Result` from JSON serialization. A future Login Endpoint will explicitly construct its public HTTP response and keep
+the internal principal server-side. Token issuance, refresh, and HTTP request authentication have separate responsibilities.
+
+### Example exchanges
+
+These sequences show protocol values as JSON for illustration. Login discovery and invocation over HTTP, token issuance, and client UI are future
+integrations. In both examples, server code receives an authenticated principal when the final response succeeds.
+
+In a single-stage stateless workflow, an empty request `{}` receives this challenge:
+
+```json
+{
+    "status": "challenge",
+    "challenge": {
+        "type": "form",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "username": { "type": "string", "title": "Username" },
+                "password": { "type": "string", "title": "Password", "writeOnly": true }
+            },
+            "required": ["username", "password"],
+            "additionalProperties": false
+        }
+    }
+}
+```
+
+The next request is `{"data":{"username":"example","password":"<user input>"}}`. The provider verifies the credentials and returns
+`Success` with its server-side result or `Failure` if the workflow ends unsuccessfully.
+
+In a multi-stage workflow, an empty request `{}` receives a form and an opaque reference:
+
+```json
+{
+    "status": "challenge",
+    "transaction": "opaque-example",
+    "challenge": {
+        "type": "form",
+        "schema": { "type": "object", "properties": { "alias": { "type": "string" } }, "required": ["alias"] }
+    }
+}
+```
+
+The next request is `{"transaction":"opaque-example","data":{"alias":"example"}}`. If the workflow proceeds, the provider can ask
+for a different input using the same transaction:
+
+```json
+{
+    "status": "challenge",
+    "transaction": "opaque-example",
+    "challenge": {
+        "type": "form",
+        "schema": { "type": "object", "properties": { "response": { "type": "string" } }, "required": ["response"] }
+    }
+}
+```
+
+After `{"transaction":"opaque-example","data":{"response":"<user input>"}}`, the provider can return another challenge or end the
+workflow. On success, it returns `Success` with the authenticated principal and closes the transaction.
 
 ## API keys
 
