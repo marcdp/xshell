@@ -29,10 +29,10 @@ namespace DProjects.XShell.Test {
 
             public static async Task<HostingApplication> StartAsync(string appBasePath = "/app", string[]? unhandledPrefixes = null, string[]? repositories = null,
                 Action<WebApplication>? configureEndpoints = null, bool enableTemp = false, Dictionary<string, string>? startupParams = null,
-                Dictionary<string, JsonElement>? xshell = null) {
+                Dictionary<string, JsonElement>? xshell = null, string environment = "Development") {
                 // Start the start async and return the result to the test.
                 var tempPath = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
-                var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+                var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment });
                 builder.WebHost.UseTestServer();
                 var middleware = new List<ServerConfiguration.Middleware>();
                 if (appBasePath.Length == 0 || (appBasePath.StartsWith('/') && !appBasePath.EndsWith('/'))) {
@@ -240,12 +240,12 @@ namespace DProjects.XShell.Test {
         [InlineData("")]
         [InlineData("/prefix")]
         public async Task Repository_ResolvesThroughDevelopmentResourceRoute(string appBasePath) {
-            // Read the configured repository URL from the application index.
+            // Read the configured repository URL from the generated Bootstrap.
             var cancellationToken = TestContext.Current.CancellationToken;
             var repositoryPath = appBasePath + "/_repositories/xshell-dev/index.json";
             await using var host = await HostingApplication.StartAsync(appBasePath: appBasePath, repositories: [repositoryPath]);
-            using var response = await host.Client.GetAsync(appBasePath + "/index.json", cancellationToken);
-            using var application = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(cancellationToken));
+            using var response = await host.Client.GetAsync(appBasePath + "/index.js", cancellationToken);
+            using var application = BootstrapFilesBuilderTests.ReadEmbeddedConfiguration(await response.Content.ReadAsStringAsync(cancellationToken));
             var configuredUrl = application.RootElement.GetProperty("repositories")[0].GetString()!;
             Assert.Equal(repositoryPath, configuredUrl);
 
@@ -290,8 +290,8 @@ namespace DProjects.XShell.Test {
             // Verify that repository invalid route is not rewritten.
             const string repositoryUrl = "/prefix/_repositories/other/index.json";
             await using var host = await HostingApplication.StartAsync(appBasePath: "/prefix", repositories: [repositoryUrl]);
-            using var response = await host.Client.GetAsync("/prefix/index.json", TestContext.Current.CancellationToken);
-            using var startup = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
+            using var response = await host.Client.GetAsync("/prefix/index.js", TestContext.Current.CancellationToken);
+            using var startup = BootstrapFilesBuilderTests.ReadEmbeddedConfiguration(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
             Assert.Equal(repositoryUrl, startup.RootElement.GetProperty("repositories")[0].GetString());
             using var index = await host.Client.GetAsync(repositoryUrl, TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.NotFound, index.StatusCode);
@@ -425,13 +425,15 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain("type=\"module\" src=", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         }
         [Theory]
-        [InlineData("")]
-        [InlineData("/apps/demo")]
-        public async Task ApplicationIndex_ServesUtf8GetAndHeadIndependentlyOfSpaFallback(string mount) {
-            // Request the startup document even when the broad unhandled prefix disables SPA fallback.
+        [InlineData("", "Development")]
+        [InlineData("/apps/demo", "Development")]
+        [InlineData("", "Production")]
+        [InlineData("/apps/demo", "Production")]
+        public async Task Bootstrap_ServesUtf8GetAndHeadIndependentlyOfSpaFallback(string mount, string environment) {
+            // Request the startup script even when the broad unhandled prefix disables SPA fallback.
             var token = TestContext.Current.CancellationToken;
             string[] repositories = ["./repositories/index.json", "/_repositories/xshell-dev/index.json", "https://cdn.example.test/repo/index.json"];
-            await using var host = await HostingApplication.StartAsync(appBasePath: mount, unhandledPrefixes: ["/"], repositories: repositories, enableTemp: true,
+            await using var host = await HostingApplication.StartAsync(appBasePath: mount, unhandledPrefixes: ["/"], repositories: repositories, enableTemp: true, environment: environment,
                 startupParams: new() { ["España"] = "música & + \"quoted\"" },
                 xshell: new() {
                     ["services"] = JsonSerializer.SerializeToElement(new {
@@ -441,28 +443,26 @@ namespace DProjects.XShell.Test {
                 });
 
             // GET and HEAD share the same response headers and only GET carries a body.
-            using var get = await host.Client.GetAsync(mount + "/index.json", token);
-            using var head = await host.Client.SendAsync(new HttpRequestMessage(HttpMethod.Head, mount + "/index.json"), token);
+            using var get = await host.Client.GetAsync(mount + "/index.js", token);
+            using var head = await host.Client.SendAsync(new HttpRequestMessage(HttpMethod.Head, mount + "/index.js"), token);
             var bytes = await get.Content.ReadAsByteArrayAsync(token);
             foreach (var response in new[] { get, head }) {
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-                Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+                Assert.Equal("application/javascript", response.Content.Headers.ContentType?.MediaType);
                 Assert.Equal(bytes.LongLength, response.Content.Headers.ContentLength);
-                Assert.True(response.Headers.CacheControl?.NoStore);
+                Assert.Equal(environment == "Development" ? "no-store" : "no-cache", response.Headers.CacheControl?.ToString());
             }
             Assert.Empty(await head.Content.ReadAsByteArrayAsync(token));
 
             // Only the browser-facing inputs and merged client contributions are serialized.
-            var json = new UTF8Encoding(false, true).GetString(bytes);
-            Assert.StartsWith("{\n  \"type\": \"application\",\n  \"root\": \"module:x-demo:0.9.0\",\n", json.ReplaceLineEndings("\n"));
-            Assert.DoesNotContain("directory", json);
-            Assert.DoesNotContain("DProjects.XShell.Test", json);
-            using var document = JsonDocument.Parse(json);
+            var script = new UTF8Encoding(false, true).GetString(bytes);
+            using var document = BootstrapFilesBuilderTests.ReadEmbeddedConfiguration(script);
             var startup = document.RootElement;
-            Assert.Equal(["type", "root", "environment", "repositories", "params", "xshell"], startup.EnumerateObject().Select(property => property.Name));
-            Assert.Equal("application", startup.GetProperty("type").GetString());
+            Assert.DoesNotContain("directory", startup.GetRawText());
+            Assert.DoesNotContain("DProjects.XShell.Test", startup.GetRawText());
+            Assert.Equal(["root", "environment", "repositories", "params", "xshell"], startup.EnumerateObject().Select(property => property.Name));
             Assert.Equal("module:x-demo:0.9.0", startup.GetProperty("root").GetString());
-            Assert.Equal("Development", startup.GetProperty("environment").GetString());
+            Assert.Equal(environment, startup.GetProperty("environment").GetString());
             Assert.Equal(repositories, startup.GetProperty("repositories").EnumerateArray().Select(repository => repository.GetString()));
             Assert.Equal("música & + \"quoted\"", startup.GetProperty("params").GetProperty("España").GetString());
             Assert.False(startup.TryGetProperty("client", out _));
@@ -481,29 +481,32 @@ namespace DProjects.XShell.Test {
             Assert.True(provider.GetProperty("options").GetProperty("customOption").GetBoolean());
 
             // POST retains the host response for an unsupported method.
-            using var post = await host.Client.PostAsync(mount + "/index.json", null, token);
+            using var post = await host.Client.PostAsync(mount + "/index.js", null, token);
             Assert.Equal(HttpStatusCode.NotFound, post.StatusCode);
+            using var unhandled = await host.Client.GetAsync(mount + "/index.json", token);
+            Assert.Equal(HttpStatusCode.NotFound, unhandled.StatusCode);
         }
         [Fact]
-        public async Task ApplicationIndex_UsesEmptyObjectsWhenNoParamsOrXShellAreConfigured() {
-            // Empty optional values are explicit JSON objects for generated indexes.
+        public async Task Bootstrap_UsesEmptyObjectsWhenNoParamsOrXShellAreConfigured() {
+            // Empty optional values are explicit JSON objects in the generated script.
             var token = TestContext.Current.CancellationToken;
             await using var host = await HostingApplication.StartAsync();
-            using var response = await host.Client.GetAsync("/app/index.json", token);
-            using var document = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
+            using var document = BootstrapFilesBuilderTests.ReadEmbeddedConfiguration(await host.Client.GetStringAsync("/app/index.js", token));
 
             Assert.Equal("{}", document.RootElement.GetProperty("params").GetRawText());
             Assert.Equal("{}", document.RootElement.GetProperty("xshell").GetRawText());
         }
-        [Fact]
-        public async Task ApplicationIndex_PreservesRegisteredEndpointPrecedence() {
-            // An explicit route owns the response when it conflicts with the generated document.
+        [Theory]
+        [InlineData("/app/index.js")]
+        [InlineData("/app/index.json")]
+        public async Task Bootstrap_PreservesRegisteredEndpointPrecedence(string path) {
+            // Explicit endpoints take precedence over Bootstrap resources and SPA fallback.
             var token = TestContext.Current.CancellationToken;
             await using var host = await HostingApplication.StartAsync(configureEndpoints: app =>
-                app.MapGet("/app/index.json", () => "registered-index"));
-            using var response = await host.Client.GetAsync("/app/index.json", token);
+                app.MapGet(path, () => "registered-endpoint"));
+            using var response = await host.Client.GetAsync(path, token);
 
-            Assert.Equal("registered-index", await response.Content.ReadAsStringAsync(token));
+            Assert.Equal("registered-endpoint", await response.Content.ReadAsStringAsync(token));
         }
         [Fact]
         public async Task Bootstrap_UsesMountRelativeAssetsAtDeepNavigationRoutes() {

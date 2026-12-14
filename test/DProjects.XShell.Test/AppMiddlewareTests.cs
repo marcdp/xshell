@@ -105,8 +105,8 @@ namespace DProjects.XShell.Test {
             var token = TestContext.Current.CancellationToken;
             await app.StartAsync(token);
             using var client = app.GetTestClient();
-            using var index = JsonDocument.Parse(await client.GetByteArrayAsync("/index.json", token));
-            Assert.Equal("application", index.RootElement.GetProperty("type").GetString());
+            using var index = BootstrapFilesBuilderTests.ReadEmbeddedConfiguration(await client.GetStringAsync("/index.js", token));
+            Assert.Equal("module:x-demo:0.9.0", index.RootElement.GetProperty("root").GetString());
 
             Assert.True(JsonElement.DeepEquals(expected, index.RootElement.GetProperty("xshell").GetProperty("services")));
             Assert.False(index.RootElement.TryGetProperty("client", out _));
@@ -138,8 +138,8 @@ namespace DProjects.XShell.Test {
             var token = TestContext.Current.CancellationToken;
             await app.StartAsync(token);
             using var client = app.GetTestClient();
-            using var response = await client.GetAsync("/site/index.json", token);
-            using var index = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
+            using var response = await client.GetAsync("/site/index.js", token);
+            using var index = BootstrapFilesBuilderTests.ReadEmbeddedConfiguration(await response.Content.ReadAsStringAsync(token));
 
             Assert.Equal("1", Assert.Single(response.Headers.GetValues("X-Contribution-Calls")));
             Assert.Equal("/site", index.RootElement.GetProperty("xshell").GetProperty("example").GetProperty("path").GetString());
@@ -171,8 +171,8 @@ namespace DProjects.XShell.Test {
             var portal = await client.GetStringAsync("/gateway/portal/route", token);
             Assert.Contains("src=\"/gateway/apps/admin/index.js\"", admin);
             Assert.Contains("src=\"/gateway/portal/index.js\"", portal);
-            using var adminIndex = JsonDocument.Parse(await client.GetByteArrayAsync("/gateway/apps/admin/index.json", token));
-            using var portalIndex = JsonDocument.Parse(await client.GetByteArrayAsync("/gateway/portal/index.json", token));
+            using var adminIndex = BootstrapFilesBuilderTests.ReadEmbeddedConfiguration(await client.GetStringAsync("/gateway/apps/admin/index.js", token));
+            using var portalIndex = BootstrapFilesBuilderTests.ReadEmbeddedConfiguration(await client.GetStringAsync("/gateway/portal/index.js", token));
             Assert.Equal("module:x-admin:1.0.0", adminIndex.RootElement.GetProperty("root").GetString());
             Assert.Equal("/repositories/admin/index.json", adminIndex.RootElement.GetProperty("repositories")[0].GetString());
             Assert.Equal("hash", adminIndex.RootElement.GetProperty("xshell").GetProperty("services").GetProperty("navigation").GetProperty("options").GetProperty("mode").GetString());

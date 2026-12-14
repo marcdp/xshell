@@ -108,7 +108,7 @@ function staticServer(repositoryOnly) {
                 if (repositoryOnly || site.name !== "cross") file = publishedResources.get(path) ?? join(repository, path.slice("/repository/".length));
             } else if (!repositoryOnly && (site.prefix === "" || path.startsWith(site.prefix + "/"))) {
                 const relative = path.slice(site.prefix.length);
-                if (["/index.html", "/index.json", "/index.js", "/sw.js", "/favicon.svg"].includes(relative)) {
+                if (["/index.html", "/index.js", "/sw.js", "/favicon.svg"].includes(relative)) {
                     file = join(workspace, site.name, relative.slice(1));
                 } else if (relative === "/" || (!relative.startsWith("/_assets/") && request.headers["sec-fetch-mode"] === "navigate")) {
                     file = join(workspace, site.name, "index.html");
@@ -119,6 +119,7 @@ function staticServer(repositoryOnly) {
             const headers = {"Content-Type": types[extname(file)] ?? "application/octet-stream", "Cache-Control": "no-store"};
             if (file === cacheableIndex) headers["Cache-Control"] = "public, max-age=3600, immutable";
             if (repositoryOnly) headers["Access-Control-Allow-Origin"] = developmentOrigin ?? localhostOrigin(appServer);
+            if (!repositoryOnly && path === site.prefix + "/index.js") headers["Cache-Control"] = "no-cache";
             if (!repositoryOnly && path === site.prefix + "/sw.js") {
                 const executable = site.name === "cross" ? origin(repoServer) : localhostOrigin(appServer);
                 headers["Content-Security-Policy"] = `default-src 'none'; script-src ${executable}; connect-src https: http:`;
@@ -1830,7 +1831,7 @@ async function runHostedCookbook({packed = false} = {}) {
             assert.equal(config.app.params.integration, "hosted + JSON");
             assert.equal(config.xshell.services.logger.options.provider, "console");
             assert.equal(config.app.repositories[0].url, address + "/repository/index.json");
-            assert.ok(page.events.some(event => event.method === "Network.responseReceived" && event.params.response.url === address + "/index.json"));
+            assert.ok(!page.events.some(event => event.method === "Network.requestWillBeSent" && event.params.request.url === address + "/index.json"));
             assertPhysicalBootstrap(page, config);
             if (tempScenario || filesystemScenario) await verifyResolverDefaults(page, address, config);
             if (tempScenario) {
@@ -2819,13 +2820,14 @@ async function verifyWorkerLifecycle(packages, firefox) {
     }
     const developmentScript = new URL("sw.js", base);
     developmentScript.searchParams.set("src", app + developmentRoute + "bootstrap/sw.js");
-    const applicationPath = join(workspace, site.name, "index.json");
-    const application = await readFile(applicationPath);
+    const applicationPath = join(workspace, site.name, "index.js");
+    const application = await readFile(applicationPath, "utf8");
     const mixedCatalog = JSON.parse(catalog);
     mixedCatalog.modules.xshell.versions[framework.version] = development;
     try {
         await writeFile(catalogPath, JSON.stringify(mixedCatalog));
-        await writeFile(applicationPath, JSON.stringify({ ...JSON.parse(application), environment: "Development" }));
+        const { script } = editEmbeddedApplication(application, config => { config.environment = "Development"; });
+        await writeFile(applicationPath, script);
         await browse("development", base, async page => {
             await waitForPage(page, home);
             await assertWorker(page, developmentScript.href);
@@ -2864,6 +2866,17 @@ async function assertWorker(page, scriptUrl) {
         "The selected framework worker did not control the application");
 }
 
+function editEmbeddedApplication(script, edit) {
+    // Rewrite the JSON string literal when a static fixture needs a different deployment configuration.
+    const binding = /^(const applicationJson = )(.+);$/m;
+    const match = script.match(binding);
+    assert.ok(match, "Missing embedded application configuration");
+    const application = JSON.parse(JSON.parse(match[2]));
+    edit(application);
+    const rendered = script.replace(binding, () => match[1] + JSON.stringify(JSON.stringify(application)) + ";");
+    return { script: rendered, application };
+}
+
 async function verifyModuleIndexIntegrity(packages) {
     // Exercise native Fetch with generated module indexes and the real bootstrap at a prefixed mount.
     site = {name: "prefix", prefix: "/apps/demo"};
@@ -2885,13 +2898,17 @@ async function verifyModuleIndexIntegrity(packages) {
     const writeAlternate = integrity => writeFile(alternatePath, JSON.stringify({ type: "repository", modules: { [optionalId]: { versions: {
         [optional.version]: { ...optional.entry, baseUrl: optionalBase, files: optional.entry.files.map(file => file.path === "/index.json" ? { ...file, hash: rawHash(integrity) } : file) }
     } } } }));
-    const indexPath = join(workspace, "prefix", "index.json"), index = await readFile(indexPath, "utf8");
+    const indexPath = join(workspace, "prefix", "index.js"), index = await readFile(indexPath, "utf8");
+    const workerPath = join(workspace, "prefix", "sw.js"), worker = await readFile(workerPath, "utf8");
     try {
         // Advertise the same immutable URL from two catalogs with independently selected digests.
         await writeAlternate(wrongDigest);
-        const application = JSON.parse(index);
-        application.repositories.push(`/repository/${optionalId}/index.json`);
-        await writeFile(indexPath, JSON.stringify(application));
+        const updated = editEmbeddedApplication(index, application => {
+            application.repositories.push(`/repository/${optionalId}/index.json`);
+        });
+        await writeFile(indexPath, updated.script);
+        await writeFile(workerPath, worker.replace(/(const repositories = )(.+);/, (_, prefix) =>
+            prefix + JSON.stringify(updated.application.repositories) + ";"));
         cacheableIndex = optional.moduleIndexPath;
         await withChromiumPage(join(workspace, "profile-module-index-inspection"), async page => {
             await page.send("Page.navigate", {url: base + "/"});
@@ -2923,6 +2940,7 @@ async function verifyModuleIndexIntegrity(packages) {
         cacheableIndex = undefined;
         await writeFile(catalogPath, originalCatalog);
         await writeFile(indexPath, index);
+        await writeFile(workerPath, worker);
         await rm(alternatePath, {force: true});
     }
 
@@ -3190,7 +3208,7 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
         assert.equal(config.app.environment, "Production");
         assert.equal(config.app.basePath, prefix);
         assert.equal(config.app.params.integration, "packed + static");
-        assert.ok(countDownloads(base + "/index.json"));
+        assert.ok(!requests.some(request => request.url === base + "/index.json"), "Startup must not request an application index");
         const { type, modules, ...repositoryMetadata } = developmentCatalog;
         assert.deepEqual(config.app.repositories, [{ ...repositoryMetadata, url: packageOrigin + "/repository/index.json" }]);
         assert.equal(config.xshell.services.temp.options.providers.default.options.url, prefix + "/temp");

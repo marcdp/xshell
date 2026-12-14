@@ -2,12 +2,13 @@
 
 ## Status
 
-Implemented. Supersedes the HTML startup contract in [ADR-0006](0006-repository-resolution-and-host-bootstrap.md) and
+Historical. The application document described here was superseded by [configuration embedded in the application scripts](../50-specifications/application.md#application-startup-configuration).
+This decision originally superseded the HTML startup contract in [ADR-0006](0006-repository-resolution-and-host-bootstrap.md) and
 [ADR-0016](0016-versioned-framework-bootstrap.md), and the Bootstrap compatibility version in [ADR-0020](0020-unified-module-indexes.md).
 
 [ADR-0022](0022-structured-application-configuration.md) supersedes the flattened contribution and Bootstrap version described here.
 
-[ADR-0024](0024-explicit-index-document-types.md) requires physical index discriminators and sets the current Bootstrap compatibility version.
+[ADR-0024](0024-explicit-index-document-types.md) introduced physical index discriminators and set the compatibility version for that change.
 
 ## Context
 
@@ -17,7 +18,7 @@ resolve them differently. A Service Worker cannot read the application's HTML me
 
 ## Decision
 
-Serve a strict [application index](../50-specifications/application.md#application-indexjson) at the application mount's `index.json`.
+Serve a strict application index at the application mount's `index.json`.
 It declares the required `module`, `environment`, and ordered `repositories`, and the optional string-valued `params` and native JSON `client` overrides.
 The application index supplies startup inputs. The repository index advertises generations and physical files. The module index owns its module's
 definition, canonical resources, and configuration contributions.

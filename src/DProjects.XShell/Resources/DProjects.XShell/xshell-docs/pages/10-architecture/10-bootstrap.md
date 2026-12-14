@@ -7,19 +7,19 @@ application's `sw.js` is a stable delegator for the selected framework's publish
 ## Host inputs
 
 The stable host derives the mount with `new URL("./", import.meta.url)`. It uses that directory as `appBaseUrl` and trims the trailing slash
-from its encoded pathname for `appBasePath`. At the origin root, `appBasePath` is empty. The Bootstrap fetches `index.json` from that directory
-before loading any repository. This works from deep navigation routes and with any navigation query, fragment, or document base URL.
+from its encoded pathname for `appBasePath`. At the origin root, `appBasePath` is empty. This works from deep navigation routes and with any
+navigation query, fragment, or document base URL.
 
-The [application index](../50-specifications/application.md#application-indexjson) supplies the root module, environment, ordered repository index URLs,
-string parameters, and a structured `xshell` contribution. Relative repository URLs resolve against the application mount. Generation `baseUrl` values
-resolve against their own repository index. A missing or invalid application index stops startup.
-The host requires `type: "application"` on the application index and `type: "repository"` on each catalog before resolving dependencies.
+The [configuration embedded in `index.js`](../50-specifications/application.md#application-startup-configuration) supplies the root module,
+environment, ordered repository index URLs, string parameters, and a structured `xshell` contribution. The stable host validates this configuration
+before loading repositories. Relative repository URLs resolve against the application mount. Generation `baseUrl` values resolve against their
+own repository index. The host requires `type: "repository"` on each catalog before resolving dependencies.
 
 ## Startup sequence
 
 ```mermaid
 flowchart TD
-    A[Load application index from the Bootstrap mount] --> H[Load ordered repository indexes]
+    A[Validate embedded application configuration] --> H[Load ordered repository indexes]
     H --> G[Resolve the application root dependency graph]
     G --> V[Locate and verify the published framework Bootstrap]
     V --> B[Import the physical framework Bootstrap and call start]
@@ -41,7 +41,7 @@ the generation's `baseUrl` and requires `bootstrapVersion = 10` and an async `st
 incompatible interface stops startup.
 
 The context is `{ appBaseUrl, environment, params, applicationXShell, repositories, rootOrder, resolveVersion, timings }`.
-The framework derives the application mount path from `appBaseUrl`. `applicationXShell` carries the application index's `xshell` object without
+The framework derives the application mount path from `appBaseUrl`. `applicationXShell` carries the embedded `xshell` object without
 URL normalization, and `repositories` contains the ordered repository metadata. `rootOrder` is the pinned dependency-first list of generations,
 with XShell first and the application root last. Each generation carries `name`, `version`, `hash`, `baseUrl`, `repositoryPosition`,
 `dependencies`, and the validated `files` map keyed by artifact path with size and hash as values. The framework derives physical module index
@@ -208,7 +208,7 @@ Bootstrap sends `registerMappings` and waits up to five seconds for the durable 
 First installation allows one reload if the page remains uncontrolled.
 An incompatible active worker blocks startup until the browser activates the replacement. See [Service Worker](110-service-worker.md#installation-and-updates).
 
-Bootstrap merges the application index's `xshell` as the final authored layer before generating resolver rules and worker mappings. It
+Bootstrap merges the application's `xshell` contribution as the final authored layer before generating resolver rules and worker mappings. It
 preserves the selected framework runtime entry, the fixed virtual assets namespace, and repository-derived metadata. Conventional resolver rules
 fill omitted properties after authored composition. Exact inventory-derived declarations retain their ownership and collision checks.
 

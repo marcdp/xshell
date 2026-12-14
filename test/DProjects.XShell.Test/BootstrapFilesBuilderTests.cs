@@ -1,12 +1,13 @@
 using DProjects.XShell.Middlewares;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using DProjects.XShell.Services;
 using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
 
-    // Checks generated bootstrap markup, application startup JSON, and repository selection through the Bootstrap.
+    // Checks generated startup scripts and repository selection through Bootstrap.
     public sealed class BootstrapFilesBuilderTests {
 
         // methods
@@ -31,20 +32,21 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain("name=\"xshell:", html);
         }
         [Fact]
-        public void BuildApplicationIndex_PreservesParameterNamesAndValues() {
-            // Round-trip values and keys that previously required query-string escaping.
+        public void RenderBootstrap_PreservesParameterNamesAndValues() {
+            // Round-trip names and values through the embedded JSON string.
             var parameters = new Dictionary<string, string> {
                 ["a"] = "123", ["ampersand"] = "x&y", ["equals"] = "x=y", ["plus"] = "x+y", ["space"] = "x y",
                 ["percent"] = "50%", ["quote"] = "\"quoted\"", ["unicode"] = "España ✓", ["España ✓"] = "value",
-                ["a&b"] = "value", ["injection"] = "value\" data-injected=\"true"
+                ["a&b"] = "value", ["quoted markup"] = "value\" data-injected=\"true</script>",
+                ["__proto__"] = "data", ["escaped"] = "\\path\n\r\u2028\u2029 /* xshell-application */ \"{}\""
             };
             var options = new AppMiddleware.Options { Params = parameters };
-            using var index = JsonDocument.Parse(BootstrapFilesBuilder.BuildApplicationIndex(options, "Development", new()));
+            using var index = ReadEmbeddedConfiguration(RenderBootstrap(options, "Development", new()));
 
             Assert.Equal(parameters, index.RootElement.GetProperty("params").Deserialize<Dictionary<string, string>>());
         }
         [Fact]
-        public async Task BuildApplicationIndex_ContributedJsonRetainsItsTypesThroughFrameworkComposition() {
+        public async Task RenderBootstrap_ContributedJsonRetainsItsTypesThroughFrameworkComposition() {
             // Check that the browser reads the contributed values with their original JSON types.
             var config = new AppMiddleware.Options {
                 XShell = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""
@@ -61,20 +63,21 @@ namespace DProjects.XShell.Test {
                     other = new { options = new { value = false } }
                 })
             };
-            var index = BootstrapFilesBuilder.BuildApplicationIndex(config, "Development", XShellConfigurationContributions.Compose(config.XShell, contributions));
+            var script = RenderBootstrap(config, "Development", XShellConfigurationContributions.Compose(config.XShell, contributions));
 
-            // Consume the generated JSON with the versioned Bootstrap's composition logic.
+            // Read the embedded JSON in JavaScript and pass it to the framework's composition logic.
             var directory = Directory.CreateTempSubdirectory("xshell-middleware-bootstrap-");
             try {
                 File.Copy(Path.Combine(GetBootstrapPath(), "..", "xshell", "bootstrap", "index.js"), Path.Combine(directory.FullName, "bootstrap.js"));
-                File.WriteAllBytes(Path.Combine(directory.FullName, "index.json"), index);
+                File.WriteAllText(Path.Combine(directory.FullName, "index.js"), script);
                 var harness = Path.Combine(directory.FullName, "harness.mjs");
                 File.WriteAllText(harness, """
                     import { readFileSync } from "node:fs";
                     import { runInNewContext } from "node:vm";
 
                     const load = name => readFileSync(new URL(name, import.meta.url), "utf8");
-                    const { xshell } = JSON.parse(load("index.json"));
+                    const binding = load("index.js").match(/^const applicationJson = .*;$/m)[0];
+                    const { xshell } = runInNewContext(binding + "\nJSON.parse(applicationJson);");
                     const source = load("bootstrap.js").replace(/^export /gm, "") +
                         '\nmergeConfiguration({}, xshell).services;';
                     const services = runInNewContext(source, { xshell });
@@ -235,9 +238,8 @@ namespace DProjects.XShell.Test {
                 var routes = Directory.EnumerateFiles(repository, "*", SearchOption.AllDirectories)
                     .Where(path => Path.GetExtension(path) is ".json" or ".js")
                     .ToDictionary(path => "/repo/" + Path.GetRelativePath(repository, path).Replace('\\', '/'), File.ReadAllText);
-                File.Copy(Path.Combine(GetBootstrapPath(), "index.js"), Path.Combine(directory.FullName, "bootstrap.js"));
                 var options = new AppMiddleware.Options { Root = "module:app:latest", Repositories = ["/repo/index.json"] };
-                routes["/index.json"] = System.Text.Encoding.UTF8.GetString(BootstrapFilesBuilder.BuildApplicationIndex(options, "Production", new()));
+                File.WriteAllText(Path.Combine(directory.FullName, "bootstrap.js"), RenderBootstrap(options, "Production", new()));
                 File.WriteAllText(Path.Combine(directory.FullName, "routes.json"), JsonSerializer.Serialize(routes));
                 var harness = Path.Combine(directory.FullName, "harness.mjs");
                 File.WriteAllText(harness, """
@@ -257,7 +259,7 @@ namespace DProjects.XShell.Test {
                         async fetch(url, { integrity } = {}) {
                             const body = routes[new URL(url).pathname];
                             if (body === undefined) throw new Error("Unexpected request: " + url);
-                            if (!["/index.json", "/repo/index.json"].includes(new URL(url).pathname) && integrity !== "sha256-" + createHash("sha256").update(body).digest("base64")) {
+                            if (new URL(url).pathname !== "/repo/index.json" && integrity !== "sha256-" + createHash("sha256").update(body).digest("base64")) {
                                 throw new Error("Unexpected module index integrity: " + url);
                             }
                             return { ok: true, json: async () => JSON.parse(body), arrayBuffer: async () => Buffer.from(body) };
@@ -303,15 +305,57 @@ namespace DProjects.XShell.Test {
                 directory.Delete(recursive: true);
             }
         }
+        [Fact]
+        public void GeneratedScripts_ShareRepositoriesAndOnlyBootstrapCarriesOtherSettings() {
+            // Compare generated scripts across deployment changes with and without a repository change.
+            var templates = BootstrapFilesBuilder.Load(GetBootstrapPath());
+            var repos = new[] { "./repo/index.json", "https://cdn.example.test/repo/index.json" };
+            var first = BootstrapFilesBuilder.CreateConfiguration(new() { Root = "module:shop:latest", Repositories = repos }, "Production", new());
+            var second = BootstrapFilesBuilder.CreateConfiguration(new() {
+                Root = "module:orders:1.0.0", Repositories = repos, Params = new() { ["tenant"] = "acme" }
+            }, "Development", new() { ["testOption"] = "changed" });
+            var third = second with { Repositories = ["/other/index.json"] };
+            var bootstrap = BootstrapFilesBuilder.RenderBootstrap(templates["/index.js"], first);
+            var changed = BootstrapFilesBuilder.RenderBootstrap(templates["/index.js"], second);
+            var relocated = BootstrapFilesBuilder.RenderBootstrap(templates["/index.js"], third);
+            var worker = BootstrapFilesBuilder.RenderWorker(templates["/sw.js"], first);
+            var changedWorker = BootstrapFilesBuilder.RenderWorker(templates["/sw.js"], second);
+            var relocatedWorker = BootstrapFilesBuilder.RenderWorker(templates["/sw.js"], third);
+            Assert.NotEqual(bootstrap, changed);
+            Assert.Equal(worker, changedWorker);
+            Assert.NotEqual(worker, relocatedWorker);
+            Assert.DoesNotContain("module:orders", changedWorker);
+            Assert.DoesNotContain("acme", changedWorker);
+            Assert.DoesNotContain("testOption", changedWorker);
+
+            // Read both projections to check that the repository order and values agree.
+            foreach (var (script, delegateScript, expected) in new[] { (changed, changedWorker, repos), (relocated, relocatedWorker, third.Repositories) }) {
+                using var config = ReadEmbeddedConfiguration(script);
+                Assert.Equal(expected, config.RootElement.GetProperty("repositories").Deserialize<string[]>());
+                const string binding = "const repositories = ";
+                var line = Assert.Single(delegateScript.Split('\n').Select(value => value.Trim()), value => value.StartsWith(binding, StringComparison.Ordinal));
+                Assert.Equal(expected, JsonSerializer.Deserialize<string[]>(line[binding.Length..^1]));
+            }
+        }
+        internal static JsonDocument ReadEmbeddedConfiguration(string script) {
+            // Extract the generated JavaScript string literal and parse its JSON payload.
+            const string binding = "const applicationJson = ";
+            var line = Assert.Single(script.Split('\n').Select(value => value.Trim()), value => value.StartsWith(binding, StringComparison.Ordinal));
+            return JsonDocument.Parse(JsonSerializer.Deserialize<string>(line[binding.Length..^1])!);
+        }
 
         // methods private
+        private static string RenderBootstrap(AppMiddleware.Options options, string environment, JsonObject xshell) {
+            // Apply the server renderer to the same template used by the application mount.
+            return BootstrapFilesBuilder.RenderBootstrap(File.ReadAllText(Path.Combine(GetBootstrapPath(), "index.js")),
+                BootstrapFilesBuilder.CreateConfiguration(options, environment, xshell));
+        }
         private static async Task<JsonDocument> RunGeneratedIndexAsync(string xshellReference, string firstVersions, string? secondVersions = null) {
             // Execute the generated bootstrap against the fixture repositories and capture its result.
             var directory = Path.Combine(Path.GetTempPath(), "DProjects.XShell.Test", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
             try {
                 // Give each repository a complete catalog for the host's generation selection.
-                File.Copy(Path.Combine(GetBootstrapPath(), "index.js"), Path.Combine(directory, "bootstrap.js"));
                 var indexes = new Dictionary<string, object> {
                     ["/first/index.json"] = new { type = "repository", modules = new Dictionary<string, object> {
                         ["app"] = new { versions = new Dictionary<string, object> {
@@ -325,7 +369,7 @@ namespace DProjects.XShell.Test {
                     indexes["/second/index.json"] = new { type = "repository", modules = new { xshell = new { versions = JsonSerializer.Deserialize<JsonElement>(secondVersions) } } };
                 }
                 var options = new AppMiddleware.Options { Root = "module:app:1.0.0", Repositories = indexes.Keys.ToArray() };
-                File.WriteAllBytes(Path.Combine(directory, "index.json"), BootstrapFilesBuilder.BuildApplicationIndex(options, "Development", new()));
+                File.WriteAllText(Path.Combine(directory, "bootstrap.js"), RenderBootstrap(options, "Development", new()));
                 File.WriteAllText(Path.Combine(directory, "input.json"), JsonSerializer.Serialize(new { indexes }));
                 File.WriteAllText(Path.Combine(directory, "harness.mjs"), """
                     import { readFileSync } from 'node:fs';
@@ -334,8 +378,7 @@ namespace DProjects.XShell.Test {
                     const load = name => readFileSync(new URL(name, import.meta.url), 'utf8');
                     const { indexes } = JSON.parse(load('input.json'));
                     const origin = 'https://example.test/';
-                    const index = JSON.parse(load('index.json'));
-                    const repositoryUrls = index.repositories;
+                    const repositoryUrls = Object.keys(indexes).map(path => new URL(path, origin).href);
                     const bootstrap = load('bootstrap.js').replace("import.meta.url", "bootstrapUrl")
                         .replace("await import(url)", "await importBootstrap(url.split('#')[0])");
                     try {
@@ -346,7 +389,8 @@ namespace DProjects.XShell.Test {
                             document: { addEventListener() {}, querySelector() { return null; } },
                             async fetch(url) {
                                 const path = new URL(url).pathname;
-                                const resource = path === "/index.json" ? index : indexes[path];
+                                if (path === "/index.json") throw new Error("Unexpected application request: " + url);
+                                const resource = indexes[path];
                                 return { ok: resource !== undefined, json: async () => resource };
                             },
                             async importBootstrap(url) {

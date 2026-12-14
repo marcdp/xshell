@@ -6,7 +6,8 @@ with ID `xshell`. Readers still validate the document structure. Effective runti
 
 Each module has one owning index with a root-level `id` and `version`. Author it as strict `index.json` or JSONC `index.jsonc`. Development
 and Production expose the module's strict `index.json` beneath its generation directory. Repository and module indexes are separate documents.
-The selected application root uses the ordinary module contract. The framework index defines its base configuration directly alongside its metadata. The mount-level [application index](application.md#application-indexjson) provides startup inputs.
+The selected application root uses the ordinary module contract. The framework index defines its base configuration directly alongside its metadata.
+The generated application script embeds the [startup configuration](application.md#application-startup-configuration).
 See [Module configuration](module.md) for the generation-level contract.
 
 ## Repository index schemas

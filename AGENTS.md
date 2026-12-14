@@ -80,19 +80,20 @@ In particular:
 - identify each module by the explicit `id` at the root of its index, including XShell in its reserved `xshell` directory. Author module
   indexes as `index.json` or `index.jsonc`. Generated descriptors use strict `index.json`;
 - keep identity, metadata, packaging and generated inventories at the owning index root. The framework index declares its base configuration
-  directly and rejects an inner `xshell` object. Ordinary module and application indexes contribute shared configuration through their `xshell`
+  directly and rejects an inner `xshell` object. Ordinary module indexes and embedded application configuration contribute shared configuration through their `xshell`
   objects. Module indexes reject top-level `modules` and `app`. Bootstrap assigns each ordinary definition independently and composes the selected
   framework settings and later contributions into the effective `app`, `modules` and `xshell` configuration;
-- require a case-sensitive root-level `type` on every XShell index. Use `application`, `repository`, or `module`. The framework uses `module`
+- require a case-sensitive root-level `type` on every XShell index. Use `repository` or `module`. The framework uses `module`
   with the reserved `xshell` identity. Classify by declared type and owning context, and keep the discriminator out of effective configuration.
   Ordinary resource files named `index.json` are outside this contract;
-- treat the application-root `index.json` as the authoritative browser startup configuration. It declares `root` (the root module reference), environment, ordered
-  repository URLs, application parameters, and a deployment-specific `xshell` contribution. The stable host derives the mount from its own script URL and resolves relative
+- embed browser startup configuration in the application's `index.js` as serialized JSON text. It declares `root` (the root module reference), environment,
+  ordered repository URLs, application parameters, and a deployment-specific `xshell` contribution. Embed only the repository allowlist from the same
+  deployment configuration in `sw.js`. The stable host derives the mount from its own script URL and resolves relative
   repositories against it, independent of HTML metadata and current SPA routes. The host resolves and verifies the selected framework Bootstrap,
   which owns module index loading and effective configuration composition;
-- use the same structured `xshell` contribution vocabulary in application and ordinary module indexes. Native server handlers publish structured fragments. Compose
+- use the same structured `xshell` contribution vocabulary in application settings and ordinary module indexes. Native server handlers publish structured fragments. Compose
   independent handler settings with conflict detection, then apply explicit application settings. Bootstrap uses the generic object and array merge
-  for the application index as the final authored layer. Preserve deployment resource strings and protect generated framework and repository
+  for the application contribution as the final authored layer. Preserve deployment resource strings and protect generated framework and repository
   metadata, the selected runtime entry point, and Identity Provider registration ownership;
 - keep the selected root module distinct from `config.app` and from the composed application;
 - keep the generated `/_assets` namespace and effective `xshell.assets.basePath` aligned with ADR-0001 and ADR-0026;

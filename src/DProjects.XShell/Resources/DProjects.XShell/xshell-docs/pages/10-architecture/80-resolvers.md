@@ -78,7 +78,7 @@ consumers can display a title, label, description, or icon before loading the re
 ## Conventional rule defaults
 
 Module and application configuration can supply individual properties of a conventional rule. After merging the authored layers, Bootstrap fills
-omitted properties from the convention. This application index contribution enables the Loader cache for module-qualified `x-demo` Objects and
+omitted properties from the convention. This application contribution enables the Loader cache for module-qualified `x-demo` Objects and
 inherits the generation-qualified `src`, the `object-json` loader, and the module ownership fields:
 
 ```json

@@ -2,7 +2,8 @@
 
 ## Status
 
-Implemented.
+Implemented for repository and module indexes. The historical application document and its discriminator were superseded by
+[configuration embedded in the application scripts](../50-specifications/application.md#application-startup-configuration).
 
 ## Context
 

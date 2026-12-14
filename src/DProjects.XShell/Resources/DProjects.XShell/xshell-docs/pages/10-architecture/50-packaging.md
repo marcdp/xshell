@@ -38,7 +38,7 @@ xshell pack ./resources ./repository --keep-generations
 
 Pack uses the declared root `type` to classify the source. An owning `index.json` or `index.jsonc` with `type: "module"` selects one module.
 A strict `index.json` with `type: "repository"`, or a source root without an index, selects a repository. Pack checks its immediate children
-for owning module indexes and skips directories without one, such as `bootstrap`. Pack rejects application indexes, incompatible types,
+for owning module indexes and skips directories without one, such as `bootstrap`. Pack rejects incompatible types,
 competing filenames, invalid definitions, duplicate module IDs, and empty sources. The framework uses the reserved `xshell` identifier and source directory.
 
 The root reserves `/index.json` for the automatic module index and `/module.zip` for the automatic Production archive. The authored name

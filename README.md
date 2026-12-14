@@ -117,6 +117,8 @@ tests. `.github/workflows/ci.yml.old` is inactive and must not be treated as rep
 
 - `xshell pack <source> <output> [--keep-generations]` builds and incrementally updates a local production module repository.
   Chromium integration verifies Cookbook startup and ZIP-backed resources under static hosting. See [Packaging](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/50-packaging.md).
+- Application startup uses `index.html`, `index.js`, `sw.js`, and `favicon.svg`. One deployment configuration supplies the startup settings
+  for `index.js` and only the repository allowlist for `sw.js`. See [Static production hosting](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/40-hosting.md#static-production-hosting).
 - Service Worker consumption of expanded directories and supported immutable ZIP destinations is implemented, but that is separate from producing a
   complete repository-driven application distribution.
 - XShell is alpha software. Obsolete experimental repository formats and browser storage representations may be incompatible. Reload the

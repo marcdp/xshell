@@ -343,8 +343,8 @@ namespace DProjects.XShell.Test {
             }
         }
         [Fact]
-        public async Task ApplicationIndex_RequiresApplicationMountAuthorization() {
-            // Gate the generated application index with the same native policy as the application mount.
+        public async Task Bootstrap_RequiresApplicationMountAuthorization() {
+            // Gate the generated application script with the same native policy as the application mount.
             var builder = CreateBuilder();
             builder.Services.AddAuthentication("host").AddScheme<AuthenticationSchemeOptions, HostHandler>("host", _ => { });
             builder.Services.AddAuthorization(options => options.AddPolicy("host-only", policy => policy.RequireAuthenticatedUser()));
@@ -359,11 +359,11 @@ namespace DProjects.XShell.Test {
             await app.StartAsync(TestContext.Current.CancellationToken);
             using var client = Client(app);
 
-            using var anonymous = await Send(client, "/app/index.json");
+            using var anonymous = await Send(client, "/app/index.js");
             Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
-            using var authenticated = await Send(client, "/app/index.json", "X-Test-Host", "yes");
+            using var authenticated = await Send(client, "/app/index.js", "X-Test-Host", "yes");
             Assert.Equal(HttpStatusCode.OK, authenticated.StatusCode);
-            Assert.Equal("application/json", authenticated.Content.Headers.ContentType?.MediaType);
+            Assert.Equal("application/javascript", authenticated.Content.Headers.ContentType?.MediaType);
         }
         [Fact]
         public async Task PrivateConfigurationAndProtectedFileAliasesAreNotServed() {
@@ -388,10 +388,11 @@ namespace DProjects.XShell.Test {
                 await app.StartAsync(cancellation);
                 using var client = Client(app);
                 var bootstrap = await client.GetStringAsync("/", cancellation);
-                var startup = await client.GetStringAsync("/index.json", cancellation);
-                using var index = JsonDocument.Parse(startup);
+                var startup = await client.GetStringAsync("/index.js", cancellation);
+                var worker = await client.GetStringAsync("/sw.js", cancellation);
+                using var index = BootstrapFilesBuilderTests.ReadEmbeddedConfiguration(startup);
                 Assert.Equal("module:x-demo:0.9.0", index.RootElement.GetProperty("root").GetString());
-                foreach (var document in new[] { bootstrap, startup }) {
+                foreach (var document in new[] { bootstrap, startup, worker }) {
                     Assert.DoesNotContain(hash, document);
                     Assert.DoesNotContain("secretHash", document);
                 }

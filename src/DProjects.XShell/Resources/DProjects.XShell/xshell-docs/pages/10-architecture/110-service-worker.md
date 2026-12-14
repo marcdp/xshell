@@ -38,8 +38,7 @@ continue with the compatible controller. The browser continues to manage waiting
 this update policy in every application environment.
 
 On restart, the installed application script revalidates the installed source URL and imports the browser's stored classic script resource.
-The framework then restores mappings from IndexedDB and verifies cached ZIPs as needed. An active page and the current application index
-are unnecessary for restart.
+The framework then restores mappings from IndexedDB and verifies cached ZIPs as needed. Restart works independently of any active page.
 
 For migration, deploy the delegator at the existing application `sw.js` URL and publish a matching framework generation. Keep the scope
 and close existing application tabs when prompted. The current IndexedDB registry and verified ZIP cache remain at their existing names.

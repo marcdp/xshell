@@ -148,10 +148,10 @@ namespace DProjects.XShell.Test {
                         var folder = Path.Combine(workspace.FullName, name);
                         Directory.CreateDirectory(folder);
                         var files = BootstrapFilesBuilder.Load(Path.Combine(resources, "bootstrap"));
+                        var application = BootstrapFilesBuilder.CreateConfiguration(options, "Production", new() { ["services"] = services });
                         files["/index.html"] = BootstrapFilesBuilder.RenderIndex(files["/index.html"], options, basePath);
-                        files["/sw.js"] = BootstrapFilesBuilder.RenderWorker(files["/sw.js"], options.Repositories);
-                        await File.WriteAllBytesAsync(Path.Combine(folder, "index.json"),
-                            BootstrapFilesBuilder.BuildApplicationIndex(options, "Production", new() { ["services"] = services }), token);
+                        files["/index.js"] = BootstrapFilesBuilder.RenderBootstrap(files["/index.js"], application);
+                        files["/sw.js"] = BootstrapFilesBuilder.RenderWorker(files["/sw.js"], application);
                         foreach (var (path, content) in files) {
                             var target = Path.Combine(folder, path.TrimStart('/'));
                             Directory.CreateDirectory(Path.GetDirectoryName(target)!);

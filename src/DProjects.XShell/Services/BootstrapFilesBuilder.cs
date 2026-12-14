@@ -1,16 +1,22 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using DProjects.XShell.Middlewares;
 
 namespace DProjects.XShell.Services {
 
-    // Loads bundled startup files and generates the browser-facing application documents.
+    // Loads bundled startup files and embeds browser-facing settings into the application scripts.
     internal static partial class BootstrapFilesBuilder {
 
+        // inner classes
+        internal sealed record ApplicationConfiguration(string Root, string Environment, string[] Repositories, Dictionary<string, string> Params,
+            [property: JsonPropertyName("xshell")] JsonObject XShell);
+
         // fields
-        private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+        private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        private const string BootstrapConfiguration = "/* xshell-application */ \"{}\"";
         private const string WorkerRepositories = "/* xshell-repositories */ []";
 
         // methods
@@ -33,18 +39,23 @@ namespace DProjects.XShell.Services {
                 _ => match.Value
             });
         }
-        internal static byte[] BuildApplicationIndex(AppMiddleware.Options options, string environment, JsonObject xshell) {
-            // Serialize only the browser-facing startup inputs.
-            return JsonSerializer.SerializeToUtf8Bytes(new {
-                type = "application", root = options.Root, environment, repositories = options.Repositories, @params = options.Params, xshell
-            }, JsonOptions);
+        internal static ApplicationConfiguration CreateConfiguration(AppMiddleware.Options options, string environment, JsonObject xshell) {
+            // Snapshot only the browser-facing inputs shared by the generated scripts.
+            return new(options.Root, environment, options.Repositories.ToArray(), new(options.Params), xshell);
         }
-        internal static string RenderWorker(string template, string[] repositories) {
-            // Embed the same repository inputs as the application index, including relative references.
+        internal static string RenderBootstrap(string template, ApplicationConfiguration application) {
+            // Embed JSON text as a JavaScript string so property names retain JSON.parse semantics.
+            if (!template.Contains(BootstrapConfiguration, StringComparison.Ordinal)) {
+                throw new InvalidOperationException("The bundled index.js is missing its application configuration placeholder.");
+            }
+            return template.Replace(BootstrapConfiguration, JsonSerializer.Serialize(JsonSerializer.Serialize(application, JsonOptions)), StringComparison.Ordinal);
+        }
+        internal static string RenderWorker(string template, ApplicationConfiguration application) {
+            // Embed only the repository locations needed to authorize executable worker sources.
             if (!template.Contains(WorkerRepositories, StringComparison.Ordinal)) {
                 throw new InvalidOperationException("The bundled sw.js is missing its repository configuration placeholder.");
             }
-            return template.Replace(WorkerRepositories, JsonSerializer.Serialize(repositories), StringComparison.Ordinal);
+            return template.Replace(WorkerRepositories, JsonSerializer.Serialize(application.Repositories), StringComparison.Ordinal);
         }
         internal static string WorkerContentSecurityPolicy(string[] repositories, Uri appBaseUrl) {
             // Restrict script imports to configured origins. Physical assets retain their independent repository URLs.

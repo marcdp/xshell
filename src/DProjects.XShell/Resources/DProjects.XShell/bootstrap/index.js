@@ -1,3 +1,6 @@
+// The deployment embeds JSON text so parsing preserves authored property names.
+const applicationJson = /* xshell-application */ "{}";
+
 // timings
 const started = performance.now();
 const timings = {
@@ -95,33 +98,14 @@ function selectVersion(versions, requirement) {
     return Object.keys(versions).filter(version => matches(version, requirement)).sort((a, b) => compareVersions(b, a))[0];
 }
 
-async function loadApplicationIndex(appBaseUrl) {
-    // Read the trusted startup inputs from the host mount before discovering repositories.
-    const indexUrl = new URL("index.json", appBaseUrl);
-    const response = await fetch(indexUrl.href, { cache: "no-cache" }).catch(error => {
-        throw new Error(`Cannot fetch application index: ${indexUrl.href}`, { cause: error });
-    });
-    if (!response.ok) throw new Error(`Cannot load application index: HTTP ${response.status} (${indexUrl.href})`);
-    const application = await response.json().catch(error => {
-        throw new Error(`Invalid JSON in application index: ${indexUrl.href}`, { cause: error });
-    });
-
+function prepareApplication(application, appBaseUrl) {
     // Validate startup input types before using any part of the index.
     const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
-    if (!isObject(application) || application.type !== "application") {
-        throw new Error(`Application index must declare root-level type 'application': ${indexUrl.href}`);
-    }
-    if (Object.hasOwn(application, "client")) {
-        throw new Error("Application index client has been removed. Use a structured xshell contribution.");
-    }
-    if (Object.hasOwn(application, "module")) {
-        throw new Error("Application index module has been renamed. Use root for the root module reference.");
-    }
-    if (Object.keys(application).some(key => !["type", "root", "environment", "repositories", "params", "xshell"].includes(key))) {
-        throw new Error("Invalid application index. Expected root, environment and repositories, with optional params and xshell.");
+    if (!isObject(application) || Object.keys(application).some(key => !["root", "environment", "repositories", "params", "xshell"].includes(key))) {
+        throw new Error("Invalid application configuration. Expected root, environment and repositories, with optional params and xshell.");
     }
     const { root, environment, repositories, params = {}, xshell = {} } = application;
-    parseModuleReference(root, `module reference at the application root of '${indexUrl.href}'`);
+    parseModuleReference(root, `module reference at the application root of '${appBaseUrl}'`);
     if (typeof environment !== "string" || !environment.trim()) throw new Error("Application environment must be a non-empty string.");
     if (!Array.isArray(repositories) || !repositories.length) throw new Error("Application repositories must be a non-empty array of index URLs.");
     if (!isObject(params) || Object.values(params).some(value => typeof value !== "string")) {
@@ -392,8 +376,7 @@ async function main() {
     timings.record("spinner shown");
     try {
         const appBaseUrl = new URL("./", import.meta.url).href;
-        const { root, environment, repositoryUrls, params, xshell } = await loadApplicationIndex(appBaseUrl);
-        timings.record("application index loaded");
+        const { root, environment, repositoryUrls, params, xshell } = prepareApplication(JSON.parse(applicationJson), appBaseUrl);
         const { repositories, resolveVersion } = await loadRepositories(repositoryUrls);
         timings.record("repositories loaded");
         const rootOrder = resolveRootGraph(root, resolveVersion);

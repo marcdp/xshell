@@ -61,7 +61,7 @@ An unknown provider produces an error for each requested file.
 
 Temp resolves implementations through the ESM Resolver and Loader. The built-in reference resolves against the selected framework assets.
 When writing that registration in a manifest, use `"literal:/providers/temp-http.js"` for the built-in reference and
-`"literal:/api/temp"` for an origin-relative endpoint URL. Use the values shown above in the application index's structured
+`"literal:/api/temp"` for an origin-relative endpoint URL. Use the values shown above in the application's structured
 `xshell` contribution. Each configured Temp endpoint publishes the implementation and mount for its provider in that same structure. The application
 can add provider options through normal configuration composition.
 Custom implementations can use module-relative asset references in an authored manifest or an `esm:` locator registered with the Resolver.

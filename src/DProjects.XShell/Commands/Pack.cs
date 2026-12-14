@@ -73,7 +73,6 @@ namespace DProjects.XShell.Commands {
                 "module" => path,
                 "repository" when Path.GetFileName(path) == ModuleIndexFileNames.Json => null,
                 "repository" => throw new InvalidOperationException($"Authored repository index '{path}' must use strict index.json."),
-                "application" => throw new InvalidOperationException($"Application index '{path}' cannot be used as a Pack source. Select a module or source repository."),
                 _ => throw new InvalidOperationException($"Pack source index '{path}' must declare root-level type 'module' or 'repository'.")
             };
         }

@@ -1,13 +1,12 @@
 # Root Module and Application Metadata
 
-## Application index.json
+## Application startup configuration
 
-The application mount's `index.json` is the authoritative browser startup document. A server-hosted application receives it automatically from
-`AppMiddleware`. A static application provides strict JSON alongside the stable script.
+The application mount's generated `index.js` embeds the browser startup configuration as JSON text. `AppMiddleware` renders it for server hosting.
+Static deployments render it during preparation. The same deployment configuration supplies only the repository allowlist to `sw.js`.
 
 ```json
 {
-  "type": "application",
   "root": "module:shop:latest",
   "environment": "Development",
   "repositories": ["/_repositories/xshell-dev/index.json"],
@@ -18,20 +17,15 @@ The application mount's `index.json` is the authoritative browser startup docume
 
 | Property | Contract |
 | --- | --- |
-| `type` | Required case-sensitive string `application`. Identifies the physical startup document. |
 | `root` | Required root module reference. Supports an exact stable version, `latest`, a full caret requirement, or a full tilde requirement. |
 | `environment` | Required nonempty hosting environment string. |
 | `repositories` | Required nonempty ordered array of credential-free HTTP(S) index URLs ending in `index.json`. |
 | `params` | Optional object with string values and authored keys. Defaults to `{}`. |
 | `xshell` | Optional structured deployment contribution to `config.xshell` with native JSON values. Defaults to `{}`. |
 
-Rename the former `module` property to `root` in static indexes and `options.module` to `options.root` in server configuration.
-Both readers reject the obsolete property.
-
 The stable script derives the mount from its own module URL. Relative repository references resolve against that mount across all SPA routes.
-Repository-relative generation locations resolve against their repository index URLs. The application index declares what to start, repository
-indexes advertise available generations and physical files, and each module index owns its module definition and configuration contributions.
-The document discriminator is consumed at validation and is omitted from `config.app`.
+Repository-relative generation locations resolve against their repository index URLs. The embedded configuration declares what to start.
+Repository indexes advertise available generations and physical files. Each module index owns its module definition and configuration contributions.
 
 The root module is the host-selected entry point and the last module manifest merged into effective configuration. The application includes
 the root, explicitly user-selected modules, their dependencies, the selected XShell framework, and host configuration. No `main`, `isRoot`,
@@ -111,12 +105,12 @@ Bootstrap generates `config.app`; authored manifests must not use it as an appli
 | `icon` | Effective root icon, or `""`. |
 | `basePath` | Encoded application mount pathname from the stable Bootstrap URL, with trailing slashes removed. |
 | `baseUrl` | Absolute application base-directory URL. |
-| `params` | The application index's `params` also replaces the root module's effective `params`. |
+| `params` | The embedded `params` also replaces the root module's effective `params`. |
 | `installedModules` | Exact references explicitly selected by the user for this composition, in saved order. Empty in safe mode, where Preferences reads saved references through the Modules Service. |
 | `requiredModules` | IDs of the root module's transitive dependencies, excluding XShell and the root. A required ID can also occur in an explicit reference. |
 | `safeMode` | Whether `?xshell.safe=true` excluded explicit user selections for this startup. |
 | `repositories` | Repository objects in configured precedence order. Each entry has an `id`, an absolute index `url`, an ordered `tags` array, and optional `label`, `description`, `author`, `website`, and `icon` strings. |
-| `environment` | The application index's `environment`. |
+| `environment` | The embedded hosting environment. |
 
 Bootstrap builds `repositories` from the host's ordered list of repository index URLs and the indexes already loaded for resolution. It uses the
 advertised nonblank string `id` or falls back to the absolute index URL, including for unavailable repositories. Repository IDs can repeat, and
@@ -132,10 +126,10 @@ selection and safe mode fields.
 
 ## Hosting inputs
 
-Bootstrap 7 reads the application index before repository discovery. The versioned framework merges `xshell` as its final authored layer and
+The stable Bootstrap validates the embedded configuration before repository discovery. The versioned framework merges `xshell` as its final authored layer and
 preserves the application's resource strings. The server generates this object from its native handler contributions and `options.xshell`.
-Static deployments author `xshell` directly in the application index. Replace the former flat `client` object with nested members and deploy both
-Bootstrap scripts with compatibility version 10, prepare the application worker, and add the type to authored static indexes.
+Static deployments include `xshell` in their preparation inputs and generate the stable Bootstrap and worker scripts from those inputs.
+The host and framework use Bootstrap compatibility version 10.
 See [Hosting](../10-architecture/40-hosting.md#static-production-hosting) and [Configuration](../10-architecture/20-configuration.md#application-contributions).
 
 Pack publishes reusable module packages. Production application startup remains a host responsibility.

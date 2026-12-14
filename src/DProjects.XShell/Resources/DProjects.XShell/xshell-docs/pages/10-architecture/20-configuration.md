@@ -23,7 +23,8 @@ The selected framework's [versioned Bootstrap](10-bootstrap.md) composes effecti
 root dependency graph and loads the advertised framework script. The configured repository index locations also supply the deployment-owned
 allowlist embedded in application `sw.js`. The Profile and the effective `xshell` contribution have no worker source selection fields.
 The framework Bootstrap resolves the admitted Profile's module selection, verifies
-and loads the module indexes, then merges the application index's structured `xshell` contribution. The owning `package.publish` metadata selects physical files for the repository catalog. Bootstrap strips it from effective configuration before normalization. The module index
+and loads the module indexes, then merges the embedded application `xshell` contribution. The owning `package.publish` metadata selects physical files
+for the repository catalog. Bootstrap strips it from effective configuration before normalization. The module index
 inventory still describes canonical module resources.
 
 ## Authored module indexes
@@ -88,7 +89,7 @@ Identity and descriptive fields come from the effective root module. `basePath`,
 Bootstrap combines the host's ordered repository URLs with available metadata in [`repositories`](../50-specifications/application.md#effective-configapp).
 It also emits the exact explicit references used for this startup, the root's transitive dependency IDs, and whether safe mode is active.
 It retains entries for unavailable repositories. The current hosting environment
-interface is the application index's `environment` → `config.app.environment`.
+interface is the embedded application `environment` → `config.app.environment`.
 
 Each ASP.NET application handler requires at least one repository index URL. List local or independently hosted repository indexes in
 `AppMiddleware`’s `options.repositories` in the [server configuration](40-hosting.md#server-command). For local mounts, select `DevRepositoryMiddleware` for dynamic repositories
@@ -177,7 +178,7 @@ selected XShell framework
     -> dependencies of the selected root module
     -> user-selected modules and their dependencies
     -> selected root module
-    -> application index xshell contribution
+    -> embedded application xshell contribution
 ```
 
 Dependency traversal follows declaration and saved selection order, deduplicates shared dependencies, and rejects cycles. The root contributes
@@ -185,12 +186,12 @@ the last module index. After merging, bootstrap restores the selected framework'
 `xshell.resolver.esm.xshell` entry and its optional `label`, `description`, `tags`, and `icon` fields. Only the selected module index supplies
 these fields during module index composition. Its display text and tags retain their authored values during URL normalization.
 
-The application index's string-valued `params` object replaces the root module's effective `params`. The same object becomes `config.app.params`.
+The application's string-valued `params` object replaces the root module's effective `params`. The same object becomes `config.app.params`.
 
 ## Application contributions
 
-The application index and ordinary module indexes use the same `xshell` contribution vocabulary. Set structured XShell settings in the application handler's
-`options.xshell` for [server hosting](40-hosting.md#server-command) or in the static application index's `xshell` object.
+The application settings and ordinary module indexes use the same `xshell` contribution vocabulary. Set structured XShell settings in the application handler's
+`options.xshell` for [server hosting](40-hosting.md#server-command) or in the `xshell` object supplied during [static preparation](40-hosting.md#static-production-hosting).
 
 ```json
 {
@@ -207,8 +208,8 @@ The application index and ordinary module indexes use the same `xshell` contribu
 
 Bootstrap merges the application contribution after the module contributions. Existing branches keep their unspecified members, a route map
 gains new routes without losing earlier ones, and an item with a matching ID can change selected properties at its existing menu position.
-Use effective resource addresses in application settings. Module-relative URL normalization applies to module indexes, and the application index's
-strings are preserved as supplied. Native JSON values retain their types throughout composition, including strings such as `"true"` and explicit nulls.
+Use effective resource addresses in application settings. Module-relative URL normalization applies to module indexes. Embedded application strings
+are preserved as supplied. Native JSON values retain their types throughout composition, including strings such as `"true"` and explicit nulls.
 
 Application settings reserve the selected framework's identity, version, inventory, generation and repository metadata, asset addressing,
 `resolver.esm.xshell`, and Service Worker mappings. Existing Identity Provider registrations can receive options while their owners retain the

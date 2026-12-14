@@ -13,7 +13,7 @@ import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell
 import FilesystemHttp from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-http.js";
 
 const projectDirectory = dirname(fileURLToPath(new URL("../../src/DProjects.XShell/DProjects.XShell.csproj", import.meta.url)));
-const assemblyPath = join(projectDirectory, "bin", "Release", "net10.0", "DProjects.XShell.dll");
+const assemblyPath = process.env.XSHELL_TEST_ASSEMBLY ?? join(projectDirectory, "bin", "Release", "net10.0", "DProjects.XShell.dll");
 const env = { ...process.env, ASPNETCORE_URLS: "http://127.0.0.1:0", DOTNET_ENVIRONMENT: "Production" };
 const filesystemHandler = "DProjects.XShell.Endpoints.FilesystemEndpoint";
 const legacyFilesystemHandler = "DProjects.Fs.Http.FilesystemHttpMiddleware";
@@ -28,9 +28,11 @@ const passwordVerifier = "AQAAAAIAAYagAAAAEJ/wbKCkjewyfU3SzVwsKPvD8Im44aMPU2OOwz
 let directory;
 
 before(() => {
-    const result = spawnSync("dotnet", ["build", join(projectDirectory, "DProjects.XShell.csproj"), "--configuration", "Release", "--no-restore", "-m:1",
-        "-p:UseSharedCompilation=false"], { encoding: "utf8", maxBuffer: 2 * 1024 * 1024 });
-    assert.equal(result.status, 0, result.stdout + result.stderr);
+    if (!process.env.XSHELL_TEST_ASSEMBLY) {
+        const result = spawnSync("dotnet", ["build", join(projectDirectory, "DProjects.XShell.csproj"), "--configuration", "Release", "--no-restore", "-m:1",
+            "-p:UseSharedCompilation=false"], { encoding: "utf8", maxBuffer: 2 * 1024 * 1024 });
+        assert.equal(result.status, 0, result.stdout + result.stderr);
+    }
     directory = mkdtempSync(join(projectDirectory, "obj", "server-config-"));
 });
 
@@ -46,6 +48,15 @@ function writeConfig(filename, config) {
     const path = join(directory, filename);
     writeFileSync(path, JSON.stringify(config));
     return path;
+}
+
+async function readStartup(response) {
+    // Decode the JSON string literal emitted in the generated application Bootstrap.
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type"), /^application\/javascript/);
+    const binding = (await response.text()).match(/^const applicationJson = (.+);$/m);
+    assert.ok(binding, "Missing embedded application configuration");
+    return JSON.parse(JSON.parse(binding[1]));
 }
 
 function startServer(path, environment = env) {
@@ -167,7 +178,7 @@ test("named Temp endpoints publish independent providers, capabilities, and Open
     });
     const {child, url} = await startServer(config);
     try {
-        const startup = await (await fetch(url + "/index.json")).json();
+        const startup = await readStartup(await fetch(url + "/index.js"));
         assert.equal(startup.xshell.services.temp.options.default, "large");
         for (const [name, path, fileSizeLimit, partSizeLimit, expirationTime] of [
             ["default", "/small", 12, 3, 3600], ["large", "/large", 60, 8, 120]
@@ -364,8 +375,8 @@ test("the checked-in demo starts with its repository and API mounts", async () =
             icon: "x-xshell",
             tags: ["framework"]
         });
-        const startup = await (await fetch(url + "/index.json")).json();
-        assert.equal(startup.type, "application");
+        const startup = await readStartup(await fetch(url + "/index.js"));
+        assert.equal(startup.root, "module:x-demo:0.9.0");
         assert.deepEqual(startup.repositories, ["/_repositories/xshell-dev/index.json"]);
         assert.equal(startup.xshell.services.temp.options.providers.default.options.url, "/api/temp");
         assert.equal((await fetch(url + "/api/temp/missing.txt")).status, 404);
@@ -493,9 +504,9 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.match(html, /name="description" content="Hosted demo"/);
         assert.doesNotMatch(html, /name="xshell:/);
         assert.ok(html.includes('http-equiv="Content-Security-Policy" content="default-src &#39;self&#39;"'));
-        const response = await fetch(base + "/index.json");
-        assert.match(response.headers.get("content-type"), /^application\/json/);
-        const startup = await response.json();
+        const response = await fetch(base + "/index.js");
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        const startup = await readStartup(response);
         assert.equal(startup.root, "module:x-demo:0.9.0");
         assert.equal(startup.environment, "Development");
         assert.deepEqual(startup.params, { tenant: "north" });
@@ -608,7 +619,9 @@ test("server preserves explicit repositories and starts without a local reposito
     });
     const { child, url } = await startServer(config);
     try {
-        const startup = await (await fetch(url + "/index.json")).json();
+        const response = await fetch(url + "/index.js");
+        assert.equal(response.headers.get("cache-control"), "no-cache");
+        const startup = await readStartup(response);
         assert.equal(startup.environment, "Production");
         assert.deepEqual(startup.repositories, ["/repository/index.json", "https://example.test/other/index.json"]);
         assert.deepEqual(startup.xshell, {});
