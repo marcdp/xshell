@@ -188,6 +188,29 @@ test("the server schema validates built-in JWT signing options", () => {
     assert.equal(accepts({ custom: true }, "Example.TokenIssuer, Example"), true);
 });
 
+test("the server schema validates optional JWT refresh settings", () => {
+    const validator = new Validator(ServerSchema, "2020-12");
+    const handler = "DProjects.XShell.Services.Auth.Tokens.JwtTokenIssuerRegistrar";
+    const signing = { algorithm: "ES256", keyId: "access-2026", privateKeyPem: "${env:XSHELL_ACCESS_PRIVATE_KEY}" };
+    const options = { issuer: "https://auth.example", audience: "xshell-api", signing };
+    const refresh = { audience: "xshell-refresh", signing: { ...signing, keyId: "refresh-2026", privateKeyPem: "${env:XSHELL_REFRESH_PRIVATE_KEY}" } };
+    const accepts = options => validator.validate({ auth: { login: { tokenIssuer: { handler, options } } } }).valid;
+    assert.equal(accepts(options), true);
+    assert.equal(accepts({ ...options, refresh }), true);
+    for (const lifetime of ["00:15:00", "23:59:59", "7.00:00:00", "30.00:00:00"]) {
+        assert.equal(accepts({ ...options, refresh: { ...refresh, lifetime } }), true);
+    }
+    for (const lifetime of [null, 900, "00:00:00", "00:00:00.1", "00:60:00", "07.00:00:00", "30.00:00:01", "31.00:00:00"]) {
+        assert.equal(accepts({ ...options, refresh: { ...refresh, lifetime } }), false);
+    }
+    for (const invalid of [null, {}, { signing: refresh.signing }, { audience: refresh.audience }, { ...refresh, audience: " " },
+        { ...refresh, unknown: true }, { ...refresh, signing: { ...refresh.signing, algorithm: "ES384" } },
+        { ...refresh, signing: { algorithm: "ES256", keyId: "refresh-2026" } },
+        { ...refresh, signing: { ...refresh.signing, privateKeyPem: "" } }]) {
+        assert.equal(accepts({ ...options, refresh: invalid }), false);
+    }
+});
+
 test("the server schema requires exactly one JWT Bearer trust mode", () => {
     const validator = new Validator(ServerSchema, "2020-12");
     const handler = "DProjects.XShell.Services.Auth.Authentication.JwtBearerAuthentication";

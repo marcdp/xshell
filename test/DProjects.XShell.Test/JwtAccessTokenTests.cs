@@ -22,19 +22,23 @@ namespace DProjects.XShell.Test {
 
         // inner classes
         private sealed class JwtFixtureClock(DateTimeOffset utcNow) : TimeProvider {
+            public DateTimeOffset UtcNow { get; set; } = utcNow;
+
             public override DateTimeOffset GetUtcNow() {
                 // Keep JWT timestamps deterministic even under concurrent issuance.
-                return utcNow;
+                return UtcNow;
             }
         }
 
         private sealed class JwtFixtureStore : IIdentityStore {
-            public string Issuer => LocalIssuer;
+            public string Issuer { get; set; } = LocalIssuer;
             public IdentityRecord? Record { get; set; }
+            public Action? OnLookup { get; set; }
 
             public ValueTask<IdentityRecord?> FindAsync(string subject, CancellationToken cancellationToken) {
                 // Return the current record to exercise revalidation after the login exchange.
                 cancellationToken.ThrowIfCancellationRequested();
+                OnLookup?.Invoke();
                 return ValueTask.FromResult(Record);
             }
         }
@@ -277,11 +281,12 @@ namespace DProjects.XShell.Test {
 
         // methods private
         private static ServerConfiguration.TokenIssuerOptions JwtIssuerDeclaration(string pem, string issuer = LocalIssuer, string audience = Audience,
-            string? lifetime = null, string algorithm = "ES256", string keyId = AccessKeyId) {
+            string? lifetime = null, string algorithm = "ES256", string keyId = AccessKeyId, object? refresh = null) {
             // Supply test key material through the built-in registrar declaration.
             var values = new Dictionary<string, object> { ["issuer"] = issuer, ["audience"] = audience,
                 ["signing"] = new { algorithm, keyId, privateKeyPem = pem } };
             if (lifetime != null) values["accessTokenLifetime"] = lifetime;
+            if (refresh != null) values["refresh"] = refresh;
             return new() { Handler = typeof(JwtTokenIssuerRegistrar).FullName!, Options = JsonSerializer.SerializeToElement(values) };
         }
         private static async Task<WebApplication> StartLocalJwtValidator(string pem) {

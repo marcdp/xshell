@@ -4,8 +4,8 @@
 
 Configuration consolidation, class-based authentication registration, and the optional JSON Identity Store with API key, HTTP Basic, and
 HTTP Message Signature integration are implemented. Login Provider registration, the shared interactive protocol, the built-in username/password
-provider, optional HTTPS exposure with OpenAPI, programmatic access-token issuance, and explicit local JWT Bearer trust are implemented.
-Refresh credentials, HTTP credential delivery and renewal, and client presentation remain proposed.
+provider, optional HTTPS exposure with OpenAPI, programmatic access-token issuance and stateless renewal, and explicit local JWT Bearer
+trust are implemented. HTTP credential delivery and renewal and client presentation remain proposed.
 
 ## Context
 
@@ -181,12 +181,19 @@ It requires the access-token type and validates lifetime with zero clock skew. D
 issuer or Identity Store is required by the verifier. LoginEndpoint continues to confirm authentication for the exchange only.
 [JWT issuer and trust configuration](../30-subsystems/65-server-authentication.md#built-in-jwt-token-issuer)
 
+### Stateless refresh and absolute expiration
+
+The optional refresh profile uses ES256 with an independent P-256 key and distinct key ID, audience and type `xshell-refresh+jwt`.
+The issuer validates refresh credentials with a pinned public key and zero clock skew. This profile contains only local subject and token
+metadata. The native JWT Bearer scheme retains the access profile and can validate renewed access tokens with the access public key alone.
+
+Renewal rechecks the local store issuer, enabled subject and current claims. It returns the original refresh credential unchanged with its
+original expiration and caps new access validity at that deadline. Access claim projection continues to reserve unsupported assurance
+claims. Password changes alone do not invalidate refresh credentials. A stolen accepted refresh credential is reusable while the account and
+key remain eligible and until its absolute expiration. Persistent sessions, rotation, replay detection and individual revocation remain
+deferred. [Stateless refresh configuration](../30-subsystems/65-server-authentication.md#stateless-refresh-credentials)
+
 ### Proposed credential lifecycle
-
-Use independent access and refresh validation rules for token purpose, signature, trusted algorithm, issuer, audience and expiration.
-Refresh credentials have a fixed absolute expiration. Renewal carries forward the original authentication assurance.
-
-Initially, refresh is stateless: validate the refresh credential, recheck the account and current claims, and issue a new access token without extending the original refresh expiration or exceeding the absolute session deadline. A stolen bearer refresh token can be reused until expiration. Individual revocation, one-time rotation with replay detection and persistent sessions are deferred. Keep the public contract independent of refresh encoding and session storage. Future challenge methods may require transaction state.
 
 The proposed login success response contains nested access and optional refresh objects, each with a value and expiration. A separate HTTP
 refresh operation validates its refresh credential without requiring an existing access token. Protected endpoints continue to use standard
@@ -234,7 +241,8 @@ Membership administration, registration, account recovery, MFA, passkeys, federa
    Synthetic issuers exercise dependency resolution, native lifetimes, issuance, renewal, cancellation and credential rejection.
 9. Implemented ES256 access-token issuance and explicit JWT Bearer trust. Tests cover local identity revalidation, repeated claims,
    independent public-key verification, HTTPS, named authorization and preservation of the LoginEndpoint response.
-10. Proposed stateless refresh, bounded renewal, HTTP credential delivery and Vault integration.
+10. Implemented optional stateless refresh with separate signing material, an absolute deadline and authoritative claim revalidation.
+11. Proposed HTTP credential delivery and renewal and Vault integration.
 
 Review the remaining proposal as later phases are implemented and validated.
 

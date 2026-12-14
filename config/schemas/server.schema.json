@@ -227,20 +227,40 @@
                     "default": "00:15:00",
                     "description": "Access-token lifetime as hh:mm:ss between one second and one hour."
                 },
+                "signing": { "$ref": "#/$defs/jwtSigning" },
+                "refresh": { "$ref": "#/$defs/jwtRefresh" }
+            }
+        },
+        "jwtSigning": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["algorithm", "keyId", "privateKeyPem"],
+            "properties": {
+                "algorithm": { "const": "ES256" },
+                "keyId": { "$ref": "#/$defs/name" },
+                "privateKeyPem": {
+                    "type": "string",
+                    "pattern": "^(?:\\s*-----BEGIN (PRIVATE KEY|EC PRIVATE KEY)-----[A-Za-z0-9+/=\\s]+-----END \\1-----\\s*|\\$\\{env:[A-Za-z_][A-Za-z0-9_]*\\})$(?![\\s\\S])",
+                    "description": "A single unencrypted P-256 PKCS#8 or SEC1 private key in PEM format, or an environment reference.",
+                    "writeOnly": true
+                }
+            }
+        },
+        "jwtRefresh": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["audience", "signing"],
+            "properties": {
+                "audience": { "type": "string", "pattern": "\\S", "description": "Audience distinct from the access audience." },
+                "lifetime": {
+                    "type": "string",
+                    "pattern": "^(?:(?!00:00:00)(?:(?:[1-9]|[12][0-9])\\.)?(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]|30\\.00:00:00)$(?![\\s\\S])",
+                    "default": "7.00:00:00",
+                    "description": "Fixed lifetime as [d.]hh:mm:ss, at least the access lifetime and no longer than 30 days."
+                },
                 "signing": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["algorithm", "keyId", "privateKeyPem"],
-                    "properties": {
-                        "algorithm": { "const": "ES256" },
-                        "keyId": { "$ref": "#/$defs/name" },
-                        "privateKeyPem": {
-                            "type": "string",
-                            "pattern": "^(?:\\s*-----BEGIN (PRIVATE KEY|EC PRIVATE KEY)-----[A-Za-z0-9+/=\\s]+-----END \\1-----\\s*|\\$\\{env:[A-Za-z_][A-Za-z0-9_]*\\})$(?![\\s\\S])",
-                            "description": "A single unencrypted P-256 PKCS#8 or SEC1 private key in PEM format, or an environment reference.",
-                            "writeOnly": true
-                        }
-                    }
+                    "$ref": "#/$defs/jwtSigning",
+                    "description": "A distinct key ID and private key for refresh credentials."
                 }
             }
         },

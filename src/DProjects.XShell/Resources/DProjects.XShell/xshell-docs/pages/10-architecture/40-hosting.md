@@ -227,6 +227,10 @@ can run on separate hosts. Keep signing keys in private deployment secrets and c
 [JWT issuer configuration](../30-subsystems/65-server-authentication.md#built-in-jwt-token-issuer)
 [JWT Bearer trust configuration](../30-subsystems/65-server-authentication.md#jwt-bearer)
 
+To enable programmatic stateless renewal, give the issuer's optional `refresh` settings a distinct audience, key ID and private P-256 key.
+Renewal preserves the original absolute expiration. Request authentication uses the access public key even on hosts that validate renewed
+access tokens. [Stateless refresh configuration](../30-subsystems/65-server-authentication.md#stateless-refresh-credentials)
+
 ```jsonc
 {
     "server": { "environment": "Development" },

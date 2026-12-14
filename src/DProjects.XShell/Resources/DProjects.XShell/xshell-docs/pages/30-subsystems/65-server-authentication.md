@@ -512,9 +512,71 @@ Distribute only its matching public key to the [verifiers](#explicit-local-trust
 disposes one imported signing key, and serializes access to it across issuer scopes. Administrators provision keys and coordinate deployment
 of replacement keys and key IDs.
 
-`IssueAsync` returns an access-only `TokenResult`. The built-in issuer returns `null` from `RefreshAsync` and honors cancellation.
-`LoginEndpoint` still reports successful interactive authentication without delivering reusable credentials. OAuth 2.0 and OpenID Connect
-authorization-server functions are outside this issuer's scope.
+With the access-only configuration above, `IssueAsync` returns an access-only `TokenResult` and `RefreshAsync` returns `null`.
+`LoginEndpoint` still reports successful interactive authentication without delivering reusable credentials. The built-in issuer exposes
+programmatic issuance and renewal. OAuth 2.0 and OpenID Connect authorization-server functions are outside its scope.
+
+### Stateless refresh credentials
+
+Add the optional `refresh` object to the built-in issuer's `options` to enable stateless renewal. Here is a complete issuer declaration with
+refresh enabled. Configure an Identity Store with the same issuer as in the access-only example above.
+
+```jsonc
+{
+    "auth": {
+        "login": {
+            "tokenIssuer": {
+                "handler": "DProjects.XShell.Services.Auth.Tokens.JwtTokenIssuerRegistrar",
+                "options": {
+                    "issuer": "https://auth.example",
+                    "audience": "xshell-api",
+                    "accessTokenLifetime": "00:15:00",
+                    "signing": {
+                        "algorithm": "ES256",
+                        "keyId": "access-2026",
+                        "privateKeyPem": "${env:XSHELL_ACCESS_PRIVATE_KEY}"
+                    },
+                    "refresh": {
+                        "audience": "xshell-refresh",
+                        "lifetime": "7.00:00:00",
+                        "signing": {
+                            "algorithm": "ES256",
+                            "keyId": "refresh-2026",
+                            "privateKeyPem": "${env:XSHELL_REFRESH_PRIVATE_KEY}"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+`refresh.lifetime` defaults to seven days. It uses .NET's constant TimeSpan format restricted to whole seconds, `[d.]hh:mm:ss`.
+Use an unpadded day count when specifying days. The duration must be at least the access lifetime and at most `30.00:00:00`.
+Startup requires different audiences, key IDs, and P-256 key pairs for access and refresh. Re-encoding the same key as PKCS#8 or SEC1
+does not create a different key pair. Both private keys accept inline unencrypted PEM or an environment-variable reference in private
+server configuration. Install only the access public key on an independent JWT Bearer verifier.
+
+When enabled, `IssueAsync` returns both credentials. The XShell-specific refresh JWT has type `xshell-refresh+jwt`, a dedicated signing
+key and audience, and only `iss`, `sub`, `aud`, `iat`, `nbf`, `exp` and `jti` in its payload. Access JWTs use `at+jwt` and carry current
+permitted authorization claims. Each purpose has its own validator.
+
+Call `await issuer.RefreshAsync(refresh.Value, cancellationToken)` to renew programmatically. The issuer verifies the refresh JWT and then
+reads the exact subject from the trusted Identity Store. It returns `null` for invalid, expired or oversized credentials, or when the
+identity is missing, disabled or outside the current issuer trust. The input limit is 4,096 bytes for the ASCII compact JWT. Cancellation
+and operational failures propagate to the caller. Renewal uses the current permitted claims and confers no additional authentication
+assurance. It needs neither a password nor an access token.
+
+Successful renewal returns the original refresh credential and its exact original expiration. The new access expiration is the earlier of
+the current issuance time plus the access lifetime and that fixed deadline. Both timestamps use UTC whole seconds. The refresh profile
+uses zero clock skew and rejects renewal at the deadline, including when a lookup reaches the deadline before issuance.
+
+A stolen refresh credential stays reusable until its absolute expiration while the account remains eligible and the signing key remains
+trusted. Reissuing an access token leaves the refresh credential valid. The built-in profile uses stateless refresh without rotation,
+replay detection, individual session revocation or server-side logout. Password changes alone do not invalidate existing refresh
+credentials. Previously issued access tokens continue to follow their own expiration and request validation policies. The shared
+`ITokenIssuer` contract stays independent of token encoding and session persistence.
 
 ### Proposed HTTP credential lifecycle
 
@@ -530,9 +592,8 @@ A later phase will deliver credentials in the following success representation. 
 }
 ```
 
-The proposed refresh operation will initially use stateless refresh credentials with a fixed absolute expiration. Renewal will recheck
-authoritative identity status and claims and carry forward the original authentication assurance. Access and refresh credentials will have
-independent validation rules.
+The proposed HTTP refresh operation will invoke the programmatic renewal contract. Credential delivery through `LoginEndpoint`,
+the HTTP refresh route, and client credential handling remain future integrations.
 [ADR-0015](../60-adr/0015-server-auth-subsystem.md#proposed-credential-lifecycle)
 
 ## API keys
