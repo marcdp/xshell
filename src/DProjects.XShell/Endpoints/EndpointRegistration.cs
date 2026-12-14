@@ -19,6 +19,7 @@ namespace DProjects.XShell.Endpoints {
         internal string? Authorization => authorization;
         internal object? Options => arguments.FirstOrDefault();
         internal bool HasOpenApi => openApi != null;
+        internal bool RequiresTrustedRequestScheme => handler.IsDefined(typeof(RequiresTrustedRequestSchemeAttribute), inherit: false);
 
         // methods
         internal static EndpointRegistration[] Prepare(ServerConfiguration.Endpoint[] declarations,

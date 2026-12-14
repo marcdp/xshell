@@ -549,6 +549,76 @@ needed at a separate verifying host. This example hosts both sides and protects 
 After login, send the access credential as `Authorization: Bearer <access value>` to `GET /api/me`. Send only the refresh credential
 in the JSON body to `POST /api/login/refresh`. Client login services and Vault integration remain future work.
 
+### Run the authentication lifecycle example
+
+The repository includes `config/server.auth.jsonc` for direct use on localhost. It has a JSON Identity Store for `test-user`,
+`LoginEndpoint` at `/api/login`, `MeEndpoint` at `/api/me`, and the existing status file under `/protected`.
+The member account can access `/protected/status.json` and receives HTTP 403 at `/api/admin/me`. The Me endpoint reports the principal from the
+JWT Bearer authentication ticket, including its access expiration, and projects only `name` and repeated `scope` claims.
+
+Run these commands from the repository root in PowerShell 7. Enter and confirm a demo password at the hidden prompts.
+
+```powershell
+dotnet dev-certs https --trust
+dotnet build src/DProjects.XShell -c Release
+if ($LASTEXITCODE -ne 0) { throw 'XShell build failed.' }
+$assembly = './src/DProjects.XShell/bin/Release/net10.0/DProjects.XShell.dll'
+$env:XSHELL_AUTH_PASSWORD_HASH = dotnet $assembly hash-password
+if ($LASTEXITCODE -ne 0) { throw 'Password provisioning failed.' }
+
+$keyDirectory = New-Item -ItemType Directory -Path "./obj/auth-keys-$([guid]::NewGuid())"
+$accessPath = Join-Path $keyDirectory.FullName 'access.json'
+$refreshPath = Join-Path $keyDirectory.FullName 'refresh.json'
+dotnet $assembly generate-key --algorithm ES256 --format json --include-private --output $accessPath
+if ($LASTEXITCODE -ne 0) { throw 'Access key provisioning failed.' }
+dotnet $assembly generate-key --algorithm ES256 --format json --include-private --output $refreshPath
+if ($LASTEXITCODE -ne 0) { throw 'Refresh key provisioning failed.' }
+
+$accessKey = Get-Content -Raw -LiteralPath $accessPath | ConvertFrom-Json
+$refreshKey = Get-Content -Raw -LiteralPath $refreshPath | ConvertFrom-Json
+$env:XSHELL_AUTH_ACCESS_PRIVATE_KEY = $accessKey.privateKeyPem
+$env:XSHELL_AUTH_ACCESS_PUBLIC_KEY = $accessKey.publicKeyPem
+$env:XSHELL_AUTH_REFRESH_PRIVATE_KEY = $refreshKey.privateKeyPem
+Remove-Variable accessKey, refreshKey
+Remove-Item -LiteralPath $accessPath, $refreshPath
+$env:ASPNETCORE_URLS = 'https://localhost:7443'
+dotnet $assembly server --config config/server.auth.jsonc
+```
+
+In another PowerShell terminal, use the same test password. The login and renewal responses are assigned to variables to keep token values
+out of routine terminal output.
+
+```powershell
+$origin = 'https://localhost:7443'
+Invoke-RestMethod "$origin/api/login/providers"
+Invoke-RestMethod "$origin/api/login/providers/local" -Method Post -ContentType 'application/json' -Body '{}'
+$password = Read-Host 'Demo password' -MaskInput
+try {
+    $login = Invoke-RestMethod "$origin/api/login/providers/local" -Method Post -ContentType 'application/json' -Body (
+        @{ data = @{ username = 'test-user'; password = $password } } | ConvertTo-Json
+    )
+} finally {
+    Remove-Variable password
+}
+$headers = @{ Authorization = "Bearer $($login.tokens.access.value)" }
+Invoke-RestMethod "$origin/api/me" -Headers $headers
+Invoke-RestMethod "$origin/protected/status.json" -Headers $headers
+(Invoke-WebRequest "$origin/api/admin/me" -Headers $headers -SkipHttpErrorCheck).StatusCode
+
+$renewal = Invoke-RestMethod "$origin/api/login/refresh" -Method Post -ContentType 'application/json' -Body (
+    @{ refreshToken = $login.tokens.refresh.value } | ConvertTo-Json
+)
+$renewal.tokens.refresh.expiresAt -eq $login.tokens.refresh.expiresAt
+$headers = @{ Authorization = "Bearer $($renewal.tokens.access.value)" }
+Invoke-RestMethod "$origin/api/me" -Headers $headers
+Invoke-RestMethod "$origin/protected/status.json" -Headers $headers
+```
+
+For inline configuration, use the complete unencrypted PEM strings from `generate-key` in the same `privateKeyPem` and `publicKeyPem` fields.
+Keep the file private and out of source control. Environment variables and managed strings are also readable by processes or diagnostics
+with sufficient access. Removing a variable releases the reference and gives no guarantee of memory erasure.
+[Signing and verification key provisioning](#provision-signing-and-verification-keys)
+
 ## Token Issuer
 
 The optional `auth.login.tokenIssuer` declaration selects one Token Issuer per server. It can be configured independently of Login Providers,
@@ -933,7 +1003,8 @@ with discovered metadata and signing keys. It accepts RSA PKCS#1, RSA-PSS and EC
 
 Set `issuer`, `audience` and `verification` and omit `authority`. Install the matching P-256 SubjectPublicKeyInfo public key in PEM format,
 with the same key ID as the issuer. The scheme validates the exact issuer, audience and key ID, ES256 signature, access token type `at+jwt`,
-subject and lifetime with zero clock skew. This mode operates without metadata discovery and can run on a host with only public material.
+subject and lifetime with zero clock skew. The token is invalid at its exact expiration instant. Synchronize issuer and verifier clocks
+across hosts. This mode operates without metadata discovery and can run on a host with only public material.
 Map existing authorization requirements to the named scheme. Claims retain their JWT names, including `name` and `role`.
 [RFC 8725, JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html#section-3)
 

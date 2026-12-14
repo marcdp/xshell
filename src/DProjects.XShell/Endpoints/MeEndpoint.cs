@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Routing;
 namespace DProjects.XShell.Endpoints {
 
     // Returns the current authenticated identity with the claims allowed by the endpoint configuration.
+    [RequiresTrustedRequestScheme]
     [OpenApiMetadata("Identity API", "1.0.0", Description = "Returns information about the currently authenticated identity.")]
     public sealed class MeEndpoint : IEndpoint {
 

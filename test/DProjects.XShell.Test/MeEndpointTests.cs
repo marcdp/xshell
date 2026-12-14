@@ -158,13 +158,18 @@ namespace DProjects.XShell.Test {
             var responses = operation.Value.GetProperty("responses");
             Assert.Equal(["200", "401", "403"], responses.EnumerateObject().Select(response => response.Name).Order());
             var schema = responses.GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema");
-            var properties = ResolveSchema(root, schema).GetProperty("properties");
+            var identitySchema = ResolveSchema(root, schema);
+            Assert.Equal(new[] { "claims", "expiresAt", "issuer", "subject" }, identitySchema.GetProperty("required").EnumerateArray()
+                .Select(property => property.GetString()).Order());
+            var properties = identitySchema.GetProperty("properties");
             Assert.Equal(new[] { "claims", "expiresAt", "issuer", "subject" }, properties.EnumerateObject().Select(property => property.Name).Order());
             foreach (var name in new[] { "issuer", "subject", "expiresAt" }) Assert.True(properties.GetProperty(name).GetProperty("nullable").GetBoolean());
             Assert.Equal("date-time", properties.GetProperty("expiresAt").GetProperty("format").GetString());
             var claims = properties.GetProperty("claims");
             Assert.Equal("array", claims.GetProperty("type").GetString());
-            var claim = ResolveSchema(root, claims.GetProperty("items")).GetProperty("properties");
+            var claimSchema = ResolveSchema(root, claims.GetProperty("items"));
+            Assert.Equal(new[] { "type", "value" }, claimSchema.GetProperty("required").EnumerateArray().Select(property => property.GetString()).Order());
+            var claim = claimSchema.GetProperty("properties");
             Assert.Equal("string", claim.GetProperty("type").GetProperty("type").GetString());
             Assert.Equal("string", claim.GetProperty("value").GetProperty("type").GetString());
         }

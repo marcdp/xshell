@@ -19,6 +19,7 @@ using Microsoft.OpenApi;
 namespace DProjects.XShell.Endpoints {
 
     // Exposes interactive authentication and credential renewal through the native HTTPS endpoint group.
+    [RequiresTrustedRequestScheme]
     [OpenApiMetadata("Login API", "1.0.0", Description = "Interactive authentication and credential renewal.")]
     public sealed class LoginEndpoint : IEndpoint, IDisposable {
 
@@ -32,12 +33,31 @@ namespace DProjects.XShell.Endpoints {
             [property: JsonPropertyName("label"), JsonRequired] string Label,
             [property: JsonPropertyName("description"), JsonRequired] string Description);
 
-        private sealed record ExchangeResponse(string Status, string? Transaction, string? Message, ChallengeResponse? Challenge, JsonElement? Data,
-            TokenSetResponse? Tokens);
-        private sealed record ChallengeResponse(string Type, JsonElement? Schema, JsonElement? Data);
-        private sealed record RefreshResponse(TokenSetResponse Tokens);
-        private sealed record TokenSetResponse(TokenResponse Access, TokenResponse? Refresh);
-        private sealed record TokenResponse(string Value, DateTime ExpiresAt);
+        private sealed class ExchangeResponse(string status, string? transaction, string? message, ChallengeResponse? challenge, JsonElement? data,
+            TokenSetResponse? tokens) {
+            public string Status { get; } = status;
+            public string? Transaction { get; } = transaction;
+            public string? Message { get; } = message;
+            public ChallengeResponse? Challenge { get; } = challenge;
+            public JsonElement? Data { get; } = data;
+            public TokenSetResponse? Tokens { get; } = tokens;
+        }
+        private sealed class ChallengeResponse(string type, JsonElement? schema, JsonElement? data) {
+            public string Type { get; } = type;
+            public JsonElement? Schema { get; } = schema;
+            public JsonElement? Data { get; } = data;
+        }
+        private sealed class RefreshResponse(TokenSetResponse tokens) {
+            public TokenSetResponse Tokens { get; } = tokens;
+        }
+        private sealed class TokenSetResponse(TokenResponse access, TokenResponse? refresh) {
+            public TokenResponse Access { get; } = access;
+            public TokenResponse? Refresh { get; } = refresh;
+        }
+        private sealed class TokenResponse(string value, DateTime expiresAt) {
+            public string Value { get; } = value;
+            public DateTime ExpiresAt { get; } = expiresAt;
+        }
 
         // fields
         private const int MaxBodyLimit = 1024 * 1024;
@@ -287,6 +307,23 @@ namespace DProjects.XShell.Endpoints {
                             ["status"] = new OpenApiSchema { Enum = [JsonValue.Create("challenge")!, JsonValue.Create("failure")!] }
                         }
                     },
+                    OneOf = [
+                        new OpenApiSchema {
+                            Required = new HashSet<string> { "challenge" },
+                            Properties = new Dictionary<string, IOpenApiSchema> {
+                                ["status"] = new OpenApiSchema { Enum = [JsonValue.Create("challenge")!] }
+                            }
+                        },
+                        new OpenApiSchema {
+                            Not = new OpenApiSchema { AnyOf = [
+                                new OpenApiSchema { Required = new HashSet<string> { "transaction" } },
+                                new OpenApiSchema { Required = new HashSet<string> { "challenge" } }
+                            ] },
+                            Properties = new Dictionary<string, IOpenApiSchema> {
+                                ["status"] = new OpenApiSchema { Enum = [JsonValue.Create("success")!, JsonValue.Create("failure")!] }
+                            }
+                        }
+                    ],
                     Properties = new Dictionary<string, IOpenApiSchema> {
                         ["status"] = new OpenApiSchema { Type = JsonSchemaType.String, Enum = Enum.GetValues<LoginStatus>().Select(status => (JsonNode)JsonValue.Create(StatusName(status))!).ToList() },
                         ["transaction"] = new OpenApiSchema { Type = JsonSchemaType.String, Description = "Optional continuation reference for a challenge." },

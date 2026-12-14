@@ -26,25 +26,28 @@ namespace DProjects.XShell.Services.Auth {
         private const string CorsPolicy = "DProjects.XShell.Cors";
 
         // methods
-        internal static void Add(WebApplicationBuilder builder, ServerConfiguration configuration) {
+        internal static void Add(WebApplicationBuilder builder, ServerConfiguration configuration, EndpointRegistration[] endpoints) {
             // Register native policies and schemes before the builder creates the host's service provider.
             var auth = configuration.Auth ?? throw new ServerConfigurationException("auth: Expected an object.");
             var settings = auth.Authentication;
             var authorization = auth.Authorization;
             if (settings?.Schemes == null) throw new ServerConfigurationException("auth.authentication: Expected an object with a schemes object.");
             if (authorization?.Policies == null) throw new ServerConfigurationException("auth.authorization: Expected an object with a policies object.");
+            var defaults = new[] { settings.DefaultScheme, settings.DefaultAuthenticateScheme, settings.DefaultChallengeScheme, settings.DefaultForbidScheme };
+            if (defaults.Any(value => value != null && !IsName(value))) throw new ServerConfigurationException("auth.authentication: Invalid default scheme name.");
+            var configureAuthentication = settings.Schemes.Count != 0 || authorization.Policies.Count != 0 || defaults.Any(value => value != null) ||
+                configuration.Middlewares.Any(middleware => middleware.Authorization != null) ||
+                endpoints.Any(endpoint => endpoint.Authorization != null);
+            // The anonymous login and renewal routes rely on trusted HTTPS even without a request scheme or policy.
+            if ((configureAuthentication || endpoints.Any(endpoint => endpoint.RequiresTrustedRequestScheme)) &&
+                builder.Configuration.GetValue<bool>("ForwardedHeaders_Enabled")) {
+                throw new ServerConfigurationException("Configure trusted proxies explicitly before enabling authentication.");
+            }
             var services = builder.Services;
             if (auth.IdentityStore is { } store) IdentityStoreRegistration.Add(services, store);
             LoginProviderRegistration.Add(services, (auth.Login ?? new()).Providers);
             if (auth.Login?.TokenIssuer is { } issuer) TokenIssuerRegistration.Add(services, issuer);
-            var defaults = new[] { settings.DefaultScheme, settings.DefaultAuthenticateScheme, settings.DefaultChallengeScheme, settings.DefaultForbidScheme };
-            if (defaults.Any(value => value != null && !IsName(value))) throw new ServerConfigurationException("auth.authentication: Invalid default scheme name.");
-            if (settings.Schemes.Count != 0 || authorization.Policies.Count != 0 || defaults.Any(value => value != null) ||
-                configuration.Middlewares.Any(middleware => middleware.Authorization != null) ||
-                configuration.Endpoints.Any(endpoint => endpoint.Authorization != null)) {
-                if (builder.Configuration.GetValue<bool>("ForwardedHeaders_Enabled")) {
-                    throw new ServerConfigurationException("Configure trusted proxies explicitly before enabling authentication.");
-                }
+            if (configureAuthentication) {
                 var authentication = services.AddAuthentication(options => {
                     // Keep the embedding application's defaults unless it explicitly chooses the same setting.
                     options.DefaultScheme = MergeDefault(options.DefaultScheme, settings.DefaultScheme);

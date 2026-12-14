@@ -65,6 +65,10 @@ for configuration fields, defaults, and migration from earlier server commands.
 The [development demo configuration](config/server.demo.jsonc) supports the Cookbook over HTTPS and uses API key authentication to protect
 `/api/auth/me`. Follow the [localhost setup](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/30-subsystems/65-server-authentication.md#run-the-localhost-demo).
 
+The standalone [authentication lifecycle example](config/server.auth.jsonc) exercises password login, access and refresh credentials,
+`MeEndpoint`, and protected resources without starting the Cookbook. Follow the
+[provisioning and lifecycle walkthrough](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/30-subsystems/65-server-authentication.md#run-the-authentication-lifecycle-example).
+
 ### Provision JWT signing keys
 
 ```bash
@@ -139,8 +143,10 @@ cd test/DProjects.XShell.Client.Test
 npm test
 ```
 
-The active GitHub Actions coverage is intentionally limited. `.github/workflows/xvault-interop.yml` runs the XVault Node/Python interoperability
-tests. `.github/workflows/ci.yml.old` is inactive and must not be treated as repository build, .NET test, client-suite, or packaging coverage.
+The [server authentication workflow](.github/workflows/server-authentication.yml) builds against a pinned sibling `libs` checkout and runs
+authentication, endpoint, configuration, OpenAPI and key-command .NET tests on Linux and Windows. It also runs the Node server configuration
+suite on Linux. The [XVault interoperability workflow](.github/workflows/xvault-interop.yml) covers Node/Python interoperability.
+Run the full solution and client suites separately for broader runtime and packaging coverage.
 
 ## Current implementation limitations
 

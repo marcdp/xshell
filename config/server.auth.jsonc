@@ -1,0 +1,99 @@
+{
+    // Select this localhost example explicitly and provision separate access and refresh keys.
+    "auth": {
+        "identityStore": {
+            "handler": "DProjects.XShell.Services.Auth.IdentityStore.JsonIdentityStoreRegistrar",
+            "options": {
+                "issuer": "https://localhost:7443",
+                "identities": {
+                    "test-user": {
+                        "enabled": true,
+                        "claims": [
+                            { "type": "name", "value": "Test User" },
+                            { "type": "role", "value": "member" },
+                            { "type": "scope", "value": "read" },
+                            { "type": "scope", "value": "read" }
+                        ],
+                        "credentials": { "password": { "hash": "${env:XSHELL_AUTH_PASSWORD_HASH}" } }
+                    }
+                }
+            }
+        },
+        "login": {
+            "providers": {
+                "local": {
+                    "label": "Username and password",
+                    "description": "Sign in using the local demo account",
+                    "handler": "DProjects.XShell.Services.Auth.Login.PasswordLoginProviderRegistrar",
+                    "options": {}
+                }
+            },
+            "tokenIssuer": {
+                "handler": "DProjects.XShell.Services.Auth.Tokens.JwtTokenIssuerRegistrar",
+                "options": {
+                    "issuer": "https://localhost:7443",
+                    "audience": "xshell-demo-api",
+                    "signing": {
+                        "algorithm": "ES256",
+                        "keyId": "demo-access",
+                        "privateKeyPem": "${env:XSHELL_AUTH_ACCESS_PRIVATE_KEY}"
+                    },
+                    "refresh": {
+                        "audience": "xshell-demo-refresh",
+                        "signing": {
+                            "algorithm": "ES256",
+                            "keyId": "demo-refresh",
+                            "privateKeyPem": "${env:XSHELL_AUTH_REFRESH_PRIVATE_KEY}"
+                        }
+                    }
+                }
+            }
+        },
+        "authentication": {
+            "schemes": {
+                "local-jwt": {
+                    "handler": "DProjects.XShell.Services.Auth.Authentication.JwtBearerAuthentication",
+                    "options": {
+                        "issuer": "https://localhost:7443",
+                        "audience": "xshell-demo-api",
+                        "verification": {
+                            "algorithm": "ES256",
+                            "keyId": "demo-access",
+                            "publicKeyPem": "${env:XSHELL_AUTH_ACCESS_PUBLIC_KEY}"
+                        }
+                    }
+                }
+            }
+        },
+        "authorization": {
+            "policies": {
+                "identity": { "schemes": ["local-jwt"] },
+                "member": { "schemes": ["local-jwt"], "roles": ["member"], "claims": [{ "type": "scope", "values": ["read"] }] },
+                "admin": { "schemes": ["local-jwt"], "roles": ["admin"] }
+            }
+        }
+    },
+    "endpoints": [
+        { "path": "/api/login", "handler": "DProjects.XShell.Endpoints.LoginEndpoint", "openApi": true, "authorization": "identity" },
+        {
+            "path": "/api/me",
+            "handler": "DProjects.XShell.Endpoints.MeEndpoint",
+            "authorization": "identity",
+            "openApi": true,
+            "options": { "claims": ["name", "scope"] }
+        },
+        {
+            "path": "/api/admin/me",
+            "handler": "DProjects.XShell.Endpoints.MeEndpoint",
+            "authorization": "admin"
+        }
+    ],
+    "middlewares": [
+        {
+            "path": "/protected",
+            "handler": "DProjects.XShell.Middlewares.StaticFilesMiddleware",
+            "authorization": "member",
+            "options": { "directory": "./security-demo" }
+        }
+    ]
+}

@@ -5,6 +5,7 @@ using DProjects.XShell.Services.Auth.IdentityStore;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.IdentityModel.Tokens;
 
 namespace DProjects.XShell.Services.Auth.Authentication {
@@ -97,6 +98,16 @@ namespace DProjects.XShell.Services.Auth.Authentication {
                     }
                 };
             });
+            if (key != null) {
+                // Match the issuer's exclusive expiration boundary while preserving native external-authority clock skew.
+                builder.Services.TryAddSingleton(TimeProvider.System);
+                builder.Services.AddOptions<JwtBearerOptions>(scheme).Configure<TimeProvider>((options, clock) => {
+                    options.TokenValidationParameters.LifetimeValidator = (notBefore, expires, _, _) => {
+                        var now = clock.GetUtcNow().UtcDateTime;
+                        return expires is { } end && now < end && (notBefore == null || notBefore <= now);
+                    };
+                });
+            }
         }
     }
 }

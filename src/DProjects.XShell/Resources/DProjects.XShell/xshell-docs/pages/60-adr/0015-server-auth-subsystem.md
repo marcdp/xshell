@@ -220,7 +220,11 @@ The optional Identity Store gives standalone deployments a shared source of loca
 and interactive password authentication. The JSON implementation applies account and credential changes on restart. Interactive providers can
 share persistence and credential services while remaining independent of request authentication handlers.
 
-Stateless refresh lacks individual session revocation and replay detection; issued access tokens normally remain valid until expiry. This is a scoped trade-off, not a security guarantee for public production deployments.
+The controlled-alpha profile allows repeated stateless refresh until the absolute deadline while the account and signing key remain eligible.
+Password changes alone leave an existing refresh credential valid. Issued access credentials remain valid until their own expiration.
+Individual revocation, rotation, replay detection and server-side logout are deferred. Signed JWT payloads are readable by credential holders.
+Deployment operators must protect provisioned PEM and environment values, synchronize hosts under zero-skew validation, and apply any required
+deployment-wide abuse controls and log redaction.
 
 Membership administration, registration, account recovery, MFA, passkeys, federation and persistent sessions are not initial goals.
 
@@ -243,7 +247,10 @@ Membership administration, registration, account recovery, MFA, passkeys, federa
    independent public-key verification, HTTPS, named authorization and preservation of the LoginEndpoint response.
 10. Implemented optional stateless refresh with separate signing material, an absolute deadline and authoritative claim revalidation.
 11. Implemented HTTP credential delivery and renewal, including shared admission limits, explicit credential projections and OpenAPI.
-12. Proposed client login, renewal coordination and Vault integration.
+12. Validated the combined server-side login, identity projection, authorization and concurrent renewal lifecycle. Fixed the exclusive access
+    expiration boundary, trusted HTTPS startup checks and credential-bearing diagnostic representations. Added an authentication CI workflow
+    for Linux and Windows. [Local lifecycle example](../30-subsystems/65-server-authentication.md#run-the-authentication-lifecycle-example)
+13. Proposed client login, renewal coordination and Vault integration.
 
 Review the remaining proposal as later phases are implemented and validated.
 

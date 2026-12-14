@@ -1,0 +1,53 @@
+name: Server authentication
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  authentication:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: xshell
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: xshell
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: marcdp/libs
+          ref: b96a6afe619ceb854e139197904392453b385847
+          path: libs
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: xshell/global.json
+      - name: Build server and tests
+        run: dotnet build test/DProjects.XShell.Test/DProjects.XShell.Test.csproj --configuration Release
+      - name: Run authentication, endpoint and key command tests
+        run: >
+          dotnet test/DProjects.XShell.Test/bin/Release/net10.0/DProjects.XShell.Test.dll
+          --filter-class '*.ServerSecurityTests'
+          --filter-class '*.LoginProtocolTests'
+          --filter-class '*.EndpointRegistrationTests'
+          --filter-class '*.ServerConfigurationTests'
+          --filter-class '*.GenerateKeyTests'
+          --filter-class '*.PublicApiTests'
+      - uses: actions/setup-node@v6
+        if: runner.os == 'Linux'
+        with:
+          node-version: '24.x'
+      - name: Run server configuration schema and host tests
+        if: runner.os == 'Linux'
+        env:
+          XSHELL_TEST_ASSEMBLY: ${{ github.workspace }}/xshell/src/DProjects.XShell/bin/Release/net10.0/DProjects.XShell.dll
+        run: node --test test/DProjects.XShell.Client.Test/server-configuration.test.mjs

@@ -342,6 +342,17 @@ namespace DProjects.XShell.Test {
             }
             Assert.Equal(1, probe.Called);
         }
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void HttpsAuthEndpointsRejectImplicitForwardingWithoutConfiguredHttpSchemes(bool login) {
+            // Validate native forwarding settings at startup even when no request scheme or policy is configured.
+            var builder = CreateBuilder();
+            builder.Configuration["ForwardedHeaders_Enabled"] = "true";
+            var endpoint = login ? LoginMount("/login") : MeMount("/me", null);
+            var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration { Endpoints = [endpoint] }));
+            Assert.Contains("Configure trusted proxies explicitly", error.Message);
+        }
         [Fact]
         public async Task LoginEndpointLimitsInflightExchangesAndPropagatesCancellation() {
             // Hold the endpoint's eight slots and cancel an admitted request while the provider is running.
@@ -457,6 +468,13 @@ namespace DProjects.XShell.Test {
             var response = responses.GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema");
             Assert.Equal("status", Assert.Single(response.GetProperty("required").EnumerateArray()).GetString());
             Assert.Equal("tokens", Assert.Single(response.GetProperty("not").GetProperty("required").EnumerateArray()).GetString());
+            var alternatives = response.GetProperty("oneOf").EnumerateArray().ToArray();
+            Assert.Equal(2, alternatives.Length);
+            Assert.Equal("challenge", Assert.Single(alternatives[0].GetProperty("required").EnumerateArray()).GetString());
+            Assert.Equal(new[] { "success", "failure" }, alternatives[1].GetProperty("properties").GetProperty("status").GetProperty("enum")
+                .EnumerateArray().Select(value => value.GetString()));
+            Assert.Equal(new[] { "transaction", "challenge" }, alternatives[1].GetProperty("not").GetProperty("anyOf").EnumerateArray()
+                .Select(rule => Assert.Single(rule.GetProperty("required").EnumerateArray()).GetString()));
             var members = response.GetProperty("properties");
             Assert.Equal(new[] { "challenge", "data", "message", "status", "tokens", "transaction" }, members.EnumerateObject().Select(property => property.Name).Order());
             Assert.Equal(new[] { "challenge", "success", "failure" }, members.GetProperty("status").GetProperty("enum").EnumerateArray().Select(value => value.GetString()));

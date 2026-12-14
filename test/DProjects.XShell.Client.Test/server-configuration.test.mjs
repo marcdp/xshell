@@ -445,6 +445,27 @@ test("password hash provisioning requires a terminal and emits no verifier on re
     assert.doesNotMatch(result.stderr, /private-marker/);
 });
 
+test("the optional authentication demo validates and starts with independently provisioned keys", async () => {
+    const configPath = fileURLToPath(new URL("../../config/server.auth.jsonc", import.meta.url));
+    const config = JSON.parse(readFileSync(configPath, "utf8").replace(/^\s*\/\/.*$/gm, ""));
+    assert.equal(new Validator(ServerSchema, "2020-12").validate(config).valid, true);
+    const keyOptions = { namedCurve: "prime256v1", publicKeyEncoding: { type: "spki", format: "pem" },
+        privateKeyEncoding: { type: "pkcs8", format: "pem" } };
+    const access = generateKeyPairSync("ec", keyOptions);
+    const refresh = generateKeyPairSync("ec", keyOptions);
+    const { child, url } = await startServer(configPath, { ...env, XSHELL_AUTH_PASSWORD_HASH: passwordVerifier,
+        XSHELL_AUTH_ACCESS_PRIVATE_KEY: access.privateKey, XSHELL_AUTH_ACCESS_PUBLIC_KEY: access.publicKey,
+        XSHELL_AUTH_REFRESH_PRIVATE_KEY: refresh.privateKey });
+    try {
+        assert.equal((await fetch(url + "/api/login/providers")).status, 403);
+        assert.equal((await fetch(url + "/api/me")).status, 401);
+        assert.equal((await fetch(url + "/protected/status.json")).status, 401);
+        assert.equal((await fetch(url + "/api/admin/me")).status, 401);
+    } finally {
+        await stopServer(child);
+    }
+});
+
 test("the checked-in demo starts with its repository and API mounts", async () => {
     // Keep the checked-in demo's routing and run its write tests against isolated storage.
     const demo = new URL("../../config/server.demo.jsonc", import.meta.url);

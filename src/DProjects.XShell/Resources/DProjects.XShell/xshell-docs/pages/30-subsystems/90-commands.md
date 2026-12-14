@@ -137,5 +137,8 @@ user on Windows. The command checks those controls before writing key bytes and 
 control. An abrupt process termination can leave an incomplete file. For private output on stdout, the command warns on stderr.
 Shell redirection applies the shell's file creation permissions.
 
+The development launch profile emits public JSON only. Use explicit protected file output for private key provisioning. The
+[localhost lifecycle example](65-server-authentication.md#run-the-authentication-lifecycle-example) uses separate files for access and refresh keys.
+
 The private key is unencrypted. Keep it out of source control, terminal recordings, and logs, and restrict access to copies, backups, and the
 issuing process. Terminal output, environment variables, and ordinary files provide no encryption or hardware-backed key protection on their own.

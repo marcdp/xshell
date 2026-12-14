@@ -236,6 +236,11 @@ when a Token Issuer is configured. The two POST operations share the mount's bod
 credential payloads out of host and proxy logs. An endpoint authorization policy still protects the optional OpenAPI document, and existing
 middleware authorization applies independently. [Complete HTTP configuration](../30-subsystems/65-server-authentication.md#complete-local-http-configuration)
 
+Set `server.trustedProxies` explicitly when proxy TLS determines the request scheme. The host rejects ASP.NET Core implicit forwarding for
+LoginEndpoint and MeEndpoint even when no request authentication scheme or authorization policy is configured. Synchronize issuer and
+verifier clocks for explicit local JWT trust, since expiration has zero skew. Admission limits apply per mount and process.
+[Run the authentication lifecycle example](../30-subsystems/65-server-authentication.md#run-the-authentication-lifecycle-example)
+
 ```jsonc
 {
     "server": { "environment": "Development" },

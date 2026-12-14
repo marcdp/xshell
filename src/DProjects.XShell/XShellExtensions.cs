@@ -25,7 +25,7 @@ namespace DProjects.XShell {
             var contributions = new XShellConfigurationContributions();
             var middleware = MiddlewareRegistration.Prepare(config.Middlewares, contributions);
             var endpoints = EndpointRegistration.Prepare(config.Endpoints, contributions);
-            AuthRegistration.Add(builder, config);
+            AuthRegistration.Add(builder, config, endpoints);
             foreach (var endpoint in endpoints) endpoint.Add(builder.Services);
             builder.Services.AddSingleton(new HostingSettings(middleware, endpoints, config.Auth.Authentication.Schemes.Keys.ToArray(),
                 config.Auth.Authorization.Policies.Keys.ToArray(), config.Cors != null));

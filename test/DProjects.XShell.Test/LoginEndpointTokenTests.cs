@@ -1,7 +1,9 @@
 using System.Net;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using DProjects.XShell.Configuration;
+using DProjects.XShell.Endpoints;
 using DProjects.XShell.Services.Auth.Login;
 using DProjects.XShell.Services.Auth.Tokens;
 using Microsoft.AspNetCore.Builder;
@@ -38,6 +40,16 @@ namespace DProjects.XShell.Test {
         private const string SuccessfulExchange = """{"transaction":"opaque+/two","data":{"sub":"client-claim"}}""";
 
         // methods
+        [Fact]
+        public void LoginEndpointCredentialDtosDoNotFormatPrivateValues() {
+            // Construct the exact private wire model and exercise its ordinary diagnostic representation.
+            var type = typeof(LoginEndpoint).GetNestedType("TokenResponse", BindingFlags.NonPublic)!;
+            const string credential = "opaque credential fixture";
+            var token = Activator.CreateInstance(type, credential, DateTime.UnixEpoch);
+            Assert.NotNull(token);
+            Assert.DoesNotContain(credential, token.ToString());
+            Assert.Equal(credential, type.GetProperty("Value")!.GetValue(token));
+        }
         [Fact]
         public async Task LoginEndpointDeliversOpaqueTokensFromTheCurrentRequestScopeAndSanitizesIssuanceFailure() {
             // Use an unrelated host JSON policy and a scoped issuer that sees the server-side result.
@@ -232,6 +244,11 @@ namespace DProjects.XShell.Test {
                     using (response) AssertLoginHttpStatus(response, HttpStatusCode.OK);
                 }
             }
+            // Completed and cancelled exchanges release their slots for both operations.
+            using var nextExchange = await LoginPostAsync(client, exchangePath, SuccessfulExchange);
+            using var nextRefresh = await LoginPostAsync(client, refreshPath, refreshBody);
+            AssertLoginHttpStatus(nextExchange, HttpStatusCode.OK);
+            AssertLoginHttpStatus(nextRefresh, HttpStatusCode.OK);
 
             async Task<TokenResult> HoldAsync(TaskCompletionSource canceled, CancellationToken cancellationToken) {
                 // Signal saturation deterministically and release only on cancellation or test completion.
@@ -243,6 +260,48 @@ namespace DProjects.XShell.Test {
                     throw;
                 }
                 return new TokenResult(CreateHttpToken("issued"));
+            }
+        }
+        [Fact]
+        public async Task LoginEndpointReplenishesTheSharedAdmissionBucketAfterSaturation() {
+            // Make sequential exchanges so only the admission bucket can reject a request.
+            var builder = CreateBuilder();
+            builder.Services.AddSingleton<HttpLoginProbe>();
+            AddHttpCredentialIssuer(builder, new() { Refresh = (_, _, _) => ValueTask.FromResult<TokenResult?>(new(CreateHttpToken("renewed"))) });
+            builder.AddXShell(new ServerConfiguration { Auth = HttpLoginAuth(), Endpoints = [LoginMount("/login")] });
+            await using var app = builder.Build();
+            app.UseXShell();
+            var cancellationToken = TestContext.Current.CancellationToken;
+            await app.StartAsync(cancellationToken);
+            using var client = Client(app);
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(8));
+            const string exchangePath = "/login/providers/fixture";
+            const string renewPath = "/login/refresh";
+            const string renewBody = """{"refreshToken":"opaque"}""";
+
+            // Sustain traffic until the admission limit is observed by a refresh request after login exchanges.
+            var saturated = false;
+            while (!saturated) {
+                deadline.Token.ThrowIfCancellationRequested();
+                for (var index = 0; index < 8; index++) {
+                    using var exchange = await LoginPostAsync(client, exchangePath, "{}");
+                    Assert.Contains(exchange.StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.TooManyRequests });
+                }
+                using var renewal = await LoginPostAsync(client, renewPath, renewBody);
+                saturated = renewal.StatusCode == HttpStatusCode.TooManyRequests;
+                AssertLoginHttpStatus(renewal, saturated ? HttpStatusCode.TooManyRequests : HttpStatusCode.OK);
+            }
+
+            // Observe recovery by polling for an admission, without relying on a particular scheduling tick.
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(50));
+            while (await timer.WaitForNextTickAsync(deadline.Token)) {
+                using var renewal = await LoginPostAsync(client, renewPath, renewBody);
+                if (renewal.StatusCode == HttpStatusCode.OK) {
+                    AssertLoginHttpStatus(renewal, HttpStatusCode.OK);
+                    return;
+                }
+                AssertLoginHttpStatus(renewal, HttpStatusCode.TooManyRequests);
             }
         }
 
