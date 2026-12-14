@@ -168,6 +168,44 @@ test("the server schema accepts independent login services and rejects the forme
     }
 });
 
+test("the server schema validates built-in JWT signing options", () => {
+    const validator = new Validator(ServerSchema, "2020-12");
+    const handler = "DProjects.XShell.Services.Auth.Tokens.JwtTokenIssuerRegistrar";
+    const signing = { algorithm: "ES256", keyId: "access-2026", privateKeyPem: "${env:XSHELL_ACCESS_PRIVATE_KEY}" };
+    const options = { issuer: "https://auth.example", audience: "xshell-api", signing };
+    const accepts = (options, registrar = handler) => validator.validate({ auth: { login: { tokenIssuer: { handler: registrar, options } } } }).valid;
+    for (const lifetime of [undefined, "00:00:01", "00:15:00", "01:00:00"]) {
+        assert.equal(accepts(lifetime === undefined ? options : { ...options, accessTokenLifetime: lifetime }), true);
+    }
+    for (const lifetime of [null, 900, "00:00:00", "00:00:01.5", "00:00:60", "01:00:01", "1.00:00:00"]) {
+        assert.equal(accepts({ ...options, accessTokenLifetime: lifetime }), false);
+    }
+    for (const value of [{ ...options, audience: " " }, { ...options, issuer: "LOCAL AUTHORITY" }, { ...options, extra: true },
+        { ...options, signing: { ...signing, algorithm: "HS256" } }, { ...options, signing: { ...signing, keyId: "bad/id" } },
+        { ...options, signing: { ...signing, privateKeyPem: "" } }, { ...options, signing: { algorithm: "ES256", keyId: signing.keyId } }]) {
+        assert.equal(accepts(value, `${handler}, DProjects.XShell`), false);
+    }
+    assert.equal(accepts({ custom: true }, "Example.TokenIssuer, Example"), true);
+});
+
+test("the server schema requires exactly one JWT Bearer trust mode", () => {
+    const validator = new Validator(ServerSchema, "2020-12");
+    const handler = "DProjects.XShell.Services.Auth.Authentication.JwtBearerAuthentication";
+    const verification = { algorithm: "ES256", keyId: "access-2026", publicKeyPem: "${env:XSHELL_ACCESS_PUBLIC_KEY}" };
+    const external = { authority: "https://identity.example", audience: "xshell-api" };
+    const local = { issuer: "https://auth.example", audience: "xshell-api", verification };
+    const accepts = options => validator.validate({ auth: { authentication: { schemes: { jwt: { handler, options } } } } }).valid;
+    assert.equal(accepts(external), true);
+    assert.equal(accepts(local), true);
+    for (const options of [{ ...external, issuer: local.issuer }, { ...external, verification }, { ...local, ...external }, { ...local, extra: true },
+        { ...local, authority: null }, { issuer: local.issuer, audience: local.audience }, { audience: local.audience, verification },
+        { ...local, verification: { ...verification, algorithm: "ES384" } }, { ...local, verification: { ...verification, privateKeyPem: "private" } },
+        { ...local, verification: { algorithm: "ES256", keyId: verification.keyId } },
+        { ...local, verification: { ...verification, publicKeyPem: "-----BEGIN PRIVATE KEY-----\nAA==\n-----END PRIVATE KEY-----" } }]) {
+        assert.equal(accepts(options), false);
+    }
+});
+
 test("the server schema places boolean OpenAPI exposure on endpoint declarations", () => {
     const validator = new Validator(ServerSchema, "2020-12");
     const endpoint = { handler: "DProjects.XShell.Endpoints.TempEndpoint", path: "/api/temp", options: { directory: "./temp" } };

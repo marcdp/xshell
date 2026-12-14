@@ -209,6 +209,39 @@
             "properties": {
                 "handler": { "type": "string", "pattern": "\\S" },
                 "options": { "type": "object" }
+            },
+            "if": { "properties": { "handler": { "pattern": "^DProjects\\.XShell\\.Services\\.Auth\\.Tokens\\.JwtTokenIssuerRegistrar(?:\\s*,\\s*DProjects\\.XShell(?:\\s*,.+)?)?$" } } },
+            "then": { "properties": { "options": { "$ref": "#/$defs/jwtTokenIssuer" } } }
+        },
+        "jwtIssuer": { "$ref": "#/$defs/identityIdentifier", "not": { "const": "LOCAL AUTHORITY" } },
+        "jwtTokenIssuer": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["issuer", "audience", "signing"],
+            "properties": {
+                "issuer": { "$ref": "#/$defs/jwtIssuer" },
+                "audience": { "type": "string", "pattern": "\\S" },
+                "accessTokenLifetime": {
+                    "type": "string",
+                    "pattern": "^(?:00:(?!00:00)[0-5][0-9]:[0-5][0-9]|01:00:00)$(?![\\s\\S])",
+                    "default": "00:15:00",
+                    "description": "Access-token lifetime as hh:mm:ss between one second and one hour."
+                },
+                "signing": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["algorithm", "keyId", "privateKeyPem"],
+                    "properties": {
+                        "algorithm": { "const": "ES256" },
+                        "keyId": { "$ref": "#/$defs/name" },
+                        "privateKeyPem": {
+                            "type": "string",
+                            "pattern": "^(?:\\s*-----BEGIN (PRIVATE KEY|EC PRIVATE KEY)-----[A-Za-z0-9+/=\\s]+-----END \\1-----\\s*|\\$\\{env:[A-Za-z_][A-Za-z0-9_]*\\})$(?![\\s\\S])",
+                            "description": "A single unencrypted P-256 PKCS#8 or SEC1 private key in PEM format, or an environment reference.",
+                            "writeOnly": true
+                        }
+                    }
+                }
             }
         },
         "jsonIdentityStore": {
@@ -391,11 +424,30 @@
         "jwtBearer": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["authority", "audience"],
+            "required": ["audience"],
             "properties": {
-                "authority": { "$ref": "#/$defs/nonempty", "description": "HTTPS base URL for issuer metadata and key discovery." },
-                "audience": { "$ref": "#/$defs/nonempty" }
-            }
+                "authority": { "type": "string", "pattern": "\\S", "description": "HTTPS base URL for issuer metadata and key discovery." },
+                "audience": { "type": "string", "pattern": "\\S" },
+                "issuer": { "$ref": "#/$defs/jwtIssuer" },
+                "verification": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["algorithm", "keyId", "publicKeyPem"],
+                    "properties": {
+                        "algorithm": { "const": "ES256" },
+                        "keyId": { "$ref": "#/$defs/name" },
+                        "publicKeyPem": {
+                            "type": "string",
+                            "pattern": "^(?:\\s*-----BEGIN PUBLIC KEY-----[A-Za-z0-9+/=\\s]+-----END PUBLIC KEY-----\\s*|\\$\\{env:[A-Za-z_][A-Za-z0-9_]*\\})$(?![\\s\\S])",
+                            "description": "A single P-256 SubjectPublicKeyInfo public key in PEM format, or an environment reference."
+                        }
+                    }
+                }
+            },
+            "oneOf": [
+                { "required": ["authority"], "not": { "anyOf": [{ "required": ["issuer"] }, { "required": ["verification"] }] } },
+                { "required": ["issuer", "verification"], "not": { "required": ["authority"] } }
+            ]
         },
         "policy": {
             "type": "object",

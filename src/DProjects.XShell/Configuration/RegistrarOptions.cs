@@ -22,7 +22,11 @@ namespace DProjects.XShell.Configuration {
         // methods
         public T Bind<T>() where T : class {
             // Bind the registrar's options using the server configuration rules.
-            return (T)ServerConfigurationLoader.Deserialize(mOptions, typeof(T), Path, includePropertyPath: mIncludePropertyPath);
+            return Bind<T>(mIncludePropertyPath);
+        }
+        internal T Bind<T>(bool includePropertyPath) where T : class {
+            // Allow built-in registrars with key material to report binding errors at the options section.
+            return (T)ServerConfigurationLoader.Deserialize(mOptions, typeof(T), Path, includePropertyPath: includePropertyPath);
         }
     }
 }

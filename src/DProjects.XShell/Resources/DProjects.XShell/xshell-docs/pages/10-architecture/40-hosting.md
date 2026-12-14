@@ -221,6 +221,12 @@ starts listening. [Server authentication and access policies](../30-subsystems/6
 [Programmatic Login Providers](../30-subsystems/65-server-authentication.md#login-providers)
 [Token Issuer registration](../30-subsystems/65-server-authentication.md#token-issuer)
 
+The built-in JWT issuer under `auth.login.tokenIssuer` uses the Identity Store and private P-256 signing material. A JWT Bearer scheme under
+`auth.authentication.schemes` can verify those access tokens using explicit issuer, audience and public key settings. The issuer and verifier
+can run on separate hosts. Keep signing keys in private deployment secrets and configure the public key independently on each verifier.
+[JWT issuer configuration](../30-subsystems/65-server-authentication.md#built-in-jwt-token-issuer)
+[JWT Bearer trust configuration](../30-subsystems/65-server-authentication.md#jwt-bearer)
+
 ```jsonc
 {
     "server": { "environment": "Development" },

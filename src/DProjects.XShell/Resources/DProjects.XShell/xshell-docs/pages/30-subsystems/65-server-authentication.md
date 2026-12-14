@@ -285,7 +285,7 @@ internal principal server-side. Token issuance, refresh, and HTTP request authen
 ### Example exchanges
 
 These sequences show protocol values as JSON. In both examples, server code receives an authenticated principal when the final response succeeds.
-The HTTP projection exposes the status and optional public fields. Token issuance and client UI remain future integrations.
+The HTTP projection exposes the status and optional public fields. HTTP credential delivery and client UI remain future integrations.
 
 For the built-in password provider, an empty request `{}` or an empty input object `{"data":{}}` receives this challenge:
 
@@ -421,7 +421,7 @@ Cache-Control: no-store
 
 The optional `auth.login.tokenIssuer` declaration selects one Token Issuer per server. It can be configured independently of Login Providers,
 HTTP authentication schemes, authorization policies, and the Identity Store. An issuer implementation can declare its own trusted dependencies.
-XShell provides the service contract and registration infrastructure. The application supplies the concrete issuer.
+Select the [built-in JWT issuer](#built-in-jwt-token-issuer) for local access tokens, or supply an application-specific registrar.
 
 ```jsonc
 {
@@ -460,6 +460,62 @@ For example, after a trusted successful exchange, call
 `await scope.ServiceProvider.GetRequiredService<ITokenIssuer>().IssueAsync(result, cancellationToken)`.
 `LoginEndpoint` continues to project the interactive exchange without invoking the issuer.
 
+### Built-in JWT Token Issuer
+
+`JwtTokenIssuerRegistrar` signs access tokens with ES256 using an unencrypted P-256 private key in PKCS#8 or SEC1 PEM format.
+Set `issuer` to the exact issuer identifier of the configured Identity Store and `audience` to the intended API identifier. Both are required.
+`accessTokenLifetime` defaults to `00:15:00` and accepts whole seconds in `hh:mm:ss` from `00:00:01` to `01:00:00`. The required
+`signing.keyId` becomes the JWT header's `kid`. Use 1 to 128 ASCII letters, digits, dots, underscores or hyphens.
+
+```jsonc
+{
+    "auth": {
+        "identityStore": {
+            "handler": "DProjects.XShell.Services.Auth.IdentityStore.JsonIdentityStoreRegistrar",
+            "options": { "issuer": "https://auth.example", "identities": {} }
+        },
+        "login": {
+            "tokenIssuer": {
+                "handler": "DProjects.XShell.Services.Auth.Tokens.JwtTokenIssuerRegistrar",
+                "options": {
+                    "issuer": "https://auth.example",
+                    "audience": "xshell-api",
+                    "accessTokenLifetime": "00:15:00",
+                    "signing": {
+                        "algorithm": "ES256",
+                        "keyId": "access-2026",
+                        "privateKeyPem": "${env:XSHELL_ACCESS_PRIVATE_KEY}"
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+Configure local identities and an authentication workflow, such as the [password Login Provider](#username-and-password), for callers that need
+to obtain a trusted `LoginResult`. The issuer accepts exactly one authenticated identity with one matching local `iss` claim and one authoritative
+`sub` claim. The claim issuer metadata must also identify the local store. The issuer reloads that exact subject and requires an enabled record.
+An external Login Provider's principal cannot be exchanged directly based on its external subject. A future external integration needs an
+explicit trusted mapping to a local account or an issuer with a different trust policy.
+
+The JWT carries `typ: at+jwt` in its header and `iss`, `sub`, `aud`, `iat`, `nbf`, `exp` and a unique `jti` in its payload. The expiration
+matches `Token.ExpiresAt` at UTC whole-second precision. The issuer projects current Identity Store claims, preserving `name`, repeated `role`
+values and repeated authorization claims. Claims from the login principal supply only the authoritative identity metadata. The projection
+omits reserved JWT metadata, assurance and client binding fields such as `acr`, `amr`, `auth_time`, `client_id` and `cnf`, and reserved
+credential fields such as `password`, `passwordVerifier`, `apiKeys`, `credentials`, `privateKeyPem` and `transaction`. Credential records and
+authentication input are outside the projection. JWT payloads are readable by credential holders because these tokens are signed and unencrypted.
+Keep secrets and private profile details out of the store's projected claims.
+
+Supply the private key only to the issuing process, for example through a deployment secret exposed as the environment variable above.
+Distribute only its matching public key to the [verifiers](#explicit-local-trust). Startup validates the store issuer and key. The host owns and
+disposes one imported signing key, and serializes access to it across issuer scopes. Administrators provision keys and coordinate deployment
+of replacement keys and key IDs.
+
+`IssueAsync` returns an access-only `TokenResult`. The built-in issuer returns `null` from `RefreshAsync` and honors cancellation.
+`LoginEndpoint` still reports successful interactive authentication without delivering reusable credentials. OAuth 2.0 and OpenID Connect
+authorization-server functions are outside this issuer's scope.
+
 ### Proposed HTTP credential lifecycle
 
 A later phase will deliver credentials in the following success representation. An access-only result omits the `refresh` object.
@@ -474,9 +530,9 @@ A later phase will deliver credentials in the following success representation. 
 }
 ```
 
-The proposal uses locally signed JWT access tokens with explicit local trust in the existing JWT Bearer registrar. A separate HTTP refresh
-operation will initially use stateless refresh credentials with a fixed absolute expiration. Renewal will recheck authoritative identity
-status and claims. Access and refresh credentials will have independent validation rules.
+The proposed refresh operation will initially use stateless refresh credentials with a fixed absolute expiration. Renewal will recheck
+authoritative identity status and claims and carry forward the original authentication assurance. Access and refresh credentials will have
+independent validation rules.
 [ADR-0015](../60-adr/0015-server-auth-subsystem.md#proposed-credential-lifecycle)
 
 ## API keys
@@ -653,10 +709,50 @@ verifier process when replay protection is required across all requests. A multi
 
 ## JWT Bearer
 
-`JwtBearerAuthentication` registers ASP.NET Core’s native Bearer handler. Set `authority` to the issuer’s HTTPS discovery base URL and `audience` to the
-intended API audience. The handler validates issuer, signature, audience, and lifetime against discovery metadata and public signing keys.
-It accepts RSA PKCS#1, RSA-PSS, and ECDSA SHA-2 JWT algorithms and uses one minute of clock skew. Provision an issued access token to
-Vault’s `httpBearer` provider. Token issuance and refresh are handled by your issuer and client provisioning flow.
+`JwtBearerAuthentication` registers ASP.NET Core’s native Bearer handler for HTTPS requests. Each named scheme chooses either discovery or
+explicit trust. Authorization policies refer to the scheme by name.
+
+### External authority discovery
+
+Set `authority` to the issuer’s HTTPS discovery base URL and `audience` to the intended API audience. For example, use the options
+`{ "authority": "https://identity.example", "audience": "xshell-api" }`. The handler validates issuer, signature, audience and lifetime
+with discovered metadata and signing keys. It accepts RSA PKCS#1, RSA-PSS and ECDSA SHA-2 JWT algorithms and uses one minute of clock skew.
+
+### Explicit local trust
+
+Set `issuer`, `audience` and `verification` and omit `authority`. Install the matching P-256 SubjectPublicKeyInfo public key in PEM format,
+with the same key ID as the issuer. The scheme validates the exact issuer, audience and key ID, ES256 signature, access token type `at+jwt`,
+subject and lifetime with zero clock skew. This mode operates without metadata discovery and can run on a host with only public material.
+Map existing authorization requirements to the named scheme. Claims retain their JWT names, including `name` and `role`.
+[RFC 8725, JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html#section-3)
+
+```jsonc
+{
+    "auth": {
+        "authentication": {
+            "schemes": {
+                "local-jwt": {
+                    "handler": "DProjects.XShell.Services.Auth.Authentication.JwtBearerAuthentication",
+                    "options": {
+                        "issuer": "https://auth.example",
+                        "audience": "xshell-api",
+                        "verification": {
+                            "algorithm": "ES256",
+                            "keyId": "access-2026",
+                            "publicKeyPem": "${env:XSHELL_ACCESS_PUBLIC_KEY}"
+                        }
+                    }
+                }
+            }
+        },
+        "authorization": {
+            "policies": {
+                "authenticated": { "schemes": ["local-jwt"], "requireAuthenticatedUser": true }
+            }
+        }
+    }
+}
+```
 
 ## Protecting HTTP resources
 

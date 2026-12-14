@@ -4,8 +4,8 @@
 
 Configuration consolidation, class-based authentication registration, and the optional JSON Identity Store with API key, HTTP Basic, and
 HTTP Message Signature integration are implemented. Login Provider registration, the shared interactive protocol, the built-in username/password
-provider, optional HTTPS exposure with OpenAPI, and programmatic Token Issuer infrastructure are implemented. A production issuer, HTTP
-credential delivery and renewal, and client presentation remain proposed.
+provider, optional HTTPS exposure with OpenAPI, programmatic access-token issuance, and explicit local JWT Bearer trust are implemented.
+Refresh credentials, HTTP credential delivery and renewal, and client presentation remain proposed.
 
 ## Context
 
@@ -63,8 +63,9 @@ Authentication defaults and authorization policy semantics follow native ASP.NET
 - **Token Issuer** issues credentials from a successful server-side `LoginResult` and renews them through an opaque refresh credential.
   The service is optional and available directly through native DI.
 
-Request authentication and interactive login remain independent. Request schemes establish their principals directly. A future local issuer and JWT Bearer
-handler can share explicit trust settings. HTTP Basic and interactive password login share the transport-independent password validator.
+Request authentication and interactive login remain independent. Request schemes establish their principals directly. The local JWT issuer and
+JWT Bearer verifier can be deployed separately using matching trust settings. HTTP Basic and interactive password login share the
+transport-independent password validator.
 
 Functional middleware continues to consume `HttpContext.User` and existing authorization boundaries. Browser-local Identity metadata and Vault unlock do not establish server trust.
 
@@ -167,11 +168,23 @@ In both cases success returns an immutable `TokenResult` containing an access to
 opaque value and absolute expiration. Access expiration cannot exceed refresh expiration. Rejected renewal returns `null`. Cancellation and
 operational errors propagate separately. [Token Issuer contract](../30-subsystems/65-server-authentication.md#token-issuer)
 
+### Local access-token issuance and explicit trust
+
+The built-in issuer uses a host-owned ES256 P-256 private key, scoped issuer instances, and the current local Identity Store record.
+Issuance admits one authenticated local identity, requires an exact match to the store issuer and enabled subject, and projects current
+authorization claims. The issuer controls JWT metadata and excludes authentication assurance and credential material from the projection.
+Access tokens use type `at+jwt` and expire at the whole-second UTC time returned to the caller. The private key is imported at startup
+and signing is serialized across scopes.
+
+The existing JWT Bearer registrar supports explicit trust with a separately configured ES256 public key, key ID, issuer and audience.
+It requires the access-token type and validates lifetime with zero clock skew. Discovery remains available as a separate trust mode. No
+issuer or Identity Store is required by the verifier. LoginEndpoint continues to confirm authentication for the exchange only.
+[JWT issuer and trust configuration](../30-subsystems/65-server-authentication.md#built-in-jwt-token-issuer)
+
 ### Proposed credential lifecycle
 
-Issue short-lived locally signed JWT access tokens and extend the existing `JwtBearerAuthentication` registrar with explicit local trust that
-can operate without OIDC discovery. Use independent access and refresh validation rules for token purpose, signature, trusted algorithm,
-issuer, audience and expiration. Refresh credentials have a fixed absolute expiration.
+Use independent access and refresh validation rules for token purpose, signature, trusted algorithm, issuer, audience and expiration.
+Refresh credentials have a fixed absolute expiration. Renewal carries forward the original authentication assurance.
 
 Initially, refresh is stateless: validate the refresh credential, recheck the account and current claims, and issue a new access token without extending the original refresh expiration or exceeding the absolute session deadline. A stolen bearer refresh token can be reused until expiration. Individual revocation, one-time rotation with replay detection and persistent sessions are deferred. Keep the public contract independent of refresh encoding and session storage. Future challenge methods may require transaction state.
 
@@ -219,7 +232,9 @@ Membership administration, registration, account recovery, MFA, passkeys, federa
    transport limits, authorization, and public response projection.
 8. Implemented the `auth.login` configuration and the programmatic Token Issuer contract, immutable credential models and startup validation.
    Synthetic issuers exercise dependency resolution, native lifetimes, issuance, renewal, cancellation and credential rejection.
-9. Proposed local JWT issuance and trust, bounded renewal, HTTP credential delivery and Vault integration.
+9. Implemented ES256 access-token issuance and explicit JWT Bearer trust. Tests cover local identity revalidation, repeated claims,
+   independent public-key verification, HTTPS, named authorization and preservation of the LoginEndpoint response.
+10. Proposed stateless refresh, bounded renewal, HTTP credential delivery and Vault integration.
 
 Review the remaining proposal as later phases are implemented and validated.
 
