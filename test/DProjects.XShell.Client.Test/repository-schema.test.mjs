@@ -4,6 +4,7 @@ import test from "node:test";
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
 import RepositorySchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/repository.schema.json" with { type: "json" };
 import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/vendor/json-schema/4.1.1/json-schema.js";
+import dependencyRequirements from "./fixtures/dependency-requirements.json" with { type: "json" };
 
 const repositoryValidator = new Validator(RepositorySchema, "2020-12");
 repositoryValidator.addSchema(ContractSchema, ContractSchema.$id);
@@ -57,11 +58,21 @@ test("repository schema accepts Development and Production generations and full 
             ...production,
             dependencies: { xshell: "module:xshell:1.0.0", "x-tools": "module:x-tools:^1.0.0", "x-data": "module:x-data:~1.0.0" }
         }),
-        catalog({ ...manifest, dependencies: { xshell: "module:xshell:*", "x-tools": "module:x-tools:^1" } }),
         { type: "repository", modules: { x: { versions: { "1.0.0-rc.1": manifest, "1.0.0+build.001": manifest, "1.0.0-01a.0+build": manifest } } } }
     ]) {
         const result = repositoryValidator.validate(index);
         assert.equal(result.valid, true, JSON.stringify(result.errors));
+    }
+});
+
+test("repository schema checks dependency syntax for Development and Production", () => {
+    // ID equality is checked by repository producers and Bootstrap.
+    for (const generation of [manifest, production]) {
+        for (const [id, reference, outcome] of dependencyRequirements) {
+            const dependencies = { [id]: reference };
+            const valid = outcome === "valid" || outcome === "mismatchedId";
+            assert.equal(repositoryValidator.validate(catalog({ ...generation, dependencies })).valid, valid, JSON.stringify(dependencies));
+        }
     }
 });
 

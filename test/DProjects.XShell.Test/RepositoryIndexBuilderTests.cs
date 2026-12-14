@@ -1,5 +1,6 @@
 using System.Text.Json;
 
+using DProjects.XShell.Services.Modules;
 using DProjects.XShell.Services.Packaging;
 
 namespace DProjects.XShell.Test {
@@ -27,6 +28,65 @@ namespace DProjects.XShell.Test {
         }
 
         // methods
+        public static TheoryData<string, string, bool> DependencyRequirements() {
+            // Share the reference cases with Bootstrap and schema tests.
+            using var fixture = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "dependency-requirements.json")));
+            var cases = new TheoryData<string, string, bool>();
+            foreach (var row in fixture.RootElement.EnumerateArray()) {
+                cases.Add(row[0].GetString()!, row[1].GetRawText(), row[2].GetString() == "valid");
+            }
+            return cases;
+        }
+        [Theory]
+        [MemberData(nameof(DependencyRequirements))]
+        public async Task DependencyRequirements_AgreeInModuleDevelopmentAndProduction(string id, string referenceJson, bool valid) {
+            // Put the same declaration in an authored module and a published Production catalog.
+            using var files = new Files();
+            var dependencies = $"{{{JsonSerializer.Serialize(id)}:{referenceJson}}}";
+            using var declared = JsonDocument.Parse(dependencies);
+            files.Write("demo/index.json", $$$"""{"type":"module","id":"demo","version":"1.0.0","dependencies":{{{dependencies}}}}""");
+            var hash = new string('a', 64);
+            var productionJson = $$$"""
+                {
+                    "type":"repository",
+                    "modules":{
+                        "demo":{"versions":{
+                            "1.0.0":{
+                                "baseUrl":"demo/1.0.0.{{{hash}}}/",
+                                "dependencies":{{{dependencies}}},
+                                "files":[{"path":"/index.json","size":10,"hash":"{{{hash}}}"},{"path":"/module.zip","size":10,"hash":"{{{hash}}}"}]
+                            }
+                        }}
+                    }
+                }
+                """;
+            var builder = new RepositoryIndexBuilder();
+            var token = TestContext.Current.CancellationToken;
+
+            // Check that each path either preserves the reference or reports the invalid declaration.
+            if (valid) {
+                var expected = new KeyValuePair<string, string>(id, declared.RootElement.GetProperty(id).GetString()!);
+                Assert.Equal(expected, Assert.Single(ModuleIndex.ReadDependencies(declared.RootElement, "Module 'demo'")));
+                using var development = JsonDocument.Parse(await builder.BuildAsync(files.Root, token));
+                var generated = development.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("versions").GetProperty("1.0.0");
+                Assert.Equal(expected.Value, generated.GetProperty("dependencies").GetProperty(id).GetString());
+                Assert.Equal(expected, Assert.Single(RepositoryIndexBuilder.ParseProduction(productionJson).Modules["demo"]["1.0.0"].Dependencies));
+            } else {
+                var errors = new[] {
+                    Assert.Throws<InvalidOperationException>(() => ModuleIndex.ReadDependencies(declared.RootElement, "Module 'demo'")),
+                    await Assert.ThrowsAsync<InvalidOperationException>(() => builder.BuildAsync(files.Root, token)),
+                    Assert.Throws<InvalidOperationException>(() => RepositoryIndexBuilder.ParseProduction(productionJson))
+                };
+                var value = declared.RootElement.GetProperty(id);
+                var diagnosticReference = value.ValueKind == JsonValueKind.String ? JsonSerializer.Serialize(value.GetString()) : referenceJson;
+                foreach (var error in errors) {
+                    Assert.Contains("demo", error.Message);
+                    Assert.Contains($"invalid dependency '{id}'", error.Message);
+                    Assert.Contains(diagnosticReference, error.Message);
+                    Assert.Contains("^major.minor.patch, or ~major.minor.patch", error.Message);
+                }
+            }
+        }
         [Fact]
         public async Task AuthoredMetadata_DistinguishesMissingEmptyAndPartialIndexes() {
             // Read the optional source file without applying defaults until serialization.

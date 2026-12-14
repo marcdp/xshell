@@ -222,6 +222,35 @@ namespace DProjects.XShell.Test {
             Assert.Equal(archive, File.ReadAllBytes(Path.Combine(generation, "module.zip")));
         }
         [Theory]
+        [InlineData("\"module:missing:*\"")]
+        [InlineData("\"module:missing:^1.2\"")]
+        [InlineData("123")]
+        public async Task Pack_InvalidDependencyLeavesExistingPublicationIntact(string referenceJson) {
+            // Publish a valid reference to a dependency that is absent from the source and catalog.
+            using var workspace = new TemporaryDirectory();
+            var source = CreateModuleSource(workspace.PathFor(ModuleId));
+            var output = workspace.PathFor("repository");
+            var index = Path.Combine(source, "index.jsonc");
+            var definition = $$$"""{"type":"module","id":"{{{ModuleId}}}","version":"{{{ModuleVersion}}}","dependencies":{"missing":REFERENCE}}""";
+            File.WriteAllText(index, definition.Replace("REFERENCE", "\"module:missing:~1.2.3\"", StringComparison.Ordinal));
+            await ExecutePackAsync(source, output);
+            var catalogPath = Path.Combine(output, "index.json");
+            var originalCatalog = File.ReadAllBytes(catalogPath);
+            var generation = Assert.Single(Directory.GetDirectories(Path.Combine(output, ModuleId)));
+            var archivePath = Path.Combine(generation, "module.zip");
+            var originalArchive = File.ReadAllBytes(archivePath);
+
+            // Reject the new declaration before replacing the catalog or its selected generation.
+            File.WriteAllText(index, definition.Replace("REFERENCE", referenceJson, StringComparison.Ordinal));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutePackAsync(source, output));
+            Assert.Contains(index, error.Message);
+            Assert.Contains("invalid dependency 'missing'", error.Message);
+            Assert.Contains(referenceJson, error.Message);
+            Assert.Equal(originalCatalog, File.ReadAllBytes(catalogPath));
+            Assert.Equal(generation, Assert.Single(Directory.GetDirectories(Path.Combine(output, ModuleId))));
+            Assert.Equal(originalArchive, File.ReadAllBytes(archivePath));
+        }
+        [Theory]
         [InlineData("{}", "root-level type 'module' or 'repository'")]
         [InlineData("""{"type":null,"id":"sample","version":"1.0.0"}""", "root-level type 'module' or 'repository'")]
         [InlineData("""{"type":1,"id":"sample","version":"1.0.0"}""", "root-level type 'module' or 'repository'")]

@@ -187,9 +187,10 @@ The optional `tags` field defaults to `[]` and preserves the order of unique low
 `RepositoryIndexBuilder` generates the Development catalog from authored descriptors and merges built package metadata into the Production
 catalog. It serializes module and version keys in ordinal order and preserves dependency declaration order for bootstrap composition.
 
-Published version keys support full SemVer, including prerelease and build metadata. Browser bootstrap selects plain `major.minor.patch`
-versions and supports exact versions, `latest`, and caret and tilde requirements with a full plain version. The schema checks the
-`module:<id>:<requirement>` shape and bootstrap checks that dependency IDs match their references when traversing the graph.
+Published version keys support full SemVer, including prerelease and build metadata. Browser bootstrap selects stable `major.minor.patch`
+versions. Pack and the Development and Production catalog paths reject dependency requirements outside the supported forms of an exact
+stable version, `latest`, or a full stable version prefixed with `^` or `~`. Pack validates syntax without resolving dependencies.
+The schema checks the complete reference syntax. Producers and both Bootstraps also check that the dependency key matches the reference ID.
 
 ## Incremental publication and recovery
 

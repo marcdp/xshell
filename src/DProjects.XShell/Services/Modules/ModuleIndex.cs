@@ -12,7 +12,10 @@ namespace DProjects.XShell.Services.Modules {
             IReadOnlyList<string> PublishedFiles);
 
         // fields
-        private static readonly Regex VersionPattern = new(@"\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z",
+        private const string StableVersion = @"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)";
+        private static readonly Regex VersionPattern = new(@"\A" + StableVersion + @"(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z",
+            RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        private static readonly Regex RequirementPattern = new(@"\A(?:latest|[~^]?" + StableVersion + @")\z",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         // methods
@@ -127,7 +130,7 @@ namespace DProjects.XShell.Services.Modules {
             if (declared.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"{context} dependencies must be an object.");
             var dependencies = declared.EnumerateObject().Select(dependency => {
                 if (dependency.Value.ValueKind != JsonValueKind.String) {
-                    throw new InvalidOperationException($"{context} contains an invalid dependency '{dependency.Name}'.");
+                    throw InvalidDependency(context, dependency.Name, dependency.Value.GetRawText());
                 }
                 return new KeyValuePair<string, string>(dependency.Name, dependency.Value.GetString()!);
             }).ToArray();
@@ -141,11 +144,18 @@ namespace DProjects.XShell.Services.Modules {
             foreach (var (id, requirement) in dependencies) {
                 var prefix = $"module:{id}:";
                 if (!ModuleIds.IsValid(id) || requirement == null || !requirement.StartsWith(prefix, StringComparison.Ordinal) ||
-                    string.IsNullOrWhiteSpace(requirement[prefix.Length..])) {
-                    throw new InvalidOperationException($"{context} contains an invalid dependency '{id}'.");
+                    !RequirementPattern.IsMatch(requirement[prefix.Length..])) {
+                    throw InvalidDependency(context, id, JsonSerializer.Serialize(requirement));
                 }
                 if (!ids.Add(id)) throw new InvalidOperationException($"{context} repeats dependency '{id}'.");
             }
+        }
+
+        // methods private
+        private static InvalidOperationException InvalidDependency(string context, string id, string reference) {
+            // Report the declaration and the supported reference forms.
+            return new InvalidOperationException($"{context} contains an invalid dependency '{id}': {reference}. " +
+                "Expected module:<id>:<requirement> with a matching module ID and an exact stable version, latest, ^major.minor.patch, or ~major.minor.patch.");
         }
     }
 }

@@ -51,14 +51,22 @@ function hideSpinner() {
     document.querySelector(".spinner")?.remove();
 }
 // repositories
-const moduleIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-const stableVersionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const moduleIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\s\S])/;
+const stableVersionPattern = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?![\s\S])/;
 const generationHashPattern = /^[0-9a-f]{64}(?![\s\S])/;
 
-function parseModuleReference(reference) {
-    // Parse the reference shape shared by repository resolution and module selection.
-    const match = typeof reference === "string" && /^module:([^:]+):(.+)$/.exec(reference);
-    if (!match || !moduleIdPattern.test(match[1])) throw new Error(`Invalid module reference: ${reference}`);
+function isValidRequirement(requirement) {
+    // Validate the selector before consulting any catalog versions.
+    if (requirement === "latest") return true;
+    const version = requirement[0] === "^" || requirement[0] === "~" ? requirement.slice(1) : requirement;
+    return stableVersionPattern.test(version);
+}
+
+function parseModuleReference(reference, context = "module reference") {
+    // Require a complete reference with a canonical ID and supported selector.
+    const match = typeof reference === "string" && /^module:([^:]+):([^:]*)(?![\s\S])/.exec(reference);
+    if (!match || !moduleIdPattern.test(match[1])) throw new Error(`Invalid ${context}: ${JSON.stringify(reference)}`);
+    if (!isValidRequirement(match[2])) throw new Error(`Invalid version requirement in ${context}: ${JSON.stringify(reference)}`);
     return { id: match[1], version: match[2] };
 }
 
@@ -76,7 +84,6 @@ function matches(version, requirement) {
     if (requirement === "latest") return true;
     if (stableVersionPattern.test(requirement)) return version === requirement;
     const operator = requirement[0], base = requirement.slice(1);
-    if (!["^", "~"].includes(operator) || !stableVersionPattern.test(base)) throw new Error(`Invalid version requirement: ${requirement}`);
     const v = version.split(".").map(BigInt), b = base.split(".").map(BigInt);
     if (compareVersions(version, base) < 0) return false;
     if (operator === "~") return v[0] === b[0] && v[1] === b[1];
@@ -114,9 +121,7 @@ async function loadApplicationIndex(appBaseUrl) {
         throw new Error("Invalid application index. Expected root, environment and repositories, with optional params and xshell.");
     }
     const { root, environment, repositories, params = {}, xshell = {} } = application;
-    if (typeof root !== "string" || root !== root.trim()) throw new Error("Invalid application root module reference.");
-    const { version } = parseModuleReference(root);
-    matches("0.0.0", version);
+    parseModuleReference(root, `module reference at the application root of '${indexUrl.href}'`);
     if (typeof environment !== "string" || !environment.trim()) throw new Error("Application environment must be a non-empty string.");
     if (!Array.isArray(repositories) || !repositories.length) throw new Error("Application repositories must be a non-empty array of index URLs.");
     if (!isObject(params) || Object.values(params).some(value => typeof value !== "string")) {
@@ -215,6 +220,13 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
     if (hash === "dev" ? files.has("/module.zip") : !files.has("/module.zip")) {
         throw new Error(`Invalid ZIP publication: ${context}. Only Production generations list /module.zip.`);
     }
+    // Validate dependency declarations on this generation before returning the selection.
+    for (const [id, reference] of Object.entries(entry.dependencies)) {
+        const dependency = `dependency '${id}' of ${context}`;
+        if (parseModuleReference(reference, dependency).id !== id) {
+            throw new Error(`Invalid ${dependency}: ${JSON.stringify(reference)}. The reference must name the dependency module.`);
+        }
+    }
     return { name, version, hash, baseUrl, repositoryPosition, dependencies: entry.dependencies, files };
 }
 
@@ -308,13 +320,10 @@ async function loadRepositories(repositoryUrls) {
 function resolveRootGraph(rootReference, resolveVersion) {
     // Resolve each requirement in catalog order and pin one generation per ID.
     const selected = new Map(), order = [], visiting = [];
-    function visit(reference, dependencyId) {
-        // Check the dependency ID and generation even when a Module is already selected.
-        const { id } = parseModuleReference(reference);
-        if (dependencyId !== undefined && dependencyId !== id) {
-            throw new Error(`Invalid dependency '${dependencyId}' of module '${visiting.at(-1)}'.`);
-        }
+    function visit(reference) {
+        // Check the generation even when a Module is already selected.
         const module = resolveVersion(reference);
+        const id = module.name;
         const existing = selected.get(id);
         if (existing && !matchesGeneration(existing, module)) {
             throw new Error(`Conflicting module generations: ${id}`);
@@ -328,7 +337,7 @@ function resolveRootGraph(rootReference, resolveVersion) {
         // Record the root closure in dependency-first composition order.
         selected.set(id, module);
         visiting.push(id);
-        for (const [name, dependency] of Object.entries(module.dependencies)) visit(dependency, name);
+        for (const dependency of Object.values(module.dependencies)) visit(dependency);
         visiting.pop();
         if (id !== "xshell") order.push(module);
         return module;

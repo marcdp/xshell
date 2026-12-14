@@ -43,7 +43,7 @@
       },
       "additionalProperties": false
     },
-    "moduleId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$" },
+    "moduleId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\\s\\S])" },
     "semanticVersion": {
       "type": "string",
       "description": "Published SemVer version, including optional prerelease identifiers and build metadata.",
@@ -60,7 +60,7 @@
         },
         "dependencies": {
           "type": "object",
-          "description": "Authored Module references keyed by canonical Module ID in dependency declaration order.",
+          "description": "Authored Module references in declaration order. Each key must match the Module ID in its reference.",
           "propertyNames": { "$ref": "#/$defs/moduleId" },
           "additionalProperties": { "$ref": "#/$defs/moduleReference" }
         },
@@ -92,8 +92,8 @@
     },
     "moduleReference": {
       "type": "string",
-      "description": "Reference of the form module:<id>:<requirement>. Bootstrap supports exact major.minor.patch versions, latest, and caret (^) or tilde (~) followed by major.minor.patch. Index builders preserve authored requirements for later resolution.",
-      "pattern": "^module:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?=.*\\S).+$"
+      "description": "Reference of the form module:<id>:<requirement>. Supports latest and stable major.minor.patch with an optional caret (^) or tilde (~). Version components use ASCII digits without leading zeros.",
+      "pattern": "^module:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?:latest|[~^]?(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*))(?![\\s\\S])"
     }
   }
 }

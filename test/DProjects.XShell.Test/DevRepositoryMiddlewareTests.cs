@@ -635,7 +635,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal(0, response.NextCalls);
         }
         [Theory]
-        [InlineData("demo", "{ \"type\": \"module\", \"id\": \"demo\", \"version\": \"0.9.0\", \"dependencies\": { \"xshell\": \"module:xshell:*\" } }")]
+        [InlineData("demo", "{ \"type\": \"module\", \"id\": \"demo\", \"version\": \"0.9.0\", \"dependencies\": { \"xshell\": \"module:xshell:latest\" } }")]
         [InlineData("xshell", "{ \"type\": \"module\", \"id\": \"xshell\", \"version\": \"0.9.0\" }")]
         public async Task DevelopmentRepositoryIndex_GetAndHeadIncludeGeneration(string moduleId, string manifest) {
             // Verify that development repository index GET and HEAD include generation.
@@ -663,7 +663,7 @@ namespace DProjects.XShell.Test {
             Assert.False(generation.TryGetProperty("integrity", out _));
             Assert.False(generation.TryGetProperty("path", out _));
             Assert.Equal(["baseUrl", "dependencies", "files"], generation.EnumerateObject().Select(property => property.Name).OrderBy(name => name));
-            if (moduleId == "demo") Assert.Equal("module:xshell:*", generation.GetProperty("dependencies").GetProperty("xshell").GetString());
+            if (moduleId == "demo") Assert.Equal("module:xshell:latest", generation.GetProperty("dependencies").GetProperty("xshell").GetString());
             else Assert.Empty(generation.GetProperty("dependencies").EnumerateObject());
         }
         [Theory]

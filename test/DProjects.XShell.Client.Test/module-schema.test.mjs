@@ -10,6 +10,7 @@ import LoaderSchemaJson from "../../src/DProjects.XShell/Resources/DProjects.XSh
 import Areas from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/areas.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import Menus from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/menus.js";
+import dependencyRequirements from "./fixtures/dependency-requirements.json" with { type: "json" };
 
 const validator = new Validator(ConfigSchema, "2020-12");
 validator.addSchema(ModuleSchema, ModuleSchema.$id);
@@ -413,6 +414,15 @@ test("effective schema requires normalized assets.basePath and rejects obsolete 
     config.xshell.assets.basePath = "/_assets";
     config.xshell.assetsPrefix = "_assets";
     assert.equal(validator.validate(config).valid, false);
+});
+
+test("effective module schema checks dependency reference syntax", () => {
+    // Validate the dependency map at its normal effective configuration location.
+    for (const [id, reference, outcome] of dependencyRequirements) {
+        const dependencies = { [id]: reference };
+        const valid = outcome === "valid" || outcome === "mismatchedId";
+        assert.equal(validator.validate(configuration({ ...moduleDefinition(), dependencies })).valid, valid, JSON.stringify(dependencies));
+    }
 });
 
 test("module schema accepts unique non-empty service requirements", () => {

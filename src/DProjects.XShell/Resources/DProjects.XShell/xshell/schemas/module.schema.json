@@ -19,7 +19,16 @@
     "hash": {"type": "string", "pattern": "^(?:[0-9a-f]{64}|dev)$", "description": "Generated generation identity. Production uses a full lowercase hexadecimal SHA-256 digest. Development uses dev when present."},
     "builtAt": {"type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$", "description": "Optional UTC time when the immutable module package was originally built by pack; excluded from canonical hashing."},
     "defaults": {"$ref": "#/$defs/moduleDefaults", "description": "Defaults for that module."},
-    "dependencies": {"type": "object", "additionalProperties": {"type": "string"}, "description": "Module dependencies mapped to their canonical identifiers."},
+    "dependencies": {
+      "type": "object",
+      "description": "Authored Module references in declaration order. Each key must match the Module ID in its reference.",
+      "propertyNames": {"pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\\s\\S])"},
+      "additionalProperties": {
+        "type": "string",
+        "description": "Reference of the form module:<id>:<requirement>. Supports latest and stable major.minor.patch with an optional caret (^) or tilde (~). Version components use ASCII digits without leading zeros.",
+        "pattern": "^module:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?:latest|[~^]?(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*))(?![\\s\\S])"
+      }
+    },
     "files": {"type": "array", "items": {"$ref": "#/$defs/file"}, "description": "Normalized virtual resource inventory for the module."}
   },
   "required": ["label", "version", "copyright", "icon", "configUrl", "assets", "defaults", "files"],

@@ -77,7 +77,10 @@ The browser supports:
 - a fully specified caret requirement such as `^1.2.3`; and
 - a fully specified tilde requirement such as `~1.2.3`.
 
-It does not implement `*`, shortened ranges such as `^1.2`, prerelease selection, build-metadata selection, or general npm SemVer expressions.
+Version components use ASCII decimal digits with no leading zeros, except for `0`. Bootstrap validates the complete reference before looking
+for compatible versions and checks that every dependency key in a selected generation matches the ID in its reference. Pack and repository
+index builders reject unsupported dependency expressions such as `*`, shortened ranges such as `^1.2`, prerelease or build-metadata
+requirements, and general npm SemVer expressions.
 For each reference, bootstrap examines repositories in configured order and selects the highest compatible stable version from the first repository
 with a compatible version. Bootstrap warns about malformed module entries and uses the remaining entries in that catalog. An unavailable or
 invalid catalog is excluded from resolution.

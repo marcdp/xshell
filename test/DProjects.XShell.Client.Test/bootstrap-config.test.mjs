@@ -8,6 +8,7 @@ import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshe
 import { indexedDBName, lastActiveProfileKey, profileLifecycleName, tabProfileKey } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
 import modulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules.js";
 import { frameworkPath, frameworkScript, extendModuleGraph, fillResolverRules, loadModuleIndex, loadRepositories, moduleSelectionKey, normalizeConfiguration } from "./helpers/module-index-composition.mjs";
+import dependencyRequirements from "./fixtures/dependency-requirements.json" with { type: "json" };
 
 import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with { type: "json" };
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
@@ -19,6 +20,8 @@ const bootstrapPath = new URL("bootstrap/index.js", resources);
 // Replace the two browser imports with fixtures, and isolate Profile admission for composition scenarios.
 const bootstrapSource = readFileSync(bootstrapPath, "utf8").replace("import.meta.url", "bootstrapUrl")
     .replace("await import(url)", "await importBootstrap(url.split('#')[0])");
+const loadHostRepositories = vm.compileFunction(bootstrapSource.replace(/main\(\);\s*$/, "return loadRepositories;"),
+    ["document"])({ querySelectorAll: () => [] });
 const startupSource = frameworkScript.replace("await initializeProfile(appBasePath)", "await admitFixture(appBasePath)")
     .replace("await import(xshellUrl)", "await importXShell(xshellUrl)");
 const origin = "https://example.test";
@@ -261,7 +264,9 @@ test("invalid application indexes fail before repository discovery without readi
             [{ xshell: { services: [JSON.parse('{"__proto__":{}}')] } }, /safe property names/],
             [{ xshell: { services: JSON.parse('{"nested":{"constructor":{}}}') } }, /safe property names/],
             [{ xshell: { services: JSON.parse('{"nested":{"prototype":{}}}') } }, /safe property names/]
-        ].map(([properties, error]) => [() => Response.json({ ...index, ...properties }), error])
+        ].map(([properties, error]) => [() => Response.json({ ...index, ...properties }), error]),
+        ...dependencyRequirements.filter(([, , outcome]) => outcome === "invalidReference").map(([, root]) =>
+            [() => Response.json({ ...index, root }), /(?:module reference|version requirement).*application root/i])
     ];
 
     for (const [applicationResponse, diagnostic] of fixtures) {
@@ -293,6 +298,51 @@ test("both Bootstraps exclude repositories with missing or incompatible document
         assert.equal(framework.failedRepositories, 1);
         assert.equal(framework.resolveVersion("module:app:latest").repositoryPosition, 1);
         assert.match(warn.mock.calls.at(-1).arguments[1].message, /type 'repository'/);
+    }
+});
+
+test("both repository resolvers validate requirements before looking for version candidates", async t => {
+    // Cover an absent ID, an empty version map, and a map with only published non-stable versions.
+    const nonStable = ["1.2.3-beta.1", "1.2.3+build.1"];
+    let catalog;
+    t.mock.method(globalThis, "fetch", async () => Response.json(catalog));
+    for (const modules of [{}, { x: {} }, { x: Object.fromEntries(nonStable.map(version => [version, entry("x", version)])) }]) {
+        catalog = repository(modules).get(repositoryUrl);
+        for (const load of [loadHostRepositories, loadRepositories]) {
+            const { resolveVersion } = await load([repositoryUrl], origin);
+            for (const [, reference, outcome] of dependencyRequirements) {
+                if (outcome === "invalidReference") {
+                    assert.throws(() => resolveVersion(reference), /Invalid (?:module reference|version requirement)/, JSON.stringify(reference));
+                } else if (outcome === "valid") {
+                    assert.throws(() => resolveVersion(reference), /Cannot resolve module:/, reference);
+                }
+            }
+        }
+    }
+});
+
+test("both repository resolvers preserve stable selection and validate only selected generations", async t => {
+    // Include exclusive upper bounds and adjacent versions above JavaScript's safe integer precision.
+    const versions = ["0.0.3", "0.0.4", "0.2.3", "0.2.9", "0.3.0", "1.2.2", "1.2.3", "1.2.9", "1.3.0", "2.0.0",
+        "9007199254740992.0.0", "9007199254740993.0.0", "9007199254740993.0.1", "9007199254740994.0.0-beta.1",
+        "9007199254740995.0.0+build.1"];
+    const modules = { x: Object.fromEntries(versions.map(version => [version, entry("x", version)])),
+        unused: { "1.0.0": entry("unused", "1.0.0", { dependencies: { missing: "module:missing:*" } }) } };
+    const catalog = repository(modules).get(repositoryUrl);
+    t.mock.method(globalThis, "fetch", async () => Response.json(catalog));
+    for (const load of [loadHostRepositories, loadRepositories]) {
+        const { resolveVersion } = await load([repositoryUrl], origin);
+        for (const [requirement, expected] of [
+            ["1.2.3", "1.2.3"], ["~1.2.3", "1.2.9"], ["^1.2.3", "1.3.0"], ["^0.2.3", "0.2.9"],
+            ["^0.0.3", "0.0.3"], ["^9007199254740992.0.0", "9007199254740992.0.0"],
+            ["^9007199254740993.0.0", "9007199254740993.0.1"], ["latest", "9007199254740993.0.1"]
+        ]) {
+            assert.equal(resolveVersion(`module:x:${requirement}`).version, expected, requirement);
+        }
+        for (const requirement of ["~1.2.10", "^0.0.2", "^1.3.1"]) {
+            assert.throws(() => resolveVersion(`module:x:${requirement}`), /Cannot resolve module:/, requirement);
+        }
+        assert.throws(() => resolveVersion("module:unused:latest"), /Invalid version requirement in dependency 'missing' of unused@1\.0\.0/);
     }
 });
 
@@ -487,6 +537,20 @@ test("both repository parsers enforce the same generation and published-artifact
         assert.throws(() => parse("app", version, { baseUrl: generation.baseUrl, dependencies: {}, published: {} },
             repositoryUrl, 0), /Regenerate the repository/);
         assert.throws(() => parse("app", version, { ...generation, url: "index.json" }, repositoryUrl, 0), /Regenerate the repository/);
+
+        // Validate identical dependency syntax and ID agreement for both publication modes.
+        for (const publication of [generation, { baseUrl: `app/${version}.dev/`, files: [fileEntry("/index.json", null)] }]) {
+            for (const [id, reference, outcome] of dependencyRequirements) {
+                const dependencies = { first: "module:first:latest", [id]: reference };
+                const read = () => parse("app", version, { ...publication, dependencies }, repositoryUrl, 0);
+                if (outcome === "valid") {
+                    assert.deepEqual(Object.entries(read().dependencies), Object.entries(dependencies));
+                } else {
+                    assert.throws(read, error => error.message.includes(`dependency '${id}' of app@${version}`) &&
+                        error.message.includes(JSON.stringify(reference)), JSON.stringify(dependencies));
+                }
+            }
+        }
     }
 });
 
@@ -1193,6 +1257,7 @@ test("safe mode presents required runtime initialization failures and preserves 
 
 test("malformed or inaccessible storage cannot prevent root startup", async () => {
     for (const raw of ["{", "null", '{"modules":"module:extra:1.0.0"}', '{"modules":["module:extra:latest"]}',
+        '{"modules":["module:extra:^1.0.0"]}', '{"modules":["module:extra:~1.0.0"]}',
         '{"modules":["module:extra:1.0.0","module:extra:2.0.0"]}', '{"modules":["module:xshell:0.9.0"]}', '{"modules":["module:app:1.0.0"]}']) {
         const storage = new Map([[selectionKey, raw]]);
         const { config, errors } = await start(application(), { storage });

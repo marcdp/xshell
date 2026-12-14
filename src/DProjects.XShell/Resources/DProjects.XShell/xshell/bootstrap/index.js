@@ -69,13 +69,21 @@ function showStartupNotice(safeMode, rolledBack) {
 
 
 // repositories
-const moduleIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-const stableVersionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const moduleIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\s\S])/;
+const stableVersionPattern = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?![\s\S])/;
 const generationHashPattern = /^[0-9a-f]{64}(?![\s\S])/;
-function parseModuleReference(reference) {
-    // Parse the reference shape shared by repository resolution and module selection.
-    const match = typeof reference === "string" && /^module:([^:]+):(.+)$/.exec(reference);
-    if (!match || !moduleIdPattern.test(match[1])) throw new Error(`Invalid module reference: ${reference}`);
+function isValidRequirement(requirement) {
+    // Validate the selector before consulting any catalog versions.
+    if (requirement === "latest") return true;
+    const version = requirement[0] === "^" || requirement[0] === "~" ? requirement.slice(1) : requirement;
+    return stableVersionPattern.test(version);
+}
+
+function parseModuleReference(reference, context = "module reference") {
+    // Require a complete reference with a canonical ID and supported selector.
+    const match = typeof reference === "string" && /^module:([^:]+):([^:]*)(?![\s\S])/.exec(reference);
+    if (!match || !moduleIdPattern.test(match[1])) throw new Error(`Invalid ${context}: ${JSON.stringify(reference)}`);
+    if (!isValidRequirement(match[2])) throw new Error(`Invalid version requirement in ${context}: ${JSON.stringify(reference)}`);
     return { id: match[1], version: match[2] };
 }
 
@@ -93,7 +101,6 @@ function matches(version, requirement) {
     if (requirement === "latest") return true;
     if (stableVersionPattern.test(requirement)) return version === requirement;
     const operator = requirement[0], base = requirement.slice(1);
-    if (!["^", "~"].includes(operator) || !stableVersionPattern.test(base)) throw new Error(`Invalid version requirement: ${requirement}`);
     const v = version.split(".").map(BigInt), b = base.split(".").map(BigInt);
     if (compareVersions(version, base) < 0) return false;
     if (operator === "~") return v[0] === b[0] && v[1] === b[1];
@@ -185,6 +192,13 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
     if (!files.has("/index.json")) throw new Error(`The file inventory must list /index.json: ${context}`);
     if (hash === "dev" ? files.has("/module.zip") : !files.has("/module.zip")) {
         throw new Error(`Invalid ZIP publication: ${context}. Only Production generations list /module.zip.`);
+    }
+    // Validate dependency declarations on this generation before returning the selection.
+    for (const [id, reference] of Object.entries(entry.dependencies)) {
+        const dependency = `dependency '${id}' of ${context}`;
+        if (parseModuleReference(reference, dependency).id !== id) {
+            throw new Error(`Invalid ${dependency}: ${JSON.stringify(reference)}. The reference must name the dependency module.`);
+        }
     }
     return { name, version, hash, baseUrl, repositoryPosition, dependencies: entry.dependencies, files };
 }

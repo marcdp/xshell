@@ -48,8 +48,11 @@ cannot change the engine a resource was compiled for.
 The browser resolves those index dependencies recursively. A dependency key is the expected module id and its value is a
 `module:<id>:<requirement>` reference.
 
-The browser supports exact stable versions, `latest`, and fully specified caret or tilde requirements. The C# builder accepts a wider semantic
-version grammar for module index versions, including prerelease and build metadata, but the browser selector only selects plain stable
+Pack, Development catalog generation, Production catalog processing, and browser Bootstrap accept exact stable versions, `latest`, and
+fully specified caret or tilde requirements such as `^1.2.3` or `~1.2.3`. Numeric components use ASCII decimal digits with no leading zeros,
+except for `0`. The entire reference must match, without whitespace. Producers reject unsupported expressions before publishing a catalog.
+
+A module's own published version can include semantic version prerelease and build metadata. Browser resolution selects only stable
 `major.minor.patch` version keys.
 
 Pack identifies module sources by the declared document type and the owning directory context. Bootstrap generates `configUrl` from the selected repository generation.

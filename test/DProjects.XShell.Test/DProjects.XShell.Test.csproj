@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\DProjects.XShell\DProjects.XShell.csproj" />
+    <None Include="..\DProjects.XShell.Client.Test\fixtures\dependency-requirements.json" Link="dependency-requirements.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
