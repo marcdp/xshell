@@ -285,7 +285,8 @@ internal principal server-side. Token issuance, refresh, and HTTP request authen
 ### Example exchanges
 
 These sequences show protocol values as JSON. In both examples, server code receives an authenticated principal when the final response succeeds.
-The HTTP projection exposes the status and optional public fields. HTTP credential delivery and client UI remain future integrations.
+The HTTP projection exposes the status and optional public fields, including tokens after successful issuance. Client presentation remains
+a future integration.
 
 For the built-in password provider, an empty request `{}` or an empty input object `{"data":{}}` receives this challenge:
 
@@ -354,14 +355,15 @@ and leaves interaction types, credential interpretation, and transaction state t
 | --- | --- |
 | `GET /providers` | Ordered array of `{ "id", "label", "description" }` metadata. Discovery does not activate providers. |
 | `POST /providers/{id}` | A generic interaction with the exact, case-sensitive provider ID. Submit a UTF-8 JSON object containing optional string `transaction` and optional object `data`. Send `{}` to begin. |
+| `POST /refresh` | Renew credentials with a UTF-8 JSON object containing one opaque `refreshToken` string. |
 | `GET /openapi.json` | OpenAPI 3.0 document, available when `openApi: true`. Paths are relative to the endpoint mount. |
 
-Discovery and exchanges allow anonymous access over HTTPS. The endpoint uses the effective request scheme after trusted-proxy processing and
+Discovery, exchanges and renewal allow anonymous access over HTTPS. The endpoint uses the effective request scheme after trusted-proxy processing and
 rejects HTTP requests without redirecting them. A configured endpoint `authorization` policy protects the OpenAPI document. When exposure is
 enabled without a policy, the document can be public. Separately configured middleware and host security still apply to their normal scopes.
 See [declarative endpoint hosting](../10-architecture/40-hosting.md#declarative-endpoints).
 
-The public exchange response contains `status` and may include `transaction`, `message`, `challenge`, or object-valued `data`. A challenge has
+The public exchange response contains `status` and may include `transaction`, `message`, `challenge`, object-valued `data`, or `tokens`. A challenge has
 a string `type`, optional JSON Schema object or boolean `schema`, and optional `data` of any JSON type. Absent properties are omitted. Send a
 continuation reference back unchanged. The OpenAPI document describes this envelope, and each dynamic schema describes the interaction requested
 by the selected provider.
@@ -379,13 +381,14 @@ by the selected provider.
 
 `options.maxRequestBodyBytes` defaults to 65,536 bytes and accepts 1 through 1,048,576 bytes. The limit covers declared and streamed bodies.
 JSON nesting is capped at 32 levels. `application/json` and media types with the `+json` suffix are supported, with UTF-8 as the default encoding.
-Malformed and oversized requests never reach the provider. Each mount admits up to eight concurrent exchanges, with a burst of 32 POST requests
-and 16 admissions replenished each second. Excess requests are rejected immediately. These limits apply per mount and host process, in addition
-to the shared password verification budget. Configure upstream controls for deployment-wide abuse protection.
+Malformed and oversized requests are rejected before invoking a provider or issuer. Each mount shares a limit of eight concurrent operations
+between exchanges and renewal, with a burst of 32 POST requests and 16 admissions replenished each second. A slot covers the full operation,
+including issuance or renewal. Excess requests are rejected immediately. These limits apply per mount and host process, alongside the
+independent password verification budget. Configure upstream controls for deployment-wide abuse protection.
 
-Discovery and exchange responses use `Cache-Control: no-store`, including errors. Avoid logging request bodies, passwords, transaction contents,
-or internal claims. Unexpected failures return an empty error response. A successful exchange confirms the provider verified the caller for that
-exchange. The endpoint issues no credentials or cookies, creates no reusable session, and leaves the HTTP principal unchanged.
+All three operations send `Cache-Control: no-store`, including errors. Embedding hosts and reverse proxies must exclude login and refresh
+request and response bodies from logs. Send credentials in the documented envelopes over HTTPS and keep them out of URLs. Unexpected failures
+return an empty error response. The endpoint does not serialize the server-side result or create a cookie or HTTP session.
 
 At the `/api/login` mount in the [example configuration](#username-and-password), discovery returns:
 
@@ -401,7 +404,7 @@ Cache-Control: no-store
 ```
 
 An initial `POST /api/login/providers/local` with `{}` returns the [password form challenge](#example-exchanges). Submitting valid credentials
-to the same route returns:
+to the same route returns the following when no Token Issuer is configured.
 
 ```http
 POST /api/login/providers/local HTTP/1.1
@@ -416,6 +419,135 @@ Cache-Control: no-store
 
 {"status":"success"}
 ```
+
+When a Token Issuer is configured, only a successful provider result triggers `ITokenIssuer.IssueAsync` in the current request scope. The response
+adds `tokens` beside `status`. Access-only issuance omits `refresh`. A failed issuer activation or issuance returns an empty HTTP 500 response.
+
+```json
+{
+    "status": "success",
+    "tokens": {
+        "access": { "value": "...", "expiresAt": "2026-12-14T20:30:00Z" },
+        "refresh": { "value": "...", "expiresAt": "2026-12-21T20:15:00Z" }
+    }
+}
+```
+
+### HTTP refresh
+
+Send `{"refreshToken":"..."}` in a POST to `/refresh` relative to the mount. The envelope requires exactly one nonblank string, with no
+additional or duplicate properties. The opaque value passes unchanged to `ITokenIssuer.RefreshAsync`. No provider ID, password or access
+token is needed. A Token Issuer can renew credentials even when discovery lists no providers.
+
+```json
+{
+    "tokens": {
+        "access": { "value": "...", "expiresAt": "2026-12-14T20:45:00Z" },
+        "refresh": { "value": "...", "expiresAt": "2026-12-21T20:15:00Z" }
+    }
+}
+```
+
+Both operations return the same token format. Each credential has an opaque `value` and a UTC ISO 8601 `expiresAt`. Renewal returns the issuer's
+complete current set. The built-in stateless issuer returns the original refresh credential and caps the new access expiration at its absolute
+deadline. Clients should use the returned set, since a different issuer can return a replacement or omit `refresh`.
+[Stateless refresh credentials](#stateless-refresh-credentials)
+
+| HTTP status | Meaning |
+| --- | --- |
+| `200` | The credentials were renewed. |
+| `400` | Malformed JSON or an invalid request envelope. |
+| `401` | The issuer rejected the credential or does not support renewal. The response carries no authentication challenge or rejection details. |
+| `403` | HTTPS is required. |
+| `404` | No Token Issuer is configured. |
+| `413` | The declared or streamed body exceeds the allowed size. |
+| `415` | The request requires a JSON media type and UTF-8 encoding. |
+| `429` | The shared admission limit has been reached. |
+| `500` | An unexpected internal failure. |
+
+### Complete local HTTP configuration
+
+Provision two independent ES256 key pairs with [`generate-key`](90-commands.md#server-cli-key-generation) and a password verifier with
+[`hash-password`](#username-and-password). Set the environment values referenced below from those outputs. Only the access public key is
+needed at a separate verifying host. This example hosts both sides and protects the `MeEndpoint` with the named JWT Bearer scheme.
+
+```jsonc
+{
+    "auth": {
+        "identityStore": {
+            "handler": "DProjects.XShell.Services.Auth.IdentityStore.JsonIdentityStoreRegistrar",
+            "options": {
+                "issuer": "https://auth.example",
+                "identities": {
+                    "test-user": {
+                        "enabled": true,
+                        "claims": [{ "type": "role", "value": "member" }],
+                        "credentials": { "password": { "hash": "${env:TEST_USER_PASSWORD_HASH}" } }
+                    }
+                }
+            }
+        },
+        "login": {
+            "providers": {
+                "local": {
+                    "label": "Username and password",
+                    "description": "Sign in using your local account",
+                    "handler": "DProjects.XShell.Services.Auth.Login.PasswordLoginProviderRegistrar",
+                    "options": {}
+                }
+            },
+            "tokenIssuer": {
+                "handler": "DProjects.XShell.Services.Auth.Tokens.JwtTokenIssuerRegistrar",
+                "options": {
+                    "issuer": "https://auth.example",
+                    "audience": "xshell-api",
+                    "signing": {
+                        "algorithm": "ES256",
+                        "keyId": "access-2026",
+                        "privateKeyPem": "${env:XSHELL_ACCESS_PRIVATE_KEY}"
+                    },
+                    "refresh": {
+                        "audience": "xshell-refresh",
+                        "signing": {
+                            "algorithm": "ES256",
+                            "keyId": "refresh-2026",
+                            "privateKeyPem": "${env:XSHELL_REFRESH_PRIVATE_KEY}"
+                        }
+                    }
+                }
+            }
+        },
+        "authentication": {
+            "schemes": {
+                "local-jwt": {
+                    "handler": "DProjects.XShell.Services.Auth.Authentication.JwtBearerAuthentication",
+                    "options": {
+                        "issuer": "https://auth.example",
+                        "audience": "xshell-api",
+                        "verification": {
+                            "algorithm": "ES256",
+                            "keyId": "access-2026",
+                            "publicKeyPem": "${env:XSHELL_ACCESS_PUBLIC_KEY}"
+                        }
+                    }
+                }
+            }
+        },
+        "authorization": {
+            "policies": {
+                "member": { "schemes": ["local-jwt"], "roles": ["member"] }
+            }
+        }
+    },
+    "endpoints": [
+        { "path": "/api/login", "handler": "DProjects.XShell.Endpoints.LoginEndpoint", "openApi": true, "options": { "maxRequestBodyBytes": 65536 } },
+        { "path": "/api/me", "handler": "DProjects.XShell.Endpoints.MeEndpoint", "authorization": "member" }
+    ]
+}
+```
+
+After login, send the access credential as `Authorization: Bearer <access value>` to `GET /api/me`. Send only the refresh credential
+in the JSON body to `POST /api/login/refresh`. Client login services and Vault integration remain future work.
 
 ## Token Issuer
 
@@ -458,7 +590,7 @@ or credential. Invalid, expired, or ineligible refresh credentials return `null`
 
 For example, after a trusted successful exchange, call
 `await scope.ServiceProvider.GetRequiredService<ITokenIssuer>().IssueAsync(result, cancellationToken)`.
-`LoginEndpoint` continues to project the interactive exchange without invoking the issuer.
+The [Login HTTP endpoint](#login-http-endpoint) uses the same service contract from the request scope.
 
 ### Built-in JWT Token Issuer
 
@@ -513,8 +645,8 @@ disposes one imported signing key, and serializes access to it across issuer sco
 of replacement keys and key IDs.
 
 With the access-only configuration above, `IssueAsync` returns an access-only `TokenResult` and `RefreshAsync` returns `null`.
-`LoginEndpoint` still reports successful interactive authentication without delivering reusable credentials. The built-in issuer exposes
-programmatic issuance and renewal. OAuth 2.0 and OpenID Connect authorization-server functions are outside its scope.
+The HTTP endpoint delivers the access token after successful login and responds to renewal with HTTP 401.
+OAuth 2.0 and OpenID Connect authorization-server functions are outside this issuer's scope.
 
 ### Provision signing and verification keys
 
@@ -613,24 +745,6 @@ trusted. Reissuing an access token leaves the refresh credential valid. The buil
 replay detection, individual session revocation or server-side logout. Password changes alone do not invalidate existing refresh
 credentials. Previously issued access tokens continue to follow their own expiration and request validation policies. The shared
 `ITokenIssuer` contract stays independent of token encoding and session persistence.
-
-### Proposed HTTP credential lifecycle
-
-A later phase will deliver credentials in the following success representation. An access-only result omits the `refresh` object.
-
-```json
-{
-    "status": "success",
-    "tokens": {
-        "access": { "value": "...", "expiresAt": "2026-12-14T18:30:00Z" },
-        "refresh": { "value": "...", "expiresAt": "2026-12-21T18:30:00Z" }
-    }
-}
-```
-
-The proposed HTTP refresh operation will invoke the programmatic renewal contract. Credential delivery through `LoginEndpoint`,
-the HTTP refresh route, and client credential handling remain future integrations.
-[ADR-0015](../60-adr/0015-server-auth-subsystem.md#proposed-credential-lifecycle)
 
 ## API keys
 

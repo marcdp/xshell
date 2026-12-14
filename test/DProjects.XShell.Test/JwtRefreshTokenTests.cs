@@ -21,7 +21,7 @@ namespace DProjects.XShell.Test {
 
         // methods
         [Fact]
-        public async Task JwtRefreshCredentialsRenewAccessAcrossHostRestartWithoutHttpTokenDelivery() {
+        public async Task JwtLoginAndRefreshWorkOverHttpAcrossAnIssuerRestart() {
             // Exercise inline access PEM and environment-based refresh PEM with an ordinary password login.
             using var accessKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             using var refreshKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -51,28 +51,25 @@ namespace DProjects.XShell.Test {
             await using (var app = builder.Build()) {
                 app.UseXShell();
                 await app.StartAsync(cancellationToken);
-                using var scope = app.Services.CreateScope();
-                var services = scope.ServiceProvider;
-                var login = await services.GetRequiredService<LoginProviders>().Get("local")!
-                    .RequestAsync(PasswordLoginRequest(LoginSubject, LoginPassword), cancellationToken);
-                Assert.Equal(LoginStatus.Success, login.Status);
-                issued = await services.GetRequiredService<ITokenIssuer>().IssueAsync(login.Result!, cancellationToken);
-                ownedAccess = services.GetRequiredService<JwtTokenIssuer.SigningKey>();
-                ownedRefresh = services.GetRequiredKeyedService<JwtTokenIssuer.SigningKey>(RefreshType);
+                ownedAccess = app.Services.GetRequiredService<JwtTokenIssuer.SigningKey>();
+                ownedRefresh = app.Services.GetRequiredKeyedService<JwtTokenIssuer.SigningKey>(RefreshType);
                 Assert.NotSame(ownedAccess, ownedRefresh);
 
-                // Refresh configuration alone does not publish credentials or a refresh API.
+                // Discover the built-in provider, obtain a form challenge, and exchange credentials over HTTPS.
                 using var client = Client(app);
+                using var discovery = await Send(client, "/login/providers");
+                using var catalog = await ReadLoginJson(discovery);
+                Assert.Equal("local", Assert.Single(catalog.RootElement.EnumerateArray()).GetProperty("id").GetString());
+                using var initial = await LoginPostAsync(client, "/login/providers/local", "{}");
+                using var challenge = await ReadLoginJson(initial);
+                Assert.Equal("form", challenge.RootElement.GetProperty("challenge").GetProperty("type").GetString());
+                Assert.False(challenge.RootElement.TryGetProperty("tokens", out _));
                 using var response = await LoginPostAsync(client, "/login/providers/local",
                     JsonSerializer.Serialize(new { data = new { username = LoginSubject, password = LoginPassword } }));
-                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-                Assert.Equal("""{"status":"success"}""", await response.Content.ReadAsStringAsync(cancellationToken));
-                using var refreshResponse = await LoginPostAsync(client, "/login/refresh", "{}");
-                Assert.Equal(HttpStatusCode.NotFound, refreshResponse.StatusCode);
-                using var documentResponse = await Send(client, "/login/openapi.json");
-                Assert.Equal(HttpStatusCode.OK, documentResponse.StatusCode);
-                using var document = JsonDocument.Parse(await documentResponse.Content.ReadAsStringAsync(cancellationToken));
-                Assert.DoesNotContain(document.RootElement.GetProperty("paths").EnumerateObject(), path => path.Name.Contains("refresh", StringComparison.Ordinal));
+                using var login = await ReadLoginJson(response);
+                Assert.Equal("success", login.RootElement.GetProperty("status").GetString());
+                var tokens = login.RootElement.GetProperty("tokens");
+                issued = new TokenResult(ReadJwtHttpToken(tokens.GetProperty("access")), ReadJwtHttpToken(tokens.GetProperty("refresh")));
             }
             Assert.Throws<ObjectDisposedException>(() => ownedAccess.ExportPublicKey());
             Assert.Throws<ObjectDisposedException>(() => ownedRefresh.ExportPublicKey());
@@ -94,33 +91,38 @@ namespace DProjects.XShell.Test {
             Assert.Equal(new[] { "aud", "exp", "iat", "iss", "jti", "nbf", "sub" }, refreshJwt.Payload.Keys.Order());
             Assert.Equal(start.AddMinutes(15), issued.Access.ExpiresAt);
 
-            // A fresh issuer host with matching keys may renew without providers, a password or a previous access token.
-            var restarted = CreateBuilder();
-            clock.UtcNow = start.AddSeconds(2);
-            restarted.Services.AddSingleton<TimeProvider>(clock);
-            restarted.AddXShell(new ServerConfiguration { Auth = new() { IdentityStore = PasswordLoginStore(),
-                Login = new() { TokenIssuer = JwtIssuerDeclaration(accessPem, refresh: RefreshDeclaration(refreshPem)) } } });
-            await using var renewedApp = restarted.Build();
-            renewedApp.UseXShell();
-            using var renewedScope = renewedApp.Services.CreateScope();
-            Assert.Empty(renewedScope.ServiceProvider.GetRequiredService<LoginProviders>().Providers);
-            var renewed = Assert.IsType<TokenResult>(await renewedScope.ServiceProvider.GetRequiredService<ITokenIssuer>().RefreshAsync(refresh.Value, cancellationToken));
-            Assert.Equal(refresh.Value, renewed.Refresh?.Value);
-            Assert.Equal(refresh.ExpiresAt, renewed.Refresh?.ExpiresAt);
-            Assert.NotEqual(issued.Access.Value, renewed.Access.Value);
-            Assert.Equal(start.AddSeconds(2).AddMinutes(15), renewed.Access.ExpiresAt);
-
-            // A separate HTTPS validator accepts both access tokens and rejects the refresh credential.
+            // A separate HTTPS validator accepts the initial access token and rejects the refresh credential.
             await using var validatingApp = await StartLocalJwtValidator(accessKey.ExportSubjectPublicKeyInfoPem());
             Assert.Null(validatingApp.Services.GetService<ITokenIssuer>());
             Assert.Null(validatingApp.Services.GetService<IIdentityStore>());
             using var validator = Client(validatingApp);
-            foreach (var value in new[] { issued.Access.Value, renewed.Access.Value }) {
-                using var response = await Send(validator, "/jwt", "Authorization", "Bearer " + value);
-                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            }
+            using var originalAccepted = await Send(validator, "/jwt", "Authorization", "Bearer " + issued.Access.Value);
+            Assert.Equal(HttpStatusCode.OK, originalAccepted.StatusCode);
             using var rejected = await Send(validator, "/jwt", "Authorization", "Bearer " + refresh.Value);
             Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+
+            // A fresh issuer host with matching keys renews through HTTP without providers, a password or a previous access token.
+            var restarted = CreateBuilder();
+            clock.UtcNow = start.AddSeconds(2);
+            restarted.Services.AddSingleton<TimeProvider>(clock);
+            restarted.AddXShell(new ServerConfiguration { Auth = new() { IdentityStore = PasswordLoginStore(),
+                Login = new() { TokenIssuer = JwtIssuerDeclaration(accessPem, refresh: RefreshDeclaration(refreshPem)) } }, Endpoints = [LoginMount("/login")] });
+            await using var renewedApp = restarted.Build();
+            renewedApp.UseXShell();
+            await renewedApp.StartAsync(cancellationToken);
+            using var renewedClient = Client(renewedApp);
+            using var renewal = await LoginPostAsync(renewedClient, "/login/refresh", JsonSerializer.Serialize(new { refreshToken = refresh.Value }));
+            using var renewedDocument = await ReadLoginJson(renewal);
+            Assert.Equal("tokens", Assert.Single(renewedDocument.RootElement.EnumerateObject()).Name);
+            var renewed = renewedDocument.RootElement.GetProperty("tokens");
+            var renewedAccess = ReadJwtHttpToken(renewed.GetProperty("access"));
+            var originalRefresh = ReadJwtHttpToken(renewed.GetProperty("refresh"));
+            Assert.Equal(refresh.Value, originalRefresh.Value);
+            Assert.Equal(refresh.ExpiresAt, originalRefresh.ExpiresAt);
+            Assert.NotEqual(issued.Access.Value, renewedAccess.Value);
+            Assert.Equal(start.AddSeconds(2).AddMinutes(15), renewedAccess.ExpiresAt);
+            using var renewedAccepted = await Send(validator, "/jwt", "Authorization", "Bearer " + renewedAccess.Value);
+            Assert.Equal(HttpStatusCode.OK, renewedAccepted.StatusCode);
         }
         [Fact]
         public async Task JwtRefreshRevalidatesIdentityAndKeepsTheOriginalAbsoluteDeadline() {
@@ -272,6 +274,10 @@ namespace DProjects.XShell.Test {
         }
 
         // methods private
+        private static Token ReadJwtHttpToken(JsonElement token) {
+            // Read the generic wire contract before checking the JWT-specific payload in the issuer tests.
+            return new Token(token.GetProperty("value").GetString()!, token.GetProperty("expiresAt").GetDateTimeOffset());
+        }
         private static Dictionary<string, object> RefreshDeclaration(string pem, string? lifetime = null, string audience = RefreshAudience,
             string keyId = RefreshKeyId, string algorithm = "ES256") {
             // Keep private material in ephemeral test declarations and allow the native default lifetime.

@@ -227,9 +227,14 @@ can run on separate hosts. Keep signing keys in private deployment secrets and c
 [JWT issuer configuration](../30-subsystems/65-server-authentication.md#built-in-jwt-token-issuer)
 [JWT Bearer trust configuration](../30-subsystems/65-server-authentication.md#jwt-bearer)
 
-To enable programmatic stateless renewal, give the issuer's optional `refresh` settings a distinct audience, key ID and private P-256 key.
+To enable stateless renewal, give the issuer's optional `refresh` settings a distinct audience, key ID and private P-256 key.
 Renewal preserves the original absolute expiration. Request authentication uses the access public key even on hosts that validate renewed
 access tokens. [Stateless refresh configuration](../30-subsystems/65-server-authentication.md#stateless-refresh-credentials)
+
+Mount `LoginEndpoint` to expose anonymous HTTPS provider discovery, interactive login, and `POST /refresh`. Successful login delivers tokens
+when a Token Issuer is configured. The two POST operations share the mount's body and admission limits, and responses use `no-store`. Keep
+credential payloads out of host and proxy logs. An endpoint authorization policy still protects the optional OpenAPI document, and existing
+middleware authorization applies independently. [Complete HTTP configuration](../30-subsystems/65-server-authentication.md#complete-local-http-configuration)
 
 ```jsonc
 {

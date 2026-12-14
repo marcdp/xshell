@@ -80,7 +80,16 @@ namespace DProjects.XShell.Endpoints {
             app.Use((HttpContext context, RequestDelegate next) => {
                 if (context.GetEndpoint()?.Metadata.GetMetadata<ProtectedEndpoint>() != null) {
                     context.Response.OnStarting(() => {
-                        context.Response.Headers.CacheControl = "private, no-store";
+                        // Enforce the protected route policy without discarding stricter directives set by the host.
+                        var headers = context.Response.GetTypedHeaders();
+                        if (headers.CacheControl is not { } cache) {
+                            context.Response.Headers.CacheControl = "private, no-store";
+                        } else if (cache.Public || !cache.Private || !cache.NoStore) {
+                            cache.Public = false;
+                            cache.Private = true;
+                            cache.NoStore = true;
+                            headers.CacheControl = cache;
+                        }
                         return Task.CompletedTask;
                     });
                 }

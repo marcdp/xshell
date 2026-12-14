@@ -6,6 +6,7 @@ using DProjects.XShell.Configuration;
 using DProjects.XShell.Endpoints;
 using DProjects.XShell.Services.Auth.Authentication;
 using DProjects.XShell.Services.Auth.Login;
+using DProjects.XShell.Services.Auth.Tokens;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -103,6 +104,8 @@ namespace DProjects.XShell.Test {
                 AssertLoginHttpStatus(discovery, HttpStatusCode.OK);
                 using var missing = await LoginPostAsync(client, "/sign-in/providers/none", "{}");
                 AssertLoginHttpStatus(missing, HttpStatusCode.NotFound);
+                using var refresh = await LoginPostAsync(client, "/sign-in/refresh", """{"refreshToken":"unavailable"}""");
+                AssertLoginHttpStatus(refresh, HttpStatusCode.NotFound);
             }
             using var document = await Send(client, "/sign-in/openapi.json");
             Assert.Equal(HttpStatusCode.NotFound, document.StatusCode);
@@ -143,7 +146,7 @@ namespace DProjects.XShell.Test {
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public async Task LoginEndpointConfirmsPasswordAuthenticationWithoutCreatingHttpCredentials(bool configureIssuer) {
+        public async Task LoginEndpointConfirmsPasswordAuthenticationWithoutEstablishingASession(bool configureIssuer) {
             // Invoke the built-in provider without an HTTP scheme and observe the request principal after dispatch.
             const string path = "/api/login/providers/local";
             var builder = CreateBuilder();
@@ -172,6 +175,7 @@ namespace DProjects.XShell.Test {
             using var challenge = await ReadLoginJson(start);
             AssertLoginHttpStatus(start, HttpStatusCode.OK);
             Assert.True(start.Headers.CacheControl?.Private);
+            Assert.Equal(TimeSpan.Zero, start.Headers.CacheControl?.MaxAge);
             Assert.Equal(new[] { "status", "challenge" }, challenge.RootElement.EnumerateObject().Select(property => property.Name));
             Assert.Equal("challenge", challenge.RootElement.GetProperty("status").GetString());
             var form = challenge.RootElement.GetProperty("challenge");
@@ -184,15 +188,24 @@ namespace DProjects.XShell.Test {
             AssertLoginHttpStatus(failure, HttpStatusCode.OK);
             Assert.Equal("""{"status":"failure","message":"Sign-in failed."}""", await failure.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
             Assert.Empty(failure.Headers.WwwAuthenticate);
+            Assert.Equal(0, issuer.Issued);
             var successInput = JsonSerializer.Serialize(new { data = new { username = LoginSubject, password = LoginPassword } });
             using var success = await LoginPostAsync(client, path, successInput);
             AssertLoginHttpStatus(success, HttpStatusCode.OK);
-            Assert.Equal("""{"status":"success"}""", await success.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            using var payload = await ReadLoginJson(success);
+            if (configureIssuer) {
+                var tokens = payload.RootElement.GetProperty("tokens");
+                Assert.Equal($"fixture:{LoginSubject}", tokens.GetProperty("access").GetProperty("value").GetString());
+                Assert.Equal("fixture-refresh", tokens.GetProperty("refresh").GetProperty("value").GetString());
+                Assert.Equal(new[] { "status", "tokens" }, payload.RootElement.EnumerateObject().Select(property => property.Name));
+            } else {
+                Assert.Equal("""{"status":"success"}""", payload.RootElement.GetRawText());
+            }
             Assert.False(success.Headers.Contains("Set-Cookie"));
             Assert.Empty(success.Headers.WwwAuthenticate);
             Assert.False(authenticated);
-            Assert.Equal(configureIssuer ? 1 : 0, issuer.Created);
-            Assert.Equal(0, issuer.Issued);
+            Assert.Equal(configureIssuer ? 2 : 0, issuer.Created);
+            Assert.Equal(configureIssuer ? 1 : 0, issuer.Issued);
 
             using var unknown = await LoginPostAsync(client, "/api/login/providers/unknown", "{}");
             using var wrongCase = await LoginPostAsync(client, "/api/login/providers/Local", "{}");
@@ -293,6 +306,7 @@ namespace DProjects.XShell.Test {
             var builder = CreateBuilder();
             var probe = new HttpLoginProbe();
             builder.Services.AddSingleton(probe);
+            AddHttpCredentialIssuer(builder, new() { Refresh = (_, _, _) => ValueTask.FromResult<TokenResult?>(new(CreateHttpToken("renewed"))) });
             builder.AddXShell(new ServerConfiguration {
                 Server = new() { TrustedProxies = ["192.0.2.10"] }, Auth = HttpLoginAuth(), Endpoints = [LoginMount("/login")]
             });
@@ -316,6 +330,15 @@ namespace DProjects.XShell.Test {
                     AssertLoginHttpStatus(response, expected);
                     Assert.Null(response.Headers.Location);
                 }
+                using var renewal = new HttpRequestMessage(HttpMethod.Post, "http://localhost/login/refresh") {
+                    Content = new StringContent("""{"refreshToken":"opaque"}""", Encoding.UTF8, "application/json")
+                };
+                renewal.Headers.Add("X-Test-Peer", peer);
+                renewal.Headers.Add("X-Forwarded-For", "192.0.2.20");
+                renewal.Headers.Add("X-Forwarded-Proto", "https");
+                using var refreshed = await client.SendAsync(renewal, TestContext.Current.CancellationToken);
+                AssertLoginHttpStatus(refreshed, expected);
+                Assert.Null(refreshed.Headers.Location);
             }
             Assert.Equal(1, probe.Called);
         }
@@ -368,18 +391,29 @@ namespace DProjects.XShell.Test {
             });
             await using var app = builder.Build();
             app.UsePathBase("/edge");
+            app.Use((context, next) => {
+                context.Response.Headers.CacheControl = "private, no-cache, max-age=0";
+                return next(context);
+            });
             app.UseRouting();
             app.UseXShell();
             await app.StartAsync(TestContext.Current.CancellationToken);
             using var client = Client(app);
             using var discovery = await Send(client, "/edge/login/providers");
             using var submit = await LoginPostAsync(client, "/edge/login/providers/fixture", "{}");
+            using var renewal = await LoginPostAsync(client, "/edge/login/refresh", """{"refreshToken":"opaque"}""");
             AssertLoginHttpStatus(discovery, HttpStatusCode.OK);
             AssertLoginHttpStatus(submit, HttpStatusCode.OK);
+            AssertLoginHttpStatus(renewal, HttpStatusCode.NotFound);
+            Assert.True(renewal.Headers.CacheControl?.Private);
+            Assert.True(renewal.Headers.CacheControl?.NoCache);
+            Assert.Equal(TimeSpan.Zero, renewal.Headers.CacheControl?.MaxAge);
             using var denied = await Send(client, "/edge/login/openapi.json");
             using var gated = await LoginPostAsync(client, "/edge/gated/login/providers/fixture", "{}");
+            using var gatedRenewal = await LoginPostAsync(client, "/edge/gated/login/refresh", """{"refreshToken":"opaque"}""");
             Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
             Assert.Equal(HttpStatusCode.Unauthorized, gated.StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, gatedRenewal.StatusCode);
             Assert.True(gated.Headers.CacheControl?.NoStore);
             using var authorized = await Send(client, "/edge/login/openapi.json", "X-API-Key", WriterKey);
             using var anonymous = await Send(client, "/edge/public/openapi.json");
@@ -389,7 +423,7 @@ namespace DProjects.XShell.Test {
             // Verify the route-group metadata as well as native authorization behavior.
             var routes = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>();
             var group = routes.Where(route => route.RoutePattern.RawText!.StartsWith("/login/", StringComparison.Ordinal)).ToArray();
-            Assert.Equal(3, group.Length);
+            Assert.Equal(4, group.Length);
             foreach (var route in group) {
                 Assert.Equal("admins", route.Metadata.GetMetadata<IAuthorizeData>()?.Policy);
                 Assert.Equal(!route.RoutePattern.RawText!.EndsWith("/openapi.json", StringComparison.Ordinal), route.Metadata.GetMetadata<IAllowAnonymous>() != null);
@@ -400,7 +434,7 @@ namespace DProjects.XShell.Test {
             Assert.StartsWith("3.0.", spec.GetProperty("openapi").GetString());
             Assert.Equal("/edge/login", Assert.Single(spec.GetProperty("servers").EnumerateArray()).GetProperty("url").GetString());
             var paths = spec.GetProperty("paths");
-            Assert.Equal(2, paths.GetPropertyCount());
+            Assert.Equal(3, paths.GetPropertyCount());
             var get = paths.GetProperty("/providers").GetProperty("get");
             Assert.False(get.TryGetProperty("security", out _));
             var discoverySchema = GetLoginSchema(spec, get.GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema"));
@@ -422,13 +456,34 @@ namespace DProjects.XShell.Test {
             Assert.Equal(new[] { "200", "400", "403", "404", "413", "415", "429", "500" }, responses.EnumerateObject().Select(property => property.Name).Order());
             var response = responses.GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema");
             Assert.Equal("status", Assert.Single(response.GetProperty("required").EnumerateArray()).GetString());
+            Assert.Equal("tokens", Assert.Single(response.GetProperty("not").GetProperty("required").EnumerateArray()).GetString());
             var members = response.GetProperty("properties");
-            Assert.Equal(new[] { "challenge", "data", "message", "status", "transaction" }, members.EnumerateObject().Select(property => property.Name).Order());
+            Assert.Equal(new[] { "challenge", "data", "message", "status", "tokens", "transaction" }, members.EnumerateObject().Select(property => property.Name).Order());
             Assert.Equal(new[] { "challenge", "success", "failure" }, members.GetProperty("status").GetProperty("enum").EnumerateArray().Select(value => value.GetString()));
             var challenge = members.GetProperty("challenge").GetProperty("properties");
             Assert.Equal(new[] { "object", "boolean" }, challenge.GetProperty("schema").GetProperty("anyOf").EnumerateArray().Select(value => value.GetProperty("type").GetString()));
+
+            // Renewal publishes the shared credential schema and describes rejection without an auth challenge.
+            var refresh = paths.GetProperty("/refresh").GetProperty("post");
+            Assert.False(refresh.TryGetProperty("security", out _));
+            var refreshRequest = refresh.GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema");
+            Assert.Equal("refreshToken", Assert.Single(refreshRequest.GetProperty("required").EnumerateArray()).GetString());
+            Assert.Equal("string", refreshRequest.GetProperty("properties").GetProperty("refreshToken").GetProperty("type").GetString());
+            Assert.False(refreshRequest.GetProperty("additionalProperties").GetBoolean());
+            var refreshResponses = refresh.GetProperty("responses");
+            Assert.Equal(new[] { "200", "400", "401", "403", "404", "413", "415", "429", "500" },
+                refreshResponses.EnumerateObject().Select(property => property.Name).Order());
+            var renewalSchema = refreshResponses.GetProperty("200").GetProperty("content").GetProperty("application/json").GetProperty("schema");
+            Assert.Equal("tokens", Assert.Single(renewalSchema.GetProperty("required").EnumerateArray()).GetString());
+            var tokens = renewalSchema.GetProperty("properties").GetProperty("tokens");
+            Assert.True(JsonElement.DeepEquals(members.GetProperty("tokens").GetProperty("properties"), tokens.GetProperty("properties")));
+            Assert.Equal("access", Assert.Single(tokens.GetProperty("required").EnumerateArray()).GetString());
+            var access = tokens.GetProperty("properties").GetProperty("access");
+            Assert.Equal(new[] { "expiresAt", "value" }, access.GetProperty("required").EnumerateArray().Select(value => value.GetString()).Order());
+            Assert.Equal("date-time", access.GetProperty("properties").GetProperty("expiresAt").GetProperty("format").GetString());
             Assert.DoesNotContain("LoginResult", spec.GetRawText());
             Assert.DoesNotContain("ClaimsPrincipal", spec.GetRawText());
+            Assert.DoesNotContain("privateKeyPem", spec.GetRawText());
         }
         [Theory]
         [InlineData("""{"maxRequestBodyBytes":0}""")]

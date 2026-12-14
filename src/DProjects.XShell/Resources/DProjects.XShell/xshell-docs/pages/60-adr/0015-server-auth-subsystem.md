@@ -4,8 +4,8 @@
 
 Configuration consolidation, class-based authentication registration, and the optional JSON Identity Store with API key, HTTP Basic, and
 HTTP Message Signature integration are implemented. Login Provider registration, the shared interactive protocol, the built-in username/password
-provider, optional HTTPS exposure with OpenAPI, programmatic access-token issuance and stateless renewal, and explicit local JWT Bearer
-trust are implemented. HTTP credential delivery and renewal and client presentation remain proposed.
+provider, HTTPS credential delivery and renewal with OpenAPI, programmatic issuance and stateless renewal, and explicit local JWT Bearer
+trust are implemented. Client presentation and Vault integration remain proposed.
 
 ## Context
 
@@ -146,14 +146,18 @@ construction used by the store-backed HTTP schemes. The configured Login Provide
 
 ### HTTP login and OpenAPI
 
-`LoginEndpoint` is an optional ASP.NET Core endpoint declaration. Its anonymous `GET /providers` and `POST /providers/{id}` operations require
-HTTPS and use `LoginProviders` from the request scope. The native route group protects its optional `/openapi.json` with the configured policy.
-Separately configured middleware security applies to its own mount.
+`LoginEndpoint` is an optional ASP.NET Core endpoint declaration. Anonymous `GET /providers`, `POST /providers/{id}` and `POST /refresh`
+require HTTPS. The native route group protects its optional `/openapi.json` with the configured policy. Separately configured middleware
+security applies to its own mount.
 
-The HTTP adapter validates a bounded UTF-8 JSON envelope, limits concurrent exchanges and admissions per mount and process, and sets `no-store`
-on operation responses. Providers control their own challenges and transactions. All protocol outcomes use HTTP 200. Transport errors and
-unexpected failures use sanitized error responses. The OpenAPI document describes the public envelope, and each provider describes dynamic
-input with its challenge schema. Success confirms authentication for the exchange without issuing credentials or changing the HTTP principal.
+The HTTP adapter validates bounded UTF-8 JSON envelopes, shares concurrency and admission limits across both POST operations, and sets
+`no-store` on operation responses. Providers control their challenges and transactions. After a successful exchange, the optional
+request-scoped Token Issuer receives the authoritative server-side result. Success includes its nested credential set when issuance is
+configured. Issuer failures return sanitized HTTP 500 responses. Authentication outcomes continue to use HTTP 200.
+
+`POST /refresh` passes an opaque credential to the request-scoped issuer without invoking any Login Provider. Successful renewal returns the
+same token set shape as a login success, without the interactive status. Credential rejection returns HTTP 401 without a challenge. If no
+issuer is configured the route returns HTTP 404. The adapter creates no cookie or HTTP session and leaves the HTTP principal unchanged.
 [Login HTTP contract](../30-subsystems/65-server-authentication.md#login-http-endpoint)
 
 ### Programmatic credential issuance and renewal
@@ -178,7 +182,7 @@ and signing is serialized across scopes.
 
 The existing JWT Bearer registrar supports explicit trust with a separately configured ES256 public key, key ID, issuer and audience.
 It requires the access-token type and validates lifetime with zero clock skew. Discovery remains available as a separate trust mode. No
-issuer or Identity Store is required by the verifier. LoginEndpoint continues to confirm authentication for the exchange only.
+issuer or Identity Store is required by the verifier. The HTTP adapter depends on the token contracts independently of JWT configuration.
 [JWT issuer and trust configuration](../30-subsystems/65-server-authentication.md#built-in-jwt-token-issuer)
 
 ### Stateless refresh and absolute expiration
@@ -193,11 +197,7 @@ claims. Password changes alone do not invalidate refresh credentials. A stolen a
 key remain eligible and until its absolute expiration. Persistent sessions, rotation, replay detection and individual revocation remain
 deferred. [Stateless refresh configuration](../30-subsystems/65-server-authentication.md#stateless-refresh-credentials)
 
-### Proposed credential lifecycle
-
-The proposed login success response contains nested access and optional refresh objects, each with a value and expiration. A separate HTTP
-refresh operation validates its refresh credential without requiring an existing access token. Protected endpoints continue to use standard
-request authentication and authorization. [Proposed response](../30-subsystems/65-server-authentication.md#proposed-http-credential-lifecycle)
+### Proposed client credential lifecycle
 
 Client token handling belongs behind the Vault Connection and authenticated request boundary. Protect both credentials, renew on demand, coordinate concurrent renewals, and never retain the user's password for renewal. Vault unlock and remote login have independent lifetimes; renewal cannot bypass Vault locking or destination restrictions. Expired or rejected refresh sessions require reauthentication.
 
@@ -242,7 +242,8 @@ Membership administration, registration, account recovery, MFA, passkeys, federa
 9. Implemented ES256 access-token issuance and explicit JWT Bearer trust. Tests cover local identity revalidation, repeated claims,
    independent public-key verification, HTTPS, named authorization and preservation of the LoginEndpoint response.
 10. Implemented optional stateless refresh with separate signing material, an absolute deadline and authoritative claim revalidation.
-11. Proposed HTTP credential delivery and renewal and Vault integration.
+11. Implemented HTTP credential delivery and renewal, including shared admission limits, explicit credential projections and OpenAPI.
+12. Proposed client login, renewal coordination and Vault integration.
 
 Review the remaining proposal as later phases are implemented and validated.
 

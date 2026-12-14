@@ -93,12 +93,18 @@ namespace DProjects.XShell.Test {
                 Assert.Null(issued.Refresh);
                 Assert.Null(await issuer.RefreshAsync("unsupported", cancellationToken));
 
-                // Login over HTTPS still confirms authentication without delivering the signed credential.
+                // Login over HTTPS delivers an access-only set, and the same issuer rejects renewal.
                 using var client = Client(app);
                 var input = JsonSerializer.Serialize(new { data = new { username = LoginSubject, password = LoginPassword } });
                 using var response = await LoginPostAsync(client, "/login/providers/local", input);
-                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-                Assert.Equal("""{"status":"success"}""", await response.Content.ReadAsStringAsync(cancellationToken));
+                using var publicResult = await ReadLoginJson(response);
+                Assert.Equal("success", publicResult.RootElement.GetProperty("status").GetString());
+                var tokens = publicResult.RootElement.GetProperty("tokens");
+                Assert.False(tokens.TryGetProperty("refresh", out _));
+                Assert.Equal(issued.Access.ExpiresAt, tokens.GetProperty("access").GetProperty("expiresAt").GetDateTimeOffset());
+                using var refresh = await LoginPostAsync(client, "/login/refresh", """{"refreshToken":"unsupported"}""");
+                AssertLoginHttpStatus(refresh, HttpStatusCode.Unauthorized);
+                Assert.Empty(refresh.Headers.WwwAuthenticate);
             }
             Assert.Throws<ObjectDisposedException>(() => ownedKey.Sign(new SecurityTokenDescriptor(), cancellationToken));
 
