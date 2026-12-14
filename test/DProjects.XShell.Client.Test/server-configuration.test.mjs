@@ -119,6 +119,20 @@ async function uploadTemp(url, filename, text) {
     return fetch(url + "/uploads/complete", { method: "POST", headers });
 }
 
+test("the server schema accepts optional named Login Providers with private options", () => {
+    // Validate the declaration shape independently of the registrar's option schema and loading.
+    const validator = new Validator(ServerSchema, "2020-12");
+    const entry = { label: "Example login", description: "Use an example account", handler: "Example.LoginRegistrar, Example", options: {} };
+    const accepts = loginProviders => validator.validate({ auth: { loginProviders } }).valid;
+    assert.equal(validator.validate({ auth: {} }).valid, true);
+    assert.equal(accepts({}), true);
+    assert.equal(accepts({ local: entry, "second.login": { ...entry, options: { nested: { value: 1 } } } }), true);
+    for (const invalid of [null, [], { "bad/id": entry }, { local: null }, { local: { ...entry, label: " " } },
+        { local: { ...entry, options: [] } }, { local: { ...entry, extra: true } }, { local: { label: entry.label, handler: entry.handler, options: {} } }]) {
+        assert.equal(accepts(invalid), false);
+    }
+});
+
 test("the server schema places boolean OpenAPI exposure on endpoint declarations", () => {
     const validator = new Validator(ServerSchema, "2020-12");
     const endpoint = { handler: "DProjects.XShell.Endpoints.TempEndpoint", path: "/api/temp", options: { directory: "./temp" } };

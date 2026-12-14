@@ -30,10 +30,17 @@ namespace DProjects.XShell.Configuration {
         public sealed class AuthOptions {
             [DisallowNull]
             public IdentityStoreOptions? IdentityStore { get; init; }
+            public Dictionary<string, LoginProvider> LoginProviders { get; init; } = new();
             public AuthenticationOptions Authentication { get; init; } = new();
             public AuthorizationOptions Authorization { get; init; } = new();
         }
         public sealed class IdentityStoreOptions {
+            public required string Handler { get; init; }
+            public required JsonElement Options { get; init; }
+        }
+        public sealed class LoginProvider {
+            public required string Label { get; init; }
+            public required string Description { get; init; }
             public required string Handler { get; init; }
             public required JsonElement Options { get; init; }
         }

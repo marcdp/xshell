@@ -213,8 +213,9 @@ Existing demo deployments that change the repository mount may need the one-time
 
 The `server` section can set the host `environment` and trusted proxy addresses. `middlewares` lists handlers in declaration order.
 `endpoints` lists native HTTP route groups. Both arrays default to empty. Include `AppMiddleware` when the server hosts a browser application. The optional `auth` section groups
-`auth.identityStore`, `auth.authentication`, and `auth.authorization`. Configure CORS separately in the top-level `cors` section.
-See [server authentication and access policies](../30-subsystems/65-server-authentication.md).
+`auth.identityStore`, `auth.loginProviders`, `auth.authentication`, and `auth.authorization`. Configure CORS separately in the top-level `cors` section.
+See [server authentication and access policies](../30-subsystems/65-server-authentication.md) and
+[programmatic Login Providers](../30-subsystems/65-server-authentication.md#login-providers).
 
 ```jsonc
 {

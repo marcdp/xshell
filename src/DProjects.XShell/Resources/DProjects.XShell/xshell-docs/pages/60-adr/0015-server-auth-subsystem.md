@@ -3,8 +3,8 @@
 ## Status
 
 Configuration consolidation, class-based authentication registration, and the optional JSON Identity Store with API key, HTTP Basic, and
-HTTP Message Signature integration are implemented.
-The Login Provider, challenge protocol and token lifecycle remain proposed.
+HTTP Message Signature integration are implemented. The Login Provider contract, registration, discovery and programmatic resolution are implemented.
+The shared challenge protocol, HTTP interface and token lifecycle remain proposed.
 
 ## Context
 
@@ -27,6 +27,9 @@ Group private server security configuration under an optional `auth` section:
             "handler": "DProjects.XShell.Services.Auth.IdentityStore.JsonIdentityStoreRegistrar",
             "options": { "issuer": "https://identity.example", "identities": {} }
         },
+        "loginProviders": {
+            // Named interactive Login Providers.
+        },
         "authentication": {
             "schemes": {
                 // Named HTTP request authentication schemes.
@@ -41,13 +44,14 @@ Group private server security configuration under an optional `auth` section:
 }
 ```
 
-All three sections are optional. Authentication defaults and authorization policy semantics follow native ASP.NET Core registration.
+All four sections are optional. Authentication defaults and authorization policy semantics follow native ASP.NET Core registration.
 
 - **Identity Store** persists and retrieves local identities, their status, ordered claims and associated credentials. An issuer and subject identify
   a principal. `IIdentityStore` exposes read-only identity metadata, and specialized credential sources retrieve verifiers for authentication.
 - **Authentication** validates incoming HTTP credentials using native ASP.NET Core schemes where applicable and establishes a standard `ClaimsPrincipal`.
 - **Authorization** evaluates named access policies against authenticated claims, roles and other requirements.
-- **Login Provider** is an optional service, represented by the proposed `ILoginProvider`, that orchestrates interactive authentication and issues and refreshes tokens. HTTP middleware exposes the service without owning its workflows.
+- **Login Provider** controls an interactive authentication workflow through the `ILoginProvider.RequestAsync` request and response contract.
+  The provider infrastructure is optional and available to server code through DI.
 
 Request authentication and interactive login remain independent. Request schemes establish their principals directly. A future local issuer and JWT Bearer
 handler can share explicit trust settings. HTTP Basic and future interactive login can share the transport-independent password validator.
@@ -96,7 +100,11 @@ changes in the JSON store take effect on restart. The `hash-password` command pr
 
 ### Interactive authentication
 
-The Login Provider owns the authentication workflow; the client owns presentation. The proposed protocol supports:
+The Login Provider owns the authentication workflow. Each configured ID selects a registrar and private options. Registrars publish keyed
+`ILoginProvider` instances with native DI lifetimes. `LoginProviders` lists display metadata and resolves instances in the caller's scope.
+Startup validates activation for each configured ID. The transport-independent request and response types carry optional provider-specific JSON data.
+
+The proposed client owns presentation. The future shared protocol and HTTP interface are intended to support the following operations.
 
 1. **Discover:** Return available login methods and safe display metadata.
 2. **Begin:** Select an eligible method and obtain its first challenge.
@@ -107,7 +115,7 @@ Start with dynamic form challenges containing field names, types, labels and req
 
 ### Initial implementation
 
-The proposed Login Provider can use the existing password validator and Identity Store to resolve local subjects, status and claims. Use established
+The proposed local Login Provider would use the existing password validator and Identity Store to resolve local subjects, status and claims. Use established
 cryptographic libraries, HTTPS, rate limiting, generic failures and protected signing keys. Do not log credentials or tokens.
 
 Issue a short-lived signed JWT access token (for example, 15 minutes) and a separately scoped signed refresh token with fixed expiration (for example, seven days). Lifetimes are configurable. Enforce separate validation rules for token purpose, signature, trusted algorithm, issuer, audience and expiration. Explicit local JWT trust must not require an OIDC discovery server.
@@ -146,8 +154,9 @@ Membership administration, registration, account recovery, MFA, passkeys, federa
 2. Implemented the optional Identity Store, JSON persistence, and scheme-scoped API key authentication. Added coverage for custom registration,
    identity lookup, configuration validation, credential isolation, authorization and privacy.
 3. Implemented the shared password source and validator, opt-in HTTP Basic, and interactive password hash provisioning.
-4. Proposed defining the optional Login Provider and challenge protocol with HTTP exposure.
-5. Proposed token issuance, independent validation, bounded renewal and Vault integration, with regression tests for the interactive flows.
+4. Implemented the optional Login Provider contract, named registration, scope-aware discovery and resolution, and programmatic exchanges.
+5. Proposed the shared challenge protocol, transaction handling and HTTP exposure.
+6. Proposed token issuance, independent validation, bounded renewal and Vault integration, with regression tests for the interactive flows.
 
 Review the remaining proposal as later phases are implemented and validated.
 

@@ -60,6 +60,11 @@
             "additionalProperties": false,
             "properties": {
                 "identityStore": { "$ref": "#/$defs/identityStore" },
+                "loginProviders": {
+                    "type": "object",
+                    "propertyNames": { "$ref": "#/$defs/name" },
+                    "additionalProperties": { "$ref": "#/$defs/loginProvider" }
+                },
                 "authentication": {
                     "type": "object",
                     "additionalProperties": false,
@@ -165,6 +170,17 @@
             },
             "if": { "properties": { "handler": { "pattern": "^DProjects\\.XShell\\.Services\\.Auth\\.IdentityStore\\.JsonIdentityStoreRegistrar(?:\\s*,\\s*DProjects\\.XShell(?:\\s*,.+)?)?$" } } },
             "then": { "properties": { "options": { "$ref": "#/$defs/jsonIdentityStore" } } }
+        },
+        "loginProvider": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "description", "handler", "options"],
+            "properties": {
+                "label": { "type": "string", "pattern": "\\S" },
+                "description": { "type": "string", "pattern": "\\S" },
+                "handler": { "type": "string", "pattern": "\\S" },
+                "options": { "type": "object" }
+            }
         },
         "jsonIdentityStore": {
             "type": "object",

@@ -53,9 +53,9 @@ The protected URLs return `401` to anonymous requests. Use `Stop-Job $demoServer
 
 ## Private configuration
 
-Declare `auth.authentication.schemes`, `auth.authorization.policies`, optional `auth.identityStore`, and optional top-level `cors` in the private
-[server JSONC file](../10-architecture/40-hosting.md#server-command). The repository’s `config/schemas/server.schema.json` describes its shape.
-Omit `auth` when no Identity Store, XShell schemes or policies are needed. The host rejects top-level `authentication` and `authorization`
+Declare request schemes, policies, an Identity Store, and [Login Providers](#login-providers) as needed in the private
+[server JSONC file](../10-architecture/40-hosting.md#server-command). Configure CORS in the optional top-level `cors` section. The repository’s
+`config/schemas/server.schema.json` describes the file. The host rejects top-level `authentication` and `authorization`
 and validates resolved settings and security references before listening. The CLI expands `${env:NAME}` inside string values.
 When using `AddXShell` with C# objects, construct the values from the embedding host’s private configuration.
 
@@ -145,6 +145,52 @@ Implement `void Register(AuthenticationBuilder builder, string scheme, Registrar
 Use `options.Bind<T>()` with a typed options model to apply the server's strict binding rules and `${env:NAME}` expansion. Binding diagnostics can
 include the invalid option's property path. Validate any additional constraints and register the native ASP.NET Core handler and its dependencies
 under the configured scheme name. Deploy trusted registrar assemblies and keep their options in private server configuration.
+
+## Login Providers
+
+Login Providers let server code invoke an interactive authentication workflow as a sequence of request and response exchanges. HTTP authentication
+schemes independently validate credentials on incoming requests and establish the principal used by authorization policies. A Login Provider can use
+the Identity Store and password validator when its workflow needs them. Configuring `auth.loginProviders` alone requires neither service.
+
+The optional `auth.loginProviders` object maps case-sensitive instance IDs to declarations. IDs contain 1 to 128 ASCII letters, digits, dots,
+underscores, or hyphens. Each declaration requires a nonblank `label` and `description`, a `handler` class reference, and an `options` object.
+Several IDs can select the same registrar with independent options. The example uses an illustrative registrar from an application assembly.
+
+```jsonc
+{
+    "auth": {
+        "loginProviders": {
+            "example": {
+                "label": "Example login",
+                "description": "Use an account from the example deployment",
+                "handler": "Example.LoginRegistrar, Example",
+                "options": {}
+            }
+        }
+    }
+}
+```
+
+### Register a Login Provider
+
+Implement `ILoginProvider` and a public, concrete `ILoginProviderRegistrar` with a public parameterless constructor. Both interfaces are in
+`DProjects.XShell.Services.Auth.Login`. The `handler` selects the registrar. Use a fully qualified class name for a class in XShell's assembly
+or an assembly-qualified name for another assembly that the host's .NET loader can resolve.
+
+In `Register(IServiceCollection services, string id, RegistrarOptions options)`, bind and validate an independent options object with
+`options.Bind<T>()` and register a keyed `ILoginProvider` using the exact `id`. Choose the provider's native DI lifetime. A keyed factory can
+capture the bound options and resolve the provider's dependencies from DI. `UseXShell` checks that each provider can be resolved in a startup
+validation scope. Put required dependencies in the provider's constructor or resolve them in its registration factory so startup can check them.
+
+### Discover and invoke providers
+
+Resolve the scoped `LoginProviders` service from a DI scope. Its `Providers` collection contains the configured `Id`, `Label`, and `Description`
+and is empty when there are no declarations. Reading it does not activate providers. `Get(id)` returns the provider in the same scope or `null`
+for an unknown ID. Invoke `RequestAsync(LoginRequest, CancellationToken)` on the selected instance. The request and response each carry optional
+provider-specific JSON in `Data`.
+
+This phase provides programmatic access. A common challenge and outcome protocol, transaction persistence, HTTP discovery and invocation,
+and token issuance are future work. See the [interactive authentication proposal](../60-adr/0015-server-auth-subsystem.md#interactive-authentication).
 
 ## API keys
 
