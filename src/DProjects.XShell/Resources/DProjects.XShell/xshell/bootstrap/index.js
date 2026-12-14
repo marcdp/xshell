@@ -1,5 +1,5 @@
 // The host and the framework negotiate this interface before Profile admission.
-export const bootstrapVersion = 9;
+export const bootstrapVersion = 10;
 
 function showBootstrapError(error, safeMode, rolledBack, appBasePath) {
     const render = () => {
@@ -180,14 +180,13 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
             paths.set(key, { path: prefix, file: end < 0 });
             if (end < 0) break;
         }
-        files.set(path, file);
+        files.set(path, { size, hash: fileHash });
     }
     if (!files.has("/index.json")) throw new Error(`The file inventory must list /index.json: ${context}`);
     if (hash === "dev" ? files.has("/module.zip") : !files.has("/module.zip")) {
         throw new Error(`Invalid ZIP publication: ${context}. Only Production generations list /module.zip.`);
     }
-    return { name, version, hash, baseUrl, repositoryPosition, dependencies: entry.dependencies, files,
-        indexUrl: resolvePublishedUrl(baseUrl, "/index.json") };
+    return { name, version, hash, baseUrl, repositoryPosition, dependencies: entry.dependencies, files };
 }
 
 function matchesGeneration(a, b) {
@@ -827,8 +826,8 @@ function createModuleSelection({ app, modules = {} }, profileId, activeAssets = 
             for (let start = 0; start < directories.length; start += batchSize) {
                 await Promise.all(directories.slice(start, start + batchSize).map(async ({ entry, generation }) => {
                     try {
-                        const { files } = await loadModuleIndex(generation, signal);
-                        const size = files.reduce((total, file) => total + file.size, 0);
+                        const { definition } = await loadModuleIndex(generation, signal);
+                        const size = definition.files.reduce((total, file) => total + file.size, 0);
                         if (Number.isSafeInteger(size)) entry.size = size;
                     } catch {
                         // An unavailable inventory only affects its own listing.
@@ -843,16 +842,16 @@ function createModuleSelection({ app, modules = {} }, profileId, activeAssets = 
         },
 
         async getRepository(position, { signal } = {}) {
-            // Report the latest stable version and its module index URL from the index.
+            // Report the latest stable version and its module index URL from the catalog.
             const { repository, modules } = await inspectRepository(position, signal);
             const entries = Array.from(modules, ([id, versions]) => {
                 const version = selectVersion(versions, "latest") ?? null;
                 let indexUrl = null;
                 if (version) {
-                    try { indexUrl = readGeneration(id, version, versions[version], repository.url, position).indexUrl; }
+                    try { indexUrl = readGeneration(id, version, versions[version], repository.url, position).baseUrl + "index.json"; }
                     catch { /* Leave a broken entry visible without offering its module index URL. */ }
                 }
-                return { id, version, url: repository.url, manifestUrl: indexUrl };
+                return { id, version, url: repository.url, indexUrl };
             });
             return { ...repository, position, modules: entries };
         },
@@ -875,20 +874,20 @@ function createModuleSelection({ app, modules = {} }, profileId, activeAssets = 
                 module = await inspection.resolveVersion(reference);
                 repository = inspection.repository;
             }
-            const definition = await loadModuleIndex(module, signal);
+            const { definition, indexUrl } = await loadModuleIndex(module, signal);
             signal?.throwIfAborted();
+            const { url, size } = getPhysicalAssets(module);
             return { definition, dependencies: module.dependencies, repository, repositoryPosition: module.repositoryPosition,
-                assetsUrl: module.assetsUrl, configUrl: module.indexUrl,
-                ...(module.assetsSize === undefined ? {} : { assetsSize: module.assetsSize }) };
+                assetsUrl: url, configUrl: indexUrl, ...(size === undefined ? {} : { assetsSize: size }) };
         },
 
         async resolveInstallation(id, { signal } = {}) {
             // Resolve the requested module from the catalogs before showing the installation confirmation.
             if (safeMode) throw new Error("Exit safe mode to install a module.");
             checkInstallableModuleId(id, rootId);
-            const { version, repositoryPosition, indexUrl, hash, files } = await resolveRepositoryVersion(`module:${id}:latest`, signal);
-            return { id, reference: `module:${id}:${version}`, version, repository: repositories[repositoryPosition], configUrl: indexUrl, hash,
-                ...(hash === "dev" ? {} : { manifestHash: files.get("/index.json").hash }) };
+            const { version, repositoryPosition, baseUrl, hash, files } = await resolveRepositoryVersion(`module:${id}:latest`, signal);
+            return { id, reference: `module:${id}:${version}`, version, repository: repositories[repositoryPosition], configUrl: baseUrl + "index.json", hash,
+                ...(hash === "dev" ? {} : { indexHash: files.get("/index.json").hash }) };
         },
 
         async install(reference, candidate) {
@@ -900,14 +899,14 @@ function createModuleSelection({ app, modules = {} }, profileId, activeAssets = 
             }
             // Recheck the confirmed source using the same precedence as the next bootstrap.
             const changed = "The installation candidate changed or is unavailable. Confirm installation again.";
-            const { repositoryPosition, indexUrl, hash, files } = await resolveRepositoryVersion(reference).catch(error => {
+            const { repositoryPosition, baseUrl, hash, files } = await resolveRepositoryVersion(reference).catch(error => {
                 if (candidate) throw new Error(changed, { cause: error });
                 throw error;
             });
             const repository = repositories[repositoryPosition];
             const indexHash = files.get("/index.json").hash ?? undefined;
             if (candidate && (candidate.id !== id || candidate.version !== version || candidate.reference !== reference ||
-                candidate.configUrl !== indexUrl || candidate.hash !== hash || candidate.manifestHash !== indexHash ||
+                candidate.configUrl !== baseUrl + "index.json" || candidate.hash !== hash || candidate.indexHash !== indexHash ||
                 candidate.repository?.url !== repository.url || candidate.repository?.id !== repository.id)) throw new Error(changed);
 
             // Read the latest selection after the asynchronous lookup.
@@ -932,7 +931,8 @@ function createModuleSelection({ app, modules = {} }, profileId, activeAssets = 
 // module indexes
 async function loadModuleIndex(module, signal) {
     // Let Fetch verify the exact production response bytes using the selected catalog digest.
-    const context = `${module.name}@${module.version} (${module.indexUrl})`;
+    const indexUrl = module.baseUrl + "index.json";
+    const context = `${module.name}@${module.version} (${indexUrl})`;
     signal?.throwIfAborted();
     const file = module.files?.get("/index.json");
     if (!file || (module.hash === "dev" ? file.hash !== null : typeof file.hash !== "string" || !generationHashPattern.test(file.hash))) {
@@ -942,7 +942,7 @@ async function loadModuleIndex(module, signal) {
     if (file.hash !== null) options.integrity = toIntegrity(file.hash);
     let response;
     try {
-        response = await fetch(module.indexUrl, options);
+        response = await fetch(indexUrl, options);
     } catch (error) {
         if (signal?.aborted || error?.name === "AbortError") throw error;
         throw new Error(`Cannot fetch module index: ${context}`, { cause: error });
@@ -952,32 +952,32 @@ async function loadModuleIndex(module, signal) {
     // Validate the selected descriptor and resolve its physical assets address.
     const bytes = await response.arrayBuffer();
     if (file.size !== null && bytes.byteLength !== file.size) {
-        throw new Error(`Module index size does not match the repository index: ${module.indexUrl}`);
+        throw new Error(`Module index size does not match the repository index: ${indexUrl}`);
     }
     const index = JSON.parse(new TextDecoder().decode(bytes));
     const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
     if (!isRecord(index) || index.type !== "module") {
-        throw new Error(`Module index must declare root-level type 'module'. Regenerate published packages from the migrated sources: ${module.indexUrl}`);
+        throw new Error(`Module index must declare root-level type 'module'. Regenerate published packages from the migrated sources: ${indexUrl}`);
     }
     if (Object.hasOwn(index, "modules") || Object.hasOwn(index, "app")) {
-        throw new Error(`Invalid module index; use a root-level definition without modules or app: ${module.indexUrl}`);
+        throw new Error(`Invalid module index; use a root-level definition without modules or app: ${indexUrl}`);
     }
     if (index.id !== module.name || index.version !== module.version || !stableVersionPattern.test(index.version)) {
-        throw new Error(`Module index identity or version does not match the repository selection: ${module.indexUrl}`);
+        throw new Error(`Module index identity or version does not match the repository selection: ${indexUrl}`);
     }
-    if (module.hash !== "dev" && index.hash !== module.hash) throw new Error(`Module index hash does not match the repository index: ${module.indexUrl}`);
+    if (module.hash !== "dev" && index.hash !== module.hash) throw new Error(`Module index hash does not match the repository index: ${indexUrl}`);
     if (Object.hasOwn(index, "repositoryId") || Object.hasOwn(index, "configUrl")) {
-        throw new Error(`Module index cannot define repository-derived configuration: ${module.indexUrl}`);
+        throw new Error(`Module index cannot define repository-derived configuration: ${indexUrl}`);
     }
-    const { definition, shared } = splitModuleIndex(index, module.indexUrl);
+    const { definition, shared } = splitModuleIndex(index, indexUrl);
 
     // Validate the canonical inventory before using or exposing the owning definition.
-    if (!Array.isArray(definition.files)) throw new Error(`Module index requires a canonical file inventory: ${module.indexUrl}`);
+    if (!Array.isArray(definition.files)) throw new Error(`Module index requires a canonical file inventory: ${indexUrl}`);
     const inventory = new Map();
     for (const file of definition.files) {
         if (!isRecord(file) || typeof file.path !== "string" || !file.path.startsWith("/") || inventory.has(file.path) ||
             !Number.isSafeInteger(file.size) || file.size < 0 || typeof file.hash !== "string" || !generationHashPattern.test(file.hash)) {
-            throw new Error(`Invalid canonical inventory metadata: ${module.indexUrl}`);
+            throw new Error(`Invalid canonical inventory metadata: ${indexUrl}`);
         }
         inventory.set(file.path, file);
     }
@@ -986,29 +986,29 @@ async function loadModuleIndex(module, signal) {
     const declaration = index.package;
     if (Object.hasOwn(index, "package") && (!declaration || typeof declaration !== "object" ||
         Array.isArray(declaration) || Object.keys(declaration).some(key => key !== "publish"))) {
-        throw new Error(`Invalid package declaration: ${module.indexUrl}`);
+        throw new Error(`Invalid package declaration: ${indexUrl}`);
     }
     const paths = declaration && Object.hasOwn(declaration, "publish") ? declaration.publish : [];
     if (!Array.isArray(paths) || paths.some(path => typeof path !== "string" || ["/index.json", "/index.jsonc", "/module.zip"].includes(path) || !module.files.has(path)) ||
         new Set(paths).size !== paths.length || module.files.size !== paths.length + (module.hash === "dev" ? 1 : 2)) {
-        throw new Error(`Published artifacts do not match the module index declaration: ${module.indexUrl}`);
+        throw new Error(`Published artifacts do not match the module index declaration: ${indexUrl}`);
     }
     if (module.hash !== "dev" && paths.length) {
         for (const path of paths) {
             const canonical = inventory.get(path);
             const physical = module.files.get(path);
             if (canonical?.hash !== physical.hash || canonical?.size !== physical.size) {
-                throw new Error(`Published artifact '${path}' does not match canonical inventory metadata: ${module.indexUrl}`);
+                throw new Error(`Published artifact '${path}' does not match canonical inventory metadata: ${indexUrl}`);
             }
         }
     }
-    const zip = module.files.get("/module.zip");
-    module.definition = definition;
-    module.shared = shared;
-    module.assetsUrl = zip ? resolvePublishedUrl(module.baseUrl, zip.path) : module.baseUrl;
-    module.assetsHash = zip?.hash;
-    module.assetsSize = zip?.size;
-    return definition;
+    return { indexUrl, definition, shared };
+}
+
+function getPhysicalAssets({ baseUrl, files }) {
+    // Read the destination and integrity from the selected generation's validated inventory.
+    const zip = files.get("/module.zip");
+    return zip ? { url: baseUrl + "module.zip", hash: zip.hash, size: zip.size } : { url: baseUrl };
 }
 
 function splitModuleIndex(index, indexUrl) {
@@ -1044,8 +1044,9 @@ function splitModuleIndex(index, indexUrl) {
 }
 
 // module graph
-function extendModuleGraph({ root, order: rootOrder }, installed, resolveVersion) {
+function extendModuleGraph(rootOrder, installed, resolveVersion) {
     // The host's selections stay authoritative throughout optional dependency discovery.
+    const root = rootOrder.at(-1);
     const selected = new Map(rootOrder.map(module => [module.name, module]));
     const order = rootOrder.slice(0, -1);
     const requiredModules = order.slice(1).map(module => module.name);
@@ -1207,23 +1208,22 @@ function fillModuleDefaults(config) {
 }
 
 // application startup
-export async function start({ appBasePath, appBaseUrl, environment, params, applicationXShell, repositories, graph, resolveVersion, timings }) {
+export async function start({ appBaseUrl, environment, params, applicationXShell, repositories, rootOrder, resolveVersion, timings }) {
     // Admit the tab to its Profile before reading its optional module selection.
     const safeMode = new URL(location.href).searchParams.get("xshell.safe") === "true";
-    const { root: app } = graph;
+    const appBasePath = new URL(appBaseUrl).pathname.replace(/\/+$/, "");
+    const app = rootOrder.at(-1);
     let selection;
     try {
         const profileStartup = await initializeProfile(appBasePath);
         const profileId = profileStartup.profile.id;
         timings.record("profile admitted");
         const installedModules = safeMode ? [] : (selection = readModuleSelection(appBasePath, app.name, profileId)).pending ?? selection.modules;
-        const { order, requiredModules } = extendModuleGraph(graph, installedModules, resolveVersion);
+        const { order: generations, requiredModules } = extendModuleGraph(rootOrder, installedModules, resolveVersion);
 
         // Read and verify every selected descriptor after admitting the Profile and extending the graph.
         console.log("bootstrap: loading module indexes ...");
-        // The host handoff still supplies the index URL as manifestUrl.
-        for (const module of order) module.indexUrl ??= module.manifestUrl;
-        await Promise.all(order.map(module => loadModuleIndex(module)));
+        const order = await Promise.all(generations.map(async generation => ({ ...generation, ...await loadModuleIndex(generation) })));
         timings.record("module indexes downloaded");
 
         // Normalize module index URLs before merging
@@ -1302,7 +1302,7 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
             icon: effectiveRoot.icon ?? "",
             basePath: appBasePath,
             baseUrl: appBaseUrl,
-            params: effectiveRoot.params,
+            params,
             repositories,
             installedModules,
             requiredModules,
@@ -1705,17 +1705,19 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
         }
         timings.record("app config filled with missing values");
 
+        // Retain only the physical metadata the Modules service needs to inspect active generations.
+        const activeAssets = new Map(generations.map(generation => [generation.name, Object.freeze(getPhysicalAssets(generation))]));
+
         // Install service worker
         async function installServiceWorker() {
             console.log("bootstrap: service worker: installing ...");
             // Use the physical destinations from the selected generation records in composition order.
-            const mappings = order.map(module => ({
-                src: new URL(module.assetsPath.substring(1), appBaseUrl).href,
-                dst: module.assetsUrl,
-                ...(module.assetsHash === undefined ? {} : { hash: module.assetsHash })
-            }));
+            const mappings = order.map(({ name, assetsPath }) => {
+                const { url, hash } = activeAssets.get(name);
+                return { src: new URL(assetsPath.substring(1), appBaseUrl).href, dst: url, ...(hash === undefined ? {} : { hash }) };
+            });
             // Reuse a matching controller and leave in-flight replacements to the browser.
-            const framework = graph.framework;
+            const [framework] = rootOrder;
             const expected = await prepareServiceWorker(framework, repositories[framework.repositoryPosition].url, appBaseUrl);
             const workers = navigator.serviceWorker;
             const compatible = worker => matchesServiceWorkerScript(worker?.scriptURL, expected, repositories);
@@ -1831,9 +1833,6 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
         const XShell = xshellModule.default;
         const xshell = new XShell();
         console.log("bootstrap: xshell: init", config);
-        // Retain only the physical metadata the Modules service needs to inspect active generations.
-        const activeAssets = new Map(order.map(module => [module.name, Object.freeze({ url: module.assetsUrl,
-            ...(module.assetsHash === undefined ? {} : { hash: module.assetsHash, size: module.assetsSize }) })]));
         await xshell.init(deepFreeze(config), timings, { profileStartup, moduleSelection: createModuleSelection(config, profileId, activeAssets) });
         timings.record("xshell initialized");
 

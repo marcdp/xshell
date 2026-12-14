@@ -28,9 +28,9 @@ export default {
                     <x-chip x-for="tag in state.details.tags" x-attr:label="tag"></x-chip>
                     <span x-if="!state.details.tags.length">—</span>
                 </x-datafield>
-                <x-datafield label="Module Manifest" x-if="state.details.configUrl" columns="2">
+                <x-datafield label="Module index" x-if="state.details.configUrl" columns="2">
                     <x-anchor x-attr:href="state.details.configUrl" target="_blank" class="plain">
-                        Open manifest
+                        Open module index
                         <x-icon icon="x-open-in-new"></x-icon>
                     </x-anchor>
                 </x-datafield>

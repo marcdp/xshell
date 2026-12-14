@@ -334,7 +334,7 @@ test("x-logs providers are selected, configured or disabled by the application",
         {name: "x", assetsPath: "/_assets/x/1.dev", manifest: {modules: {x: {files: []}}}},
         {name: "xshell", assetsPath: "/_assets/xshell/1.dev", manifest: {resolver: manifest.resolver,
             services: {logger: registration, menus: manifest.services.menus}}},
-        {...discovered, assetsPath, assetsUrl: new URL(".", discovered.indexUrl).href, manifest: loggerManifest}
+        {...discovered, assetsPath, indexUrl: discovered.baseUrl + "index.json", manifest: loggerManifest}
     ];
     const defaults = {maxEntries: 10000, retentionDays: 7};
     assert.deepEqual(authored.xshell.services.logger, {options: {providers: {

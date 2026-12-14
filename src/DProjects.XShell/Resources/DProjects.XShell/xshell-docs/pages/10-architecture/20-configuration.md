@@ -181,7 +181,7 @@ selected XShell framework
 ```
 
 Dependency traversal follows declaration and saved selection order, deduplicates shared dependencies, and rejects cycles. The root contributes
-the last manifest. After merging, bootstrap restores the selected framework's
+the last module index. After merging, bootstrap restores the selected framework's
 `xshell.resolver.esm.xshell` entry and its optional `label`, `description`, `tags`, and `icon` fields. Only the selected module index supplies
 these fields during module index composition. Its display text and tags retain their authored values during URL normalization.
 

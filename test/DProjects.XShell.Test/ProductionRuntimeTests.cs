@@ -48,7 +48,7 @@ namespace DProjects.XShell.Test {
         }
         [Fact]
         public Task PackedModuleIndexesUseNativeFetchIntegrity() {
-            // Exercise native Fetch integrity when loading production manifests.
+            // Exercise native Fetch integrity when loading production module indexes.
             return RunProductionRuntimeAsync("module-index-integrity");
         }
         [Fact]
@@ -100,12 +100,12 @@ namespace DProjects.XShell.Test {
                 await WriteFixtureCertificateAsync(workspace.FullName, token);
 
                 // Read the actual authored identities and dependencies for the browser fixture.
-                var manifests = new List<ModuleIndex.IndexInfo>();
+                var moduleIndexes = new List<ModuleIndex.IndexInfo>();
                 foreach (var directory in Directory.GetDirectories(resources)) {
-                    var manifest = ModuleIndex.FindIndex(directory);
-                    if (manifest != null) manifests.Add(await ModuleIndex.ReadIndexAsync(manifest, token));
+                    var moduleIndex = ModuleIndex.FindIndex(directory);
+                    if (moduleIndex != null) moduleIndexes.Add(await ModuleIndex.ReadIndexAsync(moduleIndex, token));
                 }
-                var app = manifests.Single(module => module.Module == "x-demo");
+                var app = moduleIndexes.Single(module => module.Module == "x-demo");
                 var descriptor = ModuleIndex.FindIndex(Path.Combine(resources, app.Module))!;
                 using var developmentCatalog = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(resources, token));
                 var dependencies = developmentCatalog.RootElement.GetProperty("modules").GetProperty(app.Module).GetProperty("versions").GetProperty(app.Version).GetProperty("dependencies");
@@ -114,7 +114,7 @@ namespace DProjects.XShell.Test {
                 var developmentPage = developmentDescriptor.RootElement.GetProperty("files")
                     .EnumerateArray().Single(file => file.GetProperty("path").GetString() == "/pages/02-pages/02-html-page.html").GetProperty("resource");
                 var expected = Path.Combine(workspace.FullName, "expected.json");
-                await File.WriteAllTextAsync(expected, JsonSerializer.Serialize(new { manifests, catalog = developmentCatalog.RootElement, developmentPage }), token);
+                await File.WriteAllTextAsync(expected, JsonSerializer.Serialize(new { moduleIndexes, catalog = developmentCatalog.RootElement, developmentPage }), token);
 
                 // Let the harness bind ephemeral ports before generating the real host files.
                 using var process = NodeTestRuntime.Start(harness, [workspace.FullName, resources, assembly.Location, expected, scenario], redirectInput: true);

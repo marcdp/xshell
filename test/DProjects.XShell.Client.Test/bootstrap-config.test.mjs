@@ -25,29 +25,29 @@ const origin = "https://example.test";
 const repositoryUrl = "https://repository.test/catalog/index.json";
 const generationHash = (id, version) => createHash("sha256").update(id + "@" + version).digest("hex");
 const assetPath = (id, version, hash = generationHash(id, version)) => `/_assets/${id}/${version}.${hash}`;
-const manifestIntegrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
+const indexIntegrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
 const zipIntegrity = "sha256-" + Buffer.alloc(32, 2).toString("base64");
-const manifestHref = (id, version, repo = repositoryUrl, hash = generationHash(id, version)) =>
+const moduleIndexHref = (id, version, repo = repositoryUrl, hash = generationHash(id, version)) =>
     new URL(`${id}/${version}.${hash}/index.json`, repo).href;
 const rawHash = integrity => Buffer.from(integrity.slice(7), "base64").toString("hex");
 const fileEntry = (path, integrity, size = 10) => ({ path, size: integrity === null ? null : size, hash: integrity === null ? null : rawHash(integrity) });
 const fixtureFiles = (...entries) => new Map(entries.map(file => [file.path, file]));
-const manifestBytes = value => Buffer.from(JSON.stringify(value));
+const indexBytes = value => Buffer.from(JSON.stringify(value));
 const plain = value => JSON.parse(JSON.stringify(value));
-const readManifest = id => JSON.parse(readFileSync(new URL(id + "/index.jsonc", resources), "utf8")
+const readModuleIndex = id => JSON.parse(readFileSync(new URL(id + "/index.jsonc", resources), "utf8")
     .replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
 
 function repository(modules, repositoryIndexUrl = repositoryUrl) {
-    // Publish one catalog plus the selected manifests.
+    // Publish one catalog plus the selected module indexes.
     const catalog = { type: "repository", modules: {} };
     const documents = new Map([[repositoryIndexUrl, catalog]]);
     for (const [id, versions] of Object.entries(modules)) {
         const entries = {};
         catalog.modules[id] = { versions: entries };
-        for (const [version, { manifest, hash, dependencies = {} }] of Object.entries(versions)) {
-            const owner = manifest;
+        for (const [version, { moduleIndex, hash, dependencies = {} }] of Object.entries(versions)) {
+            const owner = moduleIndex;
             owner.files ??= [];
-            const files = [fileEntry("/index.json", hash === "dev" ? null : manifestIntegrity)];
+            const files = [fileEntry("/index.json", hash === "dev" ? null : indexIntegrity)];
             for (const path of owner?.package?.publish ?? []) {
                 const file = (owner.files ??= []).find(item => item.path === path);
                 const digest = file?.hash ?? generationHash(id, path);
@@ -61,18 +61,18 @@ function repository(modules, repositoryIndexUrl = repositoryUrl) {
                     files.push(fileEntry("/module.zip", zipIntegrity));
                 }
             }
-            documents.set(manifestHref(id, version, repositoryIndexUrl, hash), manifest);
+            documents.set(moduleIndexHref(id, version, repositoryIndexUrl, hash), moduleIndex);
         }
     }
     return documents;
 }
 
 const entry = (id, version = "1.0.0", { hash = generationHash(id, version), dependencies, ...definition } = {}) => ({
-    hash, dependencies, manifest: { type: "module", id, version, files: [], ...definition }
+    hash, dependencies, moduleIndex: { type: "module", id, version, files: [], ...definition }
 });
 const framework = () => ({
     hash: generationHash("xshell", "0.9.0"),
-    manifest: readManifest("xshell")
+    moduleIndex: readModuleIndex("xshell")
 });
 function application(root = {}, modules = {}) {
     return repository({
@@ -84,7 +84,7 @@ function application(root = {}, modules = {}) {
 
 async function start(documents, { repositories = [repositoryUrl], root = "module:app:latest", basePath = "/app", environment = "Development",
     controller = true, reply = { type: "registered", mappingVersion: 2 }, storage = new Map(), history = { state: null }, unavailable = false,
-    href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {}, fetchFailure, applicationXShell, bootstrapError, bootstrapVersion = 9, missingStart = false, preserveManifestSize = false,
+    href = origin + basePath + "/", profileId = "default", profileError, runtimeVersion = 1, initialize = async () => {}, fetchFailure, applicationXShell, bootstrapError, bootstrapVersion = 10, missingStart = false, preserveIndexSize = false,
     workerResponse, existingRegistration, updateFailure, registrationFailure, separateController = false,
     params = { mode: "host", theme: "dark" }, applicationResponse } = {}) {
     const calls = [], requests = [], errors = [], warnings = [], worker = { reloads: 0 };
@@ -93,7 +93,7 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
         default: { implementation: "/providers/temp-http.js", options: { url: basePath + "/api/temp" } }
     } } } } };
     const applicationIndex = { type: "application", root, environment, repositories, params, xshell };
-    let config, imported, delegated, errorPage, notice, moduleSelection;
+    let config, imported, delegated, errorPage, notice, moduleSelection, handoff;
     const phases = [];
     const listeners = [];
     const appScope = origin + basePath + "/";
@@ -147,21 +147,21 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
             fetchFailure?.(url);
             if (url.endsWith("/bootstrap/sw.js")) return workerResponse ? workerResponse(url, options) : new Response(" ".repeat(10));
             const value = structuredClone(documents.get(url));
-            if (!preserveManifestSize && value?.modules && url.endsWith("/index.json")) {
-                // These in-memory fixtures can edit their manifests between startup attempts.
+            if (!preserveIndexSize && value?.modules && url.endsWith("/index.json")) {
+                // These in-memory fixtures can edit their module indexes between startup attempts.
                 for (const module of Object.values(value.modules)) {
                     for (const generation of Object.values(module?.versions ?? {})) {
                         const file = generation.files?.find(file => file.path === "/index.json");
                         const base = URL.parse(generation.baseUrl, url);
-                        const manifest = base && documents.get(new URL("index.json", base).href);
-                        if (file?.size !== null && file && manifest !== undefined && manifest !== false && manifest !== null) {
-                            file.size = manifestBytes(manifest).byteLength;
+                        const moduleIndex = base && documents.get(new URL("index.json", base).href);
+                        if (file?.size !== null && file && moduleIndex !== undefined && moduleIndex !== false && moduleIndex !== null) {
+                            file.size = indexBytes(moduleIndex).byteLength;
                         }
                     }
                 }
             }
             return { ok: value !== undefined, status: value === undefined ? 404 : 200, json: async () => value,
-                arrayBuffer: async () => manifestBytes(value) };
+                arrayBuffer: async () => indexBytes(value) };
         },
         navigator: { locks: { async request(_, operation) { return operation(); } }, serviceWorker: {
             get controller() { return previousController ?? (controller ? registration?.active ?? null : null); },
@@ -199,7 +199,7 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
             const globals = Object.create(context);
             const start = missingStart ? undefined : new vm.Script(startupSource + "\nstart;", { filename: frameworkPath.pathname })
                 .runInContext(vm.createContext(globals));
-            return { bootstrapVersion, start };
+            return { bootstrapVersion, start: start && (context => { handoff = context; return start(context); }) };
         },
         async importXShell(url) {
             imported = url;
@@ -212,7 +212,7 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
     });
     await new vm.Script(bootstrapSource, { filename: bootstrapPath.pathname }).runInContext(context);
     for (const listener of listeners) listener();
-    return { calls, requests, errors, warnings, worker, config, imported, delegated, phases, errorPage, notice, moduleSelection };
+    return { calls, requests, errors, warnings, worker, config, imported, delegated, phases, errorPage, notice, moduleSelection, handoff };
 }
 
 test("the Bootstrap URL anchors the application index and all repository URL forms", async () => {
@@ -232,7 +232,7 @@ test("the Bootstrap URL anchors the application index and all repository URL for
         assert.deepEqual(plain(result.config.app.repositories.map(repo => repo.url)), urls);
         assert.equal(result.config.app.basePath, basePath);
         assert.equal(result.config.app.baseUrl, origin + basePath + "/");
-        assert.ok(result.calls.includes(manifestHref("app", "1.0.0")));
+        assert.ok(result.calls.includes(moduleIndexHref("app", "1.0.0")));
     }
 });
 
@@ -300,7 +300,7 @@ test("the selected framework validates document types for its own index and ordi
     for (const [id, version] of [["xshell", "0.9.0"], ["app", "1.0.0"]]) {
         for (const type of [undefined, null, 1, "Module", "repository", "framework"]) {
             const docs = application();
-            const url = manifestHref(id, version);
+            const url = moduleIndexHref(id, version);
             const index = docs.get(url);
             if (type === undefined) delete index.type;
             else index.type = type;
@@ -342,17 +342,23 @@ test("repository indexes select the root and dependencies before bootstrapping e
         },
         shared: { "1.0.0": entry("shared") }
     });
-    const rootUrl = manifestHref("app", "1.0.0");
+    const rootUrl = moduleIndexHref("app", "1.0.0");
     const rootManifest = docs.get(rootUrl);
-    const dependencyManifest = docs.get(manifestHref("left", "1.2.0"));
-    dependencyManifest.xshell = { services: { reports: { options: {
+    const dependencyIndex = docs.get(moduleIndexHref("left", "1.2.0"));
+    dependencyIndex.xshell = { services: { reports: { options: {
         left: { path: "literal:/reports/queue", src: "/pages/report.js" }
     } } } };
     rootManifest.xshell = { services: { reports: { options: {
         root: { path: "literal:/reports/queue", src: "/pages/report.js" }
     } } } };
-    const { config, errors, calls, imported } = await start(docs);
+    const { config, errors, calls, imported, handoff } = await start(docs);
     assert.deepEqual(errors, []);
+    assert.deepEqual(Object.keys(handoff), ["appBaseUrl", "environment", "params", "applicationXShell", "repositories", "rootOrder", "resolveVersion", "timings"]);
+    assert.deepEqual(plain(handoff.rootOrder.map(generation => generation.name)), ["xshell", "shared", "left", "right", "app"]);
+    for (const generation of handoff.rootOrder) {
+        assert.deepEqual(Object.keys(generation), ["name", "version", "hash", "baseUrl", "repositoryPosition", "dependencies", "files"]);
+        assert.deepEqual(Object.keys(generation.files.get("/index.json")), ["size", "hash"]);
+    }
     assert.deepEqual(plain(config.app), {
         id: "app", label: "Orders", version: "1.0.0", copyright: "", icon: "", basePath: "/app", baseUrl: origin + "/app/",
         params: { mode: "host", theme: "dark" }, repositories: [{ id: repositoryUrl, url: repositoryUrl, tags: [] }],
@@ -386,27 +392,27 @@ test("the host delegates to the catalog Bootstrap but rejects a relocated execut
     const entry = catalog.modules.xshell.versions["0.9.0"];
     const definition = docs.get(new URL("index.json", new URL(entry.baseUrl, repositoryUrl)).href);
     entry.baseUrl = `https://packages.test/framework/0.9.0.${generationHash("xshell", "0.9.0")}/`;
-    const manifestUrl = entry.baseUrl + "index.json";
-    docs.set(manifestUrl, definition);
+    const indexUrl = entry.baseUrl + "index.json";
+    docs.set(indexUrl, definition);
     const result = await start(docs, { environment: "Production" });
     assert.match(result.errors[0]?.message, /selected executable repository/);
     assert.equal(result.worker.registration, undefined);
     assert.equal(result.delegated, entry.baseUrl + "bootstrap/index.js");
-    assert.deepEqual(result.phases.slice(0, 5), [origin + "/app/index.json", repositoryUrl, result.delegated, "profile", manifestUrl]);
+    assert.deepEqual(result.phases.slice(0, 5), [origin + "/app/index.json", repositoryUrl, result.delegated, "profile", indexUrl]);
     assert.equal(result.calls.filter(url => url === repositoryUrl).length, 1);
-    assert.equal(result.calls.filter(url => url === manifestUrl).length, 1);
-    assert.deepEqual({ ...result.requests.find(({url}) => url === manifestUrl).options }, { signal: undefined, integrity: manifestIntegrity });
+    assert.equal(result.calls.filter(url => url === indexUrl).length, 1);
+    assert.deepEqual({ ...result.requests.find(({url}) => url === indexUrl).options }, { signal: undefined, integrity: indexIntegrity });
 
-    const rejected = await start(docs, { fetchFailure(url) { if (url === manifestUrl) throw new TypeError("Integrity check failed"); } });
+    const rejected = await start(docs, { fetchFailure(url) { if (url === indexUrl) throw new TypeError("Integrity check failed"); } });
     assert.match(rejected.errors[0].message, /Cannot fetch module index: xshell@0.9.0/);
-    assert.deepEqual(rejected.phases, [origin + "/app/index.json", repositoryUrl, rejected.delegated, "profile", manifestUrl, manifestHref("app", "1.0.0")]);
+    assert.deepEqual(rejected.phases, [origin + "/app/index.json", repositoryUrl, rejected.delegated, "profile", indexUrl, moduleIndexHref("app", "1.0.0")]);
 });
 
 test("the host rejects invalid framework startup before admitting a Profile", async () => {
     for (const [options, expected] of [
         [{ bootstrapError: new TypeError("HTTP 404") }, /Cannot import the selected XShell Bootstrap.*bootstrap\/index.js/],
         [{ bootstrapError: new SyntaxError("Invalid module") }, /Cannot import the selected XShell Bootstrap/],
-        [{ bootstrapVersion: 7 }, /Incompatible XShell Bootstrap/],
+        [{ bootstrapVersion: 9 }, /Expected bootstrapVersion 10/],
         [{ missingStart: true }, /Incompatible XShell Bootstrap/]
     ]) {
         const failed = await start(application(), options);
@@ -445,10 +451,10 @@ test("both repository parsers enforce the same generation and published-artifact
     const version = "1.2.3-rc.2+build.7", hash = generationHash("app", version);
     for (const parse of [host, framework]) {
         const generation = { baseUrl: `https://cdn.test/app/${version}.${hash}/`, dependencies: {},
-            files: [fileEntry("/index.json", manifestIntegrity), fileEntry("/module.zip", zipIntegrity), fileEntry("/assets/logo image.svg", zipIntegrity)] };
+            files: [fileEntry("/index.json", indexIntegrity), fileEntry("/module.zip", zipIntegrity), fileEntry("/assets/logo image.svg", zipIntegrity)] };
         assert.equal(parse("app", version, generation, repositoryUrl, 0).hash, hash);
         assert.equal(parse("app", version, { baseUrl: `app/${version}.dev/`, dependencies: {}, files: [fileEntry("/index.json", null)] },
-            repositoryUrl, 0)[parse === host ? "manifestUrl" : "indexUrl"], new URL(`app/${version}.dev/index.json`, repositoryUrl).href);
+            repositoryUrl, 0).baseUrl, new URL(`app/${version}.dev/`, repositoryUrl).href);
         for (const baseUrl of [generation.baseUrl.slice(0, -1), generation.baseUrl + "?#", generation.baseUrl.replace("1.2.3", "2.0.0"),
             generation.baseUrl.replace("cdn.test", "user:password@cdn.test"), generation.baseUrl.replace("https:", "ftp:")]) {
             assert.throws(() => parse("app", version, { ...generation, baseUrl }, repositoryUrl, 0), /Invalid generation/);
@@ -465,7 +471,7 @@ test("both repository parsers enforce the same generation and published-artifact
         }
         const nested = ["index.json", "index.jsonc", "manifest.json", "manifest.jsonc"].map(name => fileEntry(`/data/${name}`, zipIntegrity));
         assert.equal(parse("app", version, { ...generation, files: [...generation.files, ...nested] }, repositoryUrl, 0).files.size, 7);
-        const missingZip = [fileEntry("/index.json", manifestIntegrity)];
+        const missingZip = [fileEntry("/index.json", indexIntegrity)];
         assert.throws(() => parse("app", version, { ...generation, files: missingZip }, repositoryUrl, 0), /Invalid ZIP publication/);
         assert.throws(() => parse("app", version, { ...generation, files: [...missingZip, fileEntry("/module.zip", "sha256-AA==")] },
             repositoryUrl, 0), /Invalid published file size or SHA-256 hash/);
@@ -487,10 +493,10 @@ test("both repository parsers enforce the same generation and published-artifact
 test("framework Bootstrap checks advertised paths and inventory digests before worker registration", async () => {
     for (const issue of ["declaration", "inventory", "catalog"]) {
         const docs = application();
-        const manifest = docs.get(manifestHref("xshell", "0.9.0"));
+        const moduleIndex = docs.get(moduleIndexHref("xshell", "0.9.0"));
         const generation = docs.get(repositoryUrl).modules.xshell.versions["0.9.0"];
-        if (issue === "declaration") delete manifest.package;
-        else if (issue === "inventory") manifest.files.find(file => file.path === "/bootstrap/index.js").hash = generationHash("test", "1.0.0");
+        if (issue === "declaration") delete moduleIndex.package;
+        else if (issue === "inventory") moduleIndex.files.find(file => file.path === "/bootstrap/index.js").hash = generationHash("test", "1.0.0");
         else generation.files.push(fileEntry("/more.js", zipIntegrity));
         const result = await start(docs);
         assert.match(result.errors[0]?.message, /Published artifact.*(?:module index declaration|inventory metadata)/);
@@ -504,14 +510,14 @@ test("active ZIP inspection remains pinned to the original catalog selection", a
         const version = id === "xshell" ? "0.9.0" : "1.0.0";
         const selected = docs.get(repositoryUrl).modules[id].versions[version];
         const zip = selected.files.find(file => file.path === "/module.zip");
-        zip.hash = rawHash(manifestIntegrity);
+        zip.hash = rawHash(indexIntegrity);
         zip.size = 1234;
         const { config, errors, moduleSelection, worker, calls } = await start(docs);
         assert.deepEqual(errors, []);
         const effective = id === "xshell" ? config.xshell : config.modules.app;
         assert.deepEqual(Object.keys(effective.assets), id === "xshell" ? ["basePath", "path"] : ["path"]);
         const assets = moduleSelection.getActiveModuleAssets(id);
-        assert.deepEqual(plain(assets), { url: new URL("module.zip", manifestHref(id, version)).href, hash: rawHash(manifestIntegrity), size: 1234 });
+        assert.deepEqual(plain(assets), { url: new URL("module.zip", moduleIndexHref(id, version)).href, hash: rawHash(indexIntegrity), size: 1234 });
         assert.ok(Object.isFrozen(assets));
         assert.equal(moduleSelection.getActiveModuleAssets("inactive"), null);
         assert.equal(worker.message.payload.rules.find(rule => rule.dst === assets.url).hash, assets.hash);
@@ -519,31 +525,31 @@ test("active ZIP inspection remains pinned to the original catalog selection", a
         zip.size = 9999;
         assert.equal(moduleSelection.getActiveModuleAssets(id).size, 1234);
         assert.equal(calls.length, requests);
-        const manifest = docs.get(manifestHref(id, version));
-        (manifest.assets ??= {}).size = 456;
+        const moduleIndex = docs.get(moduleIndexHref(id, version));
+        (moduleIndex.assets ??= {}).size = 456;
         const authoredSize = await start(docs);
         assert.match(authoredSize.errors[0]?.message, /Module index must not define assets/);
-        delete manifest.assets;
-        (manifest.package ??= { publish: [] }).publish.push("/module.zip");
+        delete moduleIndex.assets;
+        (moduleIndex.package ??= { publish: [] }).publish.push("/module.zip");
         const rejected = await start(docs);
         assert.match(rejected.errors[0]?.message, /Published artifacts do not match the module index declaration/);
         assert.equal(rejected.worker.registration, undefined);
     }
 });
 
-test("framework Bootstrap rejects inaccurate manifest and published resource sizes", async () => {
+test("framework Bootstrap rejects inaccurate module index and published resource sizes", async () => {
     const docs = application();
     for (const id of ["app", "xshell"]) {
         const version = id === "xshell" ? "0.9.0" : "1.0.0";
-        docs.get(repositoryUrl).modules[id].versions[version].files[0].size = manifestBytes(docs.get(manifestHref(id, version))).byteLength;
+        docs.get(repositoryUrl).modules[id].versions[version].files[0].size = indexBytes(docs.get(moduleIndexHref(id, version))).byteLength;
     }
     const framework = docs.get(repositoryUrl).modules.xshell.versions["0.9.0"];
     framework.files[0].size++;
-    const badManifest = await start(docs, { preserveManifestSize: true });
-    assert.match(badManifest.errors[0]?.message, /Module index size does not match the repository index/);
+    const badIndex = await start(docs, { preserveIndexSize: true });
+    assert.match(badIndex.errors[0]?.message, /Module index size does not match the repository index/);
     framework.files[0].size--;
     framework.files.find(file => file.path === "/bootstrap/index.js").size++;
-    const badResource = await start(docs, { preserveManifestSize: true });
+    const badResource = await start(docs, { preserveIndexSize: true });
     assert.match(badResource.errors[0]?.message, /does not match canonical inventory metadata/);
     assert.equal(badResource.worker.registration, undefined);
 });
@@ -553,12 +559,12 @@ test("the framework Bootstrap has only the final runtime import", async () => {
     assert.doesNotMatch(source, /^\s*import\b(?!\s*\()/m);
     assert.doesNotMatch(source, /^\s*export\s+(?:\*[^\n]*|\{[^}]*\})\s+from\b/m);
     assert.deepEqual(source.match(/\bimport\s*\([^)]*\)/g), ["import(xshellUrl)"]);
-    assert.equal((await import(frameworkPath.href)).bootstrapVersion, 9);
+    assert.equal((await import(frameworkPath.href)).bootstrapVersion, 10);
 });
 
 test("the pinned worker is verified before registration, with Development omitting the digest", async () => {
     const docs = application();
-    const frameworkUrl = manifestHref("xshell", "0.9.0");
+    const frameworkUrl = moduleIndexHref("xshell", "0.9.0");
     const url = new URL("bootstrap/sw.js", frameworkUrl).href;
     const entry = docs.get(repositoryUrl).modules.xshell.versions["0.9.0"];
     const metadata = entry.files.find(file => file.path === "/bootstrap/sw.js");
@@ -731,9 +737,9 @@ test("bootstrap skips package metadata before normalization and composition", as
     const addon = entry("addon", "1.0.0", {...moduleMetadata, package: {publish: ["/nested/addon.js"]}});
     const docs = application({...moduleMetadata, package: {publish: ["/app.js"]}, dependencies: {addon: "module:addon:latest"}},
         {addon: {"1.0.0": addon}});
-    const manifest = docs.get(manifestHref("xshell", "0.9.0"));
+    const moduleIndex = docs.get(moduleIndexHref("xshell", "0.9.0"));
 
-    const root = docs.get(manifestHref("app", "1.0.0"));
+    const root = docs.get(moduleIndexHref("app", "1.0.0"));
     root.xshell = {services: {temp: {options: {package: "literal:/ordinary-service-option"}}}};
     const before = structuredClone(docs);
 
@@ -770,7 +776,7 @@ test("bootstrap completes optional Module defaults independently in Development 
         id, {"1.0.0": entry(id, "1.0.0", {...moduleMetadata, defaults})}
     ]));
     const docs = application({...moduleMetadata, dependencies}, modules);
-    docs.get(manifestHref("xshell", "0.9.0")).files = docs.get(manifestHref("xshell", "0.9.0")).files.filter(file => file.path.startsWith("/bootstrap/"));
+    docs.get(moduleIndexHref("xshell", "0.9.0")).files = docs.get(moduleIndexHref("xshell", "0.9.0")).files.filter(file => file.path.startsWith("/bootstrap/"));
 
     for (const environment of ["Development", "Production"]) {
         await t.test(environment, async () => {
@@ -803,7 +809,7 @@ test("bootstrap preserves malformed defaults for effective configuration validat
         [{component: {unexpected: true}}, {component: {...standardEngines, unexpected: true}, page: standardEngines}]
     ]) {
         const docs = application({...moduleMetadata, defaults});
-        docs.get(manifestHref("xshell", "0.9.0")).files = docs.get(manifestHref("xshell", "0.9.0")).files.filter(file => file.path.startsWith("/bootstrap/"));
+        docs.get(moduleIndexHref("xshell", "0.9.0")).files = docs.get(moduleIndexHref("xshell", "0.9.0")).files.filter(file => file.path.startsWith("/bootstrap/"));
         const {config, errors} = await start(docs);
         assert.deepEqual(errors, []);
         assert.deepEqual(plain(config.modules.app.defaults), expected);
@@ -822,7 +828,7 @@ test("bootstrap completes defaults owned by each selected Module generation", as
         addon: {"1.0.0": entry("addon", "1.0.0", {...moduleMetadata, defaults: null,
             dependencies: {base: "module:base:latest", plain: "module:plain:latest"}})}
     });
-    docs.get(manifestHref("xshell", "0.9.0")).files = docs.get(manifestHref("xshell", "0.9.0")).files.filter(file => file.path.startsWith("/bootstrap/"));
+    docs.get(moduleIndexHref("xshell", "0.9.0")).files = docs.get(moduleIndexHref("xshell", "0.9.0")).files.filter(file => file.path.startsWith("/bootstrap/"));
     const {config, errors} = await start(docs);
     assert.deepEqual(errors, []);
     assert.deepEqual(plain(config.modules.base.defaults), {
@@ -844,12 +850,12 @@ test("bootstrap completes defaults owned by each selected Module generation", as
 
 test("repository priority wins when an earlier repository satisfies a requested version", async t => {
     const fallbackUrl = "https://fallback.test/index.json";
-    const externalManifestUrl = manifestHref("app", "2.0.0", "https://packages.test/index.json");
+    const externalIndexUrl = moduleIndexHref("app", "2.0.0", "https://packages.test/index.json");
     const docs = new Map([...application({ label: "First" }),
         ...repository({ app: { "2.0.0": entry("app", "2.0.0", { label: "Later", dependencies: { xshell: "module:xshell:latest" } }) } }, fallbackUrl)]);
     // Let the fallback repository advertise a module whose artifacts are hosted elsewhere.
-    docs.get(fallbackUrl).modules.app.versions["2.0.0"].baseUrl = new URL("./", externalManifestUrl).href;
-    docs.set(externalManifestUrl, docs.get(manifestHref("app", "2.0.0", fallbackUrl)));
+    docs.get(fallbackUrl).modules.app.versions["2.0.0"].baseUrl = new URL("./", externalIndexUrl).href;
+    docs.set(externalIndexUrl, docs.get(moduleIndexHref("app", "2.0.0", fallbackUrl)));
     const metadata = { id: "primary", label: "Primary modules", description: "Preferred repository.", author: "XShell Team",
         website: "https://example.test", icon: "x-module", tags: ["ui", "core-framework"] };
     Object.assign(docs.get(repositoryUrl), metadata);
@@ -883,7 +889,7 @@ test("repository priority wins when an earlier repository satisfies a requested 
     const later = await start(docs, { repositories, root: "module:app:2.0.0" });
     assert.deepEqual(later.errors, []);
     assert.equal(later.config.app.label, "Later");
-    assert.equal(later.config.modules.app.configUrl, externalManifestUrl);
+    assert.equal(later.config.modules.app.configUrl, externalIndexUrl);
 
     // The Installed modules rows display the selected repositories for both the application and the framework.
     const installedState = {};
@@ -930,21 +936,21 @@ test("malformed catalog entries do not hide valid modules in the same repository
 
 test("extension reuses the pinned root closure and rejects different generations for a selected version", () => {
     const exact = "module:shared:1.0.0", latest = "module:shared:latest", addon = "module:addon:1.0.0";
-    const make = (name, dependencies = {}) => ({ name, version: "1.0.0", manifestUrl: `https://packages.test/${name}/index.json`,
-        hash: generationHash(name, "1.0.0"), baseUrl: `https://packages.test/${name}/`, files: fixtureFiles(fileEntry("/index.json", manifestIntegrity), fileEntry("/module.zip", zipIntegrity)), dependencies });
+    const make = (name, dependencies = {}) => ({ name, version: "1.0.0",
+        hash: generationHash(name, "1.0.0"), baseUrl: `https://packages.test/${name}/`, files: fixtureFiles(fileEntry("/index.json", indexIntegrity), fileEntry("/module.zip", zipIntegrity)), dependencies });
     const root = make("app", { xshell: "module:xshell:latest", shared: exact });
     const shared = make("shared"), framework = make("xshell");
-    const graph = { root, framework, order: [framework, shared, root] };
+    const rootOrder = [framework, shared, root];
     const catalog = new Map([[latest, make("shared")], [addon, make("addon", { shared: latest })]]);
     catalog.get(latest).files = new Map([...catalog.get(latest).files].reverse());
-    const { order, requiredModules } = extendModuleGraph(graph, [addon, latest], reference => catalog.get(reference));
+    const { order, requiredModules } = extendModuleGraph(rootOrder, [addon, latest], reference => catalog.get(reference));
     assert.deepEqual(order.map(module => module.name), ["xshell", "shared", "addon", "app"]);
     assert.equal(order[1], shared);
     assert.deepEqual(requiredModules, ["shared"]);
 
     for (const change of [{ baseUrl: "https://mirror.test/shared/" }, { files: fixtureFiles(fileEntry("/index.json", zipIntegrity), fileEntry("/module.zip", zipIntegrity)) }]) {
         catalog.set(latest, { ...make("shared"), ...change });
-        assert.throws(() => extendModuleGraph(graph, [addon], reference => catalog.get(reference)), /Conflicting module generations: shared/);
+        assert.throws(() => extendModuleGraph(rootOrder, [addon], reference => catalog.get(reference)), /Conflicting module generations: shared/);
     }
 });
 
@@ -974,8 +980,8 @@ test("bootstrap composes user entries in selection order with exact versions and
     // Merge real configuration contributions from every layer and a duplicate repository generation.
     for (const id of ["xshell", "common", "required", "beta", "indirect", "alpha", "app"]) {
         const version = id === "xshell" ? "0.9.0" : "1.0.0";
-        const manifest = docs.get(manifestHref(id, version));
-        const configuration = id === "xshell" ? manifest : (manifest.xshell ??= {});
+        const moduleIndex = docs.get(moduleIndexHref(id, version));
+        const configuration = id === "xshell" ? moduleIndex : (moduleIndex.xshell ??= {});
         configuration.services ??= {};
         configuration.services.temp ??= {};
         configuration.services.temp.options = { providers: { custom: {
@@ -1008,9 +1014,10 @@ test("bootstrap composes user entries in selection order with exact versions and
         }
     });
     assert.equal(calls.filter(url => url.includes("/common/") && url.endsWith("index.json")).length, 1);
+    for (const url of [repositoryUrl, fallbackUrl]) assert.equal(calls.filter(call => call === url).length, 1);
     for (const id of ["beta", "alpha", "indirect"]) {
         const request = requests.find(({url}) => url === config.modules[id].configUrl);
-        assert.deepEqual({ ...request.options }, { signal: undefined, integrity: manifestIntegrity });
+        assert.deepEqual({ ...request.options }, { signal: undefined, integrity: indexIntegrity });
         const path = assetPath(id, "1.0.0");
         assert.equal(config.modules[id].assets.path, path);
         assert.equal(config.xshell.resolver.page[`${id}:/{path}.js`].src, path + "/{path}.js");
@@ -1053,12 +1060,12 @@ test("invalid installed graphs roll back once before initializing XShell", async
         ["unavailable dependency", { unavailable: "module:unavailable:1.0.0" }, /Cannot resolve module/],
         ["tries to replace root metadata", {}, /Invalid module index/],
         ["tries to replace framework metadata", {}, /(?:cannot define framework-owned metadata|Invalid module index)/],
-        ["unavailable manifest", {}, /Cannot load module index/]
+        ["unavailable module index", {}, /Cannot load module index/]
     ];
     for (const [name, dependencies, message] of cases) await t.test(name, async () => {
         const addon = entry("addon", "1.0.0", { dependencies });
-        if (name.includes("root metadata")) addon.manifest.modules = { app: { label: "Replacement" } };
-        if (name.includes("framework metadata")) addon.manifest.xshell = { version: "2.0.0" };
+        if (name.includes("root metadata")) addon.moduleIndex.modules = { app: { label: "Replacement" } };
+        if (name.includes("framework metadata")) addon.moduleIndex.xshell = { version: "2.0.0" };
         const docs = application({ dependencies: { common: "module:common:1.0.0" } }, {
             addon: { "1.0.0": addon },
             common: { "1.0.0": entry("common"), "2.0.0": entry("common", "2.0.0") },
@@ -1067,7 +1074,7 @@ test("invalid installed graphs roll back once before initializing XShell", async
             transit: { "1.0.0": entry("transit", "1.0.0", { dependencies: { app: "module:app:1.0.0" } }) }
         });
         docs.get(repositoryUrl).modules.app.versions["1.0.0"].dependencies.xshell = "module:xshell:0.9.0";
-        if (name === "unavailable manifest") docs.delete(manifestHref("addon", "1.0.0"));
+        if (name === "unavailable module index") docs.delete(moduleIndexHref("addon", "1.0.0"));
         const storage = storeSelection({ modules: [], pending: ["module:addon:1.0.0"] });
         const failed = await start(docs, { storage });
         assert.match(failed.errors[0].message, message);
@@ -1200,8 +1207,8 @@ test("malformed or inaccessible storage cannot prevent root startup", async () =
 
 test("immutable generations use identical virtual paths and mappings in both application environments", async () => {
     const docs = application();
-    const rootUrl = manifestHref("app", "1.0.0");
-    const frameworkUrl = manifestHref("xshell", "0.9.0");
+    const rootUrl = moduleIndexHref("app", "1.0.0");
+    const frameworkUrl = moduleIndexHref("xshell", "0.9.0");
     for (const basePath of ["", "/app"]) {
         const { config, worker, errors } = await start(docs, { basePath, environment: "Production" });
         assert.deepEqual(errors, []);
@@ -1271,7 +1278,7 @@ test("Development assigns distinct mappings to two immutable generations of the 
         assert.deepEqual(errors, []);
         const mapping = worker.message.payload.rules.find(rule => rule.src.endsWith(assetPath("app", "1.0.0", hash)));
         assert.equal(mapping.src, origin + "/app" + assetPath("app", "1.0.0", hash));
-        assert.equal(mapping.dst, new URL("module.zip", manifestHref("app", "1.0.0", repositoryUrl, hash)).href);
+        assert.equal(mapping.dst, new URL("module.zip", moduleIndexHref("app", "1.0.0", repositoryUrl, hash)).href);
         assert.equal(mapping.hash, rawHash(zipIntegrity));
         assert.equal(config.modules.app.assets.path, assetPath("app", "1.0.0", hash));
         sources.push(mapping.src);
@@ -1285,14 +1292,14 @@ test("application contributions cannot redefine the selected framework or genera
         [{ version: "2.0.0" }, /xshell\.version/], [{ hash: "host" }, /xshell\.hash/], [{ files: [] }, /xshell\.files/],
         [{ repositoryId: "host" }, /xshell\.repositoryId/], [{ configUrl: "/other/index.json" }, /xshell\.configUrl/],
         [{ assets: { url: "https://override.test/other.zip" } }, /xshell\.assets/], [{ assets: null }, /xshell\.assets/],
-        [{ assets: { path: "/replaced" } }, /xshell\.assets/], [{ assets: { hash: rawHash(manifestIntegrity) } }, /xshell\.assets/],
+        [{ assets: { path: "/replaced" } }, /xshell\.assets/], [{ assets: { hash: rawHash(indexIntegrity) } }, /xshell\.assets/],
         [{ assets: { basePath: "/replaced" } }, /xshell\.assets/], [{ serviceWorker: { mappings: [] } }, /xshell\.serviceWorker/],
         [{ resolver: { esm: { xshell: { src: "/unverified.js" } } } }, /xshell\.resolver\.esm\.xshell/],
         [{ resolver: { esm: null } }, /xshell\.resolver\.esm must be an object/],
         [{ resolver: { contract: { navigation: { src: "/outside.json" } } } }, /Duplicate contract 'navigation'/]
     ];
     const docs = application();
-    docs.get(manifestHref("xshell", "0.9.0")).files.push({ path: "/contracts/navigation.json", size: 10, hash: rawHash(manifestIntegrity) });
+    docs.get(moduleIndexHref("xshell", "0.9.0")).files.push({ path: "/contracts/navigation.json", size: 10, hash: rawHash(indexIntegrity) });
     for (const [applicationXShell, diagnostic] of attempts) {
         const failed = await start(docs, { applicationXShell });
         assert.match(failed.errors[0]?.message ?? "", diagnostic);
@@ -1335,15 +1342,15 @@ test("startup requires an integrity-aware controlling worker before importing th
     assert.match(production.errors[0]?.message, /active Service Worker uses an incompatible mapping protocol/);
     assert.equal(production.imported, undefined);
 
-    const development = application({ hash: "dev" }, { xshell: { "0.9.0": { hash: "dev", manifest: readManifest("xshell") } } });
+    const development = application({ hash: "dev" }, { xshell: { "0.9.0": { hash: "dev", moduleIndex: readModuleIndex("xshell") } } });
     const outdated = await start(development, { reply });
     assert.match(outdated.errors[0]?.message, /Reload the application after the worker updates/);
     assert.equal(outdated.imported, undefined);
     assert.deepEqual((await start(development)).errors, []);
 });
 
-test("bootstrap rejects invalid production generation identities in catalogs and manifests", async () => {
-    const rootUrl = manifestHref("app", "1.0.0");
+test("bootstrap rejects invalid production generation identities in catalogs and module indexes", async () => {
+    const rootUrl = moduleIndexHref("app", "1.0.0");
     for (const [hash, error] of [
         [undefined, /Invalid generation directory/], ["", /Invalid generation directory/],
         ["a".repeat(16), /Legacy 16-character generation hash.*Regenerate.*new destination/],
@@ -1366,7 +1373,7 @@ test("bootstrap rejects invalid production generation identities in catalogs and
 });
 
 test("bootstrap rejects conflicting module index identities and legacy wrappers", async () => {
-    const url = manifestHref("app", "1.0.0");
+    const url = moduleIndexHref("app", "1.0.0");
     for (const [invalid, error] of [
         [{ id: undefined }, /identity or version/], [{ id: "another" }, /identity or version/],
         [{ modules: {} }, /root-level definition/], [{ app: {} }, /root-level definition/],
@@ -1382,7 +1389,7 @@ test("bootstrap rejects conflicting module index identities and legacy wrappers"
 });
 
 test("the selected framework index rejects obsolete layout, mismatched identities, and authored physical assets", async () => {
-    const url = manifestHref("xshell", "0.9.0");
+    const url = moduleIndexHref("xshell", "0.9.0");
     const cases = [
         [{ xshell: {} }, /Move the framework configuration to the root and repack/],
         [{ id: "another" }, /identity or version/],
@@ -1403,7 +1410,7 @@ test("the selected framework index rejects obsolete layout, mismatched identitie
 test("flattened framework settings retain normalized URLs, literal values, and the selected runtime", async () => {
     const rootConfiguration = { resolver: { esm: { xshell: { src: "/unselected.js" } } }, services: { temp: { options: { enabled: false } } } };
     const docs = application({ xshell: rootConfiguration });
-    const frameworkUrl = manifestHref("xshell", "0.9.0");
+    const frameworkUrl = moduleIndexHref("xshell", "0.9.0");
     const descriptor = docs.get(frameworkUrl);
     const frameworkAssets = assetPath("xshell", "0.9.0");
     descriptor.label = "/Framework title";
@@ -1430,7 +1437,7 @@ test("flattened framework settings retain normalized URLs, literal values, and t
 });
 
 test("bootstrap enforces integrity structure and keeps Development free of publication integrity", async () => {
-    const rootUrl = manifestHref("app", "1.0.0");
+    const rootUrl = moduleIndexHref("app", "1.0.0");
     for (const invalid of [undefined, null, "", "sha384-" + "A".repeat(43) + "=", "sha256-AA==", "sha256-" + "A".repeat(42) + "B="]) {
         const catalog = application();
         const selected = catalog.get(repositoryUrl).modules.app.versions["1.0.0"];
@@ -1443,31 +1450,31 @@ test("bootstrap enforces integrity structure and keeps Development free of publi
     }
 
     for (const key of ["url", "integrity", "hash"]) {
-        const manifests = application();
-        manifests.get(rootUrl).assets = { [key]: "obsolete" };
-        const badManifest = await start(manifests);
-        assert.match(badManifest.errors[0]?.message, /Module index must not define assets/);
-        assert.equal(badManifest.imported, undefined);
+        const moduleIndexes = application();
+        moduleIndexes.get(rootUrl).assets = { [key]: "obsolete" };
+        const badIndex = await start(moduleIndexes);
+        assert.match(badIndex.errors[0]?.message, /Module index must not define assets/);
+        assert.equal(badIndex.imported, undefined);
     }
 
     const development = application({ hash: "dev" }, {
-        xshell: { "0.9.0": { hash: "dev", manifest: readManifest("xshell") } }
+        xshell: { "0.9.0": { hash: "dev", moduleIndex: readModuleIndex("xshell") } }
     });
     const result = await start(development);
     assert.deepEqual(result.errors, []);
     assert.equal(result.config.modules.app.assets.hash, undefined);
     assert.equal(result.config.xshell.assets.hash, undefined);
     assert.ok(result.worker.message.payload.rules.every(rule => !Object.hasOwn(rule, "hash")));
-    development.get(manifestHref("app", "1.0.0", repositoryUrl, "dev")).assets = { integrity: zipIntegrity };
+    development.get(moduleIndexHref("app", "1.0.0", repositoryUrl, "dev")).assets = { integrity: zipIntegrity };
     assert.match((await start(development)).errors[0]?.message, /Module index must not define assets/);
-    development.get(repositoryUrl).modules.app.versions["1.0.0"].files[0].hash = rawHash(manifestIntegrity);
+    development.get(repositoryUrl).modules.app.versions["1.0.0"].files[0].hash = rawHash(indexIntegrity);
     assert.match((await start(development)).errors[0]?.message, /Invalid published file size or SHA-256 hash/);
 });
 
-test("the shared manifest loader validates selected integrity before calling Fetch", async t => {
-    const manifestUrl = manifestHref("app", "1.0.0");
+test("the shared module index loader validates selected integrity before calling Fetch", async t => {
+    const indexUrl = moduleIndexHref("app", "1.0.0");
     const hash = generationHash("app", "1.0.0");
-    const module = { name: "app", version: "1.0.0", hash, indexUrl: manifestUrl, baseUrl: new URL("./", manifestUrl).href };
+    const module = { name: "app", version: "1.0.0", hash, baseUrl: new URL("./", indexUrl).href };
     const documents = application();
     const fetch = t.mock.method(globalThis, "fetch", async url => new Response(JSON.stringify(documents.get(url))));
     for (const invalid of [module, { ...module, files: fixtureFiles(fileEntry("/index.json", "sha256-AA==")) }]) {
@@ -1479,36 +1486,38 @@ test("the shared manifest loader validates selected integrity before calling Fet
     assert.equal(fetch.mock.callCount(), 0);
 
     const signal = new AbortController().signal;
-    assert.equal((await loadModuleIndex({ ...module, files: fixtureFiles(fileEntry("/index.json", manifestIntegrity, manifestBytes(documents.get(manifestUrl)).byteLength), fileEntry("/module.zip", zipIntegrity)) }, signal)).hash, hash);
-    assert.deepEqual(fetch.mock.calls[0].arguments, [manifestUrl, { signal, integrity: manifestIntegrity }]);
-    documents.set(manifestUrl, entry("app", "1.0.0", { hash: "dev" }).manifest);
+    const files = fixtureFiles(fileEntry("/index.json", indexIntegrity, indexBytes(documents.get(indexUrl)).byteLength), fileEntry("/module.zip", zipIntegrity));
+    const loaded = await loadModuleIndex({ ...module, files }, signal);
+    assert.equal(loaded.definition.hash, hash);
+    assert.equal(loaded.indexUrl, indexUrl);
+    assert.deepEqual(fetch.mock.calls[0].arguments, [indexUrl, { signal, integrity: indexIntegrity }]);
+    documents.set(indexUrl, entry("app", "1.0.0", { hash: "dev" }).moduleIndex);
     await loadModuleIndex({ ...module, hash: "dev", files: fixtureFiles(fileEntry("/index.json", null)) }, signal);
-    assert.deepEqual(fetch.mock.calls[1].arguments, [manifestUrl, { signal }]);
+    assert.deepEqual(fetch.mock.calls[1].arguments, [indexUrl, { signal }]);
 });
 
 test("framework inspection keeps owning metadata separate from its base configuration", async t => {
-    const descriptor = { ...readManifest("xshell"), files: [] };
-    const indexUrl = manifestHref("xshell", "0.9.0", repositoryUrl, "dev");
-    const module = { name: "xshell", version: "0.9.0", hash: "dev", indexUrl, baseUrl: new URL("./", indexUrl).href,
-        files: fixtureFiles(fileEntry("/index.json", null), fileEntry("/bootstrap/index.js", null), fileEntry("/bootstrap/sw.js", null)) };
+    const descriptor = { ...readModuleIndex("xshell"), files: [] };
+    const indexUrl = moduleIndexHref("xshell", "0.9.0", repositoryUrl, "dev");
+    const module = Object.freeze({ name: "xshell", version: "0.9.0", hash: "dev", baseUrl: new URL("./", indexUrl).href,
+        files: fixtureFiles(fileEntry("/index.json", null), fileEntry("/bootstrap/index.js", null), fileEntry("/bootstrap/sw.js", null)) });
     t.mock.method(globalThis, "fetch", async () => Response.json(descriptor));
 
-    const definition = await loadModuleIndex(module);
+    const { definition, shared } = await loadModuleIndex(module);
     assert.equal(definition.label, "XShell");
     assert.equal(definition.version, "0.9.0");
     assert.deepEqual(definition.files, []);
-    assert.equal(module.assetsUrl, module.baseUrl);
     for (const key of ["type", "assets", "resolver", "services", "ui", "package", "xshell"]) assert.equal(Object.hasOwn(definition, key), false, key);
-    assert.equal(module.shared.resolver.esm.xshell.src, "/xshell.js");
+    assert.equal(shared.resolver.esm.xshell.src, "/xshell.js");
 });
 
-test("manifest Fetch policy follows the selected generation in mixed repositories and never retries a rejection", async () => {
+test("moduleIndex Fetch policy follows the selected generation in mixed repositories and never retries a rejection", async () => {
     const secondary = "https://development.test/index.json";
     const development = repository({ addon: { "1.0.0": entry("addon", "1.0.0", { hash: "dev" }) } }, secondary);
     const docs = new Map([...application({ dependencies: { addon: "module:addon:latest" } }), ...development]);
-    const rootUrl = manifestHref("app", "1.0.0");
-    const frameworkUrl = manifestHref("xshell", "0.9.0");
-    const addonUrl = manifestHref("addon", "1.0.0", secondary, "dev");
+    const rootUrl = moduleIndexHref("app", "1.0.0");
+    const frameworkUrl = moduleIndexHref("xshell", "0.9.0");
+    const addonUrl = moduleIndexHref("addon", "1.0.0", secondary, "dev");
     const rootEntry = docs.get(repositoryUrl).modules.app.versions["1.0.0"];
     const rootIntegrity = "sha256-" + Buffer.alloc(32, 3).toString("base64");
     rootEntry.files[0].hash = rawHash(rootIntegrity);
@@ -1517,7 +1526,7 @@ test("manifest Fetch policy follows the selected generation in mixed repositorie
     const options = url => ({ ...startup.requests.find(request => request.url === url).options });
     assert.deepEqual(startup.errors, []);
     assert.deepEqual(options(rootUrl), { signal: undefined, integrity: rootIntegrity });
-    assert.deepEqual(options(frameworkUrl), { signal: undefined, integrity: manifestIntegrity });
+    assert.deepEqual(options(frameworkUrl), { signal: undefined, integrity: indexIntegrity });
     assert.deepEqual(options(addonUrl), { signal: undefined });
     assert.deepEqual(options(repositoryUrl), {});
     assert.equal(startup.config.xshell.assets.path, assetPath("xshell", "0.9.0"));
@@ -1601,7 +1610,7 @@ test("partial resolver rules retain authored precedence through all five Bootstr
         dependency: { "1.0.0": entry("dependency", "1.0.0", { xshell: layer("dependency", { retries: 5 }) }) },
         extra: { "1.0.0": entry("extra", "1.0.0", { xshell: profile }) }
     });
-    const framework = docs.get(manifestHref("xshell", "0.9.0"));
+    const framework = docs.get(moduleIndexHref("xshell", "0.9.0"));
     framework.resolver.component[rule] = { ...layer("framework").resolver.component[rule], cache: true };
     const deployment = layer("application", { retries: 0, filters: [], state: {} });
     deployment.resolver.component[rule].cache = false;
@@ -1785,15 +1794,15 @@ test("authored HTTP and DataSet rules retain their existing locator semantics", 
 });
 
 test("the Cookbook chart dependency resolves all chart Components through automatic module rules", async () => {
-    // Load the authored dependency and manifest through the ordinary repository bootstrap.
-    const dependency = readManifest("x-demo").dependencies["x-chart"];
-    const manifest = readManifest("x-chart");
-    const chart = manifest, core = readManifest("x");
+    // Load the authored dependency and module index through the ordinary repository bootstrap.
+    const dependency = readModuleIndex("x-demo").dependencies["x-chart"];
+    const moduleIndex = readModuleIndex("x-chart");
+    const chart = moduleIndex, core = readModuleIndex("x");
     assert.equal(dependency, "module:x-chart:latest");
-    assert.equal(manifest.xshell?.resolver?.component, undefined);
+    assert.equal(moduleIndex.xshell?.resolver?.component, undefined);
     const docs = application({dependencies: {"x-chart": dependency}}, {
         x: {[core.version]: entry("x", core.version)},
-        "x-chart": {[chart.version]: {manifest, dependencies: chart.dependencies, hash: generationHash("x-chart", chart.version)}}
+        "x-chart": {[chart.version]: {moduleIndex, dependencies: chart.dependencies, hash: generationHash("x-chart", chart.version)}}
     });
     const {config, errors} = await start(docs);
     assert.deepEqual(errors, []);
@@ -1873,9 +1882,9 @@ test("generated style rules route module CSS through the standard cached style-c
 });
 
 test("representative normal module authors stable classification tags", () => {
-    const manifest = readManifest("x-filesystem");
+    const moduleIndex = readModuleIndex("x-filesystem");
 
-    assert.deepEqual(manifest.tags, ["filesystem", "files", "storage"]);
+    assert.deepEqual(moduleIndex.tags, ["filesystem", "files", "storage"]);
 });
 
 test("fillResolverRules discovers only JSON files inside the contracts directory", () => {
@@ -2059,7 +2068,7 @@ test("profile rollback and safe mode leave other profiles and newer identical ca
     assert.deepEqual(selectionAt(storage), {modules:pending});
 });
 
-test("framework Bootstrap fails closed on profile errors before loading the remaining manifests and rejects incompatible runtimes", async () => {
+test("framework Bootstrap fails closed on profile errors before loading the remaining module indexes and rejects incompatible runtimes", async () => {
     const failed = await start(application(), {profileError:new Error("Profiles registry is unavailable")});
     assert.match(failed.errors[0].message, /Profiles registry/);
     assert.deepEqual(failed.calls, [repositoryUrl]);

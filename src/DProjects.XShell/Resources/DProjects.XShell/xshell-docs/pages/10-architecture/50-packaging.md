@@ -134,7 +134,7 @@ for the same authored source. Use `--keep-generations` to keep the earlier gener
 
 The optional `index.json` in the source repository root requires `type: "repository"` and accepts the strings `id`, `label`, `description`, `author`, `website`, and `icon`,
 and the ordered `tags` array. Use strict JSON with unique properties and unique lowercase tag identifiers such as `ui` or `file-management`.
-The authored file permits only metadata fields. Development middleware and Pack generate the `modules` dictionary from module manifests.
+The authored file permits only metadata fields. Development middleware and Pack generate the `modules` dictionary from module indexes.
 
 Development reads that file on each catalog request and uses empty defaults for any omitted field. When Pack publishes a repository with an
 authored index, it replaces the destination's complete metadata. Omitted strings become `""`, omitted tags become `[]`, and `{"type":"repository"}` clears all descriptive fields.
@@ -236,7 +236,7 @@ through that mapping may fail. Cached ZIPs may still serve requests, but continu
 Add the required `type` to each authored index. For older nested framework indexes, also move the former inner `xshell` members to the descriptor root.
 Repack all required versions into a fresh Production repository and preserve existing immutable generations for existing deployments. Adding the
 discriminator changes the canonical module index bytes, which produces a new generation hash with the existing algorithm. Deploy the matching host
-and framework Bootstraps at compatibility version 9 with the application worker delegator. Server-hosted applications receive their typed index
+and framework Bootstraps at compatibility version 10 with the application worker delegator. Server-hosted applications receive their typed index
 and worker automatically. Static applications must prepare their own deployment files. See [Hosting](40-hosting.md#static-production-hosting).
 
 For migrations from older descriptor contracts, move each module's owning fields to the root and add its explicit `id`. Rename the source file to `index.json` or `index.jsonc` and keep shared

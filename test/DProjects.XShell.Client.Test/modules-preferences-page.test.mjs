@@ -362,13 +362,13 @@ test("Modules Preferences confirms installation once, stages the selected versio
     assert.equal(modules.resolveInstallation.mock.callCount(), 1);
     const candidate = { id: "addon", reference: exact, version: "1.0.0", repository: second,
         configUrl: new URL("addon/1.0.0/index.json", second.url).href, hash: "a".repeat(64),
-        manifestHash: "01".repeat(32) };
+        indexHash: "01".repeat(32) };
     loaded.resolve(candidate);
     await installing;
     const { message } = confirm.mock.calls[0].arguments[0];
     assert.match(message, /addon 1\.0\.0 from second.*second\/index\.json.*execute.*reload/is);
     assert.ok(message.includes(candidate.hash));
-    assert.ok(message.includes(candidate.manifestHash));
+    assert.ok(message.includes(candidate.indexHash));
     assert.ok(modules.resolveInstallation.mock.calls[0].arguments[1].signal instanceof AbortSignal);
     assert.deepEqual(modules.install.mock.calls[0].arguments, [exact, candidate]);
     assert.equal(globalThis.location.reload.mock.callCount(), 1);

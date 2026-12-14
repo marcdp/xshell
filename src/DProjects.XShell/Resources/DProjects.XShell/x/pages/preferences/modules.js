@@ -89,7 +89,7 @@ export default {
                             </span>
                             <span style="text-align:right; gap:1em;">
                                 <x-button class="round light small" x-if="module.removable" x-attr:tooltip="module.required ? 'Remove explicit selection' : 'Uninstall module'"                                    icon="x-close" x-attr:data-id="module.id" x-attr:disabled="state.busy" x-on:click="uninstall"></x-button>
-                                <x-anchor class="plain" x-if="module.configUrl" x-attr:href="module.configUrl" target="_blank" tooltip="Open module manifest in a new tab">
+                                <x-anchor class="plain" x-if="module.configUrl" x-attr:href="module.configUrl" target="_blank" tooltip="Open module index in a new tab">
                                     <x-icon icon="x-open-in-new"></x-icon>
                                 </x-anchor>
                             </span>
@@ -261,12 +261,12 @@ export default {
                     let candidate, title, message;
                     if (installing) {
                         candidate = await modules.resolveInstallation(id, { signal: discovery.signal });
-                        const { id: moduleId, version, repository, hash, manifestHash } = candidate;
+                        const { id: moduleId, version, repository, hash, indexHash } = candidate;
                         const name = repository.label || repository.id || repository.url;
                         const source = name === repository.url ? name : `${name} (${repository.url})`;
                         title = "Install module";
                         message = `Install ${moduleId} ${version} from ${source} in this profile?`;
-                        if (manifestHash !== undefined) message += `\n\nGeneration hash\n${hash}\n\nModule index hash\n${manifestHash}`;
+                        if (indexHash !== undefined) message += `\n\nGeneration hash\n${hash}\n\nModule index hash\n${indexHash}`;
                         message += "\n\nThe module will execute with the application's privileges.";
                     } else {
                         title = row.required ? "Remove explicit selection" : "Uninstall module";

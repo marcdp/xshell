@@ -8,6 +8,9 @@ Implemented. Supersedes the application startup ownership in [ADR-0006](0006-rep
 
 [ADR-0021](0021-application-root-startup-configuration.md) supersedes the HTML-based startup contract.
 
+The [current host-to-framework handoff](../10-architecture/10-bootstrap.md#host-to-framework-handoff) specifies the active compatibility version and
+context fields.
+
 ## Context
 
 The stable host selected the framework package and also performed application startup with code tied to the host deployment. Profile admission

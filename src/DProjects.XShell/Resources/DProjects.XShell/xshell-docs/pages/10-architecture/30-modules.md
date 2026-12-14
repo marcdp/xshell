@@ -33,7 +33,7 @@ definition once and rejects top-level `modules` and `app` fields.
 ```
 
 `RepositoryIndexBuilder` copies the local definition's direct `dependencies` into the repository index. Browser bootstrap recursively follows those
-index entries. It does not discover packages from `configUrl` entries inside the downloaded manifest. Dependencies are resolved before dependents,
+index entries. It does not discover packages from `configUrl` entries inside the downloaded module index. Dependencies are resolved before dependents,
 cycles are rejected during merge, and selecting incompatible generations for one module id is an error.
 
 The current `x-demo/index.jsonc` is representative: it declares `"id": "x-demo"`, declares `module:...` dependencies, and contributes application
@@ -82,7 +82,7 @@ See [Configuration precedence](20-configuration.md#merge-and-precedence).
 ## Root module and application metadata
 
 The application index selects the root in `root`, for example `module:x-demo:latest`. No `main`, `root`, `isRoot`, or module-type field is stored
-in the manifest. The root contributes last, but it remains a module definition in `config.modules`.
+in the module index. The root contributes last, but it remains a module definition in `config.modules`.
 
 Bootstrap separately derives `config.app` from root metadata and host values. `config.app.id` is the root id, while base path, base URL, parameters,
 repositories, and environment describe the composed application's hosting context.

@@ -50,7 +50,7 @@ export default {
                 <div style="text-align:right">{{ module.files.all }}</div>
                 <div style="text-align:right">{{ module.status }}</div>
                 <x-anchor style="text-align:right" x-attr:href="module.configUrl" target="_blank" class="plain"
-                    x-on:keydown.enter="keepManifestActivation" x-on:dblclick="keepManifestActivation"><x-icon icon="x-open-in-new"></x-icon></x-anchor>
+                    x-on:keydown.enter="keepIndexActivation" x-on:dblclick="keepIndexActivation"><x-icon icon="x-open-in-new"></x-icon></x-anchor>
             </x-listview-item>
             </x-listview-body>
         </x-listview>
@@ -87,8 +87,8 @@ export default {
                 if (!id) return;
                 return navigation.navigate({ href: "page:x:/pages/preferences/modules-detail.js", page, open: "stack", params: { id } });
             },
-            keepManifestActivation({ event }) {
-                // Keep activation on the manifest link when it receives Enter or a double-click.
+            keepIndexActivation({ event }) {
+                // Keep activation on the module index link when it receives Enter or a double-click.
                 event.stopPropagation();
             },
             refresh() {

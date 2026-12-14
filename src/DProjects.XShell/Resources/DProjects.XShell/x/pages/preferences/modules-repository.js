@@ -56,8 +56,8 @@ export default {
                         <x-listview-item x-for="module in state.catalog.modules" x-attr:key="module.id" x-prop:value="module.id" x-attr:label="module.id" icon="x-module">
                             <span>{{ module.version || '' }}</span>
                             <span><x-chip x-attr:label="module.active ? 'Active' : 'Not loaded'"></x-chip></span>
-                            <x-anchor x-if="module.manifestUrl" class="plain" x-attr:href="module.manifestUrl" target="_blank" rel="noopener"
-                                tooltip="Open module index in a new tab" x-on:keydown.enter="stopManifestLinkPropagation" x-on:dblclick="stopManifestLinkPropagation">
+                            <x-anchor x-if="module.indexUrl" class="plain" x-attr:href="module.indexUrl" target="_blank" rel="noopener"
+                                tooltip="Open module index in a new tab" x-on:keydown.enter="stopIndexLinkPropagation" x-on:dblclick="stopIndexLinkPropagation">
                                 <x-icon icon="x-open-in-new"></x-icon>
                             </x-anchor>
                             <span x-else></span>
@@ -98,8 +98,8 @@ export default {
                     // Match active IDs without attributing their resolved generations to this catalog.
                     this.showMetadata(repository);
                     const effectiveModules = config.modules ?? {};
-                    const entries = repository.modules.map(({ id, version, manifestUrl }) => ({
-                        id, version, manifestUrl, active: id === "xshell" ? Boolean(config.xshell) : Object.hasOwn(effectiveModules, id)
+                    const entries = repository.modules.map(({ id, version, indexUrl }) => ({
+                        id, version, indexUrl, active: id === "xshell" ? Boolean(config.xshell) : Object.hasOwn(effectiveModules, id)
                     })).sort((a, b) => a.id.localeCompare(b.id));
                     state.catalog = { modules: entries };
                 } catch (error) {
@@ -137,8 +137,8 @@ export default {
                 }
             },
 
-            stopManifestLinkPropagation({ event }) {
-                // Keep Enter and double-click on the manifest link instead of activating the row.
+            stopIndexLinkPropagation({ event }) {
+                // Keep Enter and double-click on the module index link instead of activating the row.
                 event.stopPropagation();
             },
 

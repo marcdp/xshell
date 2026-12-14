@@ -10,7 +10,8 @@ behavior to the application's startup files even when its configuration selects 
 ## Decision
 
 The framework publishes its self-contained page Bootstrap and classic worker as `/bootstrap/index.js` and `/bootstrap/sw.js` in the physical
-repository inventory and canonical ZIP. The page Bootstrap, compatibility version 9, takes the worker from the pinned framework generation.
+repository inventory and canonical ZIP. The page Bootstrap takes the worker from the pinned framework generation.
+This started with compatibility version 9. See [the current Bootstrap handoff](../10-architecture/10-bootstrap.md#host-to-framework-handoff).
 Production uses native Fetch integrity and checks byte length before registration. Development requires a readable response. Fetch rejects redirects.
 
 The application keeps its existing `sw.js` name and scope. The static deployment or ASP.NET host embeds the application repository index

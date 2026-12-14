@@ -287,9 +287,9 @@ test("Modules diagnostics opens the shared stacked details by keyboard and doubl
     })));
 
     // Keep keyboard and pointer events on the existing external manifest link.
-    assert.match(ModulesPage.template, /x-attr:href="module\.configUrl" target="_blank"[^>]+x-on:keydown.enter="keepManifestActivation" x-on:dblclick="keepManifestActivation"/);
+    assert.match(ModulesPage.template, /x-attr:href="module\.configUrl" target="_blank"[^>]+x-on:keydown.enter="keepIndexActivation" x-on:dblclick="keepIndexActivation"/);
     const event = new Event("keydown", { bubbles: true, cancelable: true });
-    controller.keepManifestActivation({ event });
+    controller.keepIndexActivation({ event });
     assert.equal(event.cancelBubble, true);
     assert.equal(event.defaultPrevented, false);
 });

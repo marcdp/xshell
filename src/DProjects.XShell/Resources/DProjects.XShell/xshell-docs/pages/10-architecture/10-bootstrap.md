@@ -37,15 +37,23 @@ repository can satisfy the request. The framework Bootstrap owns startup notices
 ## Host-to-framework handoff
 
 The host requires the selected framework's catalog entry to advertise `/bootstrap/index.js` in `files[]`. It loads that file relative to
-the generation's `baseUrl` and requires `bootstrapVersion = 9` and an async `start(context)` function. A missing artifact, failed load, or
+the generation's `baseUrl` and requires `bootstrapVersion = 10` and an async `start(context)` function. A missing artifact, failed load, or
 incompatible interface stops startup.
 
-The context is `{ appBasePath, appBaseUrl, environment, params, applicationXShell, repositories, graph, resolveVersion, timings }`.
-`applicationXShell` carries the application index's `xshell` object without URL normalization. `repositories` contains ordered repository metadata, `graph` contains the pinned dependency-first
-root graph, and the synchronous `resolveVersion(reference)` uses the initial catalog snapshot. The framework admits the Profile, extends the pinned
-graph, and reads all selected module indexes, including its own. Module inspection after startup opens fresh catalogs.
+The context is `{ appBaseUrl, environment, params, applicationXShell, repositories, rootOrder, resolveVersion, timings }`.
+The framework derives the application mount path from `appBaseUrl`. `applicationXShell` carries the application index's `xshell` object without
+URL normalization, and `repositories` contains the ordered repository metadata. `rootOrder` is the pinned dependency-first list of generations,
+with XShell first and the application root last. Each generation carries `name`, `version`, `hash`, `baseUrl`, `repositoryPosition`,
+`dependencies`, and the validated `files` map keyed by artifact path with size and hash as values. The framework derives physical module index
+and ZIP URLs from the generation directory.
+
+The synchronous `resolveVersion(reference)` extends the root selection using the same catalog snapshot and precedence. The framework admits
+the Profile, extends the pinned graph, and reads all selected module indexes, including its own. Module inspection after startup opens fresh catalogs.
 The framework validates `type: "module"` after physical module index verification and requires `type: "repository"` on freshly opened catalogs.
 Both Bootstraps use these discriminators to validate documents and exclude them from effective configuration.
+
+Deploy the version 10 stable host and framework Bootstrap together. Version 9 used a different context, and either host rejects a framework
+Bootstrap with a mismatched compatibility version. The worker continues to use mapping protocol 2.
 
 The versioned Bootstrap is self-contained. Its only JavaScript import loads the XShell runtime after Service Worker mapping registration.
 The host imports a Development directory's physical Bootstrap directly. For a Production framework generation, it converts the catalog's
@@ -206,7 +214,7 @@ await xshell.init(config, timings, { profileStartup, moduleSelection });
 After merging module indexes, bootstrap restores each selected Module generation's own `defaults` object. Contributions from other Modules, including
 the application root, cannot supply or override those defaults. Bootstrap then fills omissions with `x` for rendering and `proxy` for state for
 both Components and Pages, leaving explicit invalid values for runtime validation. This keeps runtime engine selection aligned with compilation,
-which reads the owning manifest.
+which reads the owning module index.
 
 `XShell.init()` creates Resolver and Loader, then calls its own `validateConfig()` before constructing the remaining runtime subsystems.
 

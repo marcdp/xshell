@@ -135,7 +135,7 @@ selection and safe mode fields.
 Bootstrap 7 reads the application index before repository discovery. The versioned framework merges `xshell` as its final authored layer and
 preserves the application's resource strings. The server generates this object from its native handler contributions and `options.xshell`.
 Static deployments author `xshell` directly in the application index. Replace the former flat `client` object with nested members and deploy both
-Bootstrap scripts with compatibility version 9, prepare the application worker, and add the type to authored static indexes.
+Bootstrap scripts with compatibility version 10, prepare the application worker, and add the type to authored static indexes.
 See [Hosting](../10-architecture/40-hosting.md#static-production-hosting) and [Configuration](../10-architecture/20-configuration.md#application-contributions).
 
 Pack publishes reusable module packages. Production application startup remains a host responsibility.

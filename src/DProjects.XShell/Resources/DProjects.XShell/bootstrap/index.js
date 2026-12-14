@@ -209,14 +209,13 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
             paths.set(key, { path: prefix, file: end < 0 });
             if (end < 0) break;
         }
-        files.set(path, file);
+        files.set(path, { size, hash: fileHash });
     }
     if (!files.has("/index.json")) throw new Error(`The file inventory must list /index.json: ${context}`);
     if (hash === "dev" ? files.has("/module.zip") : !files.has("/module.zip")) {
         throw new Error(`Invalid ZIP publication: ${context}. Only Production generations list /module.zip.`);
     }
-    return { name, version, hash, baseUrl, repositoryPosition, dependencies: entry.dependencies, files,
-        manifestUrl: resolvePublishedUrl(baseUrl, "/index.json") };
+    return { name, version, hash, baseUrl, repositoryPosition, dependencies: entry.dependencies, files };
 }
 
 function matchesGeneration(a, b) {
@@ -338,7 +337,7 @@ function resolveRootGraph(rootReference, resolveVersion) {
     const root = visit(rootReference);
     const framework = selected.get("xshell");
     if (!framework || root === framework) throw new Error("The application root must select the XShell framework through its dependencies.");
-    return { root, framework, order: [framework, ...order] };
+    return [framework, ...order];
 }
 
 // published modules
@@ -384,25 +383,25 @@ async function main() {
     timings.record("spinner shown");
     try {
         const appBaseUrl = new URL("./", import.meta.url).href;
-        const appBasePath = new URL(appBaseUrl).pathname.replace(/\/+$/, "");
         const { root, environment, repositoryUrls, params, xshell } = await loadApplicationIndex(appBaseUrl);
         timings.record("application index loaded");
         const { repositories, resolveVersion } = await loadRepositories(repositoryUrls);
         timings.record("repositories loaded");
-        const graph = resolveRootGraph(root, resolveVersion);
+        const rootOrder = resolveRootGraph(root, resolveVersion);
+        const [framework] = rootOrder;
         timings.record("modules versions loaded");
 
         // A Production application must use immutable generations throughout the root graph.
         if (environment?.toLowerCase() !== "development") {
-            const development = graph.order.find(module => module.hash === "dev");
+            const development = rootOrder.find(module => module.hash === "dev");
             if (development) throw new Error(`Development generation in Production: ${development.name}@${development.version}`);
         }
-        const bootstrap = await loadPublishedModule(graph.framework, "/bootstrap/index.js");
-        if (bootstrap.bootstrapVersion !== 9 || typeof bootstrap.start !== "function") {
-            throw new Error(`Incompatible XShell Bootstrap: ${graph.framework.baseUrl}. Expected bootstrapVersion 9 and a start function.`);
+        const bootstrap = await loadPublishedModule(framework, "/bootstrap/index.js");
+        if (bootstrap.bootstrapVersion !== 10 || typeof bootstrap.start !== "function") {
+            throw new Error(`Incompatible XShell Bootstrap: ${framework.baseUrl}. Expected bootstrapVersion 10 and a start function.`);
         }
         timings.record("framework bootstrap imported");
-        await bootstrap.start({ appBasePath, appBaseUrl, environment, params, applicationXShell: xshell, repositories, graph, resolveVersion, timings });
+        await bootstrap.start({ appBaseUrl, environment, params, applicationXShell: xshell, repositories, rootOrder, resolveVersion, timings });
     } catch (error) {
         // Report failures before the selected framework can provide its recovery UI.
         timings.record("Failed phase");

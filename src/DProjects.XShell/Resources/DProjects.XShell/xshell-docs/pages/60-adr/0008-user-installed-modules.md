@@ -27,7 +27,7 @@ Writes use a selection-key Web Lock and compare the record read by the caller be
 optional internal `revision` (legacy records start at zero), so even a newer identical candidate is not committed or rolled back by an older startup.
 
 Bootstrap resolves the root and explicit references through the configured repositories and uses their indexed dependencies. It enforces
-one selected version and manifest URL per module ID. The dependency graph supplies an ordered list to the configuration merge
+one selected generation per module ID. The dependency graph supplies an ordered list to the configuration merge
 with the framework, root dependencies, user selections and their dependencies, the root, and finally host overrides.
 Selection order breaks ties among independent user entries. Dependencies precede their dependents and shared modules contribute once.
 The selected root and framework retain their identity and generation. A user module that depends on the root would violate root-last
@@ -35,8 +35,8 @@ composition and fails startup.
 
 The framework Bootstrap supplies repository discovery and profile-bound selection operations as the `moduleSelection` dependency registered during `XShell.init()`.
 The Modules Service provides the public API. The available list uses the first catalog advertising each ID. Installation confirmation uses
-the repository and exact stable version returned by version resolution. Staging a confirmed candidate also requires the same module, manifest URL,
-generation hash and expected manifest integrity. Development candidates omit manifest integrity.
+the repository and exact stable version returned by version resolution. Staging a confirmed candidate also requires the same module, module index URL,
+generation hash, and expected module index hash. Development candidates omit the index hash.
 
 ## Startup and recovery
 

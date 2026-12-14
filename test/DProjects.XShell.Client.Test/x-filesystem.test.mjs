@@ -1464,8 +1464,8 @@ test("context-menu Open is independent from explicit Commands and is not duplica
 
 test("the explorer offers Encrypt for each image type the viewer can reopen", () => {
     // Use the authored options to verify real menu selection for plain and encrypted images.
-    const manifestUrl = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/index.jsonc", import.meta.url);
-    const {options} = JSON5.parse(readFileSync(manifestUrl, "utf8")).xshell.services.filesystems;
+    const indexUrl = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/index.jsonc", import.meta.url);
+    const {options} = JSON5.parse(readFileSync(indexUrl, "utf8")).xshell.services.filesystems;
     const {state, controller} = createController(options);
     const select = path => {
         const entry = {type: "file", path};

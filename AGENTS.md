@@ -110,6 +110,9 @@ In particular:
   Browser consumers encode those digest bytes as SRI for native loading APIs. Development repository file sizes and hashes are null.
 - repository version entries advertise generation directories, dependencies, and individually published artifacts. The directory encodes the
   generation identity. The stable host resolves the root graph and loads the advertised framework Bootstrap without interpreting module indexes.
+  Bootstrap compatibility version 10 hands off the application base URL, startup settings, ordered repository metadata, the dependency-first
+  root selections, a resolver bound to the same catalog snapshot, and timings. Keep XShell first and the application root last. Derive the
+  mount path and physical module index URLs in the framework from the application and generation base URLs.
   The selected framework owns all module index loading, Profile admission, configuration composition, and runtime initialization. Framework Bootstrap
   files are self-contained execution units without supporting module imports or pre-initialization dependencies on runtime infrastructure. Inline
   small helpers where needed.

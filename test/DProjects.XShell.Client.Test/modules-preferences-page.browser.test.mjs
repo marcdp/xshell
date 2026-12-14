@@ -136,24 +136,24 @@ async function verifyModulesPreferences() {
     const field = (host, label) => host.querySelector('x-datafield[label="' + label + '"]')?.textContent.trim();
     await until(() => field(repository, "Metadata source") === "Bootstrap configuration", "Bootstrap metadata was not rendered");
     check(repository.page.label === "Bootstrap catalog" && field(repository, "Precedence") === "1", "Configured label or precedence is wrong");
-    const manifestUrl = origin + "/first/x/2.0.0.dev/index.json";
+    const indexUrl = origin + "/first/x/2.0.0.dev/index.json";
     catalog.resolve({ ...repositories[0], label: "Current catalog", author: "Example author", website: origin + "/about", tags: ["catalog"],
-        modules: [{ id: "x", version: "2.0.0", url: repositories[0].url, manifestUrl },
-            { id: "addon", version: null, url: repositories[0].url, manifestUrl: null }] });
+        modules: [{ id: "x", version: "2.0.0", url: repositories[0].url, indexUrl },
+            { id: "addon", version: null, url: repositories[0].url, indexUrl: null }] });
     const published = await until(() => repository.querySelector('x-listview-item[label="x"]'), "Published module did not render");
     check(repository.querySelector('x-listview-column[label="Version"]') && published.firstElementChild.textContent.trim() === "2.0.0",
         "Published module did not show the repository version");
     const addon = repository.querySelector('x-listview-item[label="addon"]');
-    check(addon.firstElementChild.textContent.trim() === "—",
-        "Published module without a stable version did not show a dash");
-    check(!addon.querySelector("x-anchor") && addon.lastElementChild.textContent.trim() === "—",
-        "Published module without a manifest URL did not show a dash");
+    check(addon.firstElementChild.textContent.trim() === "",
+        "Published module without a stable version did not leave the version blank");
+    check(!addon.querySelector("x-anchor") && addon.lastElementChild.textContent.trim() === "",
+        "Published module without a module index URL did not leave the link blank");
     check(repository.page.label === "Current catalog" && field(repository, "Author") === "Example author", "Current metadata did not render");
     check(repository.querySelectorAll('x-datafield[label="Published modules"]').length === 1 &&
         !repository.querySelector('x-datafield[label="Active modules advertised"], x-datafield[label="Advertised modules not loaded"]'),
         "Published modules summary fields still render");
     const moduleLink = await external(published);
-    check(repository.querySelector('x-listview-column[label="Module index"]') && moduleLink.href === manifestUrl, "Module manifest link is wrong");
+    check(repository.querySelector('x-listview-column[label="Module index"]') && moduleLink.href === indexUrl, "Module index link is wrong");
     moduleLink.addEventListener("click", event => event.preventDefault());
     dblclick(moduleLink);
     enter(moduleLink);

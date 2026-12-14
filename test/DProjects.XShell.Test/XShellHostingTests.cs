@@ -256,14 +256,14 @@ namespace DProjects.XShell.Test {
             using var repository = JsonDocument.Parse(await catalog.Content.ReadAsStringAsync(cancellationToken));
             var generation = repository.RootElement.GetProperty("modules").GetProperty("xshell").GetProperty("versions").GetProperty("0.9.0");
             Assert.Equal(JsonValueKind.Null, generation.GetProperty("files").EnumerateArray().Single(file => file.GetProperty("path").GetString() == "/index.json").GetProperty("hash").ValueKind);
-            var manifestPath = generation.GetProperty("baseUrl").GetString() + "index.json";
-            Assert.Equal("xshell/0.9.0.dev/index.json", manifestPath);
+            var indexPath = generation.GetProperty("baseUrl").GetString() + "index.json";
+            Assert.Equal("xshell/0.9.0.dev/index.json", indexPath);
 
-            // Verify that the versioned development route serves the manifest and framework asset.
-            var manifestUrl = new Uri(repositoryUrl, manifestPath);
-            using var manifest = await host.Client.GetAsync(manifestUrl, cancellationToken);
-            Assert.Equal(HttpStatusCode.OK, manifest.StatusCode);
-            using var resource = await host.Client.GetAsync(new Uri(manifestUrl, "xshell.js"), cancellationToken);
+            // Verify that the versioned development route serves the module index and framework asset.
+            var indexUrl = new Uri(repositoryUrl, indexPath);
+            using var moduleIndex = await host.Client.GetAsync(indexUrl, cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, moduleIndex.StatusCode);
+            using var resource = await host.Client.GetAsync(new Uri(indexUrl, "xshell.js"), cancellationToken);
             Assert.Equal(HttpStatusCode.OK, resource.StatusCode);
         }
         [Theory]
@@ -282,7 +282,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal("text/javascript", get.Content.Headers.ContentType?.MediaType);
             Assert.Equal(get.Content.Headers.ContentType, head.Content.Headers.ContentType);
             Assert.True(get.Headers.CacheControl?.NoStore);
-            Assert.Contains("export const bootstrapVersion = 9", await get.Content.ReadAsStringAsync(token));
+            Assert.Contains("export const bootstrapVersion = 10", await get.Content.ReadAsStringAsync(token));
             Assert.Empty(await head.Content.ReadAsByteArrayAsync(token));
         }
         [Fact]

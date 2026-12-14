@@ -61,7 +61,7 @@ framework Bootstrap, which admits the Profile, composes effective configuration,
 ## Static production hosting
 
 For the repository-owned physical asset contract, regenerate legacy packages into a fresh destination and publish them at a new repository URL.
-Deploy the stable host and framework Bootstrap together with compatibility version 9. Deploy the application worker alongside the stable entry.
+Deploy the stable host and framework Bootstrap together with compatibility version 10. Deploy the application worker alongside the stable entry.
 See [repository migration](50-packaging.md#migrating-an-existing-repository) and [mapping persistence](110-service-worker.md#mapping-persistence).
 
 From the repository root, build the local production repository and copy the existing host assets.
@@ -194,7 +194,7 @@ Change the former `ResourcesMiddleware` handler to `DevRepositoryMiddleware` for
 Use `StaticFilesMiddleware` for prebuilt files. Both handlers reject the obsolete `options.development` flag.
 
 In Development, bootstrap scripts are read from disk on each request and served with `Cache-Control: no-store`. Reload the application to use edited
-scripts together with the current manifests.
+scripts together with the current module indexes.
 
 ## Request routing
 

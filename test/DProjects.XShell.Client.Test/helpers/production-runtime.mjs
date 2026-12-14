@@ -30,16 +30,16 @@ const rawHash = integrity => Buffer.from(integrity.slice(7), "base64").toString(
 const physicalFile = (entry, path) => entry.files.find(file => file.path === path);
 const fileMetadata = (path, bytes) => ({ path, size: Buffer.byteLength(bytes), hash: sha256(bytes) });
 const packageCacheKey = (base, url, hash) => new URL("?" + new URLSearchParams({url, hash}), base).href;
-const {manifests, catalog: developmentCatalog, developmentPage} = await readJson(expectedPath);
+const {moduleIndexes, catalog: developmentCatalog, developmentPage} = await readJson(expectedPath);
 const chartSeries = ["area", "scatter", "bubble", "pie", "doughnut", "candlestick", "ohlc", "range-area", "boxplot", "histogram", "radar", "polar-bars", "polar-scatter", "gauge", "heatmap",
     "treemap", "sunburst", "tree", "sankey", "network"];
 const chartConsumers = ["viewport", "navigator", "polar-axis", "polar-grid", "color-legend"];
-const expected = new Map(manifests.map(module => [module.Module, module]));
+const expected = new Map(moduleIndexes.map(module => [module.Module, module]));
 const requests = [];
 const publishedResources = new Map();
 let filesystemFixtureFile = "";
 let site = {name: "root", prefix: ""};
-let cacheableManifest;
+let cacheableIndex;
 let developmentOrigin;
 
 async function findCachedZip(page, url) {
@@ -117,7 +117,7 @@ function staticServer(repositoryOnly) {
             if (!file) return finish(404);
             const types = {".html": "text/html", ".js": "text/javascript", ".svg": "image/svg+xml", ".json": "application/json", ".zip": "application/zip"};
             const headers = {"Content-Type": types[extname(file)] ?? "application/octet-stream", "Cache-Control": "no-store"};
-            if (file === cacheableManifest) headers["Cache-Control"] = "public, max-age=3600, immutable";
+            if (file === cacheableIndex) headers["Cache-Control"] = "public, max-age=3600, immutable";
             if (repositoryOnly) headers["Access-Control-Allow-Origin"] = developmentOrigin ?? localhostOrigin(appServer);
             if (!repositoryOnly && path === site.prefix + "/sw.js") {
                 const executable = site.name === "cross" ? origin(repoServer) : localhostOrigin(appServer);
@@ -195,8 +195,8 @@ async function verifyRepository() {
         const archive = await readFile(archivePath);
         assert.deepEqual(Object.keys(entry), ["baseUrl", "dependencies", "files"]);
         assert.deepEqual(physicalFile(entry, "/index.json"), fileMetadata("/index.json", indexBytes));
-        const manifest = JSON.parse(indexBytes);
-        const owner = manifest;
+        const moduleIndex = JSON.parse(indexBytes);
+        const owner = moduleIndex;
         assert.equal(owner.type, "module");
         assert.equal(owner.id, id);
         const published = new Set(owner.package?.publish ?? []);
@@ -285,7 +285,7 @@ async function verifyRepository() {
             }
             assert.ok(owner.files.some(file => file.path === "/styles/charts.css"));
             assert.ok(owner.files.some(file => file.path === "/utils/chart-export.js"));
-            assert.equal(manifest.xshell?.resolver?.component, undefined);
+            assert.equal(moduleIndex.xshell?.resolver?.component, undefined);
             assert.equal(owner.resolver?.component, undefined);
         }
         packages.set(id, {entry, hash, moduleIndexPath, archivePath, zipHash: physicalFile(entry, "/module.zip").hash, version: module.Version});
@@ -1866,7 +1866,7 @@ async function runHostedCookbook({packed = false} = {}) {
             }
 
             if (mixed) {
-                // Edit the dev root in place and verify that an ordinary reload sees the new manifest.
+                // Edit the dev root in place and verify that an ordinary reload sees the new module index.
                 const root = config.modules["x-demo"], chart = config.modules["x-chart"];
                 assert.match(root.assets.path, /\.dev$/);
                 assert.equal(new URL(chart.configUrl).origin, productionOrigin);
@@ -1882,9 +1882,9 @@ async function runHostedCookbook({packed = false} = {}) {
                 const label = "Reloaded Development Cookbook";
                 assert.ok(authored.includes(JSON.stringify(root.label)));
                 await writeFile(moduleIndexPath, authored.replace(JSON.stringify(root.label), JSON.stringify(label)));
-                await page.evaluate("window.beforeManifestReload = true");
+                await page.evaluate("window.beforeIndexReload = true");
                 await page.send("Page.reload");
-                await waitFor(page, `!window.beforeManifestReload && (${domMatches})("p", ${JSON.stringify(home)}) && document.querySelector("x-page")?.layout === "main"`,
+                await waitFor(page, `!window.beforeIndexReload && (${domMatches})("p", ${JSON.stringify(home)}) && document.querySelector("x-page")?.layout === "main"`,
                     "The Development application did not reload");
                 const reloaded = await effectiveConfig(page);
                 assert.equal(reloaded.modules["x-demo"].label, label);
@@ -2598,7 +2598,7 @@ async function verifyBootstrapIntegrity(packages, firefox = false) {
         // Check the failed startup for both server traffic and Chromium's browser-level request events.
         const traffic = requests.slice(since);
         assert.ok(!traffic.some(({url}) => /\/[^/]+\/\d+\.\d+\.\d+[^/]*\/index\.json$/.test(new URL(url).pathname)),
-            "A module manifest was requested after rejecting the Bootstrap.");
+            "A module module index was requested after rejecting the Bootstrap.");
         assert.ok(!page.events?.slice(sinceEvent).some(({method, params}) => method === "Network.requestWillBeSent" &&
             /\/[^/]+\/\d+\.\d+\.\d+[^/]*\/index\.json$/.test(new URL(params.request.url).pathname)));
     };
@@ -2636,7 +2636,7 @@ async function verifyBootstrapIntegrity(packages, firefox = false) {
             site = {name: "prefix", prefix: "/apps/demo"};
         }
 
-        cacheableManifest = file;
+        cacheableIndex = file;
         const beforeCache = countRequests(physicalUrl);
         await visit("cache", base + "/", async page => {
             await waitForPage(page, home);
@@ -2656,7 +2656,7 @@ async function verifyBootstrapIntegrity(packages, firefox = false) {
         });
         console.log(`Verified ${firefox ? "Firefox" : "Chromium"} Bootstrap executable integrity for tampered, fresh and cached responses`);
     } finally {
-        cacheableManifest = undefined;
+        cacheableIndex = undefined;
         await writeFile(file, original);
         await writeFile(catalogPath, originalCatalog);
     }
@@ -2865,7 +2865,7 @@ async function assertWorker(page, scriptUrl) {
 }
 
 async function verifyModuleIndexIntegrity(packages) {
-    // Exercise native Fetch with generated manifests and the real bootstrap at a prefixed mount.
+    // Exercise native Fetch with generated module indexes and the real bootstrap at a prefixed mount.
     site = {name: "prefix", prefix: "/apps/demo"};
     const app = localhostOrigin(appServer), base = app + site.prefix;
     const catalogPath = join(repository, "index.json");
@@ -2877,7 +2877,7 @@ async function verifyModuleIndexIntegrity(packages) {
         if (size !== undefined) file.size = size;
         return writeFile(catalogPath, JSON.stringify(catalog));
     };
-    const wrongDigest = sri("different manifest bytes");
+    const wrongDigest = sri("different module index bytes");
     const optionalId = "x-test", optional = packages.get(optionalId);
     const optionalBase = "/repository/" + optional.entry.baseUrl;
     const optionalUrl = optionalBase + "index.json";
@@ -2892,8 +2892,8 @@ async function verifyModuleIndexIntegrity(packages) {
         const application = JSON.parse(index);
         application.repositories.push(`/repository/${optionalId}/index.json`);
         await writeFile(indexPath, JSON.stringify(application));
-        cacheableManifest = optional.moduleIndexPath;
-        await withChromiumPage(join(workspace, "profile-manifest-inspection"), async page => {
+        cacheableIndex = optional.moduleIndexPath;
+        await withChromiumPage(join(workspace, "profile-module-index-inspection"), async page => {
             await page.send("Page.navigate", {url: base + "/"});
             await waitForPage(page, home);
             const config = await effectiveConfig(page);
@@ -2920,14 +2920,14 @@ async function verifyModuleIndexIntegrity(packages) {
             assert.equal(countDownloads(app + optionalUrl), before + 1);
         });
     } finally {
-        cacheableManifest = undefined;
+        cacheableIndex = undefined;
         await writeFile(catalogPath, originalCatalog);
         await writeFile(indexPath, index);
         await rm(alternatePath, {force: true});
     }
 
     // Restore each generated artifact before the next request and keep the catalog digest well formed.
-    await withChromiumPage(join(workspace, "profile-manifest-failures"), async page => {
+    await withChromiumPage(join(workspace, "profile-module-index-failures"), async page => {
         for (const [name, id, cross] of [
             ["content", "x-demo", false], ["whitespace", "xshell", false], ["digest", "x-chart", true], ["semantic", "x-demo", false]
         ]) {
@@ -2942,10 +2942,10 @@ async function verifyModuleIndexIntegrity(packages) {
                 if (name === "whitespace") await writeFile(moduleIndexPath, Buffer.concat([original, Buffer.from("\n ")]));
                 else if (name === "digest") await updateDigest(id, wrongDigest);
                 else {
-                    const manifest = JSON.parse(original);
-                    if (name === "semantic") manifest.version = "99.0.0";
-                    else manifest.label += " (changed)";
-                    const bytes = JSON.stringify(manifest);
+                    const moduleIndex = JSON.parse(original);
+                    if (name === "semantic") moduleIndex.version = "99.0.0";
+                    else moduleIndex.label += " (changed)";
+                    const bytes = JSON.stringify(moduleIndex);
                     await writeFile(moduleIndexPath, bytes);
                     if (name === "semantic") await updateDigest(id, sri(bytes), Buffer.byteLength(bytes));
                 }
@@ -2954,7 +2954,7 @@ async function verifyModuleIndexIntegrity(packages) {
                     document.querySelector("main h1")?.textContent === "Application failed to start"`, `Bootstrap accepted ${name} fixture`);
                 const message = name === "semantic" ? `Module index identity or version does not match the repository selection: ${indexUrl}` : `Cannot fetch module index: ${id}@${version} (${indexUrl})`;
                 assert.equal(await page.evaluate('document.querySelector("main pre").textContent'), message);
-                assert.equal(countDownloads(indexUrl), downloads + 1, `${name} scenario retried or skipped the manifest`);
+                assert.equal(countDownloads(indexUrl), downloads + 1, `${name} scenario retried or skipped the module index`);
                 if (id === "xshell") {
                     const bootstrapUrl = new URL("bootstrap/index.js", indexUrl).href;
                     const eventsSinceNavigation = page.events.slice(events);
@@ -2962,7 +2962,7 @@ async function verifyModuleIndexIntegrity(packages) {
                         method === "Network.responseReceived" && params.response.url === bootstrapUrl);
                     const descriptor = eventsSinceNavigation.findIndex(({method, params}) =>
                         method === "Network.requestWillBeSent" && params.request.url === indexUrl);
-                    assert.ok(bootstrap >= 0 && descriptor > bootstrap, "The framework manifest must follow Bootstrap loading.");
+                    assert.ok(bootstrap >= 0 && descriptor > bootstrap, "The framework module index must follow Bootstrap loading.");
                 }
                 assert.ok(!page.events.slice(events).some(({method, params}) =>
                     method === "Runtime.consoleAPICalled" && params.args[0]?.value === "bootstrap: xshell: init"));
@@ -2993,7 +2993,7 @@ async function verifyZipIntegrity(packages) {
     const catalogPath = join(repository, "index.json"), catalogBytes = await readFile(catalogPath);
     const wrongDigest = fileMetadata("/module.zip", "different archive bytes").hash;
 
-    // Keep manifests cryptographically valid while independently changing ZIP bytes or the expected ZIP digest.
+    // Keep module indexes cryptographically valid while independently changing ZIP bytes or the expected ZIP digest.
     for (const [name, id, info, cross] of [
         ["modified", "xshell", framework, false], ["swapped", "x-demo", root, true],
         ["wrong-digest", "x-demo", root, false], ["invalid-structure", "x-demo", root, false]
@@ -3019,7 +3019,7 @@ async function verifyZipIntegrity(packages) {
             }
             await withChromiumPage(join(workspace, "profile-zip-" + name), async page => {
                 await page.send("Page.navigate", {url: mount});
-                // The native browser must have reached the ZIP request through the selected verified manifest.
+                // The native browser must have reached the ZIP request through the selected verified module index.
                 for (let attempt = 0; attempt < 160 && countDownloads(zipUrl) === before; attempt++) await delay(100);
                 assert.ok(countDownloads(zipUrl) > before, `${name} never reached the ZIP request`);
                 assert.equal(await status(page, resource), 502, `${name} ZIP served a resource`);
@@ -3426,13 +3426,13 @@ async function verifyConcurrentProfiles(packages) {
     const base = localhostOrigin(appServer);
     const root = join(workspace, "profile-composition", "x-demo");
     await cp(join(resources, "x-demo"), root, {recursive:true});
-    const manifest = join(root, "index.jsonc");
-    const rootDefinition = JSON.parse((await readFile(manifest, "utf8")).replace(/^\s*\/\/[^\r\n]*/gm, ""));
+    const moduleIndex = join(root, "index.jsonc");
+    const rootDefinition = JSON.parse((await readFile(moduleIndex, "utf8")).replace(/^\s*\/\/[^\r\n]*/gm, ""));
     delete rootDefinition.dependencies["x-logs"];
     delete rootDefinition.dependencies["xshell-docs"];
     delete rootDefinition.xshell.services.logger;
     delete rootDefinition.xshell.services.logReader;
-    await writeFile(manifest, JSON.stringify(rootDefinition));
+    await writeFile(moduleIndex, JSON.stringify(rootDefinition));
     await pack(root);
 
     // Publish a second compatible x-logs version so both generations are live under one Service Worker.
