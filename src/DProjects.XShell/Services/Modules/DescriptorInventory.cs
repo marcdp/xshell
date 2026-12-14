@@ -16,6 +16,7 @@ namespace DProjects.XShell.Services.Modules {
             ModuleIndex.ReadIndex(document, descriptorPath);
             var root = JsonObject.Create(document)!;
             var directory = Path.GetDirectoryName(descriptorPath)!;
+            PackagePublication.ValidateSourceArchiveNames(directory);
 
             // Replace generated metadata with the current resource inventory.
             root.Remove("hash");

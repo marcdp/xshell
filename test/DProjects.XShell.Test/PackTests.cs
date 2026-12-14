@@ -5,6 +5,7 @@ using System.Text.Json;
 
 using DProjects.Commands;
 using DProjects.XShell.Commands;
+using DProjects.XShell.Services;
 using DProjects.XShell.Services.Modules;
 using DProjects.XShell.Services.Packaging;
 
@@ -108,6 +109,209 @@ namespace DProjects.XShell.Test {
             Assert.Equal("page", page.GetProperty("type").GetString());
             Assert.Equal("Pack Page", page.GetProperty("title").GetString());
             Assert.Equal(["packaging", "demo"], page.GetProperty("tags").EnumerateArray().Select(tag => tag.GetString()).ToArray());
+        }
+        [Fact]
+        public async Task NamedBootstraps_AreDeterministicAndPublishedThroughTheCanonicalInventory() {
+            // Publish two independent configurations alongside an authored publication.
+            using var workspace = new TemporaryDirectory();
+            var source = CreateModuleSource(workspace.PathFor("sources/sample"));
+            var descriptorPath = Path.Combine(source, "index.jsonc");
+            var icon = new byte[] { 137, 80, 78, 71, 0, 255 };
+            Directory.CreateDirectory(Path.Combine(source, "icons"));
+            File.WriteAllBytes(Path.Combine(source, "icons", "mark.png"), icon);
+            var declaration = """
+                {
+                    "publish": ["/data/value.txt"],
+                    "bootstraps": {
+                        "default": { "repositories": ["../../repository/index.json", "/fallback/index.json"] },
+                        "enterprise": {
+                            "basePath": "/apps/shop", "description": "Enterprise <demo>",
+                            "repositories": ["../../repository/index.json", "/fallback/index.json"],
+                            "params": {"a&b": "\"é</script>\u2028", "plus": "x+y"},
+                            "xshell": {"services": {"example": {"options": {"boolean": true, "text": "true", "number": 12, "items": [null]}}}},
+                            "contentSecurityPolicy": "default-src 'self'; manifest-src 'self'",
+                            "manifest": {
+                                "short_name": "Shop", "display": "standalone",
+                                "icons": [{"src": "icons/mark.png", "sizes": "48x48"}, {"src": "https://example.test/mark.png"}]
+                            }
+                        }
+                    }
+                }
+                """;
+            WriteBootstrapSource(descriptorPath, declaration);
+            var output = workspace.PathFor("repository");
+            var generation = await PackAsync(source, output);
+            var installed = Directory.GetFiles(generation, "*.zip").Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray();
+            Assert.Equal(["bootstrap.default.zip", "bootstrap.enterprise.zip", "module.zip"], installed);
+            Assert.Equal(["data"], Directory.GetDirectories(generation).Select(Path.GetFileName));
+            var canonical = ReadZipFiles(Path.Combine(generation, "module.zip"));
+            var owner = ReadModuleDescriptor(generation);
+            Assert.True(JsonElement.DeepEquals(JsonSerializer.Deserialize<JsonElement>(declaration), owner.GetProperty("package")));
+            var selected = RepositoryIndexBuilder.ParseProduction(File.ReadAllText(Path.Combine(output, "index.json"))).Modules[ModuleId][ModuleVersion];
+            var archives = new Dictionary<string, Dictionary<string, byte[]>>();
+            foreach (var name in new[] { "default", "enterprise" }) {
+                var filename = $"bootstrap.{name}.zip";
+                var path = Path.Combine(generation, filename);
+                var bytes = File.ReadAllBytes(path);
+                Assert.Equal(bytes, canonical[filename]);
+                var metadata = selected.Files["/" + filename];
+                Assert.Equal(bytes.LongLength, metadata.Size);
+                Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(bytes)), metadata.Hash);
+                archives.Add(name, ReadZipFiles(path));
+                using var startup = BootstrapFilesBuilderTests.ReadEmbeddedConfiguration(Encoding.UTF8.GetString(archives[name]["index.js"]));
+                Assert.Equal("module:sample:1.2.3", startup.RootElement.GetProperty("root").GetString());
+                Assert.Equal("Production", startup.RootElement.GetProperty("environment").GetString());
+                Assert.Equal(["../../repository/index.json", "/fallback/index.json"], startup.RootElement.GetProperty("repositories").Deserialize<string[]>()!);
+                Assert.Equal(5, startup.RootElement.GetPropertyCount());
+            }
+
+            // Inspect the extracted layout, JSON semantics, and worker's independent projection.
+            var standard = archives["default"];
+            var enterprise = archives["enterprise"];
+            Assert.Equal(["favicon.svg", "index.html", "index.js", "sw.js"], standard.Keys);
+            Assert.Equal(["favicon.svg", "icons/mark.png", "index.html", "index.js", "manifest.webmanifest", "sw.js"], enterprise.Keys);
+            Assert.Equal(standard["sw.js"], enterprise["sw.js"]);
+            Assert.Equal(icon, enterprise["icons/mark.png"]);
+            var html = Encoding.UTF8.GetString(enterprise["index.html"]);
+            Assert.Contains("href=\"/apps/shop/manifest.webmanifest\"", html);
+            Assert.Contains("src=\"/apps/shop/index.js\"", html);
+            Assert.Contains("Enterprise &lt;demo&gt;", html);
+            Assert.Contains("manifest-src &#39;self&#39;", html);
+            Assert.Contains("Owning module", Encoding.UTF8.GetString(standard["index.html"]));
+            Assert.DoesNotContain("rel=\"manifest\"", Encoding.UTF8.GetString(standard["index.html"]));
+            using var manifest = JsonDocument.Parse(enterprise["manifest.webmanifest"]);
+            foreach (var field in new[] { "id", "scope", "start_url" }) Assert.Equal("/apps/shop/", manifest.RootElement.GetProperty(field).GetString());
+            Assert.Equal("Shop", manifest.RootElement.GetProperty("short_name").GetString());
+            using var enterpriseConfig = BootstrapFilesBuilderTests.ReadEmbeddedConfiguration(Encoding.UTF8.GetString(enterprise["index.js"]));
+            Assert.Equal("\"é</script>\u2028", enterpriseConfig.RootElement.GetProperty("params").GetProperty("a&b").GetString());
+            var options = enterpriseConfig.RootElement.GetProperty("xshell").GetProperty("services").GetProperty("example").GetProperty("options");
+            Assert.True(options.GetProperty("boolean").GetBoolean());
+            Assert.Equal("true", options.GetProperty("text").GetString());
+            Assert.Equal(12, options.GetProperty("number").GetInt32());
+            Assert.Equal(JsonValueKind.Null, options.GetProperty("items")[0].ValueKind);
+
+            // Reuse the installed generation and prove the same archive bytes are rebuilt in a fresh repository.
+            Assert.Equal(generation, await PackAsync(source, output));
+            var fresh = await PackAsync(source, workspace.PathFor("fresh"));
+            Assert.Equal(Path.GetFileName(generation), Path.GetFileName(fresh));
+            foreach (var name in archives.Keys) {
+                var filename = $"bootstrap.{name}.zip";
+                Assert.Equal(File.ReadAllBytes(Path.Combine(generation, filename)), File.ReadAllBytes(Path.Combine(fresh, filename)));
+            }
+        }
+        [Fact]
+        public async Task NamedBootstrap_RemovalAndInvalidEditsPreservePreviousPublications() {
+            // Keep the previous immutable generation through a change in the named publication set.
+            using var workspace = new TemporaryDirectory();
+            var parent = workspace.PathFor("sources");
+            var source = CreateModuleSource(Path.Combine(parent, ModuleId));
+            var descriptor = Path.Combine(source, "index.jsonc");
+            const string settings = """{"repositories":["/repository/index.json"]}""";
+            WriteBootstrapSource(descriptor, $$$"""{"bootstraps":{"default":{{{settings}}},"second":{{{settings}}}}}""");
+            var output = workspace.PathFor("repository");
+            var previous = await PackAsync(source, output);
+            WriteBootstrapSource(descriptor, $$$"""{"bootstraps":{"default":{{{settings}}}}}""");
+            await ExecutePackAsync(parent, output, keepGenerations: true);
+            var catalogPath = Path.Combine(output, "index.json");
+            var committed = File.ReadAllText(catalogPath);
+            var selected = RepositoryIndexBuilder.ParseProduction(committed).Modules[ModuleId][ModuleVersion];
+            Assert.Contains("/bootstrap.default.zip", selected.Files.Keys);
+            Assert.DoesNotContain("/bootstrap.second.zip", selected.Files.Keys);
+            var next = Path.Combine(output, ModuleId, $"{ModuleVersion}.{selected.Hash}");
+            Assert.NotEqual(previous, next);
+            Assert.Single(Directory.GetFiles(next, "bootstrap.*.zip"));
+            Assert.True(File.Exists(Path.Combine(previous, "bootstrap.second.zip")));
+
+            // Development preserves declarations without materializing or advertising the archives.
+            using var development = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(parent, TestContext.Current.CancellationToken));
+            var files = development.RootElement.GetProperty("modules").GetProperty(ModuleId).GetProperty("versions").GetProperty(ModuleVersion).GetProperty("files");
+            Assert.Equal("/index.json", Assert.Single(files.EnumerateArray()).GetProperty("path").GetString());
+            using var devIndex = JsonDocument.Parse(await new DescriptorInventory().CreateJsonAsync(descriptor, TestContext.Current.CancellationToken));
+            Assert.True(devIndex.RootElement.GetProperty("package").GetProperty("bootstraps").TryGetProperty("default", out _));
+
+            // Invalid edits and tampered copies cannot commit a catalog change.
+            WriteBootstrapSource(descriptor, """{"bootstraps":{"default":{"repositories":[]}}}""");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutePackAsync(parent, output));
+            Assert.Equal(committed, File.ReadAllText(catalogPath));
+            WriteBootstrapSource(descriptor, $$$"""{"bootstraps":{"default":{{{settings}}}}}""");
+            File.AppendAllText(Path.Combine(next, "bootstrap.default.zip"), "tampered");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutePackAsync(parent, output));
+            Assert.Equal(committed, File.ReadAllText(catalogPath));
+        }
+        [Theory]
+        [InlineData("""{"bootstraps":true}""", "1.2.3")]
+        [InlineData("""{"bootstraps":{"default":true}}""", "1.2.3")]
+        [InlineData("""{"bootstraps":{"Default":{"repositories":["/repo/index.json"]}}}""", "1.2.3")]
+        [InlineData("""{"bootstraps":{"default":{"repositories":["/repo/index.json"]}}}""", "1.2.3-beta")]
+        [InlineData("""{"bootstraps":{"default":{"repositories":["/repo/index.json"]}}}""", "1.2.3+build")]
+        [InlineData("""{"bootstraps":{"default":{"root":"module:other:latest","repositories":["/repo/index.json"]}}}""", "1.2.3")]
+        [InlineData("""{"bootstraps":{"default":{"repositories":["https://user@example.test/index.json"]}}}""", "1.2.3")]
+        [InlineData("""{"bootstraps":{"default":{"repositories":["https://example.test/#index.json"]}}}""", "1.2.3")]
+        [InlineData("""{"bootstraps":{"default":{"repositories":["index.json"],"basePath":"/apps/../other"}}}""", "1.2.3")]
+        [InlineData("""{"bootstraps":{"default":{"repositories":["index.json"],"xshell":{"services":[{"__proto__":{}}]}}}}""", "1.2.3")]
+        [InlineData("""{"bootstraps":{"default":{"repositories":["index.json"],"params":{"number":42}}}}""", "1.2.3")]
+        [InlineData("""{"bootstraps":{"default":{"repositories":["index.json"],"manifest":{"icons":[{"src":"../outside.png"}]}}}}""", "1.2.3")]
+        [InlineData("""{"bootstraps":{"default":{"repositories":["index.json"],"manifest":{"icons":[{"src":"missing.png"}]}}}}""", "1.2.3")]
+        [InlineData("""{"bootstraps":{"default":{"repositories":["index.json"],"manifest":{"icons":[{"src":"Index.HTML/image.png"}]}}}}""", "1.2.3")]
+        [InlineData("""{"publish":["/Bootstrap.Other.ZIP/nested.txt"]}""", "1.2.3")]
+        public async Task NamedBootstrap_RejectsInvalidDeclarations(string declaration, string version) {
+            // Reject invalid deployment declarations before exposing a repository selection.
+            using var workspace = new TemporaryDirectory();
+            var source = CreateModuleSource(workspace.PathFor("source"));
+            WriteBootstrapSource(Path.Combine(source, "index.jsonc"), declaration, version);
+            var output = workspace.PathFor("repository");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutePackAsync(source, output));
+            Assert.False(File.Exists(Path.Combine(output, "index.json")));
+        }
+        [Theory]
+        [InlineData("bootstrap.default.zip", false)]
+        [InlineData("Bootstrap.Other.ZIP", true)]
+        public async Task NamedBootstrap_RejectsRootResourceAndDirectoryCollisions(string name, bool directory) {
+            // Reserve archive names even when the colliding resource uses a case alias or is an empty directory.
+            using var workspace = new TemporaryDirectory();
+            var source = CreateModuleSource(workspace.PathFor("source"));
+            WriteBootstrapSource(Path.Combine(source, "index.jsonc"), """{"bootstraps":{"default":{"repositories":["index.json"]}}}""");
+            var collision = Path.Combine(source, name);
+            if (directory) Directory.CreateDirectory(collision);
+            else File.WriteAllText(collision, "authored");
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutePackAsync(source, workspace.PathFor("repository")));
+            Assert.Contains("reserved Bootstrap archive namespace", error.Message);
+        }
+        [Fact]
+        public async Task NamedBootstrap_RejectsTheFrameworkAsAnApplicationRoot() {
+            // The browser requires an ordinary application root that selects XShell as a dependency.
+            using var workspace = new TemporaryDirectory();
+            var source = CreateXShellSource(workspace.PathFor("xshell"));
+            File.WriteAllText(Path.Combine(source, "index.jsonc"), """
+                {"type":"module","id":"xshell","version":"1.0.0","package":{"bootstraps":{"default":{"repositories":["index.json"]}}}}
+                """);
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutePackAsync(source, workspace.PathFor("repository")));
+            Assert.Contains("ordinary module", error.Message);
+        }
+        [Fact]
+        public async Task NamedBootstrap_ConfigAndTemplateChangesAffectGenerationIdentity() {
+            // Isolate bundled templates from the source module and vary only one input at a time.
+            using var workspace = new TemporaryDirectory();
+            var source = CreateModuleSource(workspace.PathFor("source"));
+            var descriptor = Path.Combine(source, "index.jsonc");
+            var templates = workspace.PathFor("templates");
+            Directory.CreateDirectory(templates);
+            foreach (var (path, content) in BootstrapFilesBuilder.Load(Path.Combine(BootstrapFilesBuilder.GetResourcePath(false), "bootstrap"))) {
+                File.WriteAllText(Path.Combine(templates, path[1..]), content);
+            }
+            var builder = new PackageBuilder(templates);
+            var token = TestContext.Current.CancellationToken;
+            WriteBootstrapSource(descriptor, """{"bootstraps":{"default":{"repositories":["index.json"]}}}""");
+            var original = await builder.BuildAsync(await builder.ReadSourceAsync(descriptor, token), workspace.PathFor("build-1"), token);
+            File.WriteAllText(Path.Combine(templates, "server.settings.json"), """{"private":"fixture"}""");
+            var same = await builder.BuildAsync(await builder.ReadSourceAsync(descriptor, token), workspace.PathFor("build-with-extra-file"), token);
+            Assert.Equal(original.Hash, same.Hash);
+            WriteBootstrapSource(descriptor, """{"bootstraps":{"default":{"description":"Changed","repositories":["index.json"]}}}""");
+            var changed = await builder.BuildAsync(await builder.ReadSourceAsync(descriptor, token), workspace.PathFor("build-2"), token);
+            Assert.NotEqual(original.Hash, changed.Hash);
+            File.AppendAllText(Path.Combine(templates, "index.html"), "\n<!-- changed template -->");
+            var templated = await builder.BuildAsync(await builder.ReadSourceAsync(descriptor, token), workspace.PathFor("build-3"), token);
+            Assert.NotEqual(changed.Hash, templated.Hash);
         }
         [Fact]
         public async Task Repository_PacksImmediateModulesAndIgnoresDirectoriesWithoutManifests() {
@@ -626,9 +830,16 @@ namespace DProjects.XShell.Test {
             File.WriteAllText(Path.Combine(path, "assets", "runtime.txt"), "runtime");
             return path;
         }
-        private static async Task ExecutePackAsync(string source, string output) {
+        private static void WriteBootstrapSource(string descriptor, string package, string version = ModuleVersion) {
+            // Declare deployment inputs on the same JSONC index used by ordinary fixtures.
+            File.WriteAllText(descriptor, $$"""
+                { "type":"module", "id":"{{ModuleId}}", "version":"{{version}}", "description":"Owning module",
+                  "package": {{package}} }
+                """);
+        }
+        private static async Task ExecutePackAsync(string source, string output, bool keepGenerations = false) {
             // Run Pack for the default fixture module and return its published generation directory.
-            var command = new Pack(new TestEnvironment()) { Source = source, Output = output };
+            var command = new Pack(new TestEnvironment()) { Source = source, Output = output, KeepGenerations = keepGenerations };
             Assert.Equal(0, await command.ExecuteAsync(TestContext.Current.CancellationToken));
         }
         private static async Task<string> PackAsync(string source, string output) {

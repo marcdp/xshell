@@ -128,3 +128,17 @@ test("the schema reserves descriptor names only at the artifact root", () => {
         assert.equal(repositoryValidator.validate(catalog({ ...manifest, files: [...manifest.files, developmentFile("/" + name)] })).valid, false, name);
     }
 });
+
+test("the schema reserves canonical Bootstrap archive paths for Production", () => {
+    // Nested files with matching names remain ordinary resources.
+    for (const [generation, path, accepted] of [
+        [production, "/bootstrap.default.zip", true],
+        [production, "/Bootstrap.Default.ZIP", false],
+        [production, "/bootstrap.default.zip/file.js", false],
+        [manifest, "/bootstrap.default.zip", false],
+        [manifest, "/data/bootstrap.default.zip", true]
+    ]) {
+        const file = (generation === manifest ? developmentFile : productionFile)(path);
+        assert.equal(repositoryValidator.validate(catalog({ ...generation, files: [...generation.files, file] })).valid, accepted, path);
+    }
+});

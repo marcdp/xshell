@@ -33,6 +33,7 @@ This section records significant XShell design decisions, their context, and imp
 - [ADR-0024: Explicit index document types](0024-explicit-index-document-types.md) records the required physical document discriminator.
 - [ADR-0025: Versioned Service Worker delegation](0025-versioned-service-worker.md) records executable repository authorization, preflight, and activation.
 - [ADR-0026: Virtual runtime asset addressing](0026-virtual-runtime-asset-addressing.md) records effective assets, worker mappings, and active inspection.
+- [ADR-0027: Named application Bootstrap archives](0027-named-application-bootstrap-archives.md) records static deployment artifacts produced by Pack.
 
 ## Conventions
 

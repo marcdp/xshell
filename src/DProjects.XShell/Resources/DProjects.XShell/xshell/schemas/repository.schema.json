@@ -74,6 +74,8 @@
               "size": { "type": ["integer", "null"], "minimum": 0, "maximum": 9007199254740991 },
               "hash": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}(?![\\s\\S])" }
             },
+            "if": { "properties": { "path": { "pattern": "^/[Bb][Oo][Oo][Tt][Ss][Tt][Rr][Aa][Pp]\\.[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*\\.[Zz][Ii][Pp](?:/|(?![\\s\\S]))" } } },
+            "then": { "properties": { "path": { "pattern": "^/bootstrap\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.zip(?![\\s\\S])" } } },
             "additionalProperties": false
           },
           "contains": { "properties": { "path": { "const": "/index.json" } }, "required": ["path"] }
@@ -81,7 +83,7 @@
       },
       "if": { "properties": { "baseUrl": { "pattern": "\\.dev/$" } }, "required": ["baseUrl"] },
       "then": { "properties": { "files": {
-        "not": { "contains": { "properties": { "path": { "const": "/module.zip" } }, "required": ["path"] } },
+        "not": { "contains": { "properties": { "path": { "pattern": "^/(?:module\\.zip|bootstrap\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.zip)(?![\\s\\S])" } }, "required": ["path"] } },
         "items": { "properties": { "size": { "type": "null" }, "hash": { "type": "null" } } }
       } } },
       "else": { "properties": { "files": {

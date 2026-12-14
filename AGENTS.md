@@ -144,6 +144,12 @@ In particular:
 - modules and the XShell framework may declare individually published resources through the same `package.publish` contract. Published files
   remain part of the complete canonical ZIP and must be identical to their corresponding ZIP entries. Packaging metadata belongs exclusively
   to the owning descriptor and does not participate in effective runtime configuration.
+- use the optional owning `package.bootstraps` dictionary for named application Bootstrap ZIP configurations. Require stable exact module
+  versions and derive the startup root reference from the module identity. Share application validation and rendering with AppMiddleware.
+  Reserve the module-root `bootstrap.<name>.zip` namespace, including case aliases and directory prefixes. Generate deterministic archives
+  before hashing the canonical module, and publish their exact canonical bytes through the existing production file inventory and publication
+  lifecycle. Development preserves the declarations without generating or advertising the archives. Administrators extract Bootstrap ZIPs,
+  while the Service Worker consumes `module.zip`. Never discover native handler settings or fetch repositories during Pack.
 
 ## Components, Pages, and contracts
 

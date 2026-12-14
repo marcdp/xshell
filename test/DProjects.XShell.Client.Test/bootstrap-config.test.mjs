@@ -51,7 +51,9 @@ function repository(modules, repositoryIndexUrl = repositoryUrl) {
             const owner = moduleIndex;
             owner.files ??= [];
             const files = [fileEntry("/index.json", hash === "dev" ? null : indexIntegrity)];
-            for (const path of owner?.package?.publish ?? []) {
+            const published = [...(owner?.package?.publish ?? []),
+                ...(hash === "dev" ? [] : Object.keys(owner?.package?.bootstraps ?? {}).map(name => `/bootstrap.${name}.zip`))];
+            for (const path of published) {
                 const file = (owner.files ??= []).find(item => item.path === path);
                 const digest = file?.hash ?? generationHash(id, path);
                 if (!file) owner.files.push({ path, size: 10, hash: digest });
@@ -519,10 +521,15 @@ test("both repository parsers enforce the same generation and published-artifact
             generation.baseUrl.replace("cdn.test", "user:password@cdn.test"), generation.baseUrl.replace("https:", "ftp:")]) {
             assert.throws(() => parse("app", version, { ...generation, baseUrl }, repositoryUrl, 0), /Invalid generation/);
         }
-        for (const path of ["/module.zip/nested.txt", "/MODULE.ZIP", "/%2e/script.js", "//other.test/script.js", "/folder/../script.js", "/COM1.txt", "/index.json/script.js"]) {
+        for (const path of ["/module.zip/nested.txt", "/MODULE.ZIP", "/%2e/script.js", "//other.test/script.js", "/folder/../script.js",
+            "/COM1.txt", "/index.json/script.js", "/BOOTSTRAP.Default.ZIP", "/bootstrap.default.zip/file"]) {
             assert.throws(() => parse("app", version, { ...generation, files: [...generation.files, fileEntry(path, zipIntegrity)] },
                 repositoryUrl, 0), /Invalid published artifact path/);
         }
+        assert.ok(parse("app", version, { ...generation, files: [...generation.files, fileEntry("/bootstrap.default.zip", zipIntegrity)] },
+            repositoryUrl, 0).files.has("/bootstrap.default.zip"));
+        assert.throws(() => parse("app", version, { baseUrl: `app/${version}.dev/`, dependencies: {},
+            files: [fileEntry("/index.json", null), fileEntry("/bootstrap.default.zip", null)] }, repositoryUrl, 0), /Development cannot advertise/);
         for (const name of ["manifest.json", "manifest.jsonc", "MANIFEST.JSON", "MANIFEST.JSONC"]) {
             for (const path of [`/${name}`, `/${name}/file.js`]) {
                 assert.throws(() => parse("app", version, { ...generation, files: [...generation.files, fileEntry(path, zipIntegrity)] },
@@ -575,6 +582,35 @@ test("framework Bootstrap checks advertised paths and inventory digests before w
         const result = await start(docs);
         assert.match(result.errors[0]?.message, /Published artifact.*(?:module index declaration|inventory metadata)/);
         assert.equal(result.worker.registration, undefined);
+    }
+});
+
+test("named Bootstrap archives agree with the selected catalog and stay outside effective configuration", async () => {
+    for (const issue of ["valid", "missing", "extra", "metadata", "alias", "root override", "development"]) {
+        const development = issue === "development";
+        const docs = application(development ? { hash: "dev" } : {});
+        const descriptor = docs.get(moduleIndexHref("app", "1.0.0", repositoryUrl, development ? "dev" : undefined));
+        const entry = docs.get(repositoryUrl).modules.app.versions["1.0.0"];
+        const catalogFile = fileEntry("/bootstrap.default.zip", zipIntegrity);
+        const definition = { repositories: ["../../repo/index.json"], basePath: "/apps/demo", params: { keep: "JSON" } };
+        descriptor.package = { bootstraps: { default: definition } };
+        if (issue === "root override") definition.root = "module:other:latest";
+        if (!development) {
+            if (issue !== "missing") entry.files.push(catalogFile);
+            if (issue === "extra") entry.files.push(fileEntry("/bootstrap.extra.zip", zipIntegrity));
+            descriptor.files.push({ ...catalogFile, size: catalogFile.size + Number(issue === "metadata") });
+            if (issue === "alias") descriptor.files.push({ ...catalogFile, path: "/Bootstrap.Default.ZIP" });
+        }
+        const result = await start(docs, development ? { environment: "Development" } : {});
+        if (issue === "valid" || development) {
+            assert.deepEqual(result.errors, [], issue);
+            assert.equal(result.config.modules.app.package, undefined);
+            assert.equal(result.config.app.params?.keep, undefined);
+            assert.ok(!result.calls.some(url => url.endsWith("/bootstrap.default.zip")));
+        } else {
+            assert.match(result.errors[0]?.message, /Published artifact|Unexpected Bootstrap archive|Invalid Bootstrap configuration/, issue);
+            assert.equal(result.worker.registration, undefined);
+        }
     }
 });
 

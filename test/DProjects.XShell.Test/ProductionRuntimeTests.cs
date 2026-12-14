@@ -123,11 +123,13 @@ namespace DProjects.XShell.Test {
                     var origin = await process.StandardOutput.ReadLineAsync(token);
                     Assert.True(origin?.StartsWith("https://127.0.0.1:", StringComparison.Ordinal) == true,
                         origin ?? await stderr);
-                    foreach (var (name, basePath, repositoryUrl) in new[] {
+                    // The static Bootstrap scenarios obtain every application file from CLI-produced archives.
+                    (string Name, string BasePath, string RepositoryUrl)[] sites = scenario is "bootstrap" or "bootstrap-firefox" ? [] : [
                         ("root", "", "/repository/index.json"),
                         ("prefix", "/apps/demo", "../../repository/index.json"),
                         ("cross", "", origin + "/repository/index.json")
-                    }) {
+                    ];
+                    foreach (var (name, basePath, repositoryUrl) in sites) {
                         var csp = new AppMiddleware.Options().ContentSecurityPolicy;
                         if (name == "cross") {
                             csp = csp.Replace("connect-src 'self'", $"connect-src 'self' {origin}", StringComparison.Ordinal)
@@ -148,8 +150,9 @@ namespace DProjects.XShell.Test {
                         var folder = Path.Combine(workspace.FullName, name);
                         Directory.CreateDirectory(folder);
                         var files = BootstrapFilesBuilder.Load(Path.Combine(resources, "bootstrap"));
-                        var application = BootstrapFilesBuilder.CreateConfiguration(options, "Production", new() { ["services"] = services });
-                        files["/index.html"] = BootstrapFilesBuilder.RenderIndex(files["/index.html"], options, basePath);
+                        var application = new BootstrapFilesBuilder.ApplicationConfiguration(options.Root, "Production", options.Repositories,
+                            options.Params, new() { ["services"] = services });
+                        files["/index.html"] = BootstrapFilesBuilder.RenderIndex(files["/index.html"], options.Description, options.ContentSecurityPolicy, basePath);
                         files["/index.js"] = BootstrapFilesBuilder.RenderBootstrap(files["/index.js"], application);
                         files["/sw.js"] = BootstrapFilesBuilder.RenderWorker(files["/sw.js"], application);
                         foreach (var (path, content) in files) {

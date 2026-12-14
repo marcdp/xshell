@@ -39,6 +39,7 @@ namespace DProjects.XShell.Services.Packaging {
                 var moduleIndex = ModuleIndex.FindIndex(directory);
                 if (moduleIndex == null || isContained?.Invoke(moduleIndex) == false) continue;
                 var info = await ModuleIndex.ReadIndexAsync(moduleIndex, cancellationToken);
+                PackagePublication.ValidateSourceArchiveNames(directory);
                 var files = info.PublishedFiles.Select(path => "/" + path).Append(ModuleIndexPath)
                     .ToDictionary(path => path, path => new RepositoryFile(path, null, null), StringComparer.Ordinal);
                 modules.Add(info.Module, new(StringComparer.Ordinal) { [info.Version] = new("dev", info.Dependencies, files) });

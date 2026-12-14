@@ -57,6 +57,7 @@ function hideSpinner() {
 const moduleIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\s\S])/;
 const stableVersionPattern = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?![\s\S])/;
 const generationHashPattern = /^[0-9a-f]{64}(?![\s\S])/;
+const bootstrapArchivePattern = /^bootstrap\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\.zip(?![\s\S])/;
 
 function isValidRequirement(requirement) {
     // Validate the selector before consulting any catalog versions.
@@ -136,6 +137,7 @@ function resolvePublishedUrl(baseUrl, path) {
     if (!path.startsWith("/") || !path.isWellFormed() || /%[0-9a-f]{2}/i.test(path) ||
         (first === "module.zip" && path !== "/module.zip") || (first === "index.json" && path !== "/index.json") ||
         ["index.jsonc", "manifest.json", "manifest.jsonc"].includes(first) ||
+        (bootstrapArchivePattern.test(first) && path !== "/" + first) ||
         segments.some(segment => !segment || /[\\:*?"<>|#\[\]{}\x00-\x1f\x7f]|[. ]$/u.test(segment) ||
             /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:[ .]|$)/i.test(segment))) {
         throw new Error(`Invalid published artifact path: ${path}`);
@@ -185,6 +187,9 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
             throw new Error(`Incompatible legacy repository index: ${context}. Regenerate the repository from migrated module indexes.`);
         }
         resolvePublishedUrl(baseUrl, path);
+        if (hash === "dev" && bootstrapArchivePattern.test(path.slice(1))) {
+            throw new Error(`Development cannot advertise a generated Bootstrap archive: ${context}`);
+        }
         if (hash === "dev" ? size !== null || fileHash !== null : !Number.isSafeInteger(size) || size < 0 ||
             typeof fileHash !== "string" || !generationHashPattern.test(fileHash)) {
             throw new Error(`Invalid published file size or SHA-256 hash for '${path}': ${context}`);

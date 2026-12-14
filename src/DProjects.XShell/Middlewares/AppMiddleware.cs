@@ -1,8 +1,6 @@
-using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using DProjects.Utils;
 using DProjects.XShell.Configuration;
 using DProjects.XShell.Services;
@@ -14,7 +12,7 @@ using Microsoft.Extensions.Hosting;
 namespace DProjects.XShell.Middlewares {
 
     // Serves application startup files and navigation fallback at the configured mount.
-    public sealed partial class AppMiddleware {
+    public sealed class AppMiddleware {
 
         // inner classes
         public sealed class Options {
@@ -24,7 +22,8 @@ namespace DProjects.XShell.Middlewares {
             public Dictionary<string, string> Params { get; init; } = new();
             [JsonPropertyName("xshell")]
             public Dictionary<string, JsonElement> XShell { get; init; } = new();
-            public string ContentSecurityPolicy { get; init; } = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:";
+            public string ContentSecurityPolicy { get; init; } = BootstrapFilesBuilder.DefaultContentSecurityPolicy;
+            public JsonElement? Manifest { get; init; }
             public string[] UnhandledPrefixes { get; init; } = ["/_", "/api"];
         }
 
@@ -35,12 +34,15 @@ namespace DProjects.XShell.Middlewares {
         private readonly string mBootstrapPath;
         private readonly Dictionary<string, string> mBootstrapFiles;
         private readonly BootstrapFilesBuilder.ApplicationConfiguration mApplication;
+        private readonly BootstrapManifest? mManifest;
 
         // ctor
         public AppMiddleware(RequestDelegate next, Options options, IHostEnvironment environment,
             [FromKeyedServices(XShellConfigurationContributions.Key)] IReadOnlyDictionary<string, JsonElement> contributions,
             ServerConfigurationContext? configuration = null) {
-            Validate(options);
+            if (options.UnhandledPrefixes == null || options.UnhandledPrefixes.Any(prefix => !RequestPaths.IsRequestBasePath(prefix, false, true))) {
+                throw new ServerConfigurationException("AppMiddleware options.unhandledPrefixes must contain nonempty rooted request paths.");
+            }
             mNext = next;
             mOptions = options;
             mDevelopment = environment.IsDevelopment();
@@ -52,7 +54,10 @@ namespace DProjects.XShell.Middlewares {
             }
 
             // Snapshot startup inputs and bundled files. Render the HTML against the current request base.
-            mApplication = BootstrapFilesBuilder.CreateConfiguration(options, environment.EnvironmentName, XShellConfigurationContributions.Compose(options.XShell, contributions));
+            const string field = "AppMiddleware options";
+            mApplication = BootstrapFilesBuilder.CreateConfiguration(options.Root, environment.EnvironmentName, options.Repositories, options.Params,
+                options.XShell, contributions, field);
+            if (options.Manifest is { } manifest) mManifest = new BootstrapManifest(manifest, field + ".manifest");
             mBootstrapFiles = BootstrapFilesBuilder.Load(mBootstrapPath);
             if (!mBootstrapFiles.ContainsKey("/index.html")) throw new InvalidOperationException("The bundled bootstrap is missing index.html.");
         }
@@ -75,6 +80,28 @@ namespace DProjects.XShell.Middlewares {
             if (path.Length == 0 && publicBasePath.Length > 0 && endpoint == null) {
                 context.Response.Redirect(publicBasePath + "/" + request.QueryString.ToUriComponent());
                 return;
+            }
+
+            // Serve the native manifest and any bundled icons at the current application mount.
+            if (mManifest != null) {
+                var icons = mManifest.LocalIcons(publicBasePath, "AppMiddleware options.manifest");
+                if (path == BootstrapManifest.Path) {
+                    var name = string.IsNullOrWhiteSpace(mOptions.Description) ? mApplication.Root.Split(':')[1] : mOptions.Description;
+                    context.Response.Headers.CacheControl = "no-cache";
+                    await WriteTextAsync(context, mManifest.Render(publicBasePath, name), "application/manifest+json");
+                    return;
+                }
+                if (icons.Contains(path, StringComparer.Ordinal)) {
+                    var file = PhysicalPaths.ResolveLinks(new FileInfo(Path.Combine(mBootstrapPath, path[1..])));
+                    if (!PhysicalPaths.IsStrictlyInside(file, mBootstrapPath) || !File.Exists(file)) {
+                        context.Response.StatusCode = StatusCodes.Status404NotFound;
+                        return;
+                    }
+                    context.Response.ContentType = MimeTypeUtils.GetMimeType(path);
+                    context.Response.ContentLength = new FileInfo(file).Length;
+                    if (!HttpMethods.IsHead(request.Method)) await context.Response.SendFileAsync(file, context.RequestAborted);
+                    return;
+                }
             }
 
             // Serve known bootstrap files before considering SPA fallback.
@@ -110,42 +137,15 @@ namespace DProjects.XShell.Middlewares {
                 await mNext(context);
                 return;
             }
-            var html = BootstrapFilesBuilder.RenderIndex(mBootstrapFiles["/index.html"], mOptions, publicBasePath);
+            var html = BootstrapFilesBuilder.RenderIndex(mBootstrapFiles["/index.html"], mOptions.Description, mOptions.ContentSecurityPolicy, publicBasePath, mManifest != null);
             await WriteTextAsync(context, html, "text/html");
         }
         internal static string GetResourcePath(bool development) {
-            // Development builds use the source tree. Deployed builds use files beside the assembly.
-            var assembly = typeof(AppMiddleware).Assembly;
-            var directory = development
-                ? assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(attribute => attribute.Key == "ProjectDirectory")?.Value
-                : Path.GetDirectoryName(assembly.Location);
-            if (string.IsNullOrEmpty(directory)) throw new InvalidOperationException("Unable to determine the DProjects.XShell resource directory.");
-            return Path.Combine(directory, "Resources", "DProjects.XShell");
+            // Locate the resource tree used by application hosting.
+            return BootstrapFilesBuilder.GetResourcePath(development);
         }
 
         // methods private
-        private static void Validate(Options options) {
-            // Use fixed diagnostics that do not disclose configured values.
-            if (!ModuleReference().IsMatch(options.Root ?? "")) {
-                throw new ServerConfigurationException("AppMiddleware options.root is required and must be a module reference, for example module:x-demo:0.9.0.");
-            }
-            if (options.Repositories == null || options.Repositories.Length == 0 || options.Repositories.All(string.IsNullOrWhiteSpace)) {
-                throw new ServerConfigurationException("AppMiddleware options.repositories must list at least one repository index URL, for example /repository/index.json.");
-            }
-            for (var index = 0; index < options.Repositories.Length; index++) {
-                var repositoryUrl = options.Repositories[index];
-                if (string.IsNullOrWhiteSpace(repositoryUrl) || !repositoryUrl.EndsWith("index.json", StringComparison.Ordinal) ||
-                    !Uri.TryCreate(new Uri("http://localhost/"), repositoryUrl, out var url) || url.Scheme is not ("http" or "https") || url.UserInfo.Length > 0) {
-                    throw new ServerConfigurationException($"AppMiddleware options.repositories[{index}] must be an HTTP repository index URL ending in index.json, without credentials.");
-                }
-            }
-            if (options.Params == null || options.Params.ContainsValue(null!)) {
-                throw new ServerConfigurationException("AppMiddleware options.params must contain string values.");
-            }
-            if (options.UnhandledPrefixes == null || options.UnhandledPrefixes.Any(prefix => !RequestPaths.IsRequestBasePath(prefix, false, true))) {
-                throw new ServerConfigurationException("AppMiddleware options.unhandledPrefixes must contain nonempty rooted request paths.");
-            }
-        }
         private static async Task WriteTextAsync(HttpContext context, string content, string contentType) {
             // Send UTF-8 representation headers for both HEAD and GET.
             var bytes = Encoding.UTF8.GetBytes(content);
@@ -153,7 +153,5 @@ namespace DProjects.XShell.Middlewares {
             context.Response.ContentLength = bytes.Length;
             if (!HttpMethods.IsHead(context.Request.Method)) await context.Response.Body.WriteAsync(bytes, context.RequestAborted);
         }
-        [GeneratedRegex(@"\Amodule:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?:latest|[~^]?(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\z")]
-        private static partial Regex ModuleReference();
     }
 }

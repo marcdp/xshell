@@ -90,7 +90,7 @@ namespace DProjects.XShell.Test {
                 using var client = app.GetTestClient();
                 Assert.Equal("one:True", await client.GetStringAsync("/first/probe", Cancellation));
                 Assert.Equal("two:True", await client.GetStringAsync("/second/probe", Cancellation));
-                using var index = JsonDocument.Parse(await client.GetByteArrayAsync("/index.json", Cancellation));
+                using var index = BootstrapFilesBuilderTests.ReadEmbeddedConfiguration(await client.GetStringAsync("/index.js", Cancellation));
                 var services = index.RootElement.GetProperty("xshell").GetProperty("services");
                 var probe = services.GetProperty("probe").GetProperty("options");
                 Assert.Equal("/first", probe.GetProperty("one").GetString());

@@ -6,6 +6,13 @@
     "version": "0.9.0",
     "icon": "",
     "copyright": "",
+    "package": {
+        "bootstraps": {
+            "default": {
+                "repositories": ["/repository/index.json"]
+            }
+        }
+    },
     "dependencies": {
         "x":                    "module:x:latest",
         "x-chart":             "module:x-chart:latest",

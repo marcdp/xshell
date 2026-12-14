@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
 import { once } from "node:events";
-import { cp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:https";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -108,14 +108,15 @@ function staticServer(repositoryOnly) {
                 if (repositoryOnly || site.name !== "cross") file = publishedResources.get(path) ?? join(repository, path.slice("/repository/".length));
             } else if (!repositoryOnly && (site.prefix === "" || path.startsWith(site.prefix + "/"))) {
                 const relative = path.slice(site.prefix.length);
-                if (["/index.html", "/index.js", "/sw.js", "/favicon.svg"].includes(relative)) {
+                if (["/index.html", "/index.js", "/sw.js", "/favicon.svg", "/manifest.webmanifest", "/icons/x-demo.svg"].includes(relative)) {
                     file = join(workspace, site.name, relative.slice(1));
                 } else if (relative === "/" || (!relative.startsWith("/_assets/") && request.headers["sec-fetch-mode"] === "navigate")) {
                     file = join(workspace, site.name, "index.html");
                 }
             }
             if (!file) return finish(404);
-            const types = {".html": "text/html", ".js": "text/javascript", ".svg": "image/svg+xml", ".json": "application/json", ".zip": "application/zip"};
+            const types = {".html": "text/html", ".js": "text/javascript", ".svg": "image/svg+xml", ".json": "application/json", ".zip": "application/zip",
+                ".webmanifest": "application/manifest+json"};
             const headers = {"Content-Type": types[extname(file)] ?? "application/octet-stream", "Cache-Control": "no-store"};
             if (file === cacheableIndex) headers["Cache-Control"] = "public, max-age=3600, immutable";
             if (repositoryOnly) headers["Access-Control-Allow-Origin"] = developmentOrigin ?? localhostOrigin(appServer);
@@ -186,7 +187,8 @@ async function verifyRepository() {
         const dependencies = module.Dependencies.map(({Key, Value}) => [Key, Value]);
         assert.deepEqual(Object.entries(entry.dependencies), dependencies);
         assert.deepEqual(dev[module.Version], { baseUrl: `${id}/${module.Version}.dev/`, dependencies: entry.dependencies,
-            files: entry.files.filter(file => file.path !== "/module.zip").map(({path}) => ({ path, size: null, hash: null })) });
+            files: entry.files.filter(file => file.path !== "/module.zip" && !/^\/bootstrap\.[a-z0-9-]+\.zip$/.test(file.path))
+                .map(({path}) => ({ path, size: null, hash: null })) });
         assert.deepEqual(Object.entries(dev[module.Version].dependencies), dependencies);
         const directory = join(repository, id, `${module.Version}.${hash}`);
         const moduleIndexPath = join(directory, "index.json");
@@ -200,7 +202,8 @@ async function verifyRepository() {
         const owner = moduleIndex;
         assert.equal(owner.type, "module");
         assert.equal(owner.id, id);
-        const published = new Set(owner.package?.publish ?? []);
+        const published = new Set([...(owner.package?.publish ?? []),
+            ...Object.keys(owner.package?.bootstraps ?? {}).map(name => `/bootstrap.${name}.zip`)]);
         assert.deepEqual(entry.files.map(file => file.path), ["/index.json", "/module.zip", ...published].sort());
         const layout = new Set(["index.json", "module.zip"]);
         for (const path of published) {
@@ -3209,6 +3212,14 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
         assert.equal(config.app.basePath, prefix);
         assert.equal(config.app.params.integration, "packed + static");
         assert.ok(!requests.some(request => request.url === base + "/index.json"), "Startup must not request an application index");
+        assert.ok(!requests.some(({url}) => /\/bootstrap\.[a-z0-9-]+\.zip$/.test(url)), "Startup must not request a deployment archive");
+        assert.equal(Object.hasOwn(config.modules["x-demo"], "package"), false);
+        if (startupOnly && name === "prefix") {
+            const manifestUrl = base + "/manifest.webmanifest";
+            assert.equal(await page.evaluate("document.querySelector('link[rel=manifest]')?.href"), manifestUrl);
+            assert.equal(await page.evaluate(`fetch(${JSON.stringify(manifestUrl)}).then(response => response.json()).then(manifest => manifest.scope)`), prefix + "/");
+            assert.equal(await page.evaluate(`fetch(${JSON.stringify(base + "/icons/x-demo.svg")}).then(response => response.ok)`), true);
+        }
         const { type, modules, ...repositoryMetadata } = developmentCatalog;
         assert.deepEqual(config.app.repositories, [{ ...repositoryMetadata, url: packageOrigin + "/repository/index.json" }]);
         assert.equal(config.xshell.services.temp.options.providers.default.options.url, prefix + "/temp");
@@ -3391,13 +3402,16 @@ try {
 
 async function runPackedScenarios() {
     // Verify packaging and the scenario's browser behavior through the same repository servers.
-    const first = await pack(resources);
+    const usesBootstrapArchives = scenario === "bootstrap" || scenario === "bootstrap-firefox";
+    const source = usesBootstrapArchives ? await prepareBootstrapSource() : resources;
+    const first = await pack(source);
     const {files, packages} = await verifyRepository();
     assert.deepEqual(first, [...packages.keys()].sort().map(id => packages.get(id).moduleIndexPath));
     const original = await snapshot(files);
-    assert.deepEqual(await pack(resources), first);
+    assert.deepEqual(await pack(source), first);
     assert.deepEqual(await snapshot(files), original);
     console.log(`Verified ${packages.size} bundled archives and unchanged repack`);
+    if (usesBootstrapArchives) await extractBootstrapSites(packages.get("x-demo"));
     if (scenario === "production-temp") {
         await runHostedCookbook({packed: true});
     } else if (scenario === "zip-integrity") {
@@ -3419,6 +3433,18 @@ async function runPackedScenarios() {
     } else if (scenario === "profiles") {
         await verifyConcurrentProfiles(packages);
     } else if (scenario === "bootstrap-firefox") {
+        for (const [name, prefix] of [["root", ""], ["prefix", "/apps/demo"], ["cross", ""]]) {
+            site = {name, prefix};
+            const base = localhostOrigin(appServer) + prefix;
+            const since = requests.length;
+            await withFirefoxPage(join(workspace, "archive-firefox-" + name), base + "/", async page => {
+                await waitForPage(page, home);
+                assert.equal(await page.evaluate("navigator.serviceWorker.ready.then(registration => registration.scope)"), base + "/");
+            });
+            const repositoryOrigin = name === "cross" ? origin(repoServer) : localhostOrigin(appServer);
+            assert.ok(requests.slice(since).some(request => request.url === repositoryOrigin + "/repository/index.json"));
+            assert.ok(!requests.slice(since).some(request => request.url === base + "/index.json" || /\/bootstrap\.[a-z0-9-]+\.zip$/.test(request.url)));
+        }
         await verifyBootstrapIntegrity(packages, true);
         await verifyWorkerLifecycle(packages, true);
     } else if (scenario === "bootstrap") {
@@ -3435,6 +3461,47 @@ async function runPackedScenarios() {
         await runSite(packages, "root", "");
         await runHostedCookbook();
         console.log("Verified production browser scenarios");
+    }
+}
+
+async function prepareBootstrapSource() {
+    // Author deployment configurations against the fixture's assigned origins, then give the real CLI the source repository.
+    const source = join(workspace, "bootstrap-source");
+    await cp(resources, source, {recursive: true});
+    const descriptor = join(source, "x-demo", "index.jsonc");
+    const owner = JSON.parse((await readFile(descriptor, "utf8")).replace(/^\s*\/\/[^\r\n]*/gm, ""));
+    const repositoryOrigin = origin(repoServer);
+    for (const [name, basePath, url] of [
+        ["root", "", "/repository/index.json"], ["prefix", "/apps/demo", "../../repository/index.json"],
+        ["cross", "", repositoryOrigin + "/repository/index.json"]
+    ]) {
+        const config = {basePath, repositories: [url], params: {integration: "packed + static"}, xshell: {
+            services: {temp: {options: {providers: {default: {implementation: "/providers/temp-http.js", options: {url: basePath + "/temp"}}}}}}
+        }};
+        if (name === "cross") config.contentSecurityPolicy = `default-src 'self'; script-src 'self' ${repositoryOrigin}; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' ${repositoryOrigin}; object-src 'none'; base-uri 'self'; frame-src 'self' blob:`;
+        if (name === "prefix") config.manifest = {name: "Cookbook", icons: [{src: "icons/x-demo.svg", type: "image/svg+xml"}]};
+        owner.package.bootstraps[name] = config;
+    }
+    await writeFile(descriptor, JSON.stringify(owner));
+    return source;
+}
+
+async function extractBootstrapSites({entry}) {
+    // Extract the application files served by the static fixtures directly from the named archives.
+    for (const name of ["root", "prefix", "cross"]) {
+        const archive = await readFile(join(repository, entry.baseUrl, `bootstrap.${name}.zip`));
+        const zip = createZipWorker({archive});
+        assert.equal((await zip.register()).type, "registered");
+        assert.equal((await zip.request("index.json")).status, 404);
+        const paths = ["index.html", "index.js", "sw.js", "favicon.svg"];
+        if (name === "prefix") paths.push("manifest.webmanifest", "icons/x-demo.svg");
+        for (const path of paths) {
+            const response = await zip.request(path);
+            assert.equal(response.status, 200, path);
+            const target = join(workspace, name, path);
+            await mkdir(dirname(target), {recursive: true});
+            await writeFile(target, Buffer.from(await response.arrayBuffer()));
+        }
     }
 }
 

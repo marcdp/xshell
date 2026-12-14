@@ -70,9 +70,11 @@ namespace DProjects.XShell.Test {
             Assert.True(legacy.Exists);
         }
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public async Task RecoveryChecksPartiallyCopiedPublishedArtifacts(bool unexpected) {
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        public async Task RecoveryChecksPartiallyCopiedPublishedArtifacts(bool unexpected, bool bootstrap) {
             // Recover declared partial copies and preserve unexpected entries for inspection.
             using var output = new PackTestDirectory();
             var repository = Path.Combine(output.Path, "repository");
@@ -80,9 +82,14 @@ namespace DProjects.XShell.Test {
             var hash = new string('a', 64);
             var generation = Path.Combine(staging, "demo", "1.0.0." + hash);
             Directory.CreateDirectory(Path.Combine(generation, "scripts", "helpers"));
-            var definition = new { version = "1.0.0", hash, package = new { publish = new[] { "/scripts/site.js", "/scripts/helpers/utility.js" } } };
+            var definition = new { version = "1.0.0", hash, package = new {
+                publish = new[] { "/scripts/site.js", "/scripts/helpers/utility.js" },
+                bootstraps = new { @default = new { repositories = new[] { "/repository/index.json" } } }
+            } };
             File.WriteAllText(Path.Combine(generation, "index.json"), JsonSerializer.Serialize(new { type = "module", id = "demo", definition.version, definition.hash, definition.package }));
-            var partial = Path.Combine(generation, "scripts", unexpected ? "unknown.js" : "site.js");
+            var partial = Path.Combine(generation, bootstrap
+                ? (unexpected ? "bootstrap.unknown.zip" : "bootstrap.default.zip")
+                : (unexpected ? "scripts/unknown.js" : "scripts/site.js"));
             File.WriteAllText(partial, "partial");
 
             var publisher = new RepositoryPublisher();

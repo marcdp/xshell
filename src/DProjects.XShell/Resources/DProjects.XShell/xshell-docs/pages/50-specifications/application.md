@@ -3,7 +3,8 @@
 ## Application startup configuration
 
 The application mount's generated `index.js` embeds the browser startup configuration as JSON text. `AppMiddleware` renders it for server hosting.
-Static deployments render it during preparation. The same deployment configuration supplies only the repository allowlist to `sw.js`.
+Pack renders it for each [named Bootstrap configuration](module.md#named-bootstrap-configurations). The same deployment configuration supplies
+only the repository allowlist to `sw.js`.
 
 ```json
 {

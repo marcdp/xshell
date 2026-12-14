@@ -12,7 +12,7 @@ using DProjects.XShell.Services.Modules;
 namespace DProjects.XShell.Services.Packaging {
 
     internal sealed record SourceModule(string Id, string Version, string DescriptorPath, JsonObject Configuration,
-        IReadOnlyList<KeyValuePair<string, string>> Dependencies, IReadOnlyList<string> PublishedFiles);
+        IReadOnlyList<KeyValuePair<string, string>> Dependencies);
     internal sealed record BuiltPackage(string Id, string Version, string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies,
         string StagedDirectory, FileIndexItem ModuleIndexFile, FileIndexItem ZipFile, IReadOnlyList<string> PublishedFiles, IReadOnlyList<FileIndexItem> PublishedInventory) {
 
@@ -27,6 +27,12 @@ namespace DProjects.XShell.Services.Packaging {
         internal const string ArchiveName = PackagePublication.ArchiveName;
         private const long MaxZipEntrySize = 256L * 1024 * 1024;
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+        private readonly string mBootstrapPath;
+
+        // ctor
+        internal PackageBuilder(string? bootstrapPath = null) {
+            mBootstrapPath = bootstrapPath ?? Path.Combine(BootstrapFilesBuilder.GetResourcePath(false), "bootstrap");
+        }
 
         // methods
         internal async Task<SourceModule> ReadSourceAsync(string descriptorPath, CancellationToken cancellationToken) {
@@ -43,13 +49,14 @@ namespace DProjects.XShell.Services.Packaging {
             var document = await ModuleIndex.ReadIndexDocumentAsync(descriptorPath, cancellationToken);
             var info = ModuleIndex.ReadIndex(document, descriptorPath, requireMatchingDirectoryName: false);
             var root = JsonObject.Create(document)!;
-            return new SourceModule(info.Module, info.Version, descriptorPath, root, info.Dependencies, info.PublishedFiles);
+            return new SourceModule(info.Module, info.Version, descriptorPath, root, info.Dependencies);
         }
         internal async Task<BuiltPackage> BuildAsync(SourceModule module, string stagingPath, CancellationToken cancellationToken) {
-            // stage the source and prepare the canonical descriptor
+            // Stage the source and reserve the Bootstrap archive namespace before compilation.
             cancellationToken.ThrowIfCancellationRequested();
             var workPath = Path.Combine(stagingPath, "work", module.Id);
-            CopyDirectory(Path.GetDirectoryName(module.DescriptorPath)!, workPath, cancellationToken);
+            var sourcePath = Path.GetDirectoryName(module.DescriptorPath)!;
+            CopyDirectory(sourcePath, workPath, cancellationToken);
             var stagedDescriptor = Path.Combine(workPath, ModuleIndexFileNames.Json);
             var owner = (JsonObject)Canonicalize(module.Configuration, module.Configuration["dependencies"] as JsonObject)!;
             owner.Remove("builtAt");
@@ -59,8 +66,21 @@ namespace DProjects.XShell.Services.Packaging {
             var jsoncPath = Path.Combine(workPath, ModuleIndexFileNames.Jsonc);
             if (File.Exists(jsoncPath)) File.Delete(jsoncPath);
 
-            // compile normal modules and generate the owning definition's inventory from the staged files
+            // Compile module resources, then add rendered Bootstrap archives to the canonical inputs.
             if (module.Id != "xshell") await CompileResourcesAsync(workPath, stagedDescriptor, cancellationToken);
+            var publication = PackagePublication.Read(owner, module.DescriptorPath);
+            var publishedFiles = publication.ProductionFiles();
+            if (publication.Bootstraps.Count != 0) {
+                var templates = BootstrapFilesBuilder.Load(mBootstrapPath, templatesOnly: true);
+                var resources = Directory.EnumerateFiles(workPath, "*", SearchOption.AllDirectories)
+                    .ToDictionary(file => "/" + Path.GetRelativePath(workPath, file).Replace('\\', '/'), StringComparer.Ordinal);
+                foreach (var bootstrap in publication.Bootstraps) {
+                    var folder = Path.Combine(stagingPath, "bootstrap", module.Id, bootstrap.Name);
+                    await CreateBootstrapArchiveAsync(bootstrap, templates, resources, folder, Path.Combine(workPath, bootstrap.ArchiveName), module.Id, cancellationToken);
+                }
+            }
+
+            // Inventory the completed module, including all generated archives.
             var inventory = await new FilesIndexer().CreateAsync(workPath, cancellationToken);
             var enrichedInventory = await new ResourceMetadataBuilder().EnrichAsync(workPath, inventory, cancellationToken);
             owner["files"] = DescriptorInventory.CreateJsonArray(enrichedInventory);
@@ -68,9 +88,9 @@ namespace DProjects.XShell.Services.Packaging {
 
             // Match exact canonical paths after compilation has finished.
             var publishedInventory = new List<FileIndexItem>();
-            if (module.PublishedFiles.Count != 0) {
+            if (publishedFiles.Length != 0) {
                 var canonicalFiles = inventory.ToDictionary(file => file.Path, StringComparer.Ordinal);
-                foreach (var file in module.PublishedFiles) {
+                foreach (var file in publishedFiles) {
                     if (!canonicalFiles.TryGetValue("/" + file, out var item)) {
                         throw new InvalidOperationException($"Module '{module.Id}' package.publish path '/{file}' is not a file in the completed canonical package.");
                     }
@@ -99,7 +119,7 @@ namespace DProjects.XShell.Services.Packaging {
             await File.WriteAllBytesAsync(Path.Combine(packageDirectory, ModuleIndexFileNames.Json), indexBytes, cancellationToken);
 
             // Publish additional physical copies of the same files that went into the ZIP.
-            foreach (var file in module.PublishedFiles) {
+            foreach (var file in publishedFiles) {
                 cancellationToken.ThrowIfCancellationRequested();
                 var target = Path.Combine(packageDirectory, file);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
@@ -107,7 +127,7 @@ namespace DProjects.XShell.Services.Packaging {
             }
             return new BuiltPackage(module.Id, module.Version, hash, module.Dependencies, packageDirectory,
                 new FileIndexItem(RepositoryIndexBuilder.ModuleIndexPath, indexBytes.LongLength, Convert.ToHexStringLower(SHA256.HashData(indexBytes))),
-                zipFile, module.PublishedFiles, publishedInventory);
+                zipFile, publishedFiles, publishedInventory);
         }
         internal async Task<(FileIndexItem ModuleIndexFile, FileIndexItem ZipFile)> ValidateExistingPackageAsync(string target, BuiltPackage package, RepositoryVersionEntry? indexedEntry,
             CancellationToken cancellationToken) {
@@ -210,7 +230,7 @@ namespace DProjects.XShell.Services.Packaging {
                 if (ModuleIndex.ValidateDefinition(moduleIndex, path) != id || !JsonNode.DeepEquals(moduleIndex["version"], (JsonNode?)version) || !JsonNode.DeepEquals(moduleIndex["hash"], (JsonNode?)hash)) {
                     throw new InvalidOperationException($"Staged package module index does not match the generation identity: {path}");
                 }
-                files = PackagePublication.Read(moduleIndex, path);
+                files = PackagePublication.Read(moduleIndex, path).ProductionFiles();
             }
             ValidatePackageFiles(directory.FullName, files, allowIncomplete: true);
         }
@@ -246,9 +266,41 @@ namespace DProjects.XShell.Services.Packaging {
                     DateTimeStyles.AssumeUniversal, out _))) {
                 throw new InvalidOperationException($"Existing immutable package has an invalid builtAt timestamp: {target}");
             }
-            var files = PackagePublication.Read(moduleIndex, descriptor);
+            var files = PackagePublication.Read(moduleIndex, descriptor).ProductionFiles();
             ValidatePackageFiles(target, files);
             return (moduleIndex, moduleIndexFile, files);
+        }
+        private static async Task CreateBootstrapArchiveAsync(NamedBootstrap bootstrap, Dictionary<string, string> templates,
+            Dictionary<string, string> resources, string folder, string archive, string moduleId, CancellationToken cancellationToken) {
+            // Render the same application files as the middleware, using only the named configuration.
+            var files = new Dictionary<string, string>(templates, StringComparer.Ordinal) {
+                ["/index.html"] = BootstrapFilesBuilder.RenderIndex(templates["/index.html"], bootstrap.Description,
+                    bootstrap.ContentSecurityPolicy, bootstrap.BasePath, bootstrap.Manifest != null),
+                ["/index.js"] = BootstrapFilesBuilder.RenderBootstrap(templates["/index.js"], bootstrap.Application),
+                ["/sw.js"] = BootstrapFilesBuilder.RenderWorker(templates["/sw.js"], bootstrap.Application)
+            };
+            if (bootstrap.Manifest != null) {
+                var name = string.IsNullOrWhiteSpace(bootstrap.Description) ? moduleId : bootstrap.Description;
+                files.Add(BootstrapManifest.Path, bootstrap.Manifest.Render(bootstrap.BasePath, name));
+            }
+            PackagePublication.ValidateArtifactPaths(files.Keys.Concat(bootstrap.LocalIcons), $"Bootstrap '{bootstrap.Name}'");
+
+            // Preserve icon bytes and application-relative paths, then use the canonical ZIP writer.
+            Directory.CreateDirectory(folder);
+            foreach (var (path, content) in files) {
+                var target = Path.Combine(folder, path[1..]);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                await File.WriteAllTextAsync(target, content, cancellationToken);
+            }
+            foreach (var icon in bootstrap.LocalIcons) {
+                if (!resources.TryGetValue(icon, out var source)) {
+                    throw new InvalidOperationException($"Module '{moduleId}' Bootstrap '{bootstrap.Name}' icon '{icon}' must match an existing module resource.");
+                }
+                var target = Path.Combine(folder, icon[1..]);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(source, target);
+            }
+            await CreateZipAsync(folder, archive, cancellationToken);
         }
         private static IReadOnlyList<FileIndexItem> GetPublishedInventory(RepositoryVersionEntry entry) {
             // Select the repository metadata for individually published canonical resources.
@@ -307,11 +359,17 @@ namespace DProjects.XShell.Services.Packaging {
             if (!JsonNode.DeepEquals(canonical, normalized)) {
                 throw new InvalidOperationException($"Existing immutable package module index does not match its canonical ZIP descriptor: {target}");
             }
+            // Reject undeclared Bootstrap archives and reserved directory prefixes inside the canonical ZIP.
+            var expected = files.ToHashSet(StringComparer.Ordinal);
+            if (archive.Entries.Any(entry => PackagePublication.IsBootstrapArchiveName(entry.FullName.Split('/')[0]) && !expected.Contains(entry.FullName)) ||
+                canonicalFiles.OfType<JsonObject>().Any(file => file["path"]?.GetValue<string>() is { } path && path.StartsWith('/') &&
+                    PackagePublication.IsBootstrapArchiveName(path[1..].Split('/')[0]) && !expected.Contains(path[1..]))) {
+                throw new InvalidOperationException($"Existing immutable package contains an unexpected Bootstrap archive: {target}");
+            }
             if (files.Count == 0) return;
 
             // Compare complete streams and reject ambiguous or missing ZIP entries.
-            var requested = files.ToHashSet(StringComparer.Ordinal);
-            var entries = archive.Entries.Where(entry => requested.Contains(entry.FullName)).ToLookup(entry => entry.FullName, StringComparer.Ordinal);
+            var entries = archive.Entries.Where(entry => expected.Contains(entry.FullName)).ToLookup(entry => entry.FullName, StringComparer.Ordinal);
             var externalBuffer = new byte[81920];
             var canonicalBuffer = new byte[81920];
             var inventory = canonicalFiles.OfType<JsonObject>().ToDictionary(file => file["path"]!.GetValue<string>(), StringComparer.Ordinal);
@@ -379,7 +437,7 @@ namespace DProjects.XShell.Services.Packaging {
                 .Select(full => (Full: full, Relative: Path.GetRelativePath(sourcePath, full).Replace('\\', '/')))
                 .OrderBy(item => item.Relative, StringComparer.Ordinal).ToArray();
             if (files.Length >= ushort.MaxValue) throw new InvalidOperationException("The Service Worker requires fewer than 65,535 entries per ZIP archive.");
-            await using var stream = File.Create(archivePath);
+            await using var stream = new FileStream(archivePath, FileMode.CreateNew, FileAccess.Write);
             using var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
             foreach (var file in files) {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -471,6 +529,7 @@ namespace DProjects.XShell.Services.Packaging {
                 if (!ancestors.Add(folder)) throw new InvalidOperationException($"Module source contains a redirected directory cycle: {folder}");
                 foreach (var entry in new DirectoryInfo(folder).EnumerateFileSystemInfos()) {
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (prefix.Length == 0) PackagePublication.ValidateSourceArchiveName(entry.FullName);
                     var physicalPath = RequireContainedSourceEntry(entry, root);
                     var relative = Path.Combine(prefix, entry.Name);
                     if (entry is DirectoryInfo) {

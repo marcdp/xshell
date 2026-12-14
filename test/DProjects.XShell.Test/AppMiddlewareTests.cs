@@ -183,6 +183,40 @@ namespace DProjects.XShell.Test {
             Assert.Equal(404, (int)outside.StatusCode);
         }
         [Fact]
+        public async Task UseXShell_RendersTheManifestAtThePublicApplicationMount() {
+            // Host a native manifest under an upstream path base and a configured application mount.
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+            builder.WebHost.UseTestServer();
+            builder.AddXShell(new ServerConfiguration {
+                Middlewares = [new() {
+                    Path = "/store",
+                    Handler = typeof(AppMiddleware).FullName!,
+                    Options = JsonSerializer.Deserialize<JsonElement>("""
+                        {"root":"module:shop:1.0.0","repositories":["/repository/index.json"],"description":"Owning Shop",
+                         "manifest":{"short_name":"Shop","display":"standalone","icons":[{"src":"https://example.test/shop.png"}]}}
+                        """)
+                }, Declaration("/other", "module:shop:1.0.0", "/repository/index.json", [])]
+            });
+            await using var app = builder.Build();
+            app.UsePathBase("/edge");
+            app.UseXShell();
+            var token = TestContext.Current.CancellationToken;
+            await app.StartAsync(token);
+            using var client = app.GetTestClient();
+            Assert.Contains("href=\"/edge/store/manifest.webmanifest\"", await client.GetStringAsync("/edge/store/orders", token));
+            Assert.DoesNotContain("rel=\"manifest\"", await client.GetStringAsync("/edge/other/orders", token));
+            using var response = await client.GetAsync("/edge/store/manifest.webmanifest", token);
+            Assert.Equal("application/manifest+json", response.Content.Headers.ContentType?.MediaType);
+            using var manifest = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
+            foreach (var key in new[] { "id", "start_url", "scope" }) Assert.Equal("/edge/store/", manifest.RootElement.GetProperty(key).GetString());
+            Assert.Equal("Owning Shop", manifest.RootElement.GetProperty("name").GetString());
+            Assert.Equal("Shop", manifest.RootElement.GetProperty("short_name").GetString());
+            using var head = new HttpRequestMessage(HttpMethod.Head, "/edge/store/manifest.webmanifest");
+            using var headResponse = await client.SendAsync(head, token);
+            Assert.Equal(response.Content.Headers.ContentLength, headResponse.Content.Headers.ContentLength);
+            Assert.Empty(await headResponse.Content.ReadAsByteArrayAsync(token));
+        }
+        [Fact]
         public async Task UseXShell_RejectsConfigurationInTheBundledBootstrapTree() {
             // Verify that UseXShell rejects configuration in the bundled bootstrap tree.
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });

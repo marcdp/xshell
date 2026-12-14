@@ -23,6 +23,10 @@ namespace DProjects.XShell.Services.Modules {
             // Check that a manifest version matches the supported version syntax.
             return version != null && VersionPattern.IsMatch(version);
         }
+        internal static bool IsStableVersion(string version) {
+            // Match the exact version syntax supported by browser root selection.
+            return IsValidVersion(version) && version.IndexOfAny(['-', '+']) < 0;
+        }
         internal static string? FindIndex(string directory) {
             // Locate the authored descriptor and reject competing module index files.
             var json = Path.Combine(directory, ModuleIndexFileNames.Json);
@@ -73,7 +77,7 @@ namespace DProjects.XShell.Services.Modules {
                 throw new InvalidOperationException($"Module ID '{module}' must match its directory name '{directoryName}'.");
             }
             var dependencies = root.TryGetProperty("dependencies", out var declared) ? ReadDependencies(declared, $"Module index '{indexPath}'") : [];
-            return new IndexInfo(module, definition["version"]!.GetValue<string>(), dependencies, PackagePublication.Read(definition, indexPath));
+            return new IndexInfo(module, definition["version"]!.GetValue<string>(), dependencies, PackagePublication.Read(definition, indexPath).Publish);
         }
         internal static string ValidateDefinition(JsonObject root, string indexPath) {
             // Distinguish the framework base configuration from ordinary module contributions by the descriptor identity.

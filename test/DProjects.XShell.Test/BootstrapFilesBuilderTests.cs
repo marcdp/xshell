@@ -23,7 +23,8 @@ namespace DProjects.XShell.Test {
             var options = new AppMiddleware.Options {
                 Description = "{basePath} \"<demo>\" &", ContentSecurityPolicy = "default-src 'self'; report-uri /csp?a=1&b=2"
             };
-            var html = BootstrapFilesBuilder.RenderIndex(BootstrapFilesBuilder.Load(GetBootstrapPath())["/index.html"], options, "/app%20demo");
+            var html = BootstrapFilesBuilder.RenderIndex(BootstrapFilesBuilder.Load(GetBootstrapPath())["/index.html"],
+                options.Description, options.ContentSecurityPolicy, "/app%20demo");
 
             Assert.Contains("name=\"description\" content=\"{basePath} &quot;&lt;demo&gt;&quot; &amp;\"", html);
             Assert.Contains("http-equiv=\"Content-Security-Policy\" content=\"default-src &#39;self&#39;; report-uri /csp?a=1&amp;b=2\"", html);
@@ -310,10 +311,9 @@ namespace DProjects.XShell.Test {
             // Compare generated scripts across deployment changes with and without a repository change.
             var templates = BootstrapFilesBuilder.Load(GetBootstrapPath());
             var repos = new[] { "./repo/index.json", "https://cdn.example.test/repo/index.json" };
-            var first = BootstrapFilesBuilder.CreateConfiguration(new() { Root = "module:shop:latest", Repositories = repos }, "Production", new());
-            var second = BootstrapFilesBuilder.CreateConfiguration(new() {
-                Root = "module:orders:1.0.0", Repositories = repos, Params = new() { ["tenant"] = "acme" }
-            }, "Development", new() { ["testOption"] = "changed" });
+            var first = new BootstrapFilesBuilder.ApplicationConfiguration("module:shop:latest", "Production", repos, new(), new());
+            var second = new BootstrapFilesBuilder.ApplicationConfiguration("module:orders:1.0.0", "Development", repos,
+                new() { ["tenant"] = "acme" }, new() { ["testOption"] = "changed" });
             var third = second with { Repositories = ["/other/index.json"] };
             var bootstrap = BootstrapFilesBuilder.RenderBootstrap(templates["/index.js"], first);
             var changed = BootstrapFilesBuilder.RenderBootstrap(templates["/index.js"], second);
@@ -348,7 +348,7 @@ namespace DProjects.XShell.Test {
         private static string RenderBootstrap(AppMiddleware.Options options, string environment, JsonObject xshell) {
             // Apply the server renderer to the same template used by the application mount.
             return BootstrapFilesBuilder.RenderBootstrap(File.ReadAllText(Path.Combine(GetBootstrapPath(), "index.js")),
-                BootstrapFilesBuilder.CreateConfiguration(options, environment, xshell));
+                new BootstrapFilesBuilder.ApplicationConfiguration(options.Root, environment, options.Repositories, options.Params, xshell));
         }
         private static async Task<JsonDocument> RunGeneratedIndexAsync(string xshellReference, string firstVersions, string? secondVersions = null) {
             // Execute the generated bootstrap against the fixture repositories and capture its result.

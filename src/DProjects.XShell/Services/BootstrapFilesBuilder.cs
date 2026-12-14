@@ -1,9 +1,10 @@
 using System.Net;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
-using DProjects.XShell.Middlewares;
+using DProjects.XShell.Configuration;
 
 namespace DProjects.XShell.Services {
 
@@ -15,33 +16,70 @@ namespace DProjects.XShell.Services {
             [property: JsonPropertyName("xshell")] JsonObject XShell);
 
         // fields
+        internal const string DefaultContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:";
         private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        private static readonly string[] TemplateFiles = ["/index.html", "/index.js", "/sw.js", "/favicon.svg"];
         private const string BootstrapConfiguration = "/* xshell-application */ \"{}\"";
         private const string WorkerRepositories = "/* xshell-repositories */ []";
 
         // methods
-        internal static Dictionary<string, string> Load(string bootstrapPath) {
-            // Cache bundled files at startup and exclude linked files and directories.
-            var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        internal static string GetResourcePath(bool development) {
+            // Use source templates in Development and bundled templates in deployed builds.
+            var assembly = typeof(BootstrapFilesBuilder).Assembly;
+            var directory = development
+                ? assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(attribute => attribute.Key == "ProjectDirectory")?.Value
+                : Path.GetDirectoryName(assembly.Location);
+            if (string.IsNullOrEmpty(directory)) throw new InvalidOperationException("Unable to determine the DProjects.XShell resource directory.");
+            return Path.Combine(directory, "Resources", "DProjects.XShell");
+        }
+        internal static Dictionary<string, string> Load(string bootstrapPath, bool templatesOnly = false) {
+            // Read the packaged template set or the full live hosting directory, excluding links.
             var enumeration = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
-            foreach (var file in Directory.EnumerateFiles(bootstrapPath, "*", enumeration)) {
-                var relativePath = "/" + Path.GetRelativePath(bootstrapPath, file).Replace(Path.DirectorySeparatorChar, '/');
-                result.Add(relativePath, File.ReadAllText(file));
+            var paths = templatesOnly ? TemplateFiles : Directory.EnumerateFiles(bootstrapPath, "*", enumeration)
+                .Select(file => "/" + Path.GetRelativePath(bootstrapPath, file).Replace(Path.DirectorySeparatorChar, '/'));
+            var result = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var path in paths) {
+                var file = new FileInfo(Path.Combine(bootstrapPath, path[1..]));
+                if (!file.Exists || (file.Attributes & FileAttributes.ReparsePoint) != 0) {
+                    throw new InvalidOperationException($"The bundled application Bootstrap requires {path[1..]}.");
+                }
+                result.Add(path, File.ReadAllText(file.FullName));
             }
             return result;
         }
-        internal static string RenderIndex(string template, AppMiddleware.Options options, string publicBasePath) {
+        internal static string RenderIndex(string template, string description, string contentSecurityPolicy, string publicBasePath, bool hasManifest = false) {
             // Substitute only tokens in the bundled template. Authored values are data even if they contain a token.
             return Placeholder().Replace(template, match => match.Value switch {
-                "{description}" => WebUtility.HtmlEncode(options.Description),
-                "{contentSecurityPolicy}" => WebUtility.HtmlEncode(options.ContentSecurityPolicy),
+                "{description}" => WebUtility.HtmlEncode(description),
+                "{contentSecurityPolicy}" => WebUtility.HtmlEncode(contentSecurityPolicy),
                 "{basePath}" => WebUtility.HtmlEncode(publicBasePath),
+                "<!-- xshell-manifest -->" => hasManifest
+                    ? $"<link rel=\"manifest\" href=\"{WebUtility.HtmlEncode(publicBasePath)}/manifest.webmanifest\">" : "",
                 _ => match.Value
             });
         }
-        internal static ApplicationConfiguration CreateConfiguration(AppMiddleware.Options options, string environment, JsonObject xshell) {
-            // Snapshot only the browser-facing inputs shared by the generated scripts.
-            return new(options.Root, environment, options.Repositories.ToArray(), new(options.Params), xshell);
+        internal static ApplicationConfiguration CreateConfiguration(string root, string environment, string[] repositories,
+            Dictionary<string, string> parameters, IReadOnlyDictionary<string, JsonElement>? xshell,
+            IReadOnlyDictionary<string, JsonElement> contributions, string field) {
+            // Validate deployment inputs and snapshot only the browser-facing configuration.
+            if (!ModuleReference().IsMatch(root ?? "")) {
+                throw new ServerConfigurationException($"{field}.root is required and must be a module reference, for example module:x-demo:0.9.0.");
+            }
+            if (string.IsNullOrWhiteSpace(environment)) throw new ServerConfigurationException($"{field}.environment must be a nonempty string.");
+            if (repositories == null || repositories.Length == 0 || repositories.All(string.IsNullOrWhiteSpace)) {
+                throw new ServerConfigurationException($"{field}.repositories must list at least one repository index URL, for example /repository/index.json.");
+            }
+            for (var index = 0; index < repositories.Length; index++) {
+                var reference = repositories[index];
+                if (string.IsNullOrWhiteSpace(reference) || reference != reference.Trim() || reference.Any(char.IsControl) ||
+                    reference.IndexOfAny(['\\', '?', '#']) >= 0 || !reference.EndsWith("index.json", StringComparison.Ordinal) ||
+                    !Uri.TryCreate(new Uri("https://localhost/"), reference, out var url) || url.Scheme is not ("http" or "https") ||
+                    url.UserInfo.Length != 0 || !url.AbsolutePath.EndsWith("index.json", StringComparison.Ordinal)) {
+                    throw new ServerConfigurationException($"{field}.repositories[{index}] must be an HTTP repository index URL ending in index.json, without credentials.");
+                }
+            }
+            if (parameters == null || parameters.ContainsValue(null!)) throw new ServerConfigurationException($"{field}.params must contain string values.");
+            return new(root!, environment, repositories.ToArray(), new(parameters), XShellConfigurationContributions.Compose(xshell, contributions, field + ".xshell"));
         }
         internal static string RenderBootstrap(string template, ApplicationConfiguration application) {
             // Embed JSON text as a JavaScript string so property names retain JSON.parse semantics.
@@ -75,7 +113,9 @@ namespace DProjects.XShell.Services {
         }
 
         // methods private
-        [GeneratedRegex(@"\{(?:description|basePath|contentSecurityPolicy)\}")]
+        [GeneratedRegex(@"\{(?:description|basePath|contentSecurityPolicy)\}|<!-- xshell-manifest -->")]
         private static partial Regex Placeholder();
+        [GeneratedRegex(@"\Amodule:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?:latest|[~^]?(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\z")]
+        private static partial Regex ModuleReference();
     }
 }

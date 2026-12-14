@@ -63,15 +63,28 @@ namespace DProjects.XShell.Services {
             ValidateFragment(snapshot.EnumerateObject().Select(property => KeyValuePair.Create(property.Name, property.Value)), field);
             MergeContributions(mMembers, snapshot, source, field, "");
         }
-        internal static JsonObject Compose(IReadOnlyDictionary<string, JsonElement>? authored, IReadOnlyDictionary<string, JsonElement> published) {
+        internal static JsonObject Compose(IReadOnlyDictionary<string, JsonElement>? authored, IReadOnlyDictionary<string, JsonElement> published,
+            string field = "AppMiddleware options.xshell") {
             // Apply the application's higher-precedence settings to a private copy of the handler snapshot.
-            const string field = "AppMiddleware options.xshell";
             if (authored == null) throw new ServerConfigurationException($"{field}: Expected a JSON object.");
             ValidateFragment(authored, field);
             var baseline = new JsonObject(published.Select(property => KeyValuePair.Create(property.Key, JsonNode.Parse(property.Value.GetRawText()))));
             var settings = new JsonObject(authored.Select(property => KeyValuePair.Create(property.Key, JsonNode.Parse(property.Value.GetRawText()))));
             ProtectIdentityProviders(baseline, settings, field);
             return (JsonObject)MergeValue(baseline, settings)!;
+        }
+
+        internal static bool IsSafeValue(JsonElement value) {
+            // Validate nested objects and arrays before composing or publishing them.
+            switch (value.ValueKind) {
+                case JsonValueKind.Object:
+                    var keys = new HashSet<string>(StringComparer.Ordinal);
+                    return value.EnumerateObject().All(property => !IsUnsafeKey(property.Name) && keys.Add(property.Name) && IsSafeValue(property.Value));
+                case JsonValueKind.Array:
+                    return value.EnumerateArray().All(IsSafeValue);
+                default:
+                    return value.ValueKind != JsonValueKind.Undefined;
+            }
         }
 
         // methods private
@@ -162,18 +175,6 @@ namespace DProjects.XShell.Services {
                 if (providers.ContainsKey(id) && (value is not JsonObject provider || provider.Any(property => property.Key != "options"))) {
                     throw new ServerConfigurationException($"{field}: Cannot replace owned Identity Provider registration '{id}'.");
                 }
-            }
-        }
-        private static bool IsSafeValue(JsonElement value) {
-            // Validate nested objects and arrays before composing or publishing them.
-            switch (value.ValueKind) {
-                case JsonValueKind.Object:
-                    var keys = new HashSet<string>(StringComparer.Ordinal);
-                    return value.EnumerateObject().All(property => !IsUnsafeKey(property.Name) && keys.Add(property.Name) && IsSafeValue(property.Value));
-                case JsonValueKind.Array:
-                    return value.EnumerateArray().All(IsSafeValue);
-                default:
-                    return value.ValueKind != JsonValueKind.Undefined;
             }
         }
         private static bool IsUnsafeKey(string key) {

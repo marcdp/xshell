@@ -30,3 +30,5 @@ applicable CSP and CORS permissions. Pack rejects old catalogs. Regenerate the n
 algorithm and existing package layout still apply.
 
 See [Bootstrap](../10-architecture/10-bootstrap.md) and [Packaging](../10-architecture/50-packaging.md).
+
+[ADR-0027](0027-named-application-bootstrap-archives.md) adds named application Bootstrap ZIPs to the same physical artifact inventory.

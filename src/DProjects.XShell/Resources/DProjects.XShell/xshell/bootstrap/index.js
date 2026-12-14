@@ -72,6 +72,7 @@ function showStartupNotice(safeMode, rolledBack) {
 const moduleIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\s\S])/;
 const stableVersionPattern = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?![\s\S])/;
 const generationHashPattern = /^[0-9a-f]{64}(?![\s\S])/;
+const bootstrapArchivePattern = /^bootstrap\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\.zip(?![\s\S])/;
 function isValidRequirement(requirement) {
     // Validate the selector before consulting any catalog versions.
     if (requirement === "latest") return true;
@@ -134,6 +135,7 @@ function resolvePublishedUrl(baseUrl, path) {
     if (!path.startsWith("/") || !path.isWellFormed() || /%[0-9a-f]{2}/i.test(path) ||
         (first === "module.zip" && path !== "/module.zip") || (first === "index.json" && path !== "/index.json") ||
         ["index.jsonc", "manifest.json", "manifest.jsonc"].includes(first) ||
+        (bootstrapArchivePattern.test(first) && path !== "/" + first) ||
         segments.some(segment => !segment || /[\\:*?"<>|#\[\]{}\x00-\x1f\x7f]|[. ]$/u.test(segment) ||
             /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:[ .]|$)/i.test(segment))) {
         throw new Error(`Invalid published artifact path: ${path}`);
@@ -183,6 +185,9 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
             throw new Error(`Incompatible legacy repository index: ${context}. Regenerate the repository from migrated module indexes.`);
         }
         resolvePublishedUrl(baseUrl, path);
+        if (hash === "dev" && bootstrapArchivePattern.test(path.slice(1))) {
+            throw new Error(`Development cannot advertise a generated Bootstrap archive: ${context}`);
+        }
         if (hash === "dev" ? size !== null || fileHash !== null : !Number.isSafeInteger(size) || size < 0 ||
             typeof fileHash !== "string" || !generationHashPattern.test(fileHash)) {
             throw new Error(`Invalid published file size or SHA-256 hash for '${path}': ${context}`);
@@ -1032,17 +1037,19 @@ async function loadModuleIndex(module, signal) {
     }
 
     // Check the physical artifact declarations against the canonical inventory.
-    const declaration = index.package;
-    if (Object.hasOwn(index, "package") && (!declaration || typeof declaration !== "object" ||
-        Array.isArray(declaration) || Object.keys(declaration).some(key => key !== "publish"))) {
-        throw new Error(`Invalid package declaration: ${indexUrl}`);
-    }
-    const paths = declaration && Object.hasOwn(declaration, "publish") ? declaration.publish : [];
-    if (!Array.isArray(paths) || paths.some(path => typeof path !== "string" || ["/index.json", "/index.jsonc", "/module.zip"].includes(path) || !module.files.has(path)) ||
-        new Set(paths).size !== paths.length || module.files.size !== paths.length + (module.hash === "dev" ? 1 : 2)) {
+    const development = module.hash === "dev";
+    const { published, bootstraps } = readPackageDeclaration(index, indexUrl);
+    const generated = new Set(development ? [] : bootstraps);
+    const paths = [...published, ...generated];
+    if (paths.some(path => !module.files.has(path)) || module.files.size !== paths.length + (development ? 1 : 2)) {
         throw new Error(`Published artifacts do not match the module index declaration: ${indexUrl}`);
     }
-    if (module.hash !== "dev" && paths.length) {
+    for (const path of inventory.keys()) {
+        if (bootstrapArchivePattern.test(path.split("/")[1].toLowerCase()) && !generated.has(path)) {
+            throw new Error(`Unexpected Bootstrap archive in the canonical inventory: ${indexUrl}`);
+        }
+    }
+    if (!development) {
         for (const path of paths) {
             const canonical = inventory.get(path);
             const physical = module.files.get(path);
@@ -1052,6 +1059,55 @@ async function loadModuleIndex(module, signal) {
         }
     }
     return { indexUrl, definition, shared };
+}
+
+function readPackageDeclaration(index, indexUrl) {
+    // Validate the owning declaration without using deployment configuration as runtime settings.
+    const declaration = Object.hasOwn(index, "package") ? index.package : {};
+    if (!isConfigurationObject(declaration) || Object.keys(declaration).some(key => !["publish", "bootstraps"].includes(key))) {
+        throw new Error(`Invalid package declaration: ${indexUrl}`);
+    }
+    const published = Object.hasOwn(declaration, "publish") ? declaration.publish : [];
+    if (!Array.isArray(published) || published.some(path => typeof path !== "string" || !path.startsWith("/") ||
+        ["/index.json", "/module.zip"].includes(path) || bootstrapArchivePattern.test(path.split("/")[1].toLowerCase())) ||
+        new Set(published).size !== published.length) {
+        throw new Error(`Published artifacts do not match the module index declaration: ${indexUrl}`);
+    }
+    const hasBootstraps = Object.hasOwn(declaration, "bootstraps");
+    const bootstraps = hasBootstraps ? declaration.bootstraps : {};
+    if (hasBootstraps && index.id === "xshell") throw new Error(`The framework cannot declare named application Bootstraps: ${indexUrl}`);
+    if (!isConfigurationObject(bootstraps)) throw new Error(`Invalid named Bootstrap configurations: ${indexUrl}`);
+
+    // Check deployment types and derive the expected catalog paths from canonical names.
+    const isSafe = value => Array.isArray(value) ? value.every(isSafe) : !isConfigurationObject(value) ||
+        Object.entries(value).every(([key, member]) => !["__proto__", "constructor", "prototype"].includes(key) && isSafe(member));
+    const stringFields = ["environment", "basePath", "description", "contentSecurityPolicy"];
+    const objectFields = ["params", "xshell", "manifest"];
+    const supportedFields = [...stringFields, ...objectFields, "repositories"];
+    const validRepository = reference => {
+        const url = typeof reference === "string" && reference.endsWith("index.json") && reference === reference.trim() &&
+            !/[\\?#\x00-\x1f\x7f]/.test(reference) ? URL.parse(reference, "https://localhost/") : null;
+        return url && ["http:", "https:"].includes(url.protocol) && !url.username && !url.password && url.pathname.endsWith("index.json");
+    };
+    const validMount = path => {
+        if (!/^(?:\/|(?:\/(?:[a-zA-Z0-9._~!$&'()+,;=:@-]|%[a-fA-F0-9]{2})+)*)(?![\s\S])/.test(path)) return false;
+        try {
+            return path.split("/").map(decodeURIComponent).every(part => part !== "." && part !== ".." && !/[\\/?#%\x00-\x1f\x7f-\x9f]/.test(part));
+        } catch { return false; }
+    };
+    return { published, bootstraps: Object.entries(bootstraps).map(([name, config]) => {
+        if (!moduleIdPattern.test(name) || ["constructor", "prototype"].includes(name) || !isConfigurationObject(config) || !isSafe(config) ||
+            Object.keys(config).some(key => !supportedFields.includes(key)) ||
+            stringFields.some(key => Object.hasOwn(config, key) && typeof config[key] !== "string") ||
+            objectFields.some(key => Object.hasOwn(config, key) && !isConfigurationObject(config[key])) ||
+            !Array.isArray(config.repositories) || !config.repositories.length || !config.repositories.every(validRepository) ||
+            Object.values(config.params ?? {}).some(value => typeof value !== "string") ||
+            (Object.hasOwn(config, "environment") && !config.environment.trim()) ||
+            (Object.hasOwn(config, "basePath") && !validMount(config.basePath))) {
+            throw new Error(`Invalid Bootstrap configuration '${name}': ${indexUrl}`);
+        }
+        return `/bootstrap.${name}.zip`;
+    }) };
 }
 
 function getPhysicalAssets({ baseUrl, files }) {

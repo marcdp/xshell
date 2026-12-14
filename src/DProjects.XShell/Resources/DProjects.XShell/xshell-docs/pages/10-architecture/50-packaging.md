@@ -2,7 +2,7 @@
 
 A **Module Repository** makes modules and their versions available through one repository index. Pack builds reusable module
 packages from authored source files and incrementally publishes them with their catalog to a local production repository. The developer hosts or
-uploads the resulting repository. Host-owned application startup is a separate step.
+uploads the resulting repository. When a module declares named application Bootstraps, Pack also publishes their deployable ZIP archives.
 
 ## Implemented development representation
 
@@ -16,8 +16,8 @@ uploads the resulting repository. Host-owned application startup is a separate s
 `ResourceMetadataBuilder` enriches recognized Pages, Components, Commands, Queries, contracts, and JSON Schemas with optional `resource` metadata.
 Development descriptor generation replaces stale inventory on the owning local module or framework definition without editing the authored JSONC
 file. Bootstrap then normalizes each file path into `/_assets/<id>/<generation>/...` while retaining descriptive resource metadata literally.
-Generated descriptors retain the owner's `package.publish` declaration and validate its syntax and ownership. Development serves all available
-resources through its existing generation URLs. Pack checks the selected files against its completed canonical package after compilation.
+Generated descriptors retain the owner's `package.publish` and `package.bootstraps` declarations. Development serves authored resources through
+its existing generation URLs and advertises the authored publication paths. It does not generate or advertise application Bootstrap ZIPs.
 
 JavaScript metadata is extracted statically from default-exported definition objects and is never executed. Development inventories retain authored
 HTML SFC paths and inspect their embedded definitions through the existing HTML section parser. Pack compiles HTML to JavaScript first and enriches
@@ -46,13 +46,19 @@ The root reserves `/index.json` for the automatic module index and `/module.zip`
 or use them as a root directory prefix, regardless of case. Nested paths such as `/data/index.json` and `/data/manifest.jsonc` are ordinary resources.
 
 The `PackageBuilder` service stages each source, compiles normal-module JavaScript, HTML and CSS, and preserves framework resources as authored.
-It enriches the owning descriptor's inventory and hashes the sorted canonical paths and bytes with SHA-256. The deterministic ZIP contains the
+It generates the named Bootstrap ZIPs before enriching the owning descriptor's inventory and hashing the sorted canonical paths and bytes with SHA-256.
+The deterministic module ZIP contains the
 canonical module index and every packaged resource. The repository root holds the discovery index.
 
 The optional [`package.publish` declaration](../50-specifications/module.md#package-publication) selects files to publish individually alongside
 `index.json` and `module.zip`. Pack uses the same contract for ordinary modules and XShell. Each selected file retains its exact path relative
 to the generation directory and contains the same canonical bytes as its ZIP entry. When compilation turns an HTML resource into JavaScript,
-declare the generated `.js` path. Without selected files, the immutable generation still contains exactly the module index and ZIP.
+declare the generated `.js` path. Without authored publications or named Bootstraps, the immutable generation contains exactly the module index and ZIP.
+
+Each [named Bootstrap configuration](../50-specifications/module.md#named-bootstrap-configurations) adds a generated `bootstrap.<name>.zip`
+at the generation root. Pack derives these publications directly from the dictionary and preserves both authored declarations.
+The reserved module-root namespace includes case aliases and directory prefixes. Pack rejects collisions with authored files, directories, or
+`package.publish` paths. Files with the same names below a different root segment remain ordinary resources.
 
 The XShell descriptor declares `package.publish: ["/bootstrap/index.js", "/bootstrap/sw.js"]` at its root.
 Both files remain in the ZIP and their individual copies are published under `xshell/<version>.<hash>/bootstrap/`.
@@ -66,12 +72,14 @@ repository/
     └── 1.2.3.<hash>/
         ├── index.json
         ├── module.zip
+        ├── bootstrap.default.zip
+        ├── bootstrap.enterprise.zip
         ├── initialize.js
         └── images/
             └── logo.svg
 ```
 
-The repository inventory records the physical module index and ZIP. Each published module index keeps its authored dependency requirements
+The repository inventory records the physical module index, module ZIP, and separately published artifacts. Each module index keeps its authored dependency requirements
 and configuration contributions. Pack builds only the discovered sources, so including XShell requires an explicit XShell source. Pack manages
 staging and reports each resulting module index path. The destination-independent builder produces complete staged packages, and the repository
 publisher installs packages and commits the catalog.
@@ -90,7 +98,7 @@ into the repository on the same filesystem and atomically publishes the catalog.
 as its reserved sibling. Reused generations keep their original bytes.
 
 The next publication recovers partial package copies and a temporary `index.json` in the reserved sibling. Pack finishes copying the module index
-before copying separately published files, so recovery can recognize declared files and their directories even if a copy is incomplete.
+before copying separately published files, so recovery can derive their paths, including named Bootstrap ZIPs, even if a copy is incomplete.
 A partial module index is recoverable when only base artifact paths exist. Pack rejects redirected paths and unexpected entries so they can be
 inspected safely. Earlier GUID-based temporary files and directories require manual handling. On success,
 failure, or cooperative cancellation, Pack attempts
@@ -105,6 +113,12 @@ package-relative paths and file contents, including the canonical module index, 
 and timestamps can change ZIP bytes independently of the generation identity. Changes to `package.publish` affect the hash through the
 canonical module index. Resource content changes affect it through the canonical files. External copies add no extra hashing inputs.
 Each `files[].hash` still describes a single resource.
+
+Pack renders application Bootstrap files from bundled templates and the owning module's named configuration. Ordinal ZIP entry order,
+a fixed entry timestamp, and the same compression setting make the generated Bootstrap archives reproducible on the supported build environment.
+The ZIP bytes enter the module inventory and generation hash. Changes to a Bootstrap configuration or its templates therefore affect the generation
+when the resulting content changes. The embedded startup reference selects the owning module's exact semantic version, keeping the final generation
+hash out of the input archive. Pack does not resolve application dependencies or contact the configured repositories while rendering the files.
 
 Pack stages and compiles the resources, writes the canonical module index and inventory, computes the generation hash, then creates the ZIP and validates
 its canonical content. It records the exact sizes and hashes of the physical ZIP and external module index in the root catalog. The module index describes
@@ -163,12 +177,13 @@ For example, a Production framework entry can look like this:
 ```
 
 Production advertises every independently accessible artifact in the generation directory. The catalog automatically includes
-`/index.json` and `/module.zip`, plus any files from the owning descriptor's `package.publish`. The catalog carries the digest of the installed ZIP. Pack reuses the already
-computed archive digest and checks the installed
-bytes before reusing a generation or retaining a selection in a new catalog.
+`/index.json`, `/module.zip`, authored `package.publish` paths, and archives derived from `package.bootstraps`. Pack checks the installed bytes
+before reusing a generation or retaining a selection in a new catalog. Browser Bootstrap checks that the advertised paths and metadata match
+the owning module index. The normal startup path fetches neither the named Bootstrap archives nor their local icon copies from the repository.
+Administrators extract the named archive to deploy the application. The Service Worker uses `module.zip` to serve runtime resources.
 
 The same Development entry uses `"baseUrl": "xshell/1.0.0.dev/"` and lists the module index and Bootstrap with null sizes and hashes.
-Its directory-backed generation omits the ZIP. Both generated file names are reserved in `package.publish`. Canonical artifact paths
+Its directory-backed generation omits `module.zip` and named Bootstrap archives. Canonical artifact paths
 start with `/` and resolve within the generation directory. Use decoded path names with their exact case. The validator rejects
 percent-encoded octets, traversal, and ambiguous path names.
 

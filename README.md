@@ -88,6 +88,22 @@ including when the temporary directory and repository are on different drives. P
 [Temporary storage and recovery](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/50-packaging.md#temporary-storage-and-recovery)
 From `src/DProjects.XShell`, you can also run `dotnet run --launch-profile "DProjects.XShell pack"`.
 
+### Deploy a static application
+
+Declare named Bootstrap configurations in the root module's `package.bootstraps`. The Cookbook includes a `default` configuration that uses
+`/repository/index.json` and hosts the application at the origin root.
+
+```bash
+xshell pack ./resources ./repository --keep-generations
+```
+
+1. Select the root module version in the published repository catalog and open its generation directory.
+2. Select `bootstrap.<name>.zip` and extract it directly into the directory that serves the configured `basePath`.
+3. Configure HTTPS, SPA navigation fallback, startup and catalog revalidation, worker CSP, and repository access. [Static hosting](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/40-hosting.md#static-production-hosting)
+
+The archive supplies `index.html`, `index.js`, `sw.js`, and `favicon.svg`, plus the manifest and local icons if configured. The Service Worker
+consumes the separate `module.zip` from the repository. Bootstrap configuration and template changes contribute to the module's immutable generation.
+
 ## Build and test
 
 Restore and build the solution:
@@ -117,10 +133,7 @@ tests. `.github/workflows/ci.yml.old` is inactive and must not be treated as rep
 
 - `xshell pack <source> <output> [--keep-generations]` builds and incrementally updates a local production module repository.
   Chromium integration verifies Cookbook startup and ZIP-backed resources under static hosting. See [Packaging](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/50-packaging.md).
-- Application startup uses `index.html`, `index.js`, `sw.js`, and `favicon.svg`. One deployment configuration supplies the startup settings
-  for `index.js` and only the repository allowlist for `sw.js`. See [Static production hosting](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/40-hosting.md#static-production-hosting).
-- Service Worker consumption of expanded directories and supported immutable ZIP destinations is implemented, but that is separate from producing a
-  complete repository-driven application distribution.
+- Static applications can use a Pack-generated Bootstrap archive. Features backed by server APIs still require explicit endpoint configuration.
 - XShell is alpha software. Obsolete experimental repository formats and browser storage representations may be incompatible. Reload the
   application after an incompatible Service Worker update so bootstrap can register its mappings with the active worker.
 - Declarative navigation intent mapping and dispatch remain outside V0.

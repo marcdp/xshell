@@ -113,7 +113,7 @@ Ordinary modules and the framework declare the same optional root-level `package
 
 The framework's published Bootstrap comes from its own canonical ZIP. The separate host startup directory supplies the stable host files.
 
-`package` accepts only the optional `publish` array. Use unique, explicit, case-exact file paths with a leading `/` and forward-slash separators.
+`package` accepts the optional `publish` array and `bootstraps` dictionary. In `publish` use unique, explicit, case-exact file paths with a leading `/` and forward-slash separators.
 Pack rejects directories, wildcard and glob syntax, filesystem drive prefixes, URL schemes, queries, fragments, backslashes, empty or dot
 segments, filesystem aliases, and collisions including names or directory prefixes that differ only by case. The root reserves `/index.json` for the automatic module index and `/module.zip` for the automatic Production archive. The authored name
 `/index.jsonc` and the obsolete names `/manifest.json` and `/manifest.jsonc` are also reserved. `package.publish` cannot declare any of these names
@@ -122,6 +122,55 @@ or use them as a root directory prefix, regardless of case. Nested paths such as
 
 Pack retains the declaration in both module indexes and publishes the selected canonical bytes beside the ZIP. Development preserves the declaration
 and serves resources as usual. Bootstrap omits descriptor packaging metadata before URL normalization and composition.
+
+### Named Bootstrap configurations
+
+Declare `package.bootstraps` on an ordinary module with a browser-selectable stable `major.minor.patch` version. Each key uses the lowercase module
+identifier grammar, for example `default` or `enterprise-eu`. Each value is an independent configuration object.
+
+```jsonc
+"package": {
+    "publish": ["/images/logo.svg"],
+    "bootstraps": {
+        "default": { "repositories": ["/repository/index.json"] },
+        "enterprise": {
+            "basePath": "/apps/shop",
+            "description": "Enterprise Shop",
+            "repositories": ["../../repository/index.json"],
+            "params": { "mode": "enterprise" },
+            "xshell": {},
+            "manifest": {
+                "name": "Enterprise Shop",
+                "short_name": "Shop",
+                "display": "standalone",
+                "icons": [{ "src": "images/logo.svg", "type": "image/svg+xml" }]
+            }
+        }
+    }
+}
+```
+
+| Property | Behavior |
+|---|---|
+| `repositories` | Required nonempty, ordered list of HTTP(S) repository index locations. Use application-relative, origin-relative, or absolute references ending in `index.json`. |
+| `environment` | Defaults to `Production`. |
+| `basePath` | Defaults to the origin root. Use `/` or an empty string for root and a rooted URL path such as `/apps/shop` for a nested mount. A nested mount has no trailing slash. |
+| `description` | Defaults to the owning module description. |
+| `params` | String-valued application parameters. Defaults to an empty object. |
+| `xshell` | Structured browser-facing contribution. Defaults to an empty object. |
+| `contentSecurityPolicy` | Defaults to the application middleware policy. A supplied value replaces it. |
+| `manifest` | Optional native Web App Manifest object. `id`, `start_url` and `scope` default to the mount with a trailing slash. `name` defaults to the description or module ID. |
+
+Pack supplies `root` as `module:<id>:<exact-version>`. The browser still resolves the physical generation from the configured repository catalogs.
+Only the properties above may be authored. Repository references resolve against the application mount and retain their authored order.
+Unsafe property names are rejected throughout each entry. Entries are independent and the owning module remains a reusable dependency.
+
+Local manifest icons must be existing module resources. Use application-relative paths or origin-relative paths inside the configured mount.
+Pack copies their bytes at the corresponding paths in the application archive. Remote HTTP(S) icons retain their URLs.
+Pack rejects missing local icons, escaped paths, and collisions with generated application files.
+
+Pack reserves the module-root namespace `/bootstrap.<name>.zip` for these archives, including case aliases and directory prefixes.
+Publish other files using `package.publish`. See [the hosting workflow](../10-architecture/40-hosting.md#static-production-hosting).
 
 ## Normalized effective module
 

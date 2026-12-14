@@ -44,6 +44,8 @@ The application handler serves the startup files at its mount.
 - `index.js` embeds the [application startup configuration](../50-specifications/application.md#application-startup-configuration) and selects and verifies the framework Bootstrap.
 - `sw.js` authorizes and imports the worker published by the selected framework.
 - `favicon.svg` is the default application icon.
+- `manifest.webmanifest` is available when `options.manifest` is configured. The HTML then links to the manifest at the public mount.
+  Relative manifest icons can be served from the bundled application Bootstrap directory.
 
 `AppMiddleware` generates `index.js` from its existing options, host environment, and composed XShell configuration.
 GET and HEAD use a JavaScript MIME type and `Cache-Control: no-cache` in Production. Development rereads the script template for each request
@@ -63,55 +65,26 @@ For the repository-owned physical asset contract, regenerate legacy packages int
 Deploy the stable host and framework Bootstrap together with compatibility version 10. Deploy the application worker alongside the stable entry.
 See [repository migration](50-packaging.md#migrating-an-existing-repository) and [mapping persistence](110-service-worker.md#mapping-persistence).
 
-From the repository root, build the local production repository and copy the HTML and favicon.
+Declare a [named Bootstrap configuration](../50-specifications/module.md#named-bootstrap-configurations) in the root module's index.
+The bundled Cookbook declares `default` for an application at the origin root with the repository mounted at `/repository`.
+Use the source directory that contains the root module, XShell, and the other modules you intend to publish.
 
 ```bash
-xshell pack src/DProjects.XShell/Resources/DProjects.XShell www/repository
-cp src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/{favicon.svg,index.html} www/
+xshell pack ./resources ./repository --keep-generations
 ```
 
-Substitute `{description}` and `{contentSecurityPolicy}` in the copied HTML as escaped attribute values. Set `{basePath}` to the path
-without a trailing slash, or to an empty string at the origin root.
+1. Select the root module's version in the published repository's `index.json` and open its generation directory.
+2. Select `bootstrap.<name>.zip` and extract its contents directly into the directory that serves the configured `basePath`.
+3. Serve the repository at the locations declared in that configuration and apply the HTTP settings below.
 
-Define startup settings once during deployment and use the bundled templates to generate both scripts. This example uses the repository at
-`www/repository`. Add `params` or a structured `xshell` contribution as needed.
-See [Application contributions](20-configuration.md#application-contributions).
+The archive contains `index.html`, `index.js`, `sw.js`, and `favicon.svg` at its root. If configured, it also contains `manifest.webmanifest`
+and any local manifest icons at their application-relative paths. The browser reads the startup settings embedded in `index.js`.
+The generated worker embeds only the ordered repository allowlist. Settings changes outside that list leave `sw.js` bytes identical for the same
+worker template. Rerun Pack after updating the declaration and deploy the new Bootstrap ZIP. The [Service Worker](110-service-worker.md#zip-package-verification)
+consumes the generation's separate `module.zip`, while the administrator extracts the named Bootstrap ZIP.
 
-```bash
-python - <<'PY'
-import json
-from pathlib import Path
-
-application = {
-    "root": "module:x-demo:latest",
-    "environment": "Production",
-    "repositories": ["./repository/index.json"],
-}
-templates = Path("src/DProjects.XShell/Resources/DProjects.XShell/bootstrap")
-output = Path("www")
-
-def encode(value):
-    return json.dumps(value, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
-
-def render(filename, placeholder, replacement):
-    source = (templates / filename).read_text(encoding="utf-8")
-    if source.count(placeholder) != 1:
-        raise SystemExit(f"Expected one configuration placeholder in {filename}.")
-    (output / filename).write_text(source.replace(placeholder, replacement, 1), encoding="utf-8")
-
-render("index.js", '/* xshell-application */ "{}"', encode(encode(application)))
-render("sw.js", "/* xshell-repositories */ []", encode(application["repositories"]))
-PY
-```
-
-Run the preparation again when settings change. With the same template and repository list, changes to other settings produce identical
-`sw.js` bytes. A deployment script may read its inputs from private JSON before rendering. Publish only the four startup files.
-
-Set `{contentSecurityPolicy}` to the host default.
-
-```text
-default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:
-```
+Set any browser-facing endpoint URLs explicitly in the named `xshell` contribution. Static hosting and Pack do not discover private server options
+or invoke native handler contributions. See [Application contributions](20-configuration.md#application-contributions).
 
 Serve the Production application and executable repository over HTTPS. Configure the static server to fall back to HTML for navigation and
 reloads at friendly app URLs. Serve startup files and repository artifacts at their exact paths with their own content types. Serve `index.js`
@@ -119,8 +92,8 @@ with `Cache-Control: no-cache` or `Cache-Control: no-store`. Serve the applicati
 Use `Cache-Control: no-cache` for the application worker and send its own CSP response header, for example
 `default-src 'none'; script-src 'self'; connect-src 'self'` for same-origin executable and physical resources.
 
-For a base path such as `/apps/demo`, put all four startup files under that path and use `/apps/demo` in the HTML script URL, favicon URL, and
-application fallback configuration. Bootstrap registers `/apps/demo/sw.js?src=…&hash=…` with scope `/apps/demo/`. The effective
+For a base path such as `/apps/demo`, host the extracted contents under exactly that mount and apply the SPA fallback there.
+Bootstrap registers `/apps/demo/sw.js?src=…&hash=…` with scope `/apps/demo/`. The effective
 `/_assets` namespace is app-relative, so browser requests for it start with `/apps/demo/_assets/` under that scope. The repository may be
 outside the application mount. Use an application-relative, origin-relative, or absolute HTTP(S) URL to reach it.
 
@@ -140,7 +113,8 @@ Production ZIPs also require a same-origin or CORS-readable response for integri
 Fetch integrity and checks Cache Storage bytes again when it starts a new worker lifetime. Serve the published archive bytes and allow any separate
 package origin in the worker's CSP, including when a module index and its ZIP use different origins.
 
-The Chromium production test verifies static same-origin and cross-origin startup and both root and prefixed scopes. The static host still needs
+The Chromium and Firefox production tests exercise extracted Pack archives at same-origin and cross-origin repositories and root and prefixed mounts.
+The static host still needs
 separate endpoints for backend-dependent features such as Temp uploads and hosted filesystems.
 
 ## Development repository endpoints
@@ -272,6 +246,7 @@ See [server authentication and access policies](../30-subsystems/65-server-authe
 | `params` | String map of application parameters, empty by default. |
 | `xshell` | Structured application contribution to `config.xshell`, empty by default. |
 | `contentSecurityPolicy` | HTML CSP meta value. The default allows same-origin resources, data and blob images, and same-origin and blob frames. |
+| `manifest` | Optional native Web App Manifest object. The manifest identity, start URL and scope default to the public mount. |
 | `unhandledPrefixes` | SPA exclusions. Defaults to `["/_", "/api"]`. |
 
 For multiple applications, declare a handler per mount with its own options. Put resource and API middleware before a root application
@@ -280,8 +255,8 @@ whose fallback could otherwise handle their URLs. Registered ASP.NET Core routes
 
 Use a nested `xshell` object in server application declarations and static deployment settings.
 Convert each former dotted path into successive object members. Update custom publishers to `GetXShellConfiguration` and return a structured
-fragment. Deploy compatible Bootstrap 7 scripts together. The server generates the index automatically and static deployments provide it directly.
-Repository and module index contracts and the Service Worker mapping protocol are unchanged.
+fragment. The server renders the application startup scripts for the configured mount. Static deployments can extract the same files from a
+named Bootstrap ZIP produced by Pack.
 
 To migrate the former server file, move `app.module` to `options.root` and move `app.description` and `app.params` into the application handler’s options. Move the former
 `app.sources` list to `options.repositories`.
