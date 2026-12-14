@@ -71,7 +71,7 @@ function repository(modules, repositoryIndexUrl = repositoryUrl) {
 }
 
 const entry = (id, version = "1.0.0", { hash = generationHash(id, version), dependencies, ...definition } = {}) => ({
-    hash, dependencies, moduleIndex: { type: "module", id, version, files: [], ...definition }
+    hash, dependencies, moduleIndex: { type: "module", id, version, files: [], ...(dependencies && { dependencies: { ...dependencies } }), ...definition }
 });
 const framework = () => ({
     hash: generationHash("xshell", "0.9.0"),
@@ -97,7 +97,7 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
     } } } } };
     const applicationIndex = { type: "application", root, environment, repositories, params, xshell };
     let config, imported, delegated, errorPage, notice, moduleSelection, handoff;
-    const phases = [];
+    const phases = [], frameworkResolutions = [];
     const listeners = [];
     const appScope = origin + basePath + "/";
     const createActive = scriptURL => ({ scriptURL, state: "activated", postMessage(message, [respond]) {
@@ -202,7 +202,13 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
             const globals = Object.create(context);
             const start = missingStart ? undefined : new vm.Script(startupSource + "\nstart;", { filename: frameworkPath.pathname })
                 .runInContext(vm.createContext(globals));
-            return { bootstrapVersion, start: start && (context => { handoff = context; return start(context); }) };
+            return { bootstrapVersion, start: start && (context => {
+                handoff = context;
+                return start({ ...context, resolveVersion(reference) {
+                    frameworkResolutions.push(reference);
+                    return context.resolveVersion(reference);
+                } });
+            }) };
         },
         async importXShell(url) {
             imported = url;
@@ -215,7 +221,7 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
     });
     await new vm.Script(bootstrapSource, { filename: bootstrapPath.pathname }).runInContext(context);
     for (const listener of listeners) listener();
-    return { calls, requests, errors, warnings, worker, config, imported, delegated, phases, errorPage, notice, moduleSelection, handoff };
+    return { calls, requests, errors, warnings, worker, config, imported, delegated, phases, errorPage, notice, moduleSelection, handoff, frameworkResolutions };
 }
 
 test("the Bootstrap URL anchors the application index and all repository URL forms", async () => {
@@ -401,7 +407,7 @@ test("repository indexes select the root and dependencies before bootstrapping e
     rootManifest.xshell = { services: { reports: { options: {
         root: { path: "literal:/reports/queue", src: "/pages/report.js" }
     } } } };
-    const { config, errors, calls, imported, handoff } = await start(docs);
+    const { config, errors, calls, imported, handoff, frameworkResolutions } = await start(docs);
     assert.deepEqual(errors, []);
     assert.deepEqual(Object.keys(handoff), ["appBaseUrl", "environment", "params", "applicationXShell", "repositories", "rootOrder", "resolveVersion", "timings"]);
     assert.deepEqual(plain(handoff.rootOrder.map(generation => generation.name)), ["xshell", "shared", "left", "right", "app"]);
@@ -416,6 +422,10 @@ test("repository indexes select the root and dependencies before bootstrapping e
     });
     assert.equal(config.app.params, config.modules.app.params);
     assert.equal(config.modules.app.configUrl, rootUrl);
+    assert.deepEqual(Object.entries(config.modules.app.dependencies), Object.entries(rootManifest.dependencies));
+    assert.deepEqual(Object.entries(handoff.rootOrder.at(-1).dependencies), Object.entries(rootManifest.dependencies));
+    assert.equal(calls.filter(url => url === repositoryUrl).length, 1);
+    assert.deepEqual(frameworkResolutions, []);
     assert.deepEqual(Object.keys(config.modules), ["shared", "left", "right", "app"]);
     assert.equal(config.modules.left.version, "1.2.0");
     assert.equal(config.modules.right.version, "2.0.1");
@@ -1130,14 +1140,13 @@ test("invalid installed graphs roll back once before initializing XShell", async
         const addon = entry("addon", "1.0.0", { dependencies });
         if (name.includes("root metadata")) addon.moduleIndex.modules = { app: { label: "Replacement" } };
         if (name.includes("framework metadata")) addon.moduleIndex.xshell = { version: "2.0.0" };
-        const docs = application({ dependencies: { common: "module:common:1.0.0" } }, {
+        const docs = application({ dependencies: { xshell: "module:xshell:0.9.0", common: "module:common:1.0.0" } }, {
             addon: { "1.0.0": addon },
             common: { "1.0.0": entry("common"), "2.0.0": entry("common", "2.0.0") },
             xshell: { "0.9.0": framework(), "1.0.0": framework() },
             cycle: { "1.0.0": entry("cycle", "1.0.0", { dependencies: { addon: "module:addon:1.0.0" } }) },
             transit: { "1.0.0": entry("transit", "1.0.0", { dependencies: { app: "module:app:1.0.0" } }) }
         });
-        docs.get(repositoryUrl).modules.app.versions["1.0.0"].dependencies.xshell = "module:xshell:0.9.0";
         if (name === "unavailable module index") docs.delete(moduleIndexHref("addon", "1.0.0"));
         const storage = storeSelection({ modules: [], pending: ["module:addon:1.0.0"] });
         const failed = await start(docs, { storage });
@@ -1539,8 +1548,9 @@ test("bootstrap enforces integrity structure and keeps Development free of publi
 test("the shared module index loader validates selected integrity before calling Fetch", async t => {
     const indexUrl = moduleIndexHref("app", "1.0.0");
     const hash = generationHash("app", "1.0.0");
-    const module = { name: "app", version: "1.0.0", hash, baseUrl: new URL("./", indexUrl).href };
     const documents = application();
+    const module = { name: "app", version: "1.0.0", hash, baseUrl: new URL("./", indexUrl).href,
+        dependencies: documents.get(repositoryUrl).modules.app.versions["1.0.0"].dependencies };
     const fetch = t.mock.method(globalThis, "fetch", async url => new Response(JSON.stringify(documents.get(url))));
     for (const invalid of [module, { ...module, files: fixtureFiles(fileEntry("/index.json", "sha256-AA==")) }]) {
         await assert.rejects(loadModuleIndex(invalid), /Invalid or missing SHA-256 hash/);
@@ -1556,15 +1566,108 @@ test("the shared module index loader validates selected integrity before calling
     assert.equal(loaded.definition.hash, hash);
     assert.equal(loaded.indexUrl, indexUrl);
     assert.deepEqual(fetch.mock.calls[0].arguments, [indexUrl, { signal, integrity: indexIntegrity }]);
-    documents.set(indexUrl, entry("app", "1.0.0", { hash: "dev" }).moduleIndex);
+    documents.set(indexUrl, entry("app", "1.0.0", { hash: "dev", dependencies: module.dependencies }).moduleIndex);
     await loadModuleIndex({ ...module, hash: "dev", files: fixtureFiles(fileEntry("/index.json", null)) }, signal);
     assert.deepEqual(fetch.mock.calls[1].arguments, [indexUrl, { signal }]);
+});
+
+test("the module index loader checks ordered dependencies in Development and Production", async t => {
+    const expected = Object.freeze({ x: "module:x:latest", "x-tools": "module:x-tools:~1.0.0" });
+    const cases = [
+        [expected, { ...expected }],
+        [{}, undefined],
+        [{}, {}],
+        [expected, undefined, /missing dependency 'x'/],
+        [expected, { x: expected.x }, /missing dependency 'x-tools'/],
+        [expected, { ...expected, extra: "module:extra:latest" }, /additional dependency 'extra'/],
+        [expected, { ...expected, x: "module:x:^0.9.0" }, /dependency 'x' requires 'module:x:\^0\.9\.0', but the catalog declares 'module:x:latest'/],
+        [expected, { "x-tools": expected["x-tools"], x: expected.x }, /dependency order is \[x-tools, x\].*catalog declares \[x, x-tools\]/],
+        ...[null, [], 42, true, "module:x:latest"].map(value => [expected, value, /Invalid dependencies.*Expected an object/]),
+        [expected, { x: "module:x:*" }, /Invalid version requirement in dependency 'x'/],
+        [expected, { x: "module:y:latest" }, /Invalid dependency 'x'.*reference must name/],
+        [expected, { x: 42 }, /Invalid dependency 'x'/]
+    ];
+    let bytes;
+    const nativeFetch = globalThis.fetch;
+    // Let native Fetch enforce SRI on the exact bytes assigned to each Production entry.
+    const fetch = t.mock.method(globalThis, "fetch", async (url, options) =>
+        nativeFetch(`data:application/json;base64,${bytes.toString("base64")}`, options));
+    for (const hash of ["dev", generationHash("addon", "1.0.0")]) {
+        const indexUrl = moduleIndexHref("addon", "1.0.0", repositoryUrl, hash);
+        const baseUrl = new URL("./", indexUrl).href;
+        for (const [dependencies, declaration, error] of cases) {
+            const index = { type: "module", id: "addon", version: "1.0.0", files: [], hash };
+            if (declaration !== undefined) index.dependencies = declaration;
+            bytes = indexBytes(index);
+            const integrity = hash === "dev" ? null : "sha256-" + createHash("sha256").update(bytes).digest("base64");
+            const files = fixtureFiles(fileEntry("/index.json", integrity, bytes.length), ...(integrity ? [fileEntry("/module.zip", zipIntegrity)] : []));
+            const module = Object.freeze({ name: "addon", version: "1.0.0", baseUrl, hash, files, dependencies: Object.freeze(dependencies) });
+            const before = Object.entries(dependencies);
+            const count = fetch.mock.callCount();
+            if (error) {
+                await assert.rejects(loadModuleIndex(module), failure =>
+                    error.test(failure.message) && failure.message.includes("addon@1.0.0") && failure.message.includes(indexUrl));
+            } else {
+                const { definition } = await loadModuleIndex(module);
+                assert.equal(Object.hasOwn(definition, "dependencies"), declaration !== undefined);
+                assert.deepEqual(Object.entries(definition.dependencies ?? {}), before);
+            }
+            assert.deepEqual(Object.entries(module.dependencies), before);
+            assert.equal(fetch.mock.callCount(), count + 1);
+            assert.equal(fetch.mock.calls[count].arguments[0], indexUrl);
+            assert.equal(fetch.mock.calls[count].arguments[1].integrity, integrity ?? undefined);
+        }
+    }
+});
+
+test("dependency disagreements stop startup with the graph still pinned", async t => {
+    for (const target of ["xshell", "app", "leaf", "addon"]) await t.test(target, async () => {
+        const appHash = target === "app" ? "dev" : generationHash("app", "1.0.0");
+        const docs = application({ hash: appHash, dependencies: { parent: "module:parent:latest" } }, {
+            parent: { "1.0.0": entry("parent", "1.0.0", { dependencies: { leaf: "module:leaf:latest" } }) },
+            leaf: { "1.0.0": entry("leaf") },
+            addon: { "1.0.0": entry("addon") }
+        });
+        const version = target === "xshell" ? "0.9.0" : "1.0.0";
+        const indexUrl = moduleIndexHref(target, version, repositoryUrl, target === "app" ? appHash : generationHash(target, version));
+        const descriptor = docs.get(indexUrl);
+        const generation = docs.get(repositoryUrl).modules[target].versions[version];
+        const pinned = Object.entries(generation.dependencies);
+        const storage = storeSelection(target === "addon" ? { modules: [], pending: ["module:addon:1.0.0"] } : { modules: [] });
+        const mismatch = () => {
+            descriptor.dependencies = target === "app" ? { ...descriptor.dependencies, parent: "module:parent:^1.0.0" } : { extra: "module:extra:latest" };
+        };
+        if (target !== "app") mismatch();
+        const result = await start(docs, { storage, fetchFailure(url) {
+            // Simulate editing an authored Development descriptor after catalog discovery.
+            if (target === "app" && url === indexUrl) mismatch();
+        } });
+        assert.match(result.errors[0]?.message, /differ from the selected repository generation/);
+        assert.ok(result.errors[0].message.includes(indexUrl));
+        assert.match(result.errors[0].message, /Reload if Development sources changed during startup/);
+        assert.deepEqual(Object.entries(generation.dependencies), pinned);
+        assert.equal(result.calls.filter(url => url === repositoryUrl).length, 1);
+        assert.deepEqual(result.frameworkResolutions, target === "addon" ? ["module:addon:1.0.0"] : []);
+        assert.equal(result.calls.filter(url => url === indexUrl).length, 1);
+        assert.equal(result.calls.some(url => url.endsWith("/bootstrap/sw.js")), false);
+        assert.equal(result.worker.registration, undefined);
+        assert.equal(result.worker.message, undefined);
+        assert.equal(result.imported, undefined);
+        assert.equal(result.config, undefined);
+        if (target === "addon") {
+            assert.equal(result.worker.reloads, 1);
+            assert.deepEqual(selectionAt(storage), { modules: [], rolledBack: true });
+            assert.deepEqual((await start(docs, { storage })).errors, []);
+        } else {
+            assert.equal(result.worker.reloads, 0);
+        }
+    });
 });
 
 test("framework inspection keeps owning metadata separate from its base configuration", async t => {
     const descriptor = { ...readModuleIndex("xshell"), files: [] };
     const indexUrl = moduleIndexHref("xshell", "0.9.0", repositoryUrl, "dev");
-    const module = Object.freeze({ name: "xshell", version: "0.9.0", hash: "dev", baseUrl: new URL("./", indexUrl).href,
+    const module = Object.freeze({ name: "xshell", version: "0.9.0", hash: "dev", baseUrl: new URL("./", indexUrl).href, dependencies: {},
         files: fixtureFiles(fileEntry("/index.json", null), fileEntry("/bootstrap/index.js", null), fileEntry("/bootstrap/sw.js", null)) });
     t.mock.method(globalThis, "fetch", async () => Response.json(descriptor));
 

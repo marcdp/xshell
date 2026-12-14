@@ -138,8 +138,13 @@ The framework resolves the module's `/index.json` artifact against the selected 
 served from the HTTP cache. Bootstrap compares the decoded response body's byte length with the catalog size before parsing. Development catalogs
 advertise null sizes and hashes. The request omits the integrity option for a Development directory. The selected generation determines this policy.
 
-After Fetch succeeds, Bootstrap checks the HTTP status, parses the module index, and performs the existing semantic checks before using its configuration,
-resource inventory, or asset metadata. A required module index failure stops startup. Module inspection uses the same loader and propagates failures to
+After Fetch succeeds, Bootstrap checks the HTTP status, parses the module index, and verifies its dependency declaration against the selected
+catalog entry. The dependency IDs, complete reference strings, and declaration order must agree exactly. For comparison, an omitted declaration
+counts as an empty object. The catalog supplies the pinned graph throughout startup. A mismatch stops the startup attempt before Service Worker
+registration. The diagnostic identifies the module, index URL, and disagreement, and asks the user to reload if Development sources changed
+during startup or republish the inconsistent repository.
+
+Module inspection uses the same loader with its fresh catalog selection and propagates validation failures to
 its caller. Fetch rejection includes the module, version, URL, and original cause. Browser failures can arise from integrity, the network, or CORS.
 Inspection keeps its cancellation signal and original cancellation error. A rejected request never triggers an unverified retry or a repository fallback.
 See [Artifact integrity](50-packaging.md#artifact-integrity) and [Hosting](40-hosting.md#static-production-hosting).

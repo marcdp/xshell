@@ -48,6 +48,10 @@ cannot change the engine a resource was compiled for.
 The browser resolves those index dependencies recursively. A dependency key is the expected module id and its value is a
 `module:<id>:<requirement>` reference.
 
+Every downloaded module index must match the selected repository generation's dependency IDs, complete references, and declaration order.
+Omitting `dependencies` and declaring `{}` are equivalent when the catalog declares no dependencies. If Development sources change between
+catalog discovery and module-index loading, reload to pick up a consistent catalog and index. Inconsistent published packages need republication.
+
 Pack, Development catalog generation, Production catalog processing, and browser Bootstrap accept exact stable versions, `latest`, and
 fully specified caret or tilde requirements such as `^1.2.3` or `~1.2.3`. Numeric components use ASCII decimal digits with no leading zeros,
 except for `0`. The entire reference must match, without whitespace. Producers reject unsupported expressions before publishing a catalog.

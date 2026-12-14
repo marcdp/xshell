@@ -169,7 +169,8 @@ test("Modules inspects only the requested repository descriptor and its indexed 
     const repository = { id: "packages", url: "https://packages.test/index.json" };
     const indexUrl = "https://packages.test/addon/1.0.0.dev/index.json";
     const dependencies = { x: "module:x:latest" };
-    const definition = { label: "Add-on", version: "1.0.0", files: [{ path: "/index.js", size: 12, hash: "a".repeat(64) }] };
+    const definition = { label: "Add-on", version: "1.0.0", dependencies: { ...dependencies },
+        files: [{ path: "/index.js", size: 12, hash: "a".repeat(64) }] };
     const responses = new Map([
         [repository.url, { type: "repository", modules: { addon: { versions: {
             "1.0.0": generation("addon/1.0.0", dependencies), "2.0.0": generation("addon/2.0.0")
@@ -190,6 +191,13 @@ test("Modules inspects only the requested repository descriptor and its indexed 
     });
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [repository.url, indexUrl]);
     assert.ok(fetch.mock.calls.every(call => call.arguments[1].signal === request.signal));
+
+    // A later inspection uses a fresh catalog even when the physical Development URL is unchanged.
+    const updated = responses.get(repository.url).modules.addon.versions["1.0.0"];
+    updated.dependencies = { x: "module:x:^1.0.0" };
+    await assert.rejects(modules.getRepositoryModule("addon", { version: "1.0.0", repositoryPosition: 0 }),
+        /addon@1\.0\.0.*module:x:latest.*module:x:\^1\.0\.0/);
+    assert.deepEqual(fetch.mock.calls.slice(2).map(call => call.arguments[0]), [repository.url, indexUrl]);
     await assert.rejects(modules.getRepositoryModule("https://external.test/index.json"), /Invalid module ID/);
     await assert.rejects(modules.getRepositoryModule("addon", { version: "latest" }), /exact stable version/);
 });

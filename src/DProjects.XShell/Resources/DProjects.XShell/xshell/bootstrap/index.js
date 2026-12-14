@@ -87,6 +87,15 @@ function parseModuleReference(reference, context = "module reference") {
     return { id: match[1], version: match[2] };
 }
 
+function validateDependencyEntries(entries, context) {
+    // Require canonical references whose IDs match their dependency keys.
+    for (const [id, reference] of entries) {
+        const dependency = `dependency '${id}' of ${context}`;
+        if (parseModuleReference(reference, dependency).id !== id) {
+            throw new Error(`Invalid ${dependency}: ${JSON.stringify(reference)}. The reference must name the dependency module.`);
+        }
+    }
+}
 
 function compareVersions(a, b) {
     // Compare stable numeric parts without losing precision.
@@ -194,12 +203,7 @@ function readGeneration(name, version, entry, repositoryUrl, repositoryPosition)
         throw new Error(`Invalid ZIP publication: ${context}. Only Production generations list /module.zip.`);
     }
     // Validate dependency declarations on this generation before returning the selection.
-    for (const [id, reference] of Object.entries(entry.dependencies)) {
-        const dependency = `dependency '${id}' of ${context}`;
-        if (parseModuleReference(reference, dependency).id !== id) {
-            throw new Error(`Invalid ${dependency}: ${JSON.stringify(reference)}. The reference must name the dependency module.`);
-        }
-    }
+    validateDependencyEntries(Object.entries(entry.dependencies), context);
     return { name, version, hash, baseUrl, repositoryPosition, dependencies: entry.dependencies, files };
 }
 
@@ -943,6 +947,36 @@ function createModuleSelection({ app, modules = {} }, profileId, activeAssets = 
 }
 
 // module indexes
+function validateModuleIndexDependencies(index, expected, context) {
+    // Treat omission as empty for comparison while retaining the downloaded definition.
+    const declared = Object.hasOwn(index, "dependencies") ? index.dependencies : {};
+    if (declared === null || typeof declared !== "object" || Array.isArray(declared)) {
+        throw new Error(`Invalid dependencies in module index for ${context}. Expected an object.`);
+    }
+    const declaredEntries = Object.entries(declared);
+    validateDependencyEntries(declaredEntries, `module index for ${context}`);
+
+    // Compare the exact references before checking order so diagnostics identify the disagreement.
+    function mismatch(detail) {
+        return new Error(`Module index for ${context} declares dependencies that differ from the selected repository generation: ${detail}. ` +
+            "Reload if Development sources changed during startup, or republish the inconsistent repository.");
+    }
+    const expectedIds = Object.keys(expected);
+    for (const id of expectedIds) {
+        if (!Object.hasOwn(declared, id)) throw mismatch(`missing dependency '${id}'`);
+        if (declared[id] !== expected[id]) {
+            throw mismatch(`dependency '${id}' requires '${declared[id]}', but the catalog declares '${expected[id]}'`);
+        }
+    }
+    for (const [id] of declaredEntries) {
+        if (!Object.hasOwn(expected, id)) throw mismatch(`additional dependency '${id}'`);
+    }
+    const declaredIds = declaredEntries.map(([id]) => id);
+    if (declaredIds.some((id, position) => id !== expectedIds[position])) {
+        throw mismatch(`dependency order is [${declaredIds.join(", ")}], but the catalog declares [${expectedIds.join(", ")}]`);
+    }
+}
+
 async function loadModuleIndex(module, signal) {
     // Let Fetch verify the exact production response bytes using the selected catalog digest.
     const indexUrl = module.baseUrl + "index.json";
@@ -980,6 +1014,7 @@ async function loadModuleIndex(module, signal) {
         throw new Error(`Module index identity or version does not match the repository selection: ${indexUrl}`);
     }
     if (module.hash !== "dev" && index.hash !== module.hash) throw new Error(`Module index hash does not match the repository index: ${indexUrl}`);
+    validateModuleIndexDependencies(index, module.dependencies, context);
     if (Object.hasOwn(index, "repositoryId") || Object.hasOwn(index, "configUrl")) {
         throw new Error(`Module index cannot define repository-derived configuration: ${indexUrl}`);
     }
