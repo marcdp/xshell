@@ -180,7 +180,9 @@
                 "description": { "type": "string", "pattern": "\\S" },
                 "handler": { "type": "string", "pattern": "\\S" },
                 "options": { "type": "object" }
-            }
+            },
+            "if": { "properties": { "handler": { "pattern": "^DProjects\\.XShell\\.Services\\.Auth\\.Login\\.PasswordLoginProviderRegistrar(?:\\s*,\\s*DProjects\\.XShell(?:\\s*,.+)?)?$" } } },
+            "then": { "properties": { "options": { "additionalProperties": false } } }
         },
         "jsonIdentityStore": {
             "type": "object",

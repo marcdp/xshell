@@ -133,6 +133,20 @@ test("the server schema accepts optional named Login Providers with private opti
     }
 });
 
+test("the server schema requires empty options for the built-in password Login Provider", () => {
+    // Apply the empty options contract only to the built-in registrar, including assembly-qualified references.
+    const validator = new Validator(ServerSchema, "2020-12");
+    const type = "DProjects.XShell.Services.Auth.Login.PasswordLoginProviderRegistrar";
+    const accepts = (handler, options) => validator.validate({
+        auth: { loginProviders: { local: { label: "Local account", description: "Use a local password", handler, options } } }
+    }).valid;
+    for (const handler of [type, `${type}, DProjects.XShell`, `${type}, DProjects.XShell, Version=1.0.0.0`]) {
+        assert.equal(accepts(handler, {}), true);
+        assert.equal(accepts(handler, { unsupported: true }), false);
+    }
+    assert.equal(accepts("Example.PasswordLoginRegistrar, Example", { custom: true }), true);
+});
+
 test("the server schema places boolean OpenAPI exposure on endpoint declarations", () => {
     const validator = new Validator(ServerSchema, "2020-12");
     const endpoint = { handler: "DProjects.XShell.Endpoints.TempEndpoint", path: "/api/temp", options: { directory: "./temp" } };

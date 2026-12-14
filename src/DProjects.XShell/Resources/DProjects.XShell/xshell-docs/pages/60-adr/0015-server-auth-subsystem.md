@@ -3,8 +3,9 @@
 ## Status
 
 Configuration consolidation, class-based authentication registration, and the optional JSON Identity Store with API key, HTTP Basic, and
-HTTP Message Signature integration are implemented. Login Provider registration, discovery, programmatic resolution and the shared interactive
-protocol are implemented. The HTTP interface, production Login Providers, client presentation and token lifecycle remain proposed.
+HTTP Message Signature integration are implemented. Login Provider registration, discovery, programmatic resolution, the shared interactive
+protocol, and the built-in username/password Login Provider are implemented. HTTP exposure, client presentation and the token lifecycle remain
+proposed.
 
 ## Context
 
@@ -122,11 +123,21 @@ identity come from the server. Providers must account for separate DI instances 
 an explicitly mapped public response. Credential issuance and renewal are independent of the provider contract. See the
 [single-stage and multi-stage examples](../30-subsystems/65-server-authentication.md#example-exchanges).
 
+### Local username and password login
+
+`PasswordLoginProviderRegistrar` registers a scoped provider with empty options under `auth.loginProviders`. It requires an Identity Store,
+an `IPasswordCredentialSource`, and the shared `IPasswordValidator`. Interactive login and HTTP Basic share the same verification work and
+host-wide budget. Only HTTP Basic authenticates incoming HTTP requests by their credentials. [Example configuration](../30-subsystems/65-server-authentication.md#username-and-password)
+
+The provider returns a `form` challenge describing an exact username and password. A credential submission stands on its own and uses no
+transaction state. The provider rejects malformed submissions before verification and returns one generic failure for rejected credentials,
+unavailable identity data, or saturation. Success returns the authoritative issuer, subject, and ordered claims through the same principal
+construction used by the store-backed HTTP schemes. The configured Login Provider ID is the authentication type.
+
 ### Initial implementation
 
-The following Login Provider, token lifecycle and client integration remain proposed. The local Login Provider would use the existing password
-validator and Identity Store to resolve local subjects, status and claims. Use established cryptographic libraries, HTTPS, rate limiting,
-generic failures and protected signing keys. Do not log credentials or tokens.
+The following token lifecycle and client integration remain proposed. The future HTTP interface will enforce transport security and request
+limits for programmatic login, map public responses, and keep credentials and internal results out of logs.
 
 Issue a short-lived signed JWT access token (for example, 15 minutes) and a separately scoped signed refresh token with fixed expiration (for example, seven days). Lifetimes are configurable. Enforce separate validation rules for token purpose, signature, trusted algorithm, issuer, audience and expiration. Explicit local JWT trust must not require an OIDC discovery server.
 
@@ -149,10 +160,9 @@ Client token handling belongs behind the Vault Connection and authenticated requ
 The `auth` nesting is a breaking configuration change. The schema and host reject the former top-level sections. Existing host integration and
 middleware policy references retain their semantics.
 
-The optional Identity Store gives standalone deployments a shared source of local identities for API key, HTTP Basic, and HTTP Message
-Signature authentication. The JSON implementation
-applies account and credential changes on restart. Future interactive mechanisms can share persistence and credential services while keeping the
-Login Provider independent of request authentication handlers.
+The optional Identity Store gives standalone deployments a shared source of local identities for API key, HTTP Basic, HTTP Message Signature,
+and interactive password authentication. The JSON implementation applies account and credential changes on restart. Interactive providers can
+share persistence and credential services while remaining independent of request authentication handlers.
 
 Stateless refresh lacks individual session revocation and replay detection; issued access tokens normally remain valid until expiry. This is a scoped trade-off, not a security guarantee for public production deployments.
 
@@ -167,7 +177,9 @@ Membership administration, registration, account recovery, MFA, passkeys, federa
 4. Implemented named Login Provider registration, scope-aware discovery and resolution, and startup validation of keyed registrations.
 5. Implemented the shared interactive protocol with form challenges, provider-managed transactions and server-side authentication results.
    A synthetic multi-stage provider exercises repeated challenges, cancellation and successful completion. HTTP exposure remains proposed.
-6. Proposed token issuance, independent validation, bounded renewal and Vault integration, with regression tests for the interactive flows.
+6. Implemented the stateless, built-in password Login Provider. Regression tests verify the authoritative principal, cancellation, input validation,
+   and the shared verification budget with HTTP Basic.
+7. Proposed token issuance, independent validation, bounded renewal and Vault integration.
 
 Review the remaining proposal as later phases are implemented and validated.
 
