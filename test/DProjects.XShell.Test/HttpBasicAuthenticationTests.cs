@@ -64,7 +64,8 @@ namespace DProjects.XShell.Test {
             builder.AddXShell(new ServerConfiguration {
                 Auth = new() {
                     IdentityStore = JsonStore(new { issuer = LocalIssuer, identities = new Dictionary<string, object> {
-                        [BasicSubject] = new { enabled = true, claims = Claims("Local member", "admin", "view", "edit"), credentials = new {
+                        [BasicSubject] = new { enabled = true, claims = (object[])[.. Claims("Local member", "admin", "view", "view", "edit"),
+                            new { type = "internal", value = "basic-private-fixture" }], credentials = new {
                             password = new { hash = BasicHash }, apiKeys = new[] { new { id = "key", scheme = "api", secretHash = Hash(LocalKey) } }
                         } },
                         ["disabled"] = new { enabled = false, credentials = new { password = new { hash = BasicHash } } },
@@ -92,7 +93,8 @@ namespace DProjects.XShell.Test {
             var authorization = BasicHeader(BasicSubject, BasicPassword);
             using var basic = await Send(client, "/basic", "Authorization", authorization);
             using var basicIdentity = await ReadIdentity(basic);
-            AssertIdentity(basicIdentity.RootElement, LocalIssuer, BasicSubject, null, ("name", "Local member"), ("role", "admin"), ("scope", "view"), ("scope", "edit"));
+            AssertIdentity(basicIdentity.RootElement, LocalIssuer, BasicSubject, null, ("name", "Local member"), ("role", "admin"),
+                ("scope", "view"), ("scope", "view"), ("scope", "edit"));
             using var api = await Send(client, "/api", "X-API-Key", LocalKey);
             using var apiIdentity = await ReadIdentity(api);
             Assert.Equal(apiIdentity.RootElement.GetRawText(), basicIdentity.RootElement.GetRawText());

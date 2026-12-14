@@ -250,7 +250,10 @@ Membership administration, registration, account recovery, MFA, passkeys, federa
 12. Validated the combined server-side login, identity projection, authorization and concurrent renewal lifecycle. Fixed the exclusive access
     expiration boundary, trusted HTTPS startup checks and credential-bearing diagnostic representations. Added an authentication CI workflow
     for Linux and Windows. [Local lifecycle example](../30-subsystems/65-server-authentication.md#run-the-authentication-lifecycle-example)
-13. Proposed client login, renewal coordination and Vault integration.
+13. Extended executable-host coverage of the standalone HTTPS example, MeEndpoint coverage for Basic and HTTP Message Signature, and
+    cancellation and failed-write cleanup during private key provisioning. The authentication matrix selects Node.js 24 before running
+    .NET interoperability tests, which need native Web Locks and BroadcastChannel.
+14. Proposed client login, renewal coordination and Vault integration.
 
 Review the remaining proposal as later phases are implemented and validated.
 

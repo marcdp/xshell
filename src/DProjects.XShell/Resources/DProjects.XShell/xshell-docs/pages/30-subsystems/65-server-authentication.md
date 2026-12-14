@@ -555,6 +555,7 @@ The repository includes `config/server.auth.jsonc` for direct use on localhost. 
 `LoginEndpoint` at `/api/login`, `MeEndpoint` at `/api/me`, and the existing status file under `/protected`.
 The member account can access `/protected/status.json` and receives HTTP 403 at `/api/admin/me`. The Me endpoint reports the principal from the
 JWT Bearer authentication ticket, including its access expiration, and projects only `name` and repeated `scope` claims.
+The server authentication workflow runs this example over real HTTPS with ephemeral signing keys and a certificate trusted by its test client.
 
 Run these commands from the repository root in PowerShell 7. Enter and confirm a demo password at the hidden prompts.
 

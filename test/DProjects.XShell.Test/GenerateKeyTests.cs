@@ -147,7 +147,39 @@ namespace DProjects.XShell.Test {
                 ["generate-key", "--algorithm", "ES256", "--include-private", "--output", path], cancellation.Token));
             Assert.False(File.Exists(path));
         }
-
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task InterruptedPrivateOutputRemovesTheIncompleteFile(bool cancel) {
+            // Interrupt protected output after the exclusive create and first flushed bytes.
+            var directory = Directory.CreateTempSubdirectory("xshell-key-interrupted-");
+            try {
+                var path = Path.Combine(directory.FullName, "key.json");
+                using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+                var registrations = new ServiceCollection();
+                registrations.AddLogging();
+                registrations.AddCommandsManager();
+                using var services = registrations.BuildServiceProvider();
+                using var scope = services.CreateScope();
+                var command = new GenerateKey(scope.ServiceProvider.GetRequiredService<IEnvironment>()) { IncludePrivate = true };
+                var expectedFailure = new IOException("Fixture write failure.");
+                var wrotePrefix = false;
+                var output = command.WriteFileAsync(path, async (writer, token) => {
+                    await writer.WriteAsync("fixture prefix".AsMemory(), token);
+                    await writer.FlushAsync(token);
+                    wrotePrefix = true;
+                    if (!cancel) throw expectedFailure;
+                    cancellation.Cancel();
+                    token.ThrowIfCancellationRequested();
+                }, cancellation.Token);
+                if (cancel) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => output);
+                else Assert.Same(expectedFailure, await Assert.ThrowsAsync<IOException>(() => output));
+                Assert.True(wrotePrefix);
+                Assert.Empty(directory.EnumerateFileSystemInfos());
+            } finally {
+                directory.Delete(recursive: true);
+            }
+        }
         internal static async Task<CommandResult> RunAsync(params string[] args) {
             // Start the executable entry point and capture its two streams independently.
             var cancellationToken = TestContext.Current.CancellationToken;

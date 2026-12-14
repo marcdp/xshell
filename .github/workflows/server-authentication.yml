@@ -31,6 +31,17 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: xshell/global.json
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.x'
+      - name: Select and report test runtimes
+        shell: pwsh
+        run: |
+          $nodeExecutable = node -p "process.execPath"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "XSHELL_NODE_EXE=$nodeExecutable" >> $env:GITHUB_ENV
+          & $nodeExecutable --version
+          dotnet --version
       - name: Build server and tests
         run: dotnet build test/DProjects.XShell.Test/DProjects.XShell.Test.csproj --configuration Release
       - name: Run authentication, endpoint and key command tests
@@ -42,10 +53,6 @@ jobs:
           --filter-class '*.ServerConfigurationTests'
           --filter-class '*.GenerateKeyTests'
           --filter-class '*.PublicApiTests'
-      - uses: actions/setup-node@v6
-        if: runner.os == 'Linux'
-        with:
-          node-version: '24.x'
       - name: Run server configuration schema and host tests
         if: runner.os == 'Linux'
         env:

@@ -580,7 +580,7 @@ namespace DProjects.XShell.Test {
                 rsa == null ? null : new SigningCredentials(new RsaSecurityKey(rsa), SecurityAlgorithms.RsaSha256));
             return new JwtSecurityTokenHandler().WriteToken(token);
         }
-        private static X509Certificate2 CreateCertificate() {
+        private static X509Certificate2 CreateCertificate(X509KeyStorageFlags storageFlags = X509KeyStorageFlags.DefaultKeySet) {
             // Construct the certificate for use by the fixture.
             using var key = RSA.Create(2048);
             var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -590,7 +590,7 @@ namespace DProjects.XShell.Test {
             request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new("1.3.6.1.5.5.7.3.1") }, critical: false));
             using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
             // Import the key through the platform store so Windows Schannel can use it for the listener.
-            return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pkcs12), null, X509KeyStorageFlags.DefaultKeySet);
+            return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pkcs12), null, storageFlags);
         }
     }
 }

@@ -4,6 +4,10 @@ import {createIndexedDB, createWorkerEnvironment, Identities, Vault, withIdentit
 import {withTestIdentityProvider} from "../fixtures/identity-provider.mjs";
 import AuthenticatedFetch from "../../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/authenticated-fetch.js";
 import {serviceForConsumer} from "../../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
+import {storageMaintenanceAvailable} from "../../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-maintenance.js";
+
+assert.ok(storageMaintenanceAvailable(),
+    `Vault interoperability requires Node.js 24.5 or later with native Web Locks and BroadcastChannel. Found ${process.version}.`);
 
 const origin = process.argv[2];
 const credentials = JSON.parse(readFileSync(0, "utf8"));

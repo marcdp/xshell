@@ -10,7 +10,7 @@ namespace DProjects.XShell.Test {
         // methods
         public static Process Start(string modulePath, string[]? arguments = null, bool redirectInput = false,
             IReadOnlyDictionary<string, string>? environment = null) {
-            // Start the start and return the result to the test.
+            // Use the CI-selected executable when supplied and resolve Node from PATH for local runs.
             var configuredExecutable = Environment.GetEnvironmentVariable("XSHELL_NODE_EXE");
             var executable = string.IsNullOrWhiteSpace(configuredExecutable) ? "node" : configuredExecutable;
             var startInfo = new ProcessStartInfo(executable) {
@@ -30,7 +30,7 @@ namespace DProjects.XShell.Test {
                 return Process.Start(startInfo) ?? throw new InvalidOperationException($"Node.js process '{executable}' did not start.");
             } catch (Win32Exception exception) {
                 throw new InvalidOperationException(
-                    $"Unable to start Node.js using '{executable}'. Install Node.js and add it to PATH, or set XSHELL_NODE_EXE to the Node.js executable path.",
+                    $"Unable to start Node.js using '{executable}'. Install Node.js 24.5 or later and add it to PATH, or set XSHELL_NODE_EXE.",
                     exception);
             }
         }

@@ -72,7 +72,7 @@ namespace DProjects.XShell.Test {
                     Authentication = new() { Schemes = new() { ["signed"] = SignatureScheme() } },
                     Authorization = new() { Policies = new() { ["signed"] = new() { Schemes = ["signed"], Roles = ["admin"] } } }
                 },
-                Endpoints = [MeMount("/me", "signed", new { claims = new[] { "name", "role", "key" } }, openApi: true)]
+                Endpoints = [MeMount("/me", "signed", new { claims = new[] { "name", "role", "scope", "key" } }, openApi: true)]
             });
             await using var app = builder.Build();
             // TestServer omits the raw target that Kestrel supplies for signature verification.
@@ -92,7 +92,8 @@ namespace DProjects.XShell.Test {
             Assert.Equal(0, state.Lookups);
             using var disabled = await SendSignedAsync(client, key, nonce);
             await AssertRejected(disabled, HttpStatusCode.Unauthorized);
-            state.Identity = new("member", true, [new("name", "Current name"), new("role", "admin")]);
+            state.Identity = new("member", true, [new("name", "Current name"), new("role", "admin"),
+                new("scope", "read"), new("scope", "read"), new("internal", "signature-private-fixture")]);
             using var replayed = await SendSignedAsync(client, key, nonce);
             await AssertRejected(replayed, HttpStatusCode.Unauthorized);
             Assert.Equal(1, state.Lookups);
@@ -100,7 +101,8 @@ namespace DProjects.XShell.Test {
             // The authorized response uses current claims and never serializes the fingerprint or verification key.
             using var enabled = await SendSignedAsync(client, key);
             using var identity = await ReadIdentity(enabled);
-            AssertIdentity(identity.RootElement, LocalIssuer, "member", null, ("name", "Current name"), ("role", "admin"));
+            AssertIdentity(identity.RootElement, LocalIssuer, "member", null, ("name", "Current name"), ("role", "admin"),
+                ("scope", "read"), ("scope", "read"));
             Assert.DoesNotContain(Convert.ToBase64String(key), identity.RootElement.GetRawText());
 
             using var unsignedDocument = await Send(client, "/me/openapi.json");

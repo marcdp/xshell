@@ -28,7 +28,8 @@ inline in the default-exported implementation object. Pages reuse the Component 
 ## Prerequisites and repository layout
 
 - .NET SDK `10.0.400` with the latest patch in that feature band, as selected by [`global.json`](global.json).
-- Node.js 24 or newer for the client-runtime tests.
+- Node.js 24.5 or later for client-runtime tests and .NET tests that launch the client interoperability harness.
+  Add Node.js to `PATH` or set `XSHELL_NODE_EXE` to its executable for .NET tests.
 - A sibling checkout of `marcdp/libs`, because the XShell project references projects under `../libs/src/`.
 
 The expected layout is:
@@ -144,8 +145,11 @@ npm test
 ```
 
 The [server authentication workflow](.github/workflows/server-authentication.yml) builds against a pinned sibling `libs` checkout and runs
-authentication, endpoint, configuration, OpenAPI and key-command .NET tests on Linux and Windows. It also runs the Node server configuration
+authentication, endpoint, configuration, OpenAPI and key-command .NET tests on Linux and Windows using the SDK from `global.json`.
+Both runners install Node.js 24 before the .NET tests and pass that executable to child processes. The workflow runs the Node server configuration
 suite on Linux. The [XVault interoperability workflow](.github/workflows/xvault-interop.yml) covers Node/Python interoperability.
+The authentication matrix also exercises `config/server.auth.jsonc` through the server CLI over HTTPS using ephemeral signing keys
+and a TLS certificate trusted only by the test client.
 Run the full solution and client suites separately for broader runtime and packaging coverage.
 
 ## Current implementation limitations

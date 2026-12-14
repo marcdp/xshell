@@ -67,7 +67,7 @@ namespace DProjects.XShell.Commands {
                 if (path == null) {
                     await environment.Out.CreateTextWriter().WriteLineAsync(representation.AsMemory(), cancellationToken);
                 } else {
-                    await WriteFileAsync(path, representation, cancellationToken);
+                    await WriteFileAsync(path, (writer, token) => writer.WriteLineAsync(representation.AsMemory(), token), cancellationToken);
                 }
                 return 0;
             } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException or
@@ -81,18 +81,7 @@ namespace DProjects.XShell.Commands {
             }
         }
 
-        // methods private
-        private string GenerateRepresentation() {
-            // Derive the ID from the same public DER encoded in the PEM, independent of the private key.
-            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            var publicKeyDer = key.ExportSubjectPublicKeyInfo();
-            var publicKeyPem = PemEncoding.WriteString("PUBLIC KEY", publicKeyDer);
-            var privateKeyPem = IncludePrivate ? key.ExportPkcs8PrivateKeyPem() : null;
-            if (Format == "pem") return privateKeyPem == null ? publicKeyPem : privateKeyPem + "\n" + publicKeyPem;
-            var keyId = "p256-" + Convert.ToHexStringLower(SHA256.HashData(publicKeyDer));
-            return JsonSerializer.Serialize(new { algorithm = Algorithm, keyId, privateKeyPem, publicKeyPem }, JsonOptions);
-        }
-        private async Task WriteFileAsync(string path, string representation, CancellationToken cancellationToken) {
+        internal async Task WriteFileAsync(string path, Func<TextWriter, CancellationToken, Task> write, CancellationToken cancellationToken) {
             // Create exclusively and remove only a file opened by this invocation if writing fails.
             cancellationToken.ThrowIfCancellationRequested();
             var created = false;
@@ -112,7 +101,7 @@ namespace DProjects.XShell.Commands {
                         else if (File.GetUnixFileMode(stream.SafeFileHandle) != PrivateUnixMode) throw new UnauthorizedAccessException();
                     }
                     await using var writer = new StreamWriter(stream, leaveOpen: true);
-                    await writer.WriteLineAsync(representation.AsMemory(), cancellationToken);
+                    await write(writer, cancellationToken);
                     await writer.FlushAsync(cancellationToken);
                 }
                 cancellationToken.ThrowIfCancellationRequested();
@@ -127,6 +116,18 @@ namespace DProjects.XShell.Commands {
                     }
                 }
             }
+        }
+
+        // methods private
+        private string GenerateRepresentation() {
+            // Derive the ID from the same public DER encoded in the PEM, independent of the private key.
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var publicKeyDer = key.ExportSubjectPublicKeyInfo();
+            var publicKeyPem = PemEncoding.WriteString("PUBLIC KEY", publicKeyDer);
+            var privateKeyPem = IncludePrivate ? key.ExportPkcs8PrivateKeyPem() : null;
+            if (Format == "pem") return privateKeyPem == null ? publicKeyPem : privateKeyPem + "\n" + publicKeyPem;
+            var keyId = "p256-" + Convert.ToHexStringLower(SHA256.HashData(publicKeyDer));
+            return JsonSerializer.Serialize(new { algorithm = Algorithm, keyId, privateKeyPem, publicKeyPem }, JsonOptions);
         }
         [System.Runtime.Versioning.SupportedOSPlatform("windows")]
         private static FileStream CreateWindowsPrivateFile(string path, WindowsIdentity identity) {
