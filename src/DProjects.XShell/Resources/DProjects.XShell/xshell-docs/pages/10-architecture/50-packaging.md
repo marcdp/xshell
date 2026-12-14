@@ -38,7 +38,7 @@ xshell pack ./resources ./repository --keep-generations
 
 Pack uses the declared root `type` to classify the source. An owning `index.json` or `index.jsonc` with `type: "module"` selects one module.
 A strict `index.json` with `type: "repository"`, or a source root without an index, selects a repository. Pack checks its immediate children
-for owning module indexes and skips directories without one, such as `bootstrap`. Pack rejects incompatible types,
+for owning module indexes and skips directories without one. Pack rejects incompatible types,
 competing filenames, invalid definitions, duplicate module IDs, and empty sources. The framework uses the reserved `xshell` identifier and source directory.
 
 The root reserves `/index.json` for the automatic module index and `/module.zip` for the automatic Production archive. The authored name
@@ -64,6 +64,8 @@ The XShell descriptor declares `package.publish: ["/bootstrap/index.js", "/boots
 Both files remain in the ZIP and their individual copies are published under `xshell/<version>.<hash>/bootstrap/`.
 Development advertises both files with null sizes and hashes and serves them under `xshell/<version>.dev/bootstrap/`.
 The host loads the page Bootstrap, which preflights the worker from the same pinned catalog entry.
+The application templates under `xshell/bootstrap/templates/` are canonical framework resources. Their paths and bytes contribute to the framework
+generation hash and are included in `module.zip`. Pack renders named application archives from the installed distribution's bundled templates.
 
 ```text
 repository/

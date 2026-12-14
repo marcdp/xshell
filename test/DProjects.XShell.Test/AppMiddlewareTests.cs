@@ -1,6 +1,7 @@
 using System.Text.Json;
 using DProjects.XShell.Middlewares;
 using DProjects.XShell.Configuration;
+using DProjects.XShell.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
@@ -293,7 +294,7 @@ namespace DProjects.XShell.Test {
             // Verify that UseXShell rejects configuration in the bundled bootstrap tree.
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
             builder.WebHost.UseTestServer();
-            var path = Path.Combine(AppMiddleware.GetResourcePath(true), "bootstrap", "index.html");
+            var path = Path.Combine(BootstrapFilesBuilder.GetTemplatePath(true), "index.html");
             builder.Services.AddSingleton(new ServerConfigurationContext(path, path));
             builder.AddXShell(new ServerConfiguration {
                 Middlewares = [Declaration("/", "module:x-demo:0.9.0", "/repository/index.json", [])]

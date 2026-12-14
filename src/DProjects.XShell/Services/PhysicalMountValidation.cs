@@ -83,7 +83,7 @@ namespace DProjects.XShell.Services {
                 StaticFilesMiddleware.Options storage => storage.Directory,
                 DevRepositoryMiddleware.Options storage => storage.Directory,
                 TempEndpoint.Options storage => storage.Directory,
-                AppMiddleware.Options => Path.Combine(AppMiddleware.GetResourcePath(development), "bootstrap"),
+                AppMiddleware.Options => BootstrapFilesBuilder.GetTemplatePath(development),
                 FilesystemHttpEndpoint.Options file when file.FilesystemUrl.StartsWith("file:", StringComparison.OrdinalIgnoreCase) &&
                     Uri.TryCreate(file.FilesystemUrl, UriKind.Absolute, out var uri) && uri.IsFile =>
                     GetFilesystemDirectory(file, uri),

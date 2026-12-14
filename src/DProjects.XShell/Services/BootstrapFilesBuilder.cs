@@ -16,6 +16,7 @@ namespace DProjects.XShell.Services {
             [property: JsonPropertyName("xshell")] JsonObject XShell);
 
         // fields
+        internal const string TemplateResourceDirectory = "xshell/bootstrap/templates";
         internal const string DefaultContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:";
         private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         private static readonly string[] TemplateFiles = ["/index.html", "/index.js", "/sw.js", "/favicon.svg"];
@@ -24,8 +25,12 @@ namespace DProjects.XShell.Services {
         private const string WorkerRepositories = "/* xshell-repositories */ []";
 
         // methods
+        internal static string GetTemplatePath(bool development) {
+            // Resolve application templates from the installed distribution or its Development source tree.
+            return Path.Combine(GetResourcePath(development), TemplateResourceDirectory.Replace('/', Path.DirectorySeparatorChar));
+        }
         internal static string GetResourcePath(bool development) {
-            // Use source templates in Development and bundled templates in deployed builds.
+            // Locate the resource tree beside the assembly or under the source project.
             var assembly = typeof(BootstrapFilesBuilder).Assembly;
             var directory = development
                 ? assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(attribute => attribute.Key == "ProjectDirectory")?.Value

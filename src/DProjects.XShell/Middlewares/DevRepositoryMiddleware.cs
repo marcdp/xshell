@@ -99,6 +99,9 @@ namespace DProjects.XShell.Middlewares {
         private async Task<bool> TryServeCompiledResourceAsync(HttpContext context, string relativePath) {
             // Serve eligible resources through the module compiler with development cache headers.
 
+            // Serve framework application templates verbatim, including sibling HTML and JavaScript files.
+            if (relativePath.StartsWith("/" + BootstrapFilesBuilder.TemplateResourceDirectory + "/", StringComparison.Ordinal)) return false;
+
             // Restrict compilation to supported extensions.
             if (!relativePath.EndsWith(".js", StringComparison.OrdinalIgnoreCase) &&
                 !relativePath.EndsWith(".html", StringComparison.OrdinalIgnoreCase) &&

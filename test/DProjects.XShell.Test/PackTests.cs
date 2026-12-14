@@ -338,7 +338,7 @@ namespace DProjects.XShell.Test {
             var descriptor = Path.Combine(source, "index.jsonc");
             var templates = workspace.PathFor("templates");
             Directory.CreateDirectory(templates);
-            foreach (var (path, content) in BootstrapFilesBuilder.Load(Path.Combine(BootstrapFilesBuilder.GetResourcePath(false), "bootstrap"))) {
+            foreach (var (path, content) in BootstrapFilesBuilder.Load(BootstrapFilesBuilder.GetTemplatePath(false))) {
                 File.WriteAllText(Path.Combine(templates, path[1..]), content);
             }
             var builder = new PackageBuilder(templates);
@@ -578,6 +578,34 @@ namespace DProjects.XShell.Test {
                     foreach (var key in new[] { "label", "description", "tags", "icon" }) Assert.False(framework.TryGetProperty(key, out _));
                 }
             }
+        }
+        [Fact]
+        public async Task XShell_PackagesApplicationTemplatesAsCanonicalResources() {
+            // Copy the bundled framework so a template can be edited without changing shared inputs.
+            using var workspace = new TemporaryDirectory();
+            var bundled = Path.Combine(BootstrapFilesBuilder.GetResourcePath(false), "xshell");
+            var source = workspace.PathFor("source/xshell");
+            foreach (var file in Directory.EnumerateFiles(bundled, "*", SearchOption.AllDirectories)) {
+                var target = Path.Combine(source, Path.GetRelativePath(bundled, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(file, target);
+            }
+
+            // Verify that only the published execution files accompany the standard artifacts.
+            var package = await PackAsync(source, workspace.PathFor("first"));
+            Assert.Equal(["bootstrap/index.js", "bootstrap/sw.js", "index.json", "module.zip"],
+                Directory.EnumerateFiles(package, "*", SearchOption.AllDirectories)
+                    .Select(file => Path.GetRelativePath(package, file).Replace('\\', '/')).Order(StringComparer.Ordinal));
+            var files = ReadZipFiles(Path.Combine(package, "module.zip"));
+            AssertInventoryMatchesFiles(ReadInventory(ReadModuleDescriptor(package).GetProperty("files")), files);
+            foreach (var name in new[] { "favicon.svg", "index.html", "index.js", "sw.js" }) {
+                Assert.Equal(File.ReadAllBytes(Path.Combine(BootstrapFilesBuilder.GetTemplatePath(false), name)), files[$"bootstrap/templates/{name}"]);
+            }
+
+            // Changing only a canonical template produces a new framework generation.
+            File.AppendAllText(Path.Combine(source, "bootstrap", "templates", "index.html"), "\n<!-- changed template -->");
+            var changed = await PackAsync(source, workspace.PathFor("second"));
+            Assert.NotEqual(Path.GetFileName(package), Path.GetFileName(changed));
         }
         [Fact]
         public async Task XShell_PublishesQueryJavaScriptAndInventoryMetadata() {

@@ -22,6 +22,8 @@ composition, and one stable startup pipeline that can select the XShell runtime 
 
 ## Decision
 
+> See [Bootstrap](../10-architecture/10-bootstrap.md) for the current application template location and startup URL.
+
 The host owns browser bootstrap through `bootstrap/index.js` and supplies:
 
 - a root `module:<id>:<requirement>` reference;

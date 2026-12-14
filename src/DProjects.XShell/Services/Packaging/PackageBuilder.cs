@@ -31,7 +31,7 @@ namespace DProjects.XShell.Services.Packaging {
 
         // ctor
         internal PackageBuilder(string? bootstrapPath = null) {
-            mBootstrapPath = bootstrapPath ?? Path.Combine(BootstrapFilesBuilder.GetResourcePath(false), "bootstrap");
+            mBootstrapPath = bootstrapPath ?? BootstrapFilesBuilder.GetTemplatePath(false);
         }
 
         // methods

@@ -17,7 +17,7 @@ import ModuleSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
-const bootstrapPath = new URL("bootstrap/index.js", resources);
+const bootstrapPath = new URL("xshell/bootstrap/templates/index.js", resources);
 // Replace the two browser imports with fixtures, and isolate Profile admission for composition scenarios.
 const bootstrapSource = readFileSync(bootstrapPath, "utf8").replace("import.meta.url", "bootstrapUrl")
     .replace("await import(url)", "await importBootstrap(url.split('#')[0])");

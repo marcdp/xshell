@@ -45,7 +45,10 @@ The application handler serves the startup files at its mount.
 - `sw.js` authorizes and imports the worker published by the selected framework.
 - `favicon.svg` is the default application icon.
 - `manifest.webmanifest` is available when `options.manifest` is configured. The HTML then links to the manifest at the public mount.
-  Relative manifest icons can be served from the bundled application Bootstrap directory.
+  Relative manifest icons can be served from the application template directory.
+
+The distribution stores application templates under `Resources/DProjects.XShell/xshell/bootstrap/templates/`. AppMiddleware reads the project
+resource tree in Development and its bundled build output otherwise. Pack uses the bundled templates to generate named Bootstrap archives.
 
 `AppMiddleware` generates `index.js` from its existing options, host environment, and composed XShell configuration.
 GET and HEAD use a JavaScript MIME type and `Cache-Control: no-cache` in Production. Development rereads the script template for each request

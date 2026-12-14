@@ -149,7 +149,7 @@ namespace DProjects.XShell.Test {
                         }
                         var folder = Path.Combine(workspace.FullName, name);
                         Directory.CreateDirectory(folder);
-                        var files = BootstrapFilesBuilder.Load(Path.Combine(resources, "bootstrap"));
+                        var files = BootstrapFilesBuilder.Load(BootstrapFilesBuilder.GetTemplatePath(false));
                         var application = new BootstrapFilesBuilder.ApplicationConfiguration(options.Root, "Production", options.Repositories,
                             options.Params, new() { ["services"] = services });
                         files["/index.html"] = BootstrapFilesBuilder.RenderIndex(files["/index.html"], options.Description, options.ContentSecurityPolicy, basePath);

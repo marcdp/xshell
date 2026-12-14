@@ -1,5 +1,4 @@
 using DProjects.XShell.Middlewares;
-using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DProjects.XShell.Services;
@@ -11,11 +10,13 @@ namespace DProjects.XShell.Test {
     public sealed class BootstrapFilesBuilderTests {
 
         // methods
-        [Fact]
-        public void Load_IncludesOnlyStableHostResources() {
-            // Generated applications carry the browser entry, worker, HTML and favicon.
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Load_IncludesOnlyStableHostResources(bool development) {
+            // Both the source tree and build output contain the application templates.
             Assert.Equal(["/favicon.svg", "/index.html", "/index.js", "/sw.js"],
-                BootstrapFilesBuilder.Load(GetBootstrapPath()).Keys.Order(StringComparer.Ordinal));
+                BootstrapFilesBuilder.Load(BootstrapFilesBuilder.GetTemplatePath(development)).Keys.Order(StringComparer.Ordinal));
         }
         [Fact]
         public void RenderIndex_EscapesAttributesAndSubstitutesTokensInOnePass() {
@@ -23,7 +24,7 @@ namespace DProjects.XShell.Test {
             var options = new AppMiddleware.Options {
                 Description = "{basePath} \"<demo>\" &", ContentSecurityPolicy = "default-src 'self'; report-uri /csp?a=1&b=2"
             };
-            var html = BootstrapFilesBuilder.RenderIndex(BootstrapFilesBuilder.Load(GetBootstrapPath())["/index.html"],
+            var html = BootstrapFilesBuilder.RenderIndex(BootstrapFilesBuilder.Load(BootstrapFilesBuilder.GetTemplatePath(true))["/index.html"],
                 options.Description, options.ContentSecurityPolicy, "/app%20demo");
 
             Assert.Contains("name=\"description\" content=\"{basePath} &quot;&lt;demo&gt;&quot; &amp;\"", html);
@@ -69,7 +70,7 @@ namespace DProjects.XShell.Test {
             // Read the embedded JSON in JavaScript and pass it to the framework's composition logic.
             var directory = Directory.CreateTempSubdirectory("xshell-middleware-bootstrap-");
             try {
-                File.Copy(Path.Combine(GetBootstrapPath(), "..", "xshell", "bootstrap", "index.js"), Path.Combine(directory.FullName, "bootstrap.js"));
+                File.Copy(Path.Combine(BootstrapFilesBuilder.GetResourcePath(true), "xshell", "bootstrap", "index.js"), Path.Combine(directory.FullName, "bootstrap.js"));
                 File.WriteAllText(Path.Combine(directory.FullName, "index.js"), script);
                 var harness = Path.Combine(directory.FullName, "harness.mjs");
                 File.WriteAllText(harness, """
@@ -224,7 +225,7 @@ namespace DProjects.XShell.Test {
                         : $$"""{ "type": "module", "id": "app", "version": "{{version}}", "dependencies": { "xshell": "module:xshell:0.9.0" } }""";
                     if (id == "xshell") {
                         Directory.CreateDirectory(Path.Combine(source, "bootstrap"));
-                        File.Copy(Path.Combine(GetBootstrapPath(), "..", "xshell", "bootstrap", "index.js"), Path.Combine(source, "bootstrap", "index.js"));
+                        File.Copy(Path.Combine(BootstrapFilesBuilder.GetResourcePath(true), "xshell", "bootstrap", "index.js"), Path.Combine(source, "bootstrap", "index.js"));
                     }
                     File.WriteAllText(descriptor, moduleIndex);
                     var module = await builder.ReadSourceAsync(descriptor, token);
@@ -309,7 +310,7 @@ namespace DProjects.XShell.Test {
         [Fact]
         public void GeneratedScripts_ShareRepositoriesAndOnlyBootstrapCarriesOtherSettings() {
             // Compare generated scripts across deployment changes with and without a repository change.
-            var templates = BootstrapFilesBuilder.Load(GetBootstrapPath());
+            var templates = BootstrapFilesBuilder.Load(BootstrapFilesBuilder.GetTemplatePath(true));
             var repos = new[] { "./repo/index.json", "https://cdn.example.test/repo/index.json" };
             var first = new BootstrapFilesBuilder.ApplicationConfiguration("module:shop:latest", "Production", repos, new(), new());
             var second = new BootstrapFilesBuilder.ApplicationConfiguration("module:orders:1.0.0", "Development", repos,
@@ -352,7 +353,7 @@ namespace DProjects.XShell.Test {
         // methods private
         private static string RenderBootstrap(AppMiddleware.Options options, string environment, JsonObject xshell) {
             // Apply the server renderer to the same template used by the application mount.
-            return BootstrapFilesBuilder.RenderBootstrap(File.ReadAllText(Path.Combine(GetBootstrapPath(), "index.js")),
+            return BootstrapFilesBuilder.RenderBootstrap(File.ReadAllText(Path.Combine(BootstrapFilesBuilder.GetTemplatePath(true), "index.js")),
                 new BootstrapFilesBuilder.ApplicationConfiguration(options.Root, environment, options.Repositories, options.Params, xshell));
         }
         private static async Task<JsonDocument> RunGeneratedIndexAsync(string xshellReference, string firstVersions, string? secondVersions = null) {
@@ -421,12 +422,6 @@ namespace DProjects.XShell.Test {
             } finally {
                 if (Directory.Exists(directory)) Directory.Delete(directory, true);
             }
-        }
-        private static string GetBootstrapPath() {
-            // Locate the source bootstrap resources from the project directory metadata.
-            var projectDirectory = typeof(XShellExtensions).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-                .Single(attribute => attribute.Key == "ProjectDirectory").Value!;
-            return Path.Combine(projectDirectory, "Resources", "DProjects.XShell", "bootstrap");
         }
     }
 }

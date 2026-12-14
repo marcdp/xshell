@@ -89,7 +89,10 @@ In particular:
 - embed browser startup configuration in the application's `index.js` as serialized JSON text. It declares `root` (the root module reference), environment,
   ordered repository URLs, application parameters, and a deployment-specific `xshell` contribution. Embed only the repository allowlist from the same
   deployment configuration in `sw.js`. The stable host derives the mount from its own script URL and resolves relative
-  repositories against it, independent of HTML metadata and current SPA routes. The host resolves and verifies the selected framework Bootstrap,
+  repositories against it, independent of HTML metadata and current SPA routes. Keep application source templates in
+  `xshell/bootstrap/templates/`. AppMiddleware uses the source tree in Development and bundled resources otherwise. Pack renders from bundled resources.
+  Templates are canonical framework resources. Only the executable framework files `/bootstrap/index.js` and `/bootstrap/sw.js` are published individually.
+  The host resolves and verifies the selected framework Bootstrap,
   which owns module index loading and effective configuration composition;
 - use the same structured `xshell` contribution vocabulary in application settings and ordinary module indexes. Native server handlers publish structured fragments. Compose
   independent handler settings with conflict detection, then apply explicit application settings. Bootstrap uses the generic object and array merge

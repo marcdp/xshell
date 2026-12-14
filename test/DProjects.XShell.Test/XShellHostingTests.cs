@@ -1,5 +1,6 @@
 using DProjects.XShell.Configuration;
 using DProjects.XShell.Middlewares;
+using DProjects.XShell.Services;
 using System.Net;
 using System.Collections.Specialized;
 using System.Text.Json;
@@ -39,7 +40,7 @@ namespace DProjects.XShell.Test {
                     middleware.Add(new ServerConfiguration.Middleware {
                         Handler = typeof(DevRepositoryMiddleware).FullName!,
                         Path = appBasePath + "/_repositories/xshell-dev",
-                        Options = JsonSerializer.SerializeToElement(new { directory = AppMiddleware.GetResourcePath(true) })
+                        Options = JsonSerializer.SerializeToElement(new { directory = BootstrapFilesBuilder.GetResourcePath(true) })
                     });
                 }
                 middleware.Add(new ServerConfiguration.Middleware {
@@ -485,6 +486,21 @@ namespace DProjects.XShell.Test {
             Assert.Equal(HttpStatusCode.NotFound, post.StatusCode);
             using var unhandled = await host.Client.GetAsync(mount + "/index.json", token);
             Assert.Equal(HttpStatusCode.NotFound, unhandled.StatusCode);
+        }
+        [Fact]
+        public async Task Repository_ServesApplicationTemplatesAsFrameworkResources() {
+            // Compare the versioned development resources with their source bytes.
+            await using var host = await HostingApplication.StartAsync();
+            var token = TestContext.Current.CancellationToken;
+            var framework = Path.Combine(BootstrapFilesBuilder.GetResourcePath(true), "xshell");
+            using var index = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(framework, "index.jsonc"), token),
+                new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            var generation = index.RootElement.GetProperty("version").GetString() + ".dev";
+            foreach (var name in new[] { "favicon.svg", "index.html", "index.js", "sw.js" }) {
+                var expected = await File.ReadAllBytesAsync(Path.Combine(BootstrapFilesBuilder.GetTemplatePath(true), name), token);
+                var actual = await host.Client.GetByteArrayAsync($"/app/_repositories/xshell-dev/xshell/{generation}/bootstrap/templates/{name}", token);
+                Assert.Equal(expected, actual);
+            }
         }
         [Fact]
         public async Task Bootstrap_UsesEmptyObjectsWhenNoParamsOrXShellAreConfigured() {

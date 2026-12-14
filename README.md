@@ -102,7 +102,8 @@ xshell pack ./resources ./repository --keep-generations
 3. Configure HTTPS, SPA navigation fallback, startup and catalog revalidation, worker CSP, and repository access. [Static hosting](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/10-architecture/40-hosting.md#static-production-hosting)
 
 The archive supplies `index.html`, `index.js`, `sw.js`, and `favicon.svg`, plus the manifest and local icons if configured. The Service Worker
-consumes the separate `module.zip` from the repository. Bootstrap configuration and template changes contribute to the module's immutable generation.
+consumes the separate `module.zip` from the repository. Pack renders the archives from the installed distribution's `xshell/bootstrap/templates/`.
+Changes to these templates affect the framework generation and the generations of root modules whose generated archives change.
 
 ## Build and test
 

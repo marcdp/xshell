@@ -46,7 +46,7 @@ namespace DProjects.XShell.Middlewares {
             mNext = next;
             mOptions = options;
             mDevelopment = environment.IsDevelopment();
-            var bootstrap = Path.Combine(GetResourcePath(mDevelopment), "bootstrap");
+            var bootstrap = BootstrapFilesBuilder.GetTemplatePath(mDevelopment);
             mBootstrapPath = PhysicalPaths.ResolveLinks(new DirectoryInfo(bootstrap));
             if (configuration != null && (PhysicalPaths.IsInside(configuration.SelectedPath, bootstrap) ||
                 PhysicalPaths.IsInside(configuration.FilePath, mBootstrapPath))) {
@@ -150,10 +150,6 @@ namespace DProjects.XShell.Middlewares {
             }
             var html = BootstrapFilesBuilder.RenderIndex(mBootstrapFiles["/index.html"], mOptions.Description, mOptions.ContentSecurityPolicy, publicBasePath, mManifest != null);
             await WriteTextAsync(context, html, "text/html");
-        }
-        internal static string GetResourcePath(bool development) {
-            // Locate the resource tree used by application hosting.
-            return BootstrapFilesBuilder.GetResourcePath(development);
         }
 
         // methods private

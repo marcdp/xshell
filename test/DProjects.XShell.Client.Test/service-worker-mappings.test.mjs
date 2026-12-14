@@ -171,7 +171,7 @@ function persistedRules(worker) {
 }
 
 test("the application worker executes only canonical sources within its embedded repositories", () => {
-    const template = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/sw.js", import.meta.url), "utf8");
+    const template = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/bootstrap/templates/sw.js", import.meta.url), "utf8");
     const catalogs = ["./repo/index.json", "/global/index.json", "https://cdn.test/packages/index.json"];
     const source = template.replace("/* xshell-repositories */ []", JSON.stringify(catalogs));
     const script = new vm.Script(source);
@@ -219,7 +219,7 @@ test("the application worker executes only canonical sources within its embedded
 });
 
 test("the application worker applies the catalog URL contract at root and nested mounts", () => {
-    const template = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/bootstrap/sw.js", import.meta.url), "utf8");
+    const template = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/bootstrap/templates/sw.js", import.meta.url), "utf8");
     const artifact = `xshell/1.2.3.${"a".repeat(64)}/bootstrap/sw.js`;
     const hash = "b".repeat(64);
     function execute(parent, reference, src, imported) {

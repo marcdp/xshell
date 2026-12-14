@@ -1,8 +1,11 @@
 # Bootstrap
 
-The generated HTML loads the stable host `bootstrap/index.js`. This script selects one XShell generation from the application root's repository
-dependencies and loads its published Bootstrap. The selected generation's `xshell/bootstrap/index.js` loads all module indexes and owns application startup. The
+The generated HTML loads the stable host at the application mount's `index.js`. This script selects one XShell generation from the application root's repository
+dependencies and loads its published Bootstrap. The selected generation's published `/bootstrap/index.js` loads all module indexes and owns application startup. The
 application's `sw.js` is a stable delegator for the selected framework's published `bootstrap/sw.js`.
+
+Application startup files are rendered from `xshell/bootstrap/templates/` in the XShell distribution's resource tree. The published framework
+scripts are separate, self-contained files under `xshell/bootstrap/`.
 
 ## Host inputs
 
