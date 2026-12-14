@@ -65,6 +65,18 @@ for configuration fields, defaults, and migration from earlier server commands.
 The [development demo configuration](config/server.demo.jsonc) supports the Cookbook over HTTPS and uses API key authentication to protect
 `/api/auth/me`. Follow the [localhost setup](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/30-subsystems/65-server-authentication.md#run-the-localhost-demo).
 
+### Provision JWT signing keys
+
+```bash
+xshell generate-key --algorithm ES256 --format json --include-private --output access-keys.json
+```
+
+Use the generated P-256 private key to sign access tokens and distribute the matching public key and key ID to verifiers. Run the command again with
+a different destination to provision a separate refresh signing key when refresh is enabled. The command defaults to public-only PEM output.
+Private file output requires a new file with owner-only access. The exported private key is unencrypted and must be kept out of source control and logs.
+[Command options](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/30-subsystems/90-commands.md#server-cli-key-generation) ·
+[JWT configuration](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/30-subsystems/65-server-authentication.md#provision-signing-and-verification-keys)
+
 ## Pack and run the production Cookbook
 
 From the `xshell` repository root:

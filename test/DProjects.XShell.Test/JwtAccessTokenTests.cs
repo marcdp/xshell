@@ -49,18 +49,21 @@ namespace DProjects.XShell.Test {
         // methods
         [Fact]
         public async Task PasswordLoginCanIssueAccessTokensForAnIndependentPublicKeyHost() {
-            // Configure the issuer through the server binder and establish the principal with the password Login Provider.
-            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            // Provision the issuer and independent verifier with the command's generated configuration values.
+            var generated = await GenerateKeyTests.RunAsync("--algorithm", "ES256", "--format", "json", "--include-private");
+            Assert.Equal(0, generated.ExitCode);
+            using var keys = JsonDocument.Parse(generated.Out);
+            var keyId = keys.RootElement.GetProperty("keyId").GetString()!;
             var clock = new JwtFixtureClock(DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()).AddMilliseconds(350));
             var secretName = "XSHELL_TEST_JWT_" + Guid.NewGuid().ToString("N");
-            var declaration = JwtIssuerDeclaration("${env:" + secretName + "}");
+            var declaration = JwtIssuerDeclaration("${env:" + secretName + "}", keyId: keyId);
             var json = JsonSerializer.SerializeToElement(new { auth = new { login = new { tokenIssuer = declaration } } },
                 new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
             var config = (ServerConfiguration)ServerConfigurationLoader.Deserialize(json, typeof(ServerConfiguration));
             var builder = CreateBuilder();
             builder.Services.AddSingleton<TimeProvider>(clock);
             // Inject the ephemeral key through the production environment reference binder.
-            Environment.SetEnvironmentVariable(secretName, key.ExportPkcs8PrivateKeyPem());
+            Environment.SetEnvironmentVariable(secretName, keys.RootElement.GetProperty("privateKeyPem").GetString());
             try {
                 builder.AddXShell(new ServerConfiguration {
                     Auth = new() { IdentityStore = PasswordLoginStore(), Login = new() { TokenIssuer = config.Auth.Login!.TokenIssuer!,
@@ -106,7 +109,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal(new[] { Audience }, token.Audiences);
             Assert.Equal("ES256", token.Header.Alg);
             Assert.Equal("at+jwt", token.Header.Typ);
-            Assert.Equal(AccessKeyId, token.Header.Kid);
+            Assert.Equal(keyId, token.Header.Kid);
             var timestamp = DateTimeOffset.FromUnixTimeSeconds(clock.GetUtcNow().ToUnixTimeSeconds());
             Assert.Equal(timestamp.UtcDateTime, token.IssuedAt);
             Assert.Equal(timestamp.UtcDateTime, token.ValidFrom);
@@ -117,7 +120,7 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain(token.Claims, claim => claim.Value == LoginPassword || claim.Value == LoginHash);
 
             // Authenticate against a separate host that has only the matching public verification material.
-            await using var validatingApp = await StartLocalJwtValidator(key.ExportSubjectPublicKeyInfoPem());
+            await using var validatingApp = await StartLocalJwtValidator(keys.RootElement.GetProperty("publicKeyPem").GetString()!, keyId);
             Assert.Null(validatingApp.Services.GetService<IIdentityStore>());
             Assert.Null(validatingApp.Services.GetService<ITokenIssuer>());
             using var validatorScope = validatingApp.Services.CreateScope();
@@ -289,12 +292,12 @@ namespace DProjects.XShell.Test {
             if (refresh != null) values["refresh"] = refresh;
             return new() { Handler = typeof(JwtTokenIssuerRegistrar).FullName!, Options = JsonSerializer.SerializeToElement(values) };
         }
-        private static async Task<WebApplication> StartLocalJwtValidator(string pem) {
+        private static async Task<WebApplication> StartLocalJwtValidator(string pem, string keyId = AccessKeyId) {
             // Start a standalone public-key host with the native JWT scheme and role/claim authorization.
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
                 Auth = new() { Authentication = new() { Schemes = new() { ["local-jwt"] = Scheme<JwtBearerAuthentication>(new {
-                    issuer = LocalIssuer, audience = Audience, verification = new { algorithm = "ES256", keyId = AccessKeyId, publicKeyPem = pem }
+                    issuer = LocalIssuer, audience = Audience, verification = new { algorithm = "ES256", keyId, publicKeyPem = pem }
                 }) } }, Authorization = new() { Policies = new() { ["member"] = new() {
                     Schemes = ["local-jwt"], Roles = ["member"], Claims = [new() { Type = "scope", Values = ["write"] }]
                 } } } },

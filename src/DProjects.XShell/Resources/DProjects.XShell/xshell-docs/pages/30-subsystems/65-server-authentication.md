@@ -516,6 +516,39 @@ With the access-only configuration above, `IssueAsync` returns an access-only `T
 `LoginEndpoint` still reports successful interactive authentication without delivering reusable credentials. The built-in issuer exposes
 programmatic issuance and renewal. OAuth 2.0 and OpenID Connect authorization-server functions are outside its scope.
 
+### Provision signing and verification keys
+
+Generate the access signing key pair and its ID with the [`generate-key` CLI command](90-commands.md#server-cli-key-generation).
+
+```bash
+xshell generate-key --algorithm ES256 --format json --include-private --output access-keys.json
+```
+
+Copy the generated `algorithm`, `keyId`, and `privateKeyPem` into `auth.login.tokenIssuer.options.signing` on the issuing host. On the verifying
+host, copy the same `algorithm` and `keyId` and the matching `publicKeyPem` into the JWT Bearer scheme's `options.verification`.
+These are fragments for the existing issuer and [explicit local trust](#explicit-local-trust) configuration examples.
+
+```jsonc
+"signing": {
+    "algorithm": "ES256",
+    "keyId": "<generated keyId>",
+    "privateKeyPem": "<generated privateKeyPem>"
+}
+```
+
+```jsonc
+"verification": {
+    "algorithm": "ES256",
+    "keyId": "<same generated keyId>",
+    "publicKeyPem": "<matching generated publicKeyPem>"
+}
+```
+
+For inline configuration, copy the JSON string values with their escaped `\n` newlines. For environment-variable substitution, set the PEM
+fields to references such as `"${env:XSHELL_ACCESS_PRIVATE_KEY}"` and `"${env:XSHELL_ACCESS_PUBLIC_KEY}"`, as in the full examples.
+Set each environment variable to the decoded PEM with actual line breaks. The generated JSON is a provisioning file. Copy the relevant values
+into private server configuration or the corresponding environment variables. Protect the unencrypted private key wherever it is stored.
+
 ### Stateless refresh credentials
 
 Add the optional `refresh` object to the built-in issuer's `options` to enable stateless renewal. Here is a complete issuer declaration with
@@ -557,6 +590,9 @@ Use an unpadded day count when specifying days. The duration must be at least th
 Startup requires different audiences, key IDs, and P-256 key pairs for access and refresh. Re-encoding the same key as PKCS#8 or SEC1
 does not create a different key pair. Both private keys accept inline unencrypted PEM or an environment-variable reference in private
 server configuration. Install only the access public key on an independent JWT Bearer verifier.
+
+Run `xshell generate-key --algorithm ES256 --format json --include-private --output refresh-keys.json` for a second independent pair.
+Use its `algorithm`, `keyId`, and `privateKeyPem` in `options.refresh.signing`.
 
 When enabled, `IssueAsync` returns both credentials. The XShell-specific refresh JWT has type `xshell-refresh+jwt`, a dedicated signing
 key and audience, and only `iss`, `sub`, `aud`, `iat`, `nbf`, `exp` and `jti` in its payload. Access JWTs use `at+jwt` and carry current

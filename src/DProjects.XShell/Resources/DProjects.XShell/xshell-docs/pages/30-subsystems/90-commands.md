@@ -107,3 +107,35 @@ are canceled when that Page unloads; background Tasks continue. Ordinary Service
 
 Like other registered services, `commands` is available through `services.resolve("commands")` and controller injection as
 `controller({ commands })`. Controller `postRender()` scheduling is a distinct injected function and does not conflict with this service.
+
+## Server CLI key generation
+
+Use `generate-key` to provision a fresh key pair for signing and verification. Each invocation generates an independent pair.
+
+```bash
+xshell generate-key --algorithm ES256 [--format pem|json] [--include-private] [--output <file>]
+```
+
+| Option | Behavior |
+| --- | --- |
+| `--algorithm` | Required. `ES256` generates an ECDSA key pair on NIST P-256. |
+| `--format` | `pem` (default) or `json`. |
+| `--include-private` | Include the unencrypted PKCS#8 private key. The default exports only public material. |
+| `--output` | Write to a new file. Omit to use standard output. Existing files are preserved. |
+
+PEM output contains a SubjectPublicKeyInfo `PUBLIC KEY` block. With `--include-private`, the PKCS#8 `PRIVATE KEY` block comes first.
+JSON output contains `algorithm`, `keyId`, and `publicKeyPem`, plus `privateKeyPem` only when requested. PEM newlines are escaped in the JSON string.
+The nonsecret `keyId` is `p256-` followed by the lowercase hexadecimal SHA-256 digest of the DER-encoded SubjectPublicKeyInfo.
+Use JSON to obtain the key ID for [JWT configuration](65-server-authentication.md#provision-signing-and-verification-keys).
+
+```bash
+xshell generate-key --algorithm ES256 --format json --include-private --output keys.json
+```
+
+Private files are created with owner read and write permissions (`0600`) on Unix or an access control list granting access only to the current
+user on Windows. The command checks those controls before writing key bytes and fails if the destination cannot enforce them. Use a directory you
+control. An abrupt process termination can leave an incomplete file. For private output on stdout, the command warns on stderr.
+Shell redirection applies the shell's file creation permissions.
+
+The private key is unencrypted. Keep it out of source control, terminal recordings, and logs, and restrict access to copies, backups, and the
+issuing process. Terminal output, environment variables, and ordinary files provide no encryption or hardware-backed key protection on their own.
