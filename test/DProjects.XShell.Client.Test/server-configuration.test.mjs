@@ -123,7 +123,7 @@ test("the server schema accepts optional named Login Providers with private opti
     // Validate the declaration shape independently of the registrar's option schema and loading.
     const validator = new Validator(ServerSchema, "2020-12");
     const entry = { label: "Example login", description: "Use an example account", handler: "Example.LoginRegistrar, Example", options: {} };
-    const accepts = loginProviders => validator.validate({ auth: { loginProviders } }).valid;
+    const accepts = providers => validator.validate({ auth: { login: { providers } } }).valid;
     assert.equal(validator.validate({ auth: {} }).valid, true);
     assert.equal(accepts({}), true);
     assert.equal(accepts({ local: entry, "second.login": { ...entry, options: { nested: { value: 1 } } } }), true);
@@ -138,13 +138,34 @@ test("the server schema requires empty options for the built-in password Login P
     const validator = new Validator(ServerSchema, "2020-12");
     const type = "DProjects.XShell.Services.Auth.Login.PasswordLoginProviderRegistrar";
     const accepts = (handler, options) => validator.validate({
-        auth: { loginProviders: { local: { label: "Local account", description: "Use a local password", handler, options } } }
+        auth: { login: { providers: { local: { label: "Local account", description: "Use a local password", handler, options } } } }
     }).valid;
     for (const handler of [type, `${type}, DProjects.XShell`, `${type}, DProjects.XShell, Version=1.0.0.0`]) {
         assert.equal(accepts(handler, {}), true);
         assert.equal(accepts(handler, { unsupported: true }), false);
     }
     assert.equal(accepts("Example.PasswordLoginRegistrar, Example", { custom: true }), true);
+});
+
+test("the server schema accepts independent login services and rejects the former layout", () => {
+    const validator = new Validator(ServerSchema, "2020-12");
+    const tokenIssuer = { handler: "Example.TokenIssuerRegistrar, Example", options: { nested: { value: 1 } } };
+    const providers = { local: { label: "Local login", description: "Use a local account", handler: "Example.LoginRegistrar, Example", options: {} } };
+    const accepts = login => validator.validate({ auth: { login } }).valid;
+    assert.equal(accepts({}), true);
+    assert.equal(accepts({ tokenIssuer }), true);
+    assert.equal(accepts({ tokenIssuer, providers }), true);
+    const legacy = { auth: { loginProviders: providers } };
+    assert.equal(validator.validate(legacy).valid, false);
+    const rejected = command(["--config", writeConfig("legacy-login-providers.json", legacy)]);
+    assert.equal(rejected.status, 126, rejected.error ?? rejected.stderr);
+    assert.match(rejected.stderr, /\$\.auth\.loginProviders/);
+    for (const invalid of [null, [], { unsupported: true }, { tokenIssuer: null }, { tokenIssuer: [] }, { tokenIssuer: {} },
+        { tokenIssuer: { handler: tokenIssuer.handler } }, { tokenIssuer: { options: {} } },
+        { tokenIssuer: { ...tokenIssuer, handler: " " } }, { tokenIssuer: { ...tokenIssuer, options: [] } },
+        { tokenIssuer: { ...tokenIssuer, extra: true } }]) {
+        assert.equal(accepts(invalid), false);
+    }
 });
 
 test("the server schema places boolean OpenAPI exposure on endpoint declarations", () => {

@@ -5,6 +5,7 @@ using DProjects.XShell.Endpoints;
 using DProjects.XShell.Services.Auth.Authentication;
 using DProjects.XShell.Services.Auth.IdentityStore;
 using DProjects.XShell.Services.Auth.Login;
+using DProjects.XShell.Services.Auth.Tokens;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -34,7 +35,8 @@ namespace DProjects.XShell.Services.Auth {
             if (authorization?.Policies == null) throw new ServerConfigurationException("auth.authorization: Expected an object with a policies object.");
             var services = builder.Services;
             if (auth.IdentityStore is { } store) IdentityStoreRegistration.Add(services, store);
-            LoginProviderRegistration.Add(services, auth.LoginProviders);
+            LoginProviderRegistration.Add(services, (auth.Login ?? new()).Providers);
+            if (auth.Login?.TokenIssuer is { } issuer) TokenIssuerRegistration.Add(services, issuer);
             var defaults = new[] { settings.DefaultScheme, settings.DefaultAuthenticateScheme, settings.DefaultChallengeScheme, settings.DefaultForbidScheme };
             if (defaults.Any(value => value != null && !IsName(value))) throw new ServerConfigurationException("auth.authentication: Invalid default scheme name.");
             if (settings.Schemes.Count != 0 || authorization.Policies.Count != 0 || defaults.Any(value => value != null) ||

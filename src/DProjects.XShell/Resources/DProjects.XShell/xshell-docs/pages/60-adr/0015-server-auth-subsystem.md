@@ -4,7 +4,8 @@
 
 Configuration consolidation, class-based authentication registration, and the optional JSON Identity Store with API key, HTTP Basic, and
 HTTP Message Signature integration are implemented. Login Provider registration, the shared interactive protocol, the built-in username/password
-provider, and optional HTTPS exposure with OpenAPI are implemented. Client presentation and the token lifecycle remain proposed.
+provider, optional HTTPS exposure with OpenAPI, and programmatic Token Issuer infrastructure are implemented. A production issuer, HTTP
+credential delivery and renewal, and client presentation remain proposed.
 
 ## Context
 
@@ -27,8 +28,14 @@ Group private server security configuration under an optional `auth` section:
             "handler": "DProjects.XShell.Services.Auth.IdentityStore.JsonIdentityStoreRegistrar",
             "options": { "issuer": "https://identity.example", "identities": {} }
         },
-        "loginProviders": {
-            // Named interactive Login Providers.
+        "login": {
+            "providers": {
+                // Named interactive Login Providers.
+            },
+            "tokenIssuer": {
+                "handler": "Example.TokenIssuerRegistrar, Example",
+                "options": {}
+            }
         },
         "authentication": {
             "schemes": {
@@ -44,7 +51,8 @@ Group private server security configuration under an optional `auth` section:
 }
 ```
 
-All four sections are optional. Authentication defaults and authorization policy semantics follow native ASP.NET Core registration.
+All four sections are optional. Within `login`, `providers` and `tokenIssuer` are independently optional. The issuer handler shown is illustrative.
+Authentication defaults and authorization policy semantics follow native ASP.NET Core registration.
 
 - **Identity Store** persists and retrieves local identities, their status, ordered claims and associated credentials. An issuer and subject identify
   a principal. `IIdentityStore` exposes read-only identity metadata, and specialized credential sources retrieve verifiers for authentication.
@@ -52,9 +60,11 @@ All four sections are optional. Authentication defaults and authorization policy
 - **Authorization** evaluates named access policies against authenticated claims, roles and other requirements.
 - **Login Provider** controls an interactive authentication workflow through the `ILoginProvider.RequestAsync` request and response contract.
   The provider infrastructure is optional and available to server code through DI.
+- **Token Issuer** issues credentials from a successful server-side `LoginResult` and renews them through an opaque refresh credential.
+  The service is optional and available directly through native DI.
 
 Request authentication and interactive login remain independent. Request schemes establish their principals directly. A future local issuer and JWT Bearer
-handler can share explicit trust settings. HTTP Basic and future interactive login can share the transport-independent password validator.
+handler can share explicit trust settings. HTTP Basic and interactive password login share the transport-independent password validator.
 
 Functional middleware continues to consume `HttpContext.User` and existing authorization boundaries. Browser-local Identity metadata and Vault unlock do not establish server trust.
 
@@ -124,7 +134,7 @@ over HTTPS. Credential issuance and renewal are independent of the provider cont
 
 ### Local username and password login
 
-`PasswordLoginProviderRegistrar` registers a scoped provider with empty options under `auth.loginProviders`. It requires an Identity Store,
+`PasswordLoginProviderRegistrar` registers a scoped provider with empty options under `auth.login.providers`. It requires an Identity Store,
 an `IPasswordCredentialSource`, and the shared `IPasswordValidator`. Interactive login and HTTP Basic share the same verification work and
 host-wide budget. Only HTTP Basic authenticates incoming HTTP requests by their credentials. [Example configuration](../30-subsystems/65-server-authentication.md#username-and-password)
 
@@ -145,16 +155,29 @@ unexpected failures use sanitized error responses. The OpenAPI document describe
 input with its challenge schema. Success confirms authentication for the exchange without issuing credentials or changing the HTTP principal.
 [Login HTTP contract](../30-subsystems/65-server-authentication.md#login-http-endpoint)
 
-### Initial implementation
+### Programmatic credential issuance and renewal
 
-The following token lifecycle and client integration remain proposed. A future issuance step can consume the internal authentication result
-after a successful exchange. The public response and refresh operations will be defined with that lifecycle.
+The configured `ITokenIssuerRegistrar` binds private settings through `RegistrarOptions` and supplies one unkeyed `ITokenIssuer` with its
+chosen DI lifetime. Startup validates the final DI registration and activates the issuer in the existing validation scope. Its implementation
+can require an Identity Store or other trusted services. The common infrastructure is independent of request authentication, Login Providers,
+the Identity Store, HTTP transport and the Vault.
 
-Issue a short-lived signed JWT access token (for example, 15 minutes) and a separately scoped signed refresh token with fixed expiration (for example, seven days). Lifetimes are configurable. Enforce separate validation rules for token purpose, signature, trusted algorithm, issuer, audience and expiration. Explicit local JWT trust must not require an OIDC discovery server.
+Server code resolves `ITokenIssuer` from DI and calls `IssueAsync` with a trusted login result or `RefreshAsync` with an opaque credential.
+In both cases success returns an immutable `TokenResult` containing an access token and optional refresh token. Each token contains its
+opaque value and absolute expiration. Access expiration cannot exceed refresh expiration. Rejected renewal returns `null`. Cancellation and
+operational errors propagate separately. [Token Issuer contract](../30-subsystems/65-server-authentication.md#token-issuer)
+
+### Proposed credential lifecycle
+
+Issue short-lived locally signed JWT access tokens and extend the existing `JwtBearerAuthentication` registrar with explicit local trust that
+can operate without OIDC discovery. Use independent access and refresh validation rules for token purpose, signature, trusted algorithm,
+issuer, audience and expiration. Refresh credentials have a fixed absolute expiration.
 
 Initially, refresh is stateless: validate the refresh credential, recheck the account and current claims, and issue a new access token without extending the original refresh expiration or exceeding the absolute session deadline. A stolen bearer refresh token can be reused until expiration. Individual revocation, one-time rotation with replay detection and persistent sessions are deferred. Keep the public contract independent of refresh encoding and session storage. Future challenge methods may require transaction state.
 
-Login and refresh endpoints validate their respective credentials without requiring an existing access token. Protected endpoints continue to use the standard authentication and authorization pipeline. This provider is not a complete OAuth or OIDC server.
+The proposed login success response contains nested access and optional refresh objects, each with a value and expiration. A separate HTTP
+refresh operation validates its refresh credential without requiring an existing access token. Protected endpoints continue to use standard
+request authentication and authorization. [Proposed response](../30-subsystems/65-server-authentication.md#proposed-http-credential-lifecycle)
 
 Client token handling belongs behind the Vault Connection and authenticated request boundary. Protect both credentials, renew on demand, coordinate concurrent renewals, and never retain the user's password for renewal. Vault unlock and remote login have independent lifetimes; renewal cannot bypass Vault locking or destination restrictions. Expired or rejected refresh sessions require reauthentication.
 
@@ -170,6 +193,8 @@ Client token handling belongs behind the Vault Connection and authenticated requ
 
 The `auth` nesting is a breaking configuration change. The schema and host reject the former top-level sections. Existing host integration and
 middleware policy references retain their semantics.
+
+The schema and host reject the former `auth.loginProviders` property. Configure named providers under `auth.login.providers`.
 
 The optional Identity Store gives standalone deployments a shared source of local identities for API key, HTTP Basic, HTTP Message Signature,
 and interactive password authentication. The JSON implementation applies account and credential changes on restart. Interactive providers can
@@ -192,7 +217,9 @@ Membership administration, registration, account recovery, MFA, passkeys, federa
    and the shared verification budget with HTTP Basic.
 7. Implemented the optional HTTPS Login Endpoint and per-mount OpenAPI exposure. Integration tests exercise password and multi-stage workflows,
    transport limits, authorization, and public response projection.
-8. Proposed token issuance, independent validation, bounded renewal and Vault integration.
+8. Implemented the `auth.login` configuration and the programmatic Token Issuer contract, immutable credential models and startup validation.
+   Synthetic issuers exercise dependency resolution, native lifetimes, issuance, renewal, cancellation and credential rejection.
+9. Proposed local JWT issuance and trust, bounded renewal, HTTP credential delivery and Vault integration.
 
 Review the remaining proposal as later phases are implemented and validated.
 

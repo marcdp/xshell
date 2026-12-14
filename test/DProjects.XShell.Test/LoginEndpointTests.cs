@@ -115,10 +115,10 @@ namespace DProjects.XShell.Test {
             var probe = new LoginProbe();
             builder.Services.AddSingleton(probe);
             builder.AddXShell(new ServerConfiguration {
-                Auth = new() { LoginProviders = new() {
+                Auth = new() { Login = new() { Providers = new() {
                     ["first"] = LoginDeclaration("First login", new { value = "private-one" }),
                     ["Second"] = LoginDeclaration("Second login", new { value = "private-two" })
-                } },
+                } } },
                 Endpoints = [LoginMount("/one"), LoginMount("/")]
             });
             await using var app = builder.Build();
@@ -140,13 +140,22 @@ namespace DProjects.XShell.Test {
             Assert.Equal(2, probe.Created);
             Assert.Equal(2, probe.Disposed);
         }
-        [Fact]
-        public async Task LoginEndpointConfirmsPasswordAuthenticationWithoutCreatingHttpCredentials() {
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task LoginEndpointConfirmsPasswordAuthenticationWithoutCreatingHttpCredentials(bool configureIssuer) {
             // Invoke the built-in provider without an HTTP scheme and observe the request principal after dispatch.
             const string path = "/api/login/providers/local";
             var builder = CreateBuilder();
+            var issuer = new IssuerProbe();
+            builder.Services.AddSingleton(issuer);
+            var providers = new Dictionary<string, ServerConfiguration.LoginProvider> { ["local"] = PasswordLoginDeclaration("Local") };
             builder.AddXShell(new ServerConfiguration {
-                Auth = new() { IdentityStore = PasswordLoginStore(), LoginProviders = new() { ["local"] = PasswordLoginDeclaration("Local") } },
+                Auth = new() {
+                    IdentityStore = PasswordLoginStore(),
+                    Login = configureIssuer ? new() { Providers = providers, TokenIssuer = IssuerDeclaration(new { prefix = "fixture" }) }
+                        : new() { Providers = providers }
+                },
                 Endpoints = [LoginMount("/api/login")]
             });
             await using var app = builder.Build();
@@ -182,6 +191,8 @@ namespace DProjects.XShell.Test {
             Assert.False(success.Headers.Contains("Set-Cookie"));
             Assert.Empty(success.Headers.WwwAuthenticate);
             Assert.False(authenticated);
+            Assert.Equal(configureIssuer ? 1 : 0, issuer.Created);
+            Assert.Equal(0, issuer.Issued);
 
             using var unknown = await LoginPostAsync(client, "/api/login/providers/unknown", "{}");
             using var wrongCase = await LoginPostAsync(client, "/api/login/providers/Local", "{}");
@@ -446,7 +457,7 @@ namespace DProjects.XShell.Test {
         }
         private static ServerConfiguration.AuthOptions HttpLoginAuth() {
             // Configure a synthetic HTTP provider through the existing registrar binding.
-            return new() { LoginProviders = new() { ["fixture"] = LoginDeclaration("Fixture", new { }, typeof(HttpLoginFixtureRegistrar)) } };
+            return new() { Login = new() { Providers = new() { ["fixture"] = LoginDeclaration("Fixture", new { }, typeof(HttpLoginFixtureRegistrar)) } } };
         }
         private static async Task<HttpResponseMessage> LoginPostAsync(HttpClient client, string path, string json, string mediaType = "application/json") {
             // Submit a JSON exchange while retaining control of its content type for negative cases.

@@ -38,7 +38,7 @@ namespace DProjects.XShell.Test {
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration { Auth = new() {
                 IdentityStore = PasswordLoginStore(),
-                LoginProviders = new() { ["local"] = PasswordLoginDeclaration("Local"), ["staff"] = PasswordLoginDeclaration("Staff") }
+                Login = new() { Providers = new() { ["local"] = PasswordLoginDeclaration("Local"), ["staff"] = PasswordLoginDeclaration("Staff") } }
             } });
             await using var app = builder.Build();
             app.UseXShell();
@@ -115,7 +115,7 @@ namespace DProjects.XShell.Test {
             // Exercise the real validator with an isolated budget and a variety of private account states.
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration { Auth = new() {
-                IdentityStore = PasswordLoginStore(), LoginProviders = new() { ["local"] = PasswordLoginDeclaration("Local") }
+                IdentityStore = PasswordLoginStore(), Login = new() { Providers = new() { ["local"] = PasswordLoginDeclaration("Local") } }
             } });
             await using var app = builder.Build();
             app.UseXShell();
@@ -132,7 +132,7 @@ namespace DProjects.XShell.Test {
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration { Auth = new() {
                 IdentityStore = new() { Handler = typeof(BasicStoreRegistrar).AssemblyQualifiedName!, Options = JsonSerializer.SerializeToElement(new { }) },
-                LoginProviders = new() { ["local"] = PasswordLoginDeclaration("Local") }
+                Login = new() { Providers = new() { ["local"] = PasswordLoginDeclaration("Local") } }
             } });
             await using var app = builder.Build();
             app.UseXShell();
@@ -170,7 +170,7 @@ namespace DProjects.XShell.Test {
             var validator = new BlockingPasswordValidator();
             builder.Services.AddSingleton<IPasswordValidator>(validator);
             builder.AddXShell(new ServerConfiguration { Auth = new() {
-                IdentityStore = PasswordLoginStore(), LoginProviders = new() { ["local"] = PasswordLoginDeclaration("Local") }
+                IdentityStore = PasswordLoginStore(), Login = new() { Providers = new() { ["local"] = PasswordLoginDeclaration("Local") } }
             } });
             await using var app = builder.Build();
             app.UseXShell();
@@ -195,12 +195,12 @@ namespace DProjects.XShell.Test {
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration { Auth = new() {
                 IdentityStore = registrarType == null ? null! : new() { Handler = registrarType.AssemblyQualifiedName!, Options = JsonSerializer.SerializeToElement(new { }) },
-                LoginProviders = new() { ["local"] = PasswordLoginDeclaration("Local") }
+                Login = new() { Providers = new() { ["local"] = PasswordLoginDeclaration("Local") } }
             } });
             if (removeValidator) builder.Services.RemoveAll<IPasswordValidator>();
             await using var app = builder.Build();
             var error = Assert.Throws<ServerConfigurationException>(app.UseXShell);
-            Assert.Contains("auth.loginProviders.local.options", error.Message);
+            Assert.Contains("auth.login.providers.local.options", error.Message);
             Assert.Contains(dependency, error.Message);
         }
         [Fact]
@@ -208,9 +208,9 @@ namespace DProjects.XShell.Test {
             // Use the ordinary registrar binder and preserve its private-option diagnostics.
             var builder = CreateBuilder();
             var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration { Auth = new() {
-                LoginProviders = new() { ["local"] = PasswordLoginDeclaration("Local", new { privateKey = "private-value" }) }
+                Login = new() { Providers = new() { ["local"] = PasswordLoginDeclaration("Local", new { privateKey = "private-value" }) } }
             } }));
-            Assert.Contains("auth.loginProviders.local.options", error.Message);
+            Assert.Contains("auth.login.providers.local.options", error.Message);
             Assert.DoesNotContain("privateKey", error.Message);
             Assert.DoesNotContain("private-value", error.Message);
         }
@@ -221,7 +221,7 @@ namespace DProjects.XShell.Test {
             builder.AddXShell(new ServerConfiguration {
                 Auth = new() {
                     IdentityStore = new() { Handler = typeof(BasicStoreRegistrar).AssemblyQualifiedName!, Options = JsonSerializer.SerializeToElement(new { }) },
-                    LoginProviders = new() { ["local"] = PasswordLoginDeclaration("Local") },
+                    Login = new() { Providers = new() { ["local"] = PasswordLoginDeclaration("Local") } },
                     Authentication = new() { Schemes = new() { ["basic"] = BasicScheme() } },
                     Authorization = new() { Policies = new() { ["basic"] = new() { Schemes = ["basic"] } } }
                 },

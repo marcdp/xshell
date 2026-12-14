@@ -10,7 +10,7 @@ namespace DProjects.XShell.Services.Auth.Login {
         // methods
         internal static void Add(IServiceCollection services, Dictionary<string, ServerConfiguration.LoginProvider> declarations) {
             // Validate declarations and prepare a metadata snapshot independent of the runtime instances.
-            const string section = "auth.loginProviders";
+            const string section = "auth.login.providers";
             if (declarations == null) throw new ServerConfigurationException($"{section}: Expected an object.");
             var providers = new List<LoginProviderMetadata>(declarations.Count);
             foreach (var (id, declaration) in declarations) {

@@ -93,10 +93,10 @@ namespace DProjects.XShell.Test {
         public async Task LoginProvidersDiscoverAndInvokeIndependentInstances() {
             // Bind two declarations of the same assembly-qualified registrar through the private server binder.
             var handler = typeof(FixtureLoginRegistrar).AssemblyQualifiedName!;
-            var json = JsonSerializer.SerializeToElement(new { auth = new { loginProviders = new {
+            var json = JsonSerializer.SerializeToElement(new { auth = new { login = new { providers = new {
                 local = new { label = "Local login", description = "Use the local account", handler, options = new { value = "private-local" } },
                 second = new { label = "Second login", description = "Use the second account", handler, options = new { value = "private-second" } }
-            } } });
+            } } } });
             var config = (ServerConfiguration)ServerConfigurationLoader.Deserialize(json, typeof(ServerConfiguration));
             var builder = CreateBuilder();
             var probe = new LoginProbe();
@@ -141,11 +141,11 @@ namespace DProjects.XShell.Test {
             var builder = CreateBuilder();
             var probe = new LoginProbe();
             builder.Services.AddSingleton(probe);
-            builder.AddXShell(new ServerConfiguration { Auth = new() { LoginProviders = new() {
+            builder.AddXShell(new ServerConfiguration { Auth = new() { Login = new() { Providers = new() {
                 ["scoped"] = LoginDeclaration("scoped", new { value = "scoped" }),
                 ["singleton"] = LoginDeclaration("singleton", new { value = "singleton", lifetime = "singleton" }),
                 ["transient"] = LoginDeclaration("transient", new { value = "transient", lifetime = "transient" })
-            } } });
+            } } } });
             await using (var app = builder.Build()) {
                 app.UseXShell();
                 Assert.Equal(3, probe.Created);
@@ -172,28 +172,28 @@ namespace DProjects.XShell.Test {
             var builder = CreateBuilder();
             var probe = new LoginProbe();
             builder.Services.AddSingleton(probe);
-            builder.AddXShell(new ServerConfiguration { Auth = new() { LoginProviders = new() {
+            builder.AddXShell(new ServerConfiguration { Auth = new() { Login = new() { Providers = new() {
                 ["valid"] = LoginDeclaration("valid", new { value = "valid", dependency = "available" }),
                 ["invalid"] = LoginDeclaration("invalid", new { value = "invalid", dependency = "private-missing-key" })
-            } } });
+            } } } });
             builder.Services.AddKeyedScoped<LoginProbe>("available", (_, _) => new());
             await using var app = builder.Build();
             var error = Assert.Throws<ServerConfigurationException>(app.UseXShell);
-            Assert.Contains("auth.loginProviders.invalid.handler: A required ILoginProvider service is missing or could not be initialized.", error.Message);
+            Assert.Contains("auth.login.providers.invalid.handler: A required ILoginProvider service is missing or could not be initialized.", error.Message);
             Assert.DoesNotContain("private-missing-key", error.ToString());
             Assert.Equal(1, probe.Created);
             Assert.Equal(1, probe.Disposed);
         }
         [Theory]
-        [InlineData("bad/id", "Label", "Description", "auth.loginProviders:")]
-        [InlineData("valid", " ", "Description", "auth.loginProviders.valid.label:")]
-        [InlineData("valid", "Label", " ", "auth.loginProviders.valid.description:")]
+        [InlineData("bad/id", "Label", "Description", "auth.login.providers:")]
+        [InlineData("valid", " ", "Description", "auth.login.providers.valid.label:")]
+        [InlineData("valid", "Label", " ", "auth.login.providers.valid.description:")]
         public void LoginProviderDeclarationsRequireValidDisplayMetadata(string id, string label, string description, string expected) {
             // Check validation for programmatic declarations as well as file-bound settings.
             var builder = CreateBuilder();
-            var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration { Auth = new() { LoginProviders = new() {
+            var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration { Auth = new() { Login = new() { Providers = new() {
                 [id] = new() { Label = label, Description = description, Handler = "Unused", Options = JsonSerializer.SerializeToElement(new { }) }
-            } } }));
+            } } } }));
             Assert.StartsWith(expected, error.Message);
         }
         [Theory]
@@ -201,16 +201,16 @@ namespace DProjects.XShell.Test {
         [InlineData("Missing.PrivateRegistrar", "{}", "handler: Registrar type could not be resolved")]
         [InlineData("System.String, System.Private.CoreLib", "{}", "handler: Expected a public, concrete ILoginProviderRegistrar")]
         [InlineData(null, "[]", "options: Expected an object")]
-        [InlineData(null, "{\"private-option-key\":\"private-option-value\"}", "auth.loginProviders.test.options.")]
+        [InlineData(null, "{\"private-option-key\":\"private-option-value\"}", "auth.login.providers.test.options.")]
         public void InvalidLoginProviderHandlersAndOptionsFailWithoutPrivateValues(string? handler, string options, string expected) {
             // Reject invalid references and malformed options without displaying their private content.
             var builder = CreateBuilder();
-            var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration { Auth = new() { LoginProviders = new() {
+            var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration { Auth = new() { Login = new() { Providers = new() {
                 ["test"] = new() {
                     Label = "Test login", Description = "Test configuration", Handler = handler ?? typeof(FixtureLoginRegistrar).AssemblyQualifiedName!,
                     Options = JsonSerializer.Deserialize<JsonElement>(options)
                 }
-            } } }));
+            } } } }));
             Assert.Contains(expected, error.Message);
             Assert.DoesNotContain("Missing.PrivateRegistrar", error.Message);
             Assert.DoesNotContain("private-option", error.Message);
@@ -219,29 +219,29 @@ namespace DProjects.XShell.Test {
         public void LoginProviderRegistrarMustRegisterUnderTheConfiguredId() {
             // Reject a registrar that never installs the configured keyed service.
             var builder = CreateBuilder();
-            var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration { Auth = new() { LoginProviders = new() {
+            var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration { Auth = new() { Login = new() { Providers = new() {
                 ["empty"] = LoginDeclaration("empty", new { }, typeof(EmptyLoginRegistrar))
-            } } }));
-            Assert.Contains("auth.loginProviders.empty.handler: Registrar did not register a keyed ILoginProvider under the configured ID.", error.Message);
+            } } } }));
+            Assert.Contains("auth.login.providers.empty.handler: Registrar did not register a keyed ILoginProvider under the configured ID.", error.Message);
         }
         [Fact]
         public void LoginProviderRegistrarCannotRegisterTheSameKeyTwice() {
             // Reject duplicate registrations from a single registrar during configuration.
             var builder = CreateBuilder();
-            var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration { Auth = new() { LoginProviders = new() {
+            var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration { Auth = new() { Login = new() { Providers = new() {
                 ["duplicate"] = LoginDeclaration("duplicate", new { }, typeof(DuplicateLoginRegistrar))
-            } } }));
-            Assert.Contains("auth.loginProviders.duplicate.handler: Multiple keyed ILoginProvider registrations use the configured ID.", error.Message);
+            } } } }));
+            Assert.Contains("auth.login.providers.duplicate.handler: Multiple keyed ILoginProvider registrations use the configured ID.", error.Message);
         }
         [Fact]
         public void LoginProviderRegistrarCannotReuseAnExistingKey() {
             // Ensure a host registration cannot satisfy or shadow the configured provider declaration.
             var builder = CreateBuilder();
             builder.Services.AddKeyedScoped<ILoginProvider>("local", (_, _) => throw new InvalidOperationException());
-            var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration { Auth = new() { LoginProviders = new() {
+            var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration { Auth = new() { Login = new() { Providers = new() {
                 ["local"] = LoginDeclaration("local", new { }, typeof(EmptyLoginRegistrar))
-            } } }));
-            Assert.Contains("auth.loginProviders.local.handler: A keyed ILoginProvider is already registered under the configured ID.", error.Message);
+            } } } }));
+            Assert.Contains("auth.login.providers.local.handler: A keyed ILoginProvider is already registered under the configured ID.", error.Message);
         }
         [Fact]
         public async Task LoginProviderStartupRejectsDuplicateKeysAddedAfterConfiguration() {
@@ -249,13 +249,13 @@ namespace DProjects.XShell.Test {
             var builder = CreateBuilder();
             var probe = new LoginProbe();
             builder.Services.AddSingleton(probe);
-            builder.AddXShell(new ServerConfiguration { Auth = new() { LoginProviders = new() {
+            builder.AddXShell(new ServerConfiguration { Auth = new() { Login = new() { Providers = new() {
                 ["local"] = LoginDeclaration("local", new { value = "configured" })
-            } } });
+            } } } });
             builder.Services.AddKeyedScoped<ILoginProvider>("local", (_, _) => throw new InvalidOperationException("private constructor detail"));
             await using var app = builder.Build();
             var error = Assert.Throws<ServerConfigurationException>(app.UseXShell);
-            Assert.Contains("auth.loginProviders.local.handler: Multiple keyed ILoginProvider registrations use the configured ID.", error.Message);
+            Assert.Contains("auth.login.providers.local.handler: Multiple keyed ILoginProvider registrations use the configured ID.", error.Message);
             Assert.DoesNotContain("private constructor detail", error.ToString());
             Assert.Equal(0, probe.Created);
         }
@@ -269,7 +269,7 @@ namespace DProjects.XShell.Test {
                     IdentityStore = JsonStore(new { issuer = LocalIssuer, identities = new {
                         member = new { enabled = true, credentials = new { apiKeys = new[] { new { id = "key", scheme = "local", secretHash = Hash(LocalKey) } } } }
                     } }),
-                    LoginProviders = new() { ["local"] = LoginDeclaration("local", new { value = "interactive" }) },
+                    Login = new() { Providers = new() { ["local"] = LoginDeclaration("local", new { value = "interactive" }) } },
                     Authentication = new() { Schemes = new() { ["local"] = Scheme<ApiKeyAuthentication>(new { }) } },
                     Authorization = new() { Policies = new() { ["local"] = new() { Schemes = ["local"] } } }
                 },

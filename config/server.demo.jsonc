@@ -92,6 +92,17 @@
                     }
                 }
             }
+        },
+        // login
+        "login": {
+            "providers": {
+                "local": {
+                    "label": "Username and password",
+                    "description": "Sign in using the local demo account",
+                    "handler": "DProjects.XShell.Services.Auth.Login.PasswordLoginProviderRegistrar",
+                    "options": {}
+                }
+            }
         }
     },
 
