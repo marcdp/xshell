@@ -69,8 +69,7 @@ test("bootstrap preserves selected framework metadata without merging module con
     const config = composeModuleIndexes([app, dependency, framework], app);
     for (const [key, value] of Object.entries(metadata)) assert.deepEqual(config.xshell[key], value);
     assert.equal(config.xshell.configUrl, framework.indexUrl);
-    assert.equal(config.xshell.assets.path, framework.assetsPath);
-    assert.equal(config.xshell.assets.url, framework.assetsUrl);
+    assert.deepEqual(config.xshell.assets, { basePath: "/_assets", path: framework.assetsPath });
     assert.deepEqual(Object.keys(config.modules), ["dep", "app"]);
     assert.equal(config.modules.app.label, "Application");
 
@@ -97,7 +96,6 @@ test("manifests merge normalized Area route targets in ordinary configuration or
         module.manifest = normalizeConfiguration({
             xshell: { services: { areas: { options: { default: "shop", definitions: { shop: { prefix: "shop", routes } } } } } }
         }, module);
-        module.manifest.assets = { path: module.assetsPath };
     }
 
     // The later contribution replaces the route in place, and each target keeps its declaring manifest's asset path.

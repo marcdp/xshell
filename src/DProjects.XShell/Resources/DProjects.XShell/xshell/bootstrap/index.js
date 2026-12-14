@@ -749,10 +749,11 @@ function safeModeUrl(href, enabled) {
     return url.href;
 }
 
-function createModuleSelection({ app, modules }, profileId) {
+function createModuleSelection({ app, modules = {} }, profileId, activeAssets = new Map()) {
     // Supply the Modules Service with the Bootstrap's storage and version selection operations.
     const { id: rootId, basePath, baseUrl, safeMode, requiredModules, repositories } = app;
     const repositoryUrls = repositories?.map(repository => repository.url) ?? [];
+    const activeVersions = new Map(Object.entries(modules).map(([id, definition]) => [id, definition.version]));
 
     function readSelection() {
         const snapshot = readModuleSelection(basePath, rootId, profileId);
@@ -785,6 +786,11 @@ function createModuleSelection({ app, modules }, profileId) {
     }
 
     return Object.freeze({
+        getActiveModuleAssets(id) {
+            // Return the pinned physical metadata without resolving or fetching a catalog.
+            return activeAssets.get(id) ?? null;
+        },
+
         async getInstalledModules() {
             // Read pending selections so safe mode can inspect the next startup.
             const snapshot = readSelection();
@@ -797,7 +803,7 @@ function createModuleSelection({ app, modules }, profileId) {
             const available = new Map(), directories = [];
             for (const [position, { url, modules: catalogModules }] of repositoriesByPosition) {
                 for (const [id, versions] of catalogModules) {
-                    if (id === "xshell" || id === rootId || Object.hasOwn(modules, id) || available.has(id)) continue;
+                    if (id === "xshell" || id === rootId || activeVersions.has(id) || available.has(id)) continue;
                     const entry = { id, url, repository: repositories[position].id };
                     available.set(id, entry);
                     if (!includeSizes) continue;
@@ -889,8 +895,8 @@ function createModuleSelection({ app, modules }, profileId) {
             // Check the exact generation against the configured repositories before staging it.
             if (safeMode) throw new Error("Exit safe mode to install a module.");
             const { id, version } = parseInstalledModule(reference, rootId);
-            if (requiredModules?.includes(id) && modules[id].version !== version) {
-                throw new Error(`Module '${id}' is required at version ${modules[id].version}.`);
+            if (requiredModules?.includes(id) && activeVersions.get(id) !== version) {
+                throw new Error(`Module '${id}' is required at version ${activeVersions.get(id)}.`);
             }
             // Recheck the confirmed source using the same precedence as the next bootstrap.
             const changed = "The installation candidate changed or is unavailable. Confirm installation again.";
@@ -965,16 +971,6 @@ async function loadModuleIndex(module, signal) {
     }
     const { definition, shared } = splitModuleIndex(index, module.indexUrl);
 
-    // Check both authored asset objects before assigning repository-owned addressing.
-    for (const [config, allowBasePath] of [[definition, false], [shared, index.id === "xshell"]]) {
-        const obsolete = ["assetsUrl", "assetsPath", "assetsBasePath"].find(key => Object.hasOwn(config, key));
-        if (obsolete) throw new Error(`Module index uses obsolete ${obsolete}: ${module.indexUrl}`);
-        if (!Object.hasOwn(config, "assets")) continue;
-        if (!isRecord(config.assets)) throw new Error(`Module index assets must be an object: ${module.indexUrl}`);
-        const key = ["url", "integrity", "hash", "size", "path", ...(allowBasePath ? [] : ["basePath"])].find(key => Object.hasOwn(config.assets, key));
-        if (key) throw new Error(`Module index must not define assets.${key}: ${module.indexUrl}`);
-    }
-
     // Validate the canonical inventory before using or exposing the owning definition.
     if (!Array.isArray(definition.files)) throw new Error(`Module index requires a canonical file inventory: ${module.indexUrl}`);
     const inventory = new Map();
@@ -1018,14 +1014,18 @@ async function loadModuleIndex(module, signal) {
 function splitModuleIndex(index, indexUrl) {
     // Separate owning metadata from the framework's base settings or an ordinary module's contribution.
     const { type, id, xshell, package: publication, ...definition } = index;
-    const frameworkFields = ["resolver", "services", "ui", "serviceWorker"];
+    const obsolete = ["assetsUrl", "assetsPath", "assetsBasePath"].find(key => Object.hasOwn(definition, key));
+    if (obsolete) throw new Error(`Module index uses obsolete ${obsolete}: ${indexUrl}`);
+    const generated = ["assets", "serviceWorker"].find(key => Object.hasOwn(definition, key));
+    if (generated) throw new Error(`Module index must not define ${generated}: ${indexUrl}`);
+    const frameworkFields = ["resolver", "services", "ui"];
     if (id === "xshell") {
         if (Object.hasOwn(index, "xshell")) {
             throw new Error(`Framework index cannot contain an inner xshell property. Move the framework configuration to the root and repack: ${indexUrl}`);
         }
         const shared = {};
         for (const key of Object.keys(definition)) {
-            if (key !== "assets" && !frameworkFields.includes(key)) continue;
+            if (!frameworkFields.includes(key)) continue;
             shared[key] = definition[key];
             delete definition[key];
         }
@@ -1079,7 +1079,8 @@ function extendModuleGraph({ root, order: rootOrder }, installed, resolveVersion
 
 // configuration merge
 const frameworkOwnedFields = ["type", "id", "version", "label", "description", "copyright", "icon", "tags", "dependencies", "requires", "defaults",
-    "params", "package", "files", "hash", "builtAt", "configUrl", "repositoryId", "modules", "app"];
+    "params", "package", "files", "hash", "builtAt", "configUrl", "repositoryId", "modules", "app", "assets", "serviceWorker",
+    "assetsUrl", "assetsPath", "assetsBasePath"];
 const isConfigurationObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
 
 function mergeConfiguration(target, source) {
@@ -1125,7 +1126,7 @@ function mergeConfiguration(target, source) {
 
 function validateApplicationContribution(xshell, identityProviders) {
     // Protect the selected framework and the objects that hold generated infrastructure.
-    const owned = [...frameworkOwnedFields, "xshell", "assetsUrl", "assetsPath", "assetsBasePath"];
+    const owned = [...frameworkOwnedFields, "xshell"];
     const protect = (record, path, keys) => {
         if (!isConfigurationObject(record)) throw new Error(`Application xshell.${path} must be an object.`);
         for (const key of keys) {
@@ -1135,8 +1136,6 @@ function validateApplicationContribution(xshell, identityProviders) {
     for (const key of owned) {
         if (Object.hasOwn(xshell, key)) throw new Error(`Application xshell.${key} is framework-owned configuration.`);
     }
-    if (Object.hasOwn(xshell, "assets")) protect(xshell.assets, "assets", ["url", "path", "basePath", "hash", "size", "integrity"]);
-    if (Object.hasOwn(xshell, "serviceWorker")) protect(xshell.serviceWorker, "serviceWorker", ["mappings"]);
     if (Object.hasOwn(xshell, "resolver")) {
         protect(xshell.resolver, "resolver", []);
         if (Object.hasOwn(xshell.resolver, "esm")) protect(xshell.resolver.esm, "resolver.esm", ["xshell"]);
@@ -1186,7 +1185,7 @@ function composeConfiguration(order, applicationXShell = {}) {
     for (const key of ["label", "description", "tags", "icon", "version", "hash", "builtAt", "files", "configUrl"]) {
         if (Object.hasOwn(framework.definition, key)) config.xshell[key] = framework.definition[key];
     }
-    config.xshell.assets = { ...config.xshell.assets, ...framework.definition.assets };
+    config.xshell.assets = framework.definition.assets;
     return config;
 }
 
@@ -1283,9 +1282,7 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
             // Use the same logical configuration paths for framework settings and ordinary contributions.
             module.shared = normalizeConfiguration(module.shared, module, "/index.json", ["xshell"]);
             const definition = module.definition = normalizeConfiguration(module.definition, module);
-            definition.assets = { ...definition.assets, url: module.assetsUrl, path: module.assetsPath };
-            if (module.assetsHash !== undefined) definition.assets.hash = module.assetsHash;
-            if (module.assetsSize !== undefined) definition.assets.size = module.assetsSize;
+            definition.assets = module.name === "xshell" ? { basePath: assetsBasePath, path: module.assetsPath } : { path: module.assetsPath };
             if (module.hash !== "dev") definition.hash = module.hash;
             definition.configUrl = module.indexUrl;
         }
@@ -1316,10 +1313,6 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
 
 
         // Fill config
-        function fillXShell(config) {
-            config.xshell.assets.basePath = assetsBasePath;
-            return config;
-        }
         function fillXShellResolverRules(config) {
             const resolver = config.xshell.resolver;
             function fillResolverDefaults(type, key, defaults) {
@@ -1702,7 +1695,6 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
 
             return config;
         }
-        config = fillXShell(config);
         config = fillModuleDefaults(config);
         config = fillXShellResolverRules(config);
 
@@ -1714,17 +1706,13 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
         timings.record("app config filled with missing values");
 
         // Install service worker
-        async function installServiceWorker(config) {
+        async function installServiceWorker() {
             console.log("bootstrap: service worker: installing ...");
-            // generate the mappings requested by this effective application generation after all asset locations are finalized
-            config.xshell.serviceWorker ??= {};
-            config.xshell.serviceWorker.mappings = [["xshell", config.xshell], ...Object.entries(config.modules)].map(([moduleId, module]) => ({
-                src: new URL(module.assets.path.substring(1), appBaseUrl).href,
-                dst: module.assets.url,
-                ...(module.assets.hash === undefined ? {} : { hash: module.assets.hash }),
-                version: module.version,
-                name: moduleId,
-                exceptions: [module.configUrl]
+            // Use the physical destinations from the selected generation records in composition order.
+            const mappings = order.map(module => ({
+                src: new URL(module.assetsPath.substring(1), appBaseUrl).href,
+                dst: module.assetsUrl,
+                ...(module.assetsHash === undefined ? {} : { hash: module.assetsHash })
             }));
             // Reuse a matching controller and leave in-flight replacements to the browser.
             const framework = graph.framework;
@@ -1811,12 +1799,12 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
                     reject(updateRequired("Service Worker did not reply in time"));
                     channel.port1.close();
                 }, 5000);
-                worker.postMessage({ type: "registerMappings", mappingVersion: 2, payload: { rules: config.xshell.serviceWorker.mappings } }, [channel.port2]);
+                worker.postMessage({ type: "registerMappings", mappingVersion: 2, payload: { rules: mappings } }, [channel.port2]);
             });
             console.log("bootstrap: service worker: ready");
             return true;
         }
-        if (!await installServiceWorker(config)) return;
+        if (!await installServiceWorker()) return;
         timings.record("service worker installed");
 
 
@@ -1843,7 +1831,10 @@ export async function start({ appBasePath, appBaseUrl, environment, params, appl
         const XShell = xshellModule.default;
         const xshell = new XShell();
         console.log("bootstrap: xshell: init", config);
-        await xshell.init(deepFreeze(config), timings, { profileStartup, moduleSelection: createModuleSelection(config, profileId) });
+        // Retain only the physical metadata the Modules service needs to inspect active generations.
+        const activeAssets = new Map(order.map(module => [module.name, Object.freeze({ url: module.assetsUrl,
+            ...(module.assetsHash === undefined ? {} : { hash: module.assetsHash, size: module.assetsSize }) })]));
+        await xshell.init(deepFreeze(config), timings, { profileStartup, moduleSelection: createModuleSelection(config, profileId, activeAssets) });
         timings.record("xshell initialized");
 
         // Commit only after initialization, leaving a newer selection from another document alone.

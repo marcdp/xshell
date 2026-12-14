@@ -35,6 +35,7 @@ icon:x-file</x-code>
 
         <h2>Physical and virtual locations</h2>
         <p>Bootstrap gives each Module a virtual asset namespace. Resource identifiers resolve through this namespace to concrete resource URLs.</p>
+        <p>Use the Modules service to inspect the physical package or directory selected at startup.</p>
         <x-datafields columns="2">
             <x-datafield label="Definition URL">{{ state.configUrl }}</x-datafield>
             <x-datafield label="Physical assets URL">{{ state.assetsUrl }}</x-datafield>
@@ -44,8 +45,8 @@ icon:x-file</x-code>
         <x-code language="javascript" x-pre>const module = config.modules["x-demo"];
 
 const definitionUrl = module.configUrl;
-const assetsUrl = module.assets.url;
-const assetsPath = module.assets.path;
+const virtualPath = module.assets.path;
+const physicalAssets = modules.getActiveModuleAssets("x-demo");
 const files = module.files;</x-code>
 
         <h2>Resource inventory</h2>
@@ -104,16 +105,17 @@ const rows = dataset.tables[0].rows;</x-code>
         rows: []
     },
 
-    controller({config, resolver, loader, state}) {
+    controller({config, modules, resolver, loader, state}) {
         return {
             load() {
+                // Show virtual resource addressing alongside the pinned physical destination.
                 const module = config.modules["x-demo"];
                 const files = module.files;
                 const prefix = module.assets.path;
                 const result = resolver.resolve(state.resource);
 
                 state.configUrl = module.configUrl;
-                state.assetsUrl = module.assets.url;
+                state.assetsUrl = modules.getActiveModuleAssets("x-demo")?.url ?? "Unavailable";
                 state.assetsPath = prefix;
                 state.fileCount = files.length;
 

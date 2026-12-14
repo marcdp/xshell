@@ -59,7 +59,7 @@ module defaults    != global xshell.ui configuration
 module             != Area
 Page               != Navigation
 configuration      != runtime state
-configUrl          != assets.url
+configUrl          != physical asset destination
 package production != Service Worker package consumption
 ```
 
@@ -95,7 +95,7 @@ In particular:
   for the application index as the final authored layer. Preserve deployment resource strings and protect generated framework and repository
   metadata, the selected runtime entry point, and Identity Provider registration ownership;
 - keep the selected root module distinct from `config.app` and from the composed application;
-- keep the host-fixed effective `/_assets` namespace and `xshell.assets.basePath` semantics aligned with ADR-0001;
+- keep the generated `/_assets` namespace and effective `xshell.assets.basePath` aligned with ADR-0001 and ADR-0026;
 - derive virtual asset paths exclusively from the selected repository generation. Development directories use `<version>.dev` and immutable
   Production packages use `<version>.<canonical-generation-hash>` in any application environment. Production applications reject Development
   generations, including Profile selections and their dependencies;
@@ -130,7 +130,9 @@ In particular:
   Production generation names use the complete SHA-256 digest of canonical content as 64 lowercase hexadecimal characters. Development uses
   `<version>.dev`. Pack leaves legacy 16-character directories alone. Keep generation identity independent of physical artifact verification.
   Repository generation inventories own physical artifact locations, sizes and hashes. Module and framework indexes describe configuration and
-  canonical resources. Effective asset URLs and Production ZIP hashes come from the selected repository generation. All XShell-owned SHA-256 fields
+  canonical resources. Effective module and framework assets contain virtual addressing only. Bootstrap builds worker mappings directly from
+  selected generations and retains a minimal immutable snapshot for active Modules service inspection. Physical retrieval metadata and generated
+  mappings stay outside effective configuration. All XShell-owned SHA-256 fields
   use complete lowercase hexadecimal strings. Convert digest bytes to SRI only for native browser integrity APIs. Bootstrap and module inspection
   verify selected module indexes through native Fetch. The worker verifies ZIP network responses through Fetch and cached bytes through Web Crypto,
   then runs the existing ZIP checks. Worker package keys use deployment scope, physical URL and ZIP hash. ZIP mappings require the hash from initial

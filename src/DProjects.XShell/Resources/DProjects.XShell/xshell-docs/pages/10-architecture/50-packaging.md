@@ -281,8 +281,8 @@ endpoints, including Temp uploads and hosted filesystems.
 ## Authoring rules that remain valid
 
 Modules and the framework may be authored as `index.json` or `index.jsonc`. The host or Pack supplies the generated `files`, `hash`,
-`builtAt`, `configUrl`, and `assets.path` fields as applicable. Physical module indexes disallow `assets.url`, `assets.integrity`, `assets.hash`, and
-`assets.size`. Bootstrap generates the effective `assets.url` and the Production ZIP's `assets.hash` and `assets.size` from the repository inventory.
+`builtAt`, `configUrl`, and `assets.path` fields as applicable. Physical module indexes reserve the entire `assets` object for Bootstrap.
+Bootstrap uses the selected repository inventory for physical worker mappings and the pinned Modules service inspection snapshot.
 The owning module index carries its inventory at the root, including for XShell.
 
 See [Bootstrap](10-bootstrap.md), [Hosting](40-hosting.md), [Modules](30-modules.md), and [Service Worker](110-service-worker.md).

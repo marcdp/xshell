@@ -136,13 +136,10 @@ See [Artifact integrity](50-packaging.md#artifact-integrity) and [Hosting](40-ho
 For each selected generation, bootstrap adds effective metadata:
 
 - `configUrl`: the absolute selected module index URL;
-- `assets.url`: the physical directory from `baseUrl` for a Development directory or the repository-advertised ZIP URL for a Production package;
-- `assets.hash`: the Production ZIP's lowercase hexadecimal SHA-256 from the selected repository file entry;
-- `assets.size`: the Production ZIP's size in bytes from the same file entry;
 - `assets.path`: `/_assets/<id>/<version>.dev` for a Development directory or `/_assets/<id>/<version>.<hash>` for a Production package; and
 - `files`: inventory paths normalized into that generation-qualified virtual namespace.
 
-The framework Bootstrap enforces the host-fixed effective virtual base `/_assets`. The selected generation determines the virtual path for the
+The framework Bootstrap generates the fixed virtual base `/_assets` as `config.xshell.assets.basePath`. The selected generation determines the virtual path for the
 framework and each ordinary module in every application environment. Production applications reject Development generations throughout the
 root and Profile dependency graphs. Production paths use the full 64-character lowercase hexadecimal SHA-256 generation hash from the selected
 repository version entry. The published module index must carry the same hash. The framework checks the advertised paths against the
@@ -184,8 +181,9 @@ available from that repository. When the index supplies no nonblank string ID, B
 order, including unavailable repositories. Bootstrap reads ordered `tags` from the downloaded indexes and uses `[]` when an index is unavailable
 or its tags are missing or invalid. Host parameters replace the effective root module's `params` and are also exposed as `config.app.params`.
 
-After filling resolver rules, bootstrap generates one `xshell.serviceWorker.mappings` entry for the framework and one for every effective module.
+After filling resolver rules, Bootstrap builds a local registration batch with one `{ src, dst, hash? }` rule per selected generation.
 ZIP entries pair the physical `dst` URL with the ZIP's hexadecimal SHA-256 `hash` from the selected repository inventory. Directory entries omit `hash`.
+Bootstrap retains only the selected URLs, ZIP digests and sizes for active inspection through the Modules service.
 Bootstrap preflights the worker advertised by the framework already pinned in the root graph. It verifies the published Production worker with
 Fetch integrity and checks the response length, then registers `<app.basePath>/sw.js?src=…&hash=…`. Development uses only `src`.
 Bootstrap checks the controlling worker's installed registration and scope. Production can reuse an authorized worker whose declared artifact

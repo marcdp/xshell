@@ -114,9 +114,7 @@ function assertCatalog(output, ids) {
             for (const file of entry.files) {
                 assert.deepEqual(file, fileMetadata(file.path, readFileSync(join(dirname(manifestPath), file.path.slice(1)))));
             }
-            assert.equal(owner.assets?.url, undefined);
-            assert.equal(owner.assets?.integrity, undefined);
-            assert.equal(owner.assets?.hash, undefined);
+            assert.equal(owner.assets, undefined);
             assert.deepEqual(Object.entries(entry.dependencies), Object.entries(owner.dependencies ?? {}));
         }
     }
@@ -191,11 +189,8 @@ function assertPackage(path, id, version = "1.0.0") {
     const hash = contentHash(archive);
     assert.equal(publishedOwner.hash, hash);
     assert.equal(basename(directory), version + "." + hash);
-    assert.deepEqual(publishedOwner.assets, canonicalOwner.assets);
-    assert.equal(publishedOwner.assets?.url, undefined);
-    assert.equal(publishedOwner.assets?.integrity, undefined);
-    assert.equal(publishedOwner.assets?.hash, undefined);
-    if (id !== "xshell") assert.equal(publishedOwner.assets, undefined);
+    assert.equal(publishedOwner.assets, undefined);
+    assert.equal(canonicalOwner.assets, undefined);
     assert.equal(canonicalOwner.hash, "");
     assert.equal(canonicalOwner.builtAt, undefined);
     assert.match(publishedOwner.builtAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
@@ -428,7 +423,7 @@ test("the repository packs only immediate sources and reports them in module id 
     const framework = join(source, "xshell");
     const dependencies = { missing: "module:missing:latest" };
     mkdirSync(framework, { recursive: true });
-    writeFileSync(join(framework, "index.json"), JSON.stringify({ type: "module", id: "xshell", version: "2.3.4", dependencies, assets: { basePath: "app:/_assets" } }));
+    writeFileSync(join(framework, "index.json"), JSON.stringify({ type: "module", id: "xshell", version: "2.3.4", dependencies }));
     writeFileSync(join(framework, "xshell.js"), "export default {};");
     module(join(source, "z-first"), "first");
     module(join(source, "a-last"), "last");
@@ -446,7 +441,7 @@ test("the repository packs only immediate sources and reports them in module id 
     const { published, archive } = assertPackage(paths[2], "xshell", "2.3.4");
     assert.deepEqual([...archive.keys()], ["index.json", "xshell.js"]);
     assert.deepEqual(published.dependencies, dependencies);
-    assert.equal(published.assets.basePath, "app:/_assets");
+    assert.equal(published.assets, undefined);
     assert.equal(published.modules, undefined);
 });
 

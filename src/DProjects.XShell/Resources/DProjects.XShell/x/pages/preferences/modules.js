@@ -42,6 +42,7 @@ export default {
                             </div>
                             <span style="text-align:right">
                                 <x-file-size x-if="repository.size != null" x-prop:value="repository.size"></x-file-size>
+                                <span x-else>—</span>
                             </span>
                             <x-anchor class="plain" x-attr:href="repository.url" target="_blank" style="text-align:right"
                                 tooltip="Open repository index in a new tab" x-on:keydown.enter="keepIndexActivation" x-on:dblclick="keepIndexActivation">
@@ -84,6 +85,7 @@ export default {
                             </span>
                             <span style="text-align:right">
                                 <x-file-size x-if="module.size != null" x-prop:value="module.size"></x-file-size>
+                                <span x-else>—</span>
                             </span>
                             <span style="text-align:right; gap:1em;">
                                 <x-button class="round light small" x-if="module.removable" x-attr:tooltip="module.required ? 'Remove explicit selection' : 'Uninstall module'"                                    icon="x-close" x-attr:data-id="module.id" x-attr:disabled="state.busy" x-on:click="uninstall"></x-button>
@@ -180,7 +182,7 @@ export default {
                     if (state.safeMode) statuses.push(active ? "Active" : "Inactive");
                     // Prefer the selected ZIP size and fall back to the complete resource inventory.
                     const definition = isFramework ? framework : config.modules?.[id];
-                    const size = active ? definition?.assets?.size ?? this.sumFileSizes(files ?? definition?.files) : null;
+                    const size = active ? modules.getActiveModuleAssets(id)?.size ?? this.sumFileSizes(files ?? definition?.files) : null;
                     return { id, version, selectedVersion, label, statuses, active, tags, required: requiredByApplication,
                         removable: explicit, icon: icon || "x-module", configUrl, size, repository: definition?.repositoryId ?? "" };
                 }).sort((a, b) => a.id.localeCompare(b.id));

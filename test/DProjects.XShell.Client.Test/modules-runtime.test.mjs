@@ -25,7 +25,7 @@ function freeze(value) {
 function moduleDefinition(id, overrides = {}) {
     return {
         label: `${id} module`,
-        assets: { path: `/_assets/${id}`, url: `https://example.test/${id}/` },
+        assets: { path: `/_assets/${id}` },
         files: [],
         ...overrides
     };
@@ -503,6 +503,7 @@ test("module registry is a frozen metadata snapshot of the runtime modules", asy
     assert.throws(() => registry[0].tags.push("other"), TypeError);
     assert.deepEqual(config.modules.orders.tags, ["commerce", "orders"]);
     assert.equal(Object.isFrozen(registry[0].assets), true);
+    assert.deepEqual(registry[0].assets, { path: runtimeModule.path });
     assert.equal(Object.isFrozen(registry[0].files), true);
     assert.equal(Object.isFrozen(registry[0].files[0]), true);
     assert.equal(Object.isFrozen(registry[0].files[0].resource), true);
@@ -519,7 +520,7 @@ test("module registry is a frozen metadata snapshot of the runtime modules", asy
 test("runtime module path uses its effective assets.path", async () => {
     const config = freeze({
         xshell: { assets: { basePath: "/_assets" } },
-        modules: { orders: moduleDefinition("orders", { assets: { path: "/runtime/orders", url: "https://example.test/orders/" } }) }
+        modules: { orders: moduleDefinition("orders", { assets: { path: "/runtime/orders" } }) }
     });
     const modules = createModules(config);
 

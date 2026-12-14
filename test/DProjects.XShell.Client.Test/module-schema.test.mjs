@@ -32,7 +32,7 @@ const moduleDefinition = () => ({
     copyright: "",
     icon: "",
     configUrl: "https://example.test/test/index.jsonc",
-    assets: { path: "/_assets/test", url: "https://example.test/test/" },
+    assets: { path: "/_assets/test" },
     files: [{ path: "/_assets/test/pages/index.js", size: 123, hash: "test-hash" }],
     defaults: {
         page: { renderEngine: "x", stateEngine: "proxy" },
@@ -55,7 +55,7 @@ function configuration(module) {
         modules: { test: module },
         xshell: {
             version: "1.0.0",
-            assets: { basePath: "/_assets", path: "/_assets/xshell", url: "https://example.test/xshell/" },
+            assets: { basePath: "/_assets", path: "/_assets/xshell" },
             services: {
                 areas: { contract: "areas", implementation: "/services/areas.js", lifetime: "singleton", options: { default: null, definitions: {} } },
                 navigation: { contract: "navigation", implementation: "/services/navigation.js", lifetime: "singleton", options: { mode: "path" } }
@@ -63,12 +63,6 @@ function configuration(module) {
             resolver: {},
             ui: { layouts: {}, components: {} },
             configUrl: "https://example.test/xshell/index.json",
-            serviceWorker: { mappings: [
-                { src: "https://example.test/_assets/xshell", dst: "https://example.test/xshell/", version: "1.0.0", name: "xshell",
-                    exceptions: ["https://example.test/xshell/index.json"] },
-                { src: "https://example.test/_assets/test", dst: "https://example.test/test/", version: "1.0.0", name: "test",
-                    exceptions: ["https://example.test/test/index.jsonc"] }
-            ] },
             files: [{ path: "/_assets/xshell/xshell.js", size: 456, hash: "xshell-hash" }]
         }
     };
@@ -84,18 +78,15 @@ test("effective configuration rejects descriptor package metadata at both owners
     assert.equal(validator.validate(config).valid, true);
 });
 
-test("effective configuration validates optional ZIP integrity for modules and the framework", () => {
+test("effective configuration rejects physical addressing on both asset objects", () => {
     const config = configuration(moduleDefinition());
-    const hash = "a".repeat(64);
+    assert.equal(validator.validate(config).valid, true);
     for (const assets of [config.xshell.assets, config.modules.test.assets]) {
-        assets.hash = hash;
-        const valid = validator.validate(config);
-        assert.equal(valid.valid, true, JSON.stringify(valid.errors));
-        for (const invalid of ["sha256-AA==", "A".repeat(64), "", null]) {
-            assets.hash = invalid;
-            assert.equal(validator.validate(config).valid, false, JSON.stringify(invalid));
+        for (const [key, value] of Object.entries({ url: "https://example.test/module.zip", hash: "a".repeat(64), size: 123 })) {
+            assets[key] = value;
+            assert.equal(validator.validate(config).valid, false, key);
+            delete assets[key];
         }
-        delete assets.hash;
     }
 });
 
@@ -470,34 +461,10 @@ test("effective schema requires XShell files", () => {
     assert.equal(validator.validate(config).valid, false);
 });
 
-test("effective schema requires generated serviceWorker mappings and validates their retained metadata", () => {
+test("effective schema excludes Service Worker configuration", () => {
     const config = configuration(moduleDefinition());
-    delete config.xshell.serviceWorker;
-    assert.equal(validator.validate(config).valid, false);
-
-    config.xshell.serviceWorker = { mappings: [{}] };
-    assert.equal(validator.validate(config).valid, false);
-
-    config.xshell.serviceWorker = configuration(moduleDefinition()).xshell.serviceWorker;
-    config.xshell.serviceWorker.mappings[0].exceptions = [123];
-    assert.equal(validator.validate(config).valid, false);
-
-    config.xshell.serviceWorker = configuration(moduleDefinition()).xshell.serviceWorker;
-    config.xshell.serviceWorker.mappings[0].unexpected = true;
-    assert.equal(validator.validate(config).valid, false);
-
-    config.xshell.serviceWorker = configuration(moduleDefinition()).xshell.serviceWorker;
-    assert.equal(validator.validate(config).valid, true, JSON.stringify(validator.validate(config).errors));
-
-    // Expanded directories omit integrity, while ZIP destinations require the complete digest.
-    const mapping = config.xshell.serviceWorker.mappings[0];
-    mapping.hash = "0".repeat(64);
-    assert.equal(validator.validate(config).valid, false);
-    mapping.dst = "https://cdn.test/module.ZIP";
     assert.equal(validator.validate(config).valid, true);
-    mapping.hash = "sha256-AA==";
-    assert.equal(validator.validate(config).valid, false);
-    delete mapping.hash;
+    config.xshell.serviceWorker = { mappings: [] };
     assert.equal(validator.validate(config).valid, false);
 });
 
@@ -506,15 +473,13 @@ test("effective schema requires complete nested module and XShell assets objects
     delete module.assets.path;
     assert.equal(validator.validate(configuration(module)).valid, false);
     module.assets.path = "/_assets/test";
-    delete module.assets.url;
-    assert.equal(validator.validate(configuration(module)).valid, false);
+    assert.equal(validator.validate(configuration(module)).valid, true);
 
     const config = configuration(moduleDefinition());
     delete config.xshell.assets.path;
     assert.equal(validator.validate(config).valid, false);
     config.xshell.assets.path = "/_assets/xshell";
-    delete config.xshell.assets.url;
-    assert.equal(validator.validate(config).valid, false);
+    assert.equal(validator.validate(config).valid, true);
 });
 
 test("effective schema rejects obsolete flat asset fields", () => {

@@ -56,15 +56,14 @@ The effective module definition includes generated location and inventory metada
   "version": "1.2.3",
   "configUrl": "https://repo.example/orders/1.2.3.dev/index.json",
   "assets": {
-    "url": "https://repo.example/orders/1.2.3.dev/",
     "path": "/_assets/orders/1.2.3.dev"
   },
   "files": []
 }
 ```
 
-`configUrl` identifies the selected descriptor. `assets.url` identifies the physical resource container. `assets.path` identifies the virtual,
-generation-qualified application namespace. They are not interchangeable.
+`configUrl` identifies the selected descriptor and `assets.path` identifies its virtual, generation-qualified application namespace.
+Use `modules.getActiveModuleAssets(id)` to inspect the directory or ZIP selected at startup.
 
 Optional module `tags` are authored classification identifiers retained through normalization and merging at `config.modules[id].tags`. They are
 not dependencies or public contracts, and they are not inherited by the module's resources.

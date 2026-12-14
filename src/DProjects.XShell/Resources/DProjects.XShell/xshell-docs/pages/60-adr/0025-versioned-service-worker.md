@@ -30,6 +30,8 @@ A Development worker must have the exact expected registration URL. When reusing
 Replacements use the browser's waiting lifecycle and first activation claims clients. Worker updates leave pending Profile selections intact.
 On restart the browser loads the installed classic scripts and the framework reopens the same scope-specific mapping store and verified ZIP cache.
 
+[ADR-0026](0026-virtual-runtime-asset-addressing.md) records how Bootstrap derives the local mapping batch and exposes active asset inspection.
+
 ## Consequences
 
 Static sites prepare the allowlist when deploying the trusted repositories. A production repository must keep older generations reachable

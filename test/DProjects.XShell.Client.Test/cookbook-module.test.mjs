@@ -10,9 +10,24 @@ import JsonValidator from '../../src/DProjects.XShell/Resources/DProjects.XShell
 import componentSchema from '../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/component.schema.json' with { type: 'json' };
 import contractSchema from '../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json' with { type: 'json' };
 import { normalizeConfiguration } from './helpers/module-index-composition.mjs';
+import ModuleResourcesPage from '../../src/DProjects.XShell/Resources/DProjects.XShell/x-demo/pages/06-modules/03-resources.js';
 
 const root = fileURLToPath(new URL('../../src/DProjects.XShell/Resources/DProjects.XShell/x-demo/', import.meta.url));
 const config = JSON.parse(readFileSync(path.join(root, 'index.jsonc'), 'utf8').replace(/^\s*\/\/[^\r\n]*/gm, ''));
+
+test('Cookbook module resources distinguish virtual paths from the inspected physical destination', () => {
+    const assetsPath = '/_assets/x-demo/0.9.0.dev';
+    const state = structuredClone(ModuleResourcesPage.state);
+    const definition = { assets: { path: assetsPath }, configUrl: 'https://repo.test/x-demo/index.json', files: [] };
+    const controller = ModuleResourcesPage.controller({ state, config: { modules: { 'x-demo': definition } },
+        resolver: { resolve: () => ({ url: assetsPath + '/datasets/statuses.json' }) }, modules: {
+            getActiveModuleAssets(id) { assert.equal(id, 'x-demo'); return { url: 'https://repo.test/x-demo/' }; }
+        } });
+    controller.load();
+    assert.equal(state.assetsPath, assetsPath);
+    assert.equal(state.assetsUrl, 'https://repo.test/x-demo/');
+    assert.equal(state.configUrl, definition.configUrl);
+});
 
 function assertValidComponent(implementation) {
     // Validate the complete definition with its inline contract.

@@ -12,7 +12,9 @@ Framework and module resources can originate from different directories or URLs.
 
 ## Current implementation
 
-The checked-in XShell configuration authors `xshell.assets.basePath` as `app:/_assets`. The versioned framework Bootstrap initializes the effective
+[ADR-0026](0026-virtual-runtime-asset-addressing.md) supersedes the authored setting described below. Bootstrap now generates the same fixed namespace.
+
+The original checked-in XShell configuration authored `xshell.assets.basePath` as `app:/_assets`. The versioned framework Bootstrap initializes the effective
 base explicitly as `/_assets`, then derives paths such as `/_assets/xshell/0.9.0.dev` and `/_assets/<module-id>/<generation>`. It sends corresponding
 rules to the service worker. Dynamic selection of another virtual base is not currently implemented by the host.
 

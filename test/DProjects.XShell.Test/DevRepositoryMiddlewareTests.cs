@@ -318,7 +318,6 @@ namespace DProjects.XShell.Test {
                 { "type": "module", "id": "xshell", "version": "0.9.0",
                     "label": "XShell", "description": "Core runtime.", "tags": ["framework", "runtime"], "icon": "x-xshell",
                     "package": { "publish": ["/bootstrap.js"] },
-                    "assets": { "basePath": "app:/_assets" },
                     "resolver": { "esm": { "xshell": { "src": "/xshell.js" } } },
                     "services": { "temp": { "implementation": "/services/temp.js" } },
                     "ui": { "components": {} },
@@ -340,7 +339,7 @@ namespace DProjects.XShell.Test {
             Assert.False(framework.TryGetProperty("xshell", out _));
             Assert.False(framework.TryGetProperty("hash", out _));
             Assert.False(framework.TryGetProperty("builtAt", out _));
-            Assert.Equal("app:/_assets", framework.GetProperty("assets").GetProperty("basePath").GetString());
+            Assert.False(framework.TryGetProperty("assets", out _));
             Assert.Equal("/xshell.js", framework.GetProperty("resolver").GetProperty("esm").GetProperty("xshell").GetProperty("src").GetString());
             Assert.Equal("/services/temp.js", framework.GetProperty("services").GetProperty("temp").GetProperty("implementation").GetString());
             Assert.Equal(JsonValueKind.Object, framework.GetProperty("ui").GetProperty("components").ValueKind);

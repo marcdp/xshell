@@ -89,13 +89,14 @@ namespace DProjects.XShell.Services.Modules {
             if (root.ContainsKey("configUrl") || root.ContainsKey("repositoryId")) {
                 throw new InvalidOperationException($"Module index '{indexPath}' cannot define repository-derived configuration.");
             }
+            ValidateGeneratedFields(root);
             var isFramework = id == "xshell";
             if (isFramework) {
                 if (root.ContainsKey("xshell")) {
                     throw new InvalidOperationException($"Framework index '{indexPath}' cannot contain an inner xshell property. Move the framework configuration to the root and repack.");
                 }
             } else {
-                var misplaced = root.FirstOrDefault(item => item.Key is "resolver" or "services" or "ui" or "serviceWorker").Key;
+                var misplaced = root.FirstOrDefault(item => item.Key is "resolver" or "services" or "ui").Key;
                 if (misplaced != null) {
                     throw new InvalidOperationException($"Module index '{indexPath}' cannot define root-level {misplaced}. Use the xshell contribution object.");
                 }
@@ -106,24 +107,18 @@ namespace DProjects.XShell.Services.Modules {
                         "repositoryId" or "modules" or "app")) {
                         throw new InvalidOperationException($"Module index '{indexPath}' xshell contribution cannot define framework-owned metadata.");
                     }
-                    ValidateAssets(shared, allowBasePath: false);
+                    ValidateGeneratedFields(shared);
                 }
             }
-            ValidateAssets(root, allowBasePath: isFramework);
             return id;
 
-            void ValidateAssets(JsonObject definition, bool allowBasePath) {
-                // Physical metadata belongs to the repository and the virtual base belongs to the framework.
+            void ValidateGeneratedFields(JsonObject definition) {
+                // Asset addressing and worker mappings belong to Bootstrap.
                 foreach (var key in new[] { "assetsUrl", "assetsPath", "assetsBasePath" }) {
                     if (definition.ContainsKey(key)) throw new InvalidOperationException($"Module index '{indexPath}' uses obsolete {key}.");
                 }
-                if (!definition.ContainsKey("assets")) return;
-                if (definition["assets"] is not JsonObject assets) throw new InvalidOperationException($"Module index '{indexPath}' assets must be an object.");
-                foreach (var key in new[] { "url", "hash", "size", "integrity", "path" }) {
-                    if (assets.ContainsKey(key)) throw new InvalidOperationException($"Module index '{indexPath}' cannot define assets.{key}; it is repository-derived or generated.");
-                }
-                if (assets.ContainsKey("basePath") && !allowBasePath) {
-                    throw new InvalidOperationException($"Module index '{indexPath}' cannot define assets.basePath outside the framework configuration.");
+                foreach (var key in new[] { "assets", "serviceWorker" }) {
+                    if (definition.ContainsKey(key)) throw new InvalidOperationException($"Module index '{indexPath}' cannot define {key}; it is owned by Bootstrap.");
                 }
             }
         }

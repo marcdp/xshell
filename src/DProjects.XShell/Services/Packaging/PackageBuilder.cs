@@ -53,7 +53,6 @@ namespace DProjects.XShell.Services.Packaging {
             var stagedDescriptor = Path.Combine(workPath, ModuleIndexFileNames.Json);
             var owner = (JsonObject)Canonicalize(module.Configuration, module.Configuration["dependencies"] as JsonObject)!;
             owner.Remove("builtAt");
-            if (owner["assets"] is JsonObject { Count: 0 }) owner.Remove("assets");
             owner.Remove("files");
             owner["hash"] = "";
             await File.WriteAllTextAsync(stagedDescriptor, owner.ToJsonString(JsonOptions), cancellationToken);

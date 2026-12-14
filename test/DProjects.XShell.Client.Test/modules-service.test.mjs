@@ -102,6 +102,21 @@ test("Modules prepares and persists the highest stable version in configured pre
     assert.deepEqual(Object.keys(config.modules), ["orders"]);
 });
 
+test("Modules exposes immutable active physical metadata without repository requests", t => {
+    const fetch = t.mock.method(globalThis, "fetch", () => assert.fail("Active inspection must use the startup snapshot"));
+    const config = { app: { id: "orders", basePath: "/app", baseUrl, repositories: [] } };
+    const zip = Object.freeze({ url: "https://cdn.test/orders/module.zip", hash: "a".repeat(64), size: 125 });
+    const directory = Object.freeze({ url: "https://example.test/xshell/1.0.0.dev/" });
+    const moduleSelection = createModuleSelection(config, "default", new Map([["xshell", directory], ["orders", zip]]));
+    const modules = new Modules({ config, moduleSelection });
+    assert.equal(modules.getActiveModuleAssets("orders"), zip);
+    assert.equal(modules.getActiveModuleAssets("xshell"), directory);
+    assert.equal(modules.getActiveModuleAssets("inactive"), null);
+    assert.equal(new Modules({ config }).getActiveModuleAssets("orders"), null);
+    assert.throws(() => { modules.getActiveModuleAssets("orders").size = 1; }, TypeError);
+    assert.equal(fetch.mock.callCount(), 0);
+});
+
 test("Modules requires fresh confirmation when the generation directory or manifest digest changes", async t => {
     const saved = useSelection(t);
     const repository = { id: "packages", url: "https://packages.test/index.json" };
@@ -328,7 +343,7 @@ function createServices(options, moduleSelection = null) {
     const resolver = { resolve() { return { definition: { moduleId: "xshell" } }; } };
     const config = {
         app: { baseUrl: "https://example.test/" },
-        modules: { orders: { label: "Orders", assets: { path: "/_assets/orders", url: "https://example.test/orders/" }, files: [] } },
+        modules: { orders: { label: "Orders", assets: { path: "/_assets/orders" }, files: [] } },
         xshell: {
             files: [{ path: "/services/modules.js", size: 1 }],
             services: { modules: { contract: "modules", implementation: "/services/modules.js", lifetime: "singleton", ...(options === undefined ? {} : { options }) } }

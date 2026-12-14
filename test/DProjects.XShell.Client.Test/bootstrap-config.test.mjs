@@ -93,7 +93,7 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
         default: { implementation: "/providers/temp-http.js", options: { url: basePath + "/api/temp" } }
     } } } } };
     const applicationIndex = { type: "application", root, environment, repositories, params, xshell };
-    let config, imported, delegated, errorPage, notice;
+    let config, imported, delegated, errorPage, notice, moduleSelection;
     const phases = [];
     const listeners = [];
     const appScope = origin + basePath + "/";
@@ -203,12 +203,16 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
         },
         async importXShell(url) {
             imported = url;
-            return { profileStartupVersion: runtimeVersion, default: class { async init(value, timings, startupContext) { await initialize(value, startupContext); config = value; } } };
+            return { profileStartupVersion: runtimeVersion, default: class { async init(value, timings, startupContext) {
+                await initialize(value, startupContext);
+                config = value;
+                moduleSelection = startupContext.moduleSelection;
+            } } };
         }
     });
     await new vm.Script(bootstrapSource, { filename: bootstrapPath.pathname }).runInContext(context);
     for (const listener of listeners) listener();
-    return { calls, requests, errors, warnings, worker, config, imported, delegated, phases, errorPage, notice };
+    return { calls, requests, errors, warnings, worker, config, imported, delegated, phases, errorPage, notice, moduleSelection };
 }
 
 test("the Bootstrap URL anchors the application index and all repository URL forms", async () => {
@@ -494,7 +498,7 @@ test("framework Bootstrap checks advertised paths and inventory digests before w
     }
 });
 
-test("the framework derives the ZIP hash and size from the catalog and rejects authored ZIP metadata", async () => {
+test("active ZIP inspection remains pinned to the original catalog selection", async () => {
     for (const id of ["app", "xshell"]) {
         const docs = application();
         const version = id === "xshell" ? "0.9.0" : "1.0.0";
@@ -502,16 +506,24 @@ test("the framework derives the ZIP hash and size from the catalog and rejects a
         const zip = selected.files.find(file => file.path === "/module.zip");
         zip.hash = rawHash(manifestIntegrity);
         zip.size = 1234;
-        const { config, errors } = await start(docs);
+        const { config, errors, moduleSelection, worker, calls } = await start(docs);
         assert.deepEqual(errors, []);
         const effective = id === "xshell" ? config.xshell : config.modules.app;
-        assert.equal(effective.assets.hash, rawHash(manifestIntegrity));
-        assert.equal(effective.assets.size, 1234);
+        assert.deepEqual(Object.keys(effective.assets), id === "xshell" ? ["basePath", "path"] : ["path"]);
+        const assets = moduleSelection.getActiveModuleAssets(id);
+        assert.deepEqual(plain(assets), { url: new URL("module.zip", manifestHref(id, version)).href, hash: rawHash(manifestIntegrity), size: 1234 });
+        assert.ok(Object.isFrozen(assets));
+        assert.equal(moduleSelection.getActiveModuleAssets("inactive"), null);
+        assert.equal(worker.message.payload.rules.find(rule => rule.dst === assets.url).hash, assets.hash);
+        const requests = calls.length;
+        zip.size = 9999;
+        assert.equal(moduleSelection.getActiveModuleAssets(id).size, 1234);
+        assert.equal(calls.length, requests);
         const manifest = docs.get(manifestHref(id, version));
         (manifest.assets ??= {}).size = 456;
         const authoredSize = await start(docs);
-        assert.match(authoredSize.errors[0]?.message, /Module index must not define assets\.size/);
-        delete manifest.assets.size;
+        assert.match(authoredSize.errors[0]?.message, /Module index must not define assets/);
+        delete manifest.assets;
         (manifest.package ??= { publish: [] }).publish.push("/module.zip");
         const rejected = await start(docs);
         assert.match(rejected.errors[0]?.message, /Published artifacts do not match the module index declaration/);
@@ -860,7 +872,7 @@ test("repository priority wins when an earlier repository satisfies a requested 
     // The Repositories section keeps unavailable and duplicate entries in their configured positions.
     t.mock.method(globalThis, "fetch", async url => docs.has(url) ? Response.json(docs.get(url)) : new Response(null, {status: 404}));
     const state = {};
-    modulesPage.controller({ state, config: first.config, modules: { registry: [] } }).load();
+    modulesPage.controller({ state, config: first.config, modules: { registry: [], ...first.moduleSelection } }).load();
     assert.deepEqual(plain(state.repositories), [
         { id: unavailable, position: 0, url: unavailable, label: unavailable, description: "", tags: [], size: null },
         { id: "primary", position: 1, url: repositoryUrl, label: "Primary modules", description: "Preferred repository.", tags: metadata.tags, size: null },
@@ -876,7 +888,7 @@ test("repository priority wins when an earlier repository satisfies a requested 
     // The Installed modules rows display the selected repositories for both the application and the framework.
     const installedState = {};
     const registry = [{ id: "app", version: later.config.modules.app.version }];
-    modulesPage.controller({ state: installedState, config: later.config, modules: { registry } }).load();
+    modulesPage.controller({ state: installedState, config: later.config, modules: { registry, ...later.moduleSelection } }).load();
     assert.deepEqual(installedState.modules.map(({id, repository}) => [id, repository]), [["app", fallbackUrl], ["xshell", "primary"]]);
 });
 
@@ -1002,11 +1014,12 @@ test("bootstrap composes user entries in selection order with exact versions and
         const path = assetPath(id, "1.0.0");
         assert.equal(config.modules[id].assets.path, path);
         assert.equal(config.xshell.resolver.page[`${id}:/{path}.js`].src, path + "/{path}.js");
-        const mapping = worker.message.payload.rules.find(rule => rule.name === id);
+        const mapping = worker.message.payload.rules.find(rule => rule.src.endsWith(path));
         assert.equal(mapping.src, origin + "/app" + path);
         assert.equal(mapping.hash, rawHash(zipIntegrity));
     }
-    assert.deepEqual(worker.message.payload.rules.map(rule => rule.name), ["xshell", ...Object.keys(config.modules)]);
+    assert.deepEqual(worker.message.payload.rules.map(rule => rule.src), [config.xshell, ...Object.values(config.modules)]
+        .map(definition => origin + "/app" + definition.assets.path));
     assert.deepEqual(selectionAt(storage), { modules: pending });
     assert.ok(Object.isFrozen(config.app.installedModules) && Object.isFrozen(config.app.requiredModules));
 });
@@ -1198,18 +1211,16 @@ test("immutable generations use identical virtual paths and mappings in both app
         assert.deepEqual(worker.registration, [registration.href, { scope: origin + basePath + "/", type: "classic", updateViaCache: "none" }]);
         const rules = [
             { src: origin + basePath + "/_assets/xshell/0.9.0." + generationHash("xshell", "0.9.0"), dst: new URL("module.zip", frameworkUrl).href,
-                hash: rawHash(zipIntegrity), version: "0.9.0", name: "xshell", exceptions: [frameworkUrl] },
+                hash: rawHash(zipIntegrity) },
             { src: origin + basePath + "/_assets/app/1.0.0." + generationHash("app", "1.0.0"), dst: new URL("module.zip", rootUrl).href,
-                hash: rawHash(zipIntegrity), version: "1.0.0", name: "app", exceptions: [rootUrl] }
+                hash: rawHash(zipIntegrity) }
         ];
         assert.deepEqual(worker.message, { type: "registerMappings", mappingVersion: 2, payload: { rules } });
-        assert.deepEqual(plain(config.xshell.serviceWorker.mappings), rules);
+        assert.equal(Object.hasOwn(config.xshell, "serviceWorker"), false);
         assert.equal(config.xshell.hash, generationHash("xshell", "0.9.0"));
         assert.equal(config.modules.app.hash, generationHash("app", "1.0.0"));
-        assert.equal(config.modules.app.assets.url, new URL("module.zip", rootUrl).href);
-        assert.equal(config.modules.app.assets.hash, rawHash(zipIntegrity));
-        assert.equal(config.xshell.assets.hash, rawHash(zipIntegrity));
-        assert.equal(config.xshell.assets.basePath, "/_assets");
+        assert.deepEqual(plain(config.modules.app.assets), { path: assetPath("app", "1.0.0") });
+        assert.deepEqual(plain(config.xshell.assets), { basePath: "/_assets", path: assetPath("xshell", "0.9.0") });
         const development = await start(docs, { basePath, environment: "Development" });
         assert.deepEqual(development.errors, []);
         assert.equal(development.config.app.environment, "Development");
@@ -1222,17 +1233,17 @@ test("immutable generations use identical virtual paths and mappings in both app
 
 test("Development directories keep .dev paths and hash-free mappings", async () => {
     const docs = application({ hash: "dev" }, { xshell: { "0.9.0": { ...framework(), hash: "dev" } } });
-    const { config, worker, imported, errors } = await start(docs);
+    const { config, worker, imported, errors, moduleSelection } = await start(docs);
     assert.deepEqual(errors, []);
     assert.equal(config.app.environment, "Development");
     assert.equal(config.xshell.assets.path, "/_assets/xshell/0.9.0.dev");
     assert.equal(config.modules.app.assets.path, "/_assets/app/1.0.0.dev");
     assert.equal(imported, origin + "/app/_assets/xshell/0.9.0.dev/xshell.js");
     for (const [id, version] of [["xshell", "0.9.0"], ["app", "1.0.0"]]) {
-        const mapping = worker.message.payload.rules.find(rule => rule.name === id);
-        assert.equal(mapping.src, origin + "/app" + assetPath(id, version, "dev"));
-        assert.equal(mapping.dst, new URL(`${id}/${version}.dev/`, repositoryUrl).href);
-        assert.equal(Object.hasOwn(mapping, "hash"), false);
+        const src = origin + "/app" + assetPath(id, version, "dev");
+        const dst = new URL(`${id}/${version}.dev/`, repositoryUrl).href;
+        assert.deepEqual(worker.message.payload.rules.find(rule => rule.src === src), { src, dst });
+        assert.deepEqual(plain(moduleSelection.getActiveModuleAssets(id)), { url: dst });
     }
 });
 
@@ -1258,7 +1269,7 @@ test("Development assigns distinct mappings to two immutable generations of the 
     for (const hash of ["a".repeat(64), "b".repeat(64)]) {
         const { config, worker, errors } = await start(application({ hash }));
         assert.deepEqual(errors, []);
-        const mapping = worker.message.payload.rules.find(rule => rule.name === "app");
+        const mapping = worker.message.payload.rules.find(rule => rule.src.endsWith(assetPath("app", "1.0.0", hash)));
         assert.equal(mapping.src, origin + "/app" + assetPath("app", "1.0.0", hash));
         assert.equal(mapping.dst, new URL("module.zip", manifestHref("app", "1.0.0", repositoryUrl, hash)).href);
         assert.equal(mapping.hash, rawHash(zipIntegrity));
@@ -1273,9 +1284,9 @@ test("application contributions cannot redefine the selected framework or genera
         [{ app: {} }, /xshell\.app/], [{ modules: {} }, /xshell\.modules/], [{ label: "host" }, /xshell\.label/], [{ type: "module" }, /xshell\.type/],
         [{ version: "2.0.0" }, /xshell\.version/], [{ hash: "host" }, /xshell\.hash/], [{ files: [] }, /xshell\.files/],
         [{ repositoryId: "host" }, /xshell\.repositoryId/], [{ configUrl: "/other/index.json" }, /xshell\.configUrl/],
-        [{ assets: { url: "https://override.test/other.zip" } }, /xshell\.assets\.url/], [{ assets: null }, /xshell\.assets must be an object/],
-        [{ assets: { path: "/replaced" } }, /xshell\.assets\.path/], [{ assets: { hash: rawHash(manifestIntegrity) } }, /xshell\.assets\.hash/],
-        [{ assets: { basePath: "/replaced" } }, /xshell\.assets\.basePath/], [{ serviceWorker: { mappings: [] } }, /xshell\.serviceWorker\.mappings/],
+        [{ assets: { url: "https://override.test/other.zip" } }, /xshell\.assets/], [{ assets: null }, /xshell\.assets/],
+        [{ assets: { path: "/replaced" } }, /xshell\.assets/], [{ assets: { hash: rawHash(manifestIntegrity) } }, /xshell\.assets/],
+        [{ assets: { basePath: "/replaced" } }, /xshell\.assets/], [{ serviceWorker: { mappings: [] } }, /xshell\.serviceWorker/],
         [{ resolver: { esm: { xshell: { src: "/unverified.js" } } } }, /xshell\.resolver\.esm\.xshell/],
         [{ resolver: { esm: null } }, /xshell\.resolver\.esm must be an object/],
         [{ resolver: { contract: { navigation: { src: "/outside.json" } } } }, /Duplicate contract 'navigation'/]
@@ -1360,7 +1371,7 @@ test("bootstrap rejects conflicting module index identities and legacy wrappers"
         [{ id: undefined }, /identity or version/], [{ id: "another" }, /identity or version/],
         [{ modules: {} }, /root-level definition/], [{ app: {} }, /root-level definition/],
         [{ xshell: { label: "Override" } }, /framework-owned metadata/],
-        ...["resolver", "services", "ui", "serviceWorker"].map(key => [{ [key]: {} }, new RegExp(`root-level ${key}`)])
+        ...["resolver", "services", "ui"].map(key => [{ [key]: {} }, new RegExp(`root-level ${key}`)])
     ]) {
         const docs = application();
         Object.assign(docs.get(url), invalid);
@@ -1376,7 +1387,8 @@ test("the selected framework index rejects obsolete layout, mismatched identitie
         [{ xshell: {} }, /Move the framework configuration to the root and repack/],
         [{ id: "another" }, /identity or version/],
         [{ version: "0.9.1" }, /identity or version/],
-        ...["url", "path", "hash", "integrity"].map(key => [{ assets: { [key]: "physical" } }, new RegExp(`must not define assets\.${key}`)])
+        [{ assets: {} }, /must not define assets/], [{ serviceWorker: {} }, /must not define serviceWorker/],
+        ...["url", "path", "hash", "integrity", "basePath"].map(key => [{ assets: { [key]: "physical" } }, /must not define assets/])
     ];
     for (const [invalid, diagnostic] of cases) {
         const docs = application();
@@ -1434,7 +1446,7 @@ test("bootstrap enforces integrity structure and keeps Development free of publi
         const manifests = application();
         manifests.get(rootUrl).assets = { [key]: "obsolete" };
         const badManifest = await start(manifests);
-        assert.match(badManifest.errors[0]?.message, new RegExp(`Module index must not define assets\.${key}`));
+        assert.match(badManifest.errors[0]?.message, /Module index must not define assets/);
         assert.equal(badManifest.imported, undefined);
     }
 
@@ -1447,7 +1459,7 @@ test("bootstrap enforces integrity structure and keeps Development free of publi
     assert.equal(result.config.xshell.assets.hash, undefined);
     assert.ok(result.worker.message.payload.rules.every(rule => !Object.hasOwn(rule, "hash")));
     development.get(manifestHref("app", "1.0.0", repositoryUrl, "dev")).assets = { integrity: zipIntegrity };
-    assert.match((await start(development)).errors[0]?.message, /Module index must not define assets\.integrity/);
+    assert.match((await start(development)).errors[0]?.message, /Module index must not define assets/);
     development.get(repositoryUrl).modules.app.versions["1.0.0"].files[0].hash = rawHash(manifestIntegrity);
     assert.match((await start(development)).errors[0]?.message, /Invalid published file size or SHA-256 hash/);
 });
@@ -1488,7 +1500,6 @@ test("framework inspection keeps owning metadata separate from its base configur
     assert.equal(module.assetsUrl, module.baseUrl);
     for (const key of ["type", "assets", "resolver", "services", "ui", "package", "xshell"]) assert.equal(Object.hasOwn(definition, key), false, key);
     assert.equal(module.shared.resolver.esm.xshell.src, "/xshell.js");
-    assert.equal(module.shared.assets.basePath, "app:/_assets");
 });
 
 test("manifest Fetch policy follows the selected generation in mixed repositories and never retries a rejection", async () => {
@@ -1512,7 +1523,7 @@ test("manifest Fetch policy follows the selected generation in mixed repositorie
     assert.equal(startup.config.xshell.assets.path, assetPath("xshell", "0.9.0"));
     assert.equal(startup.config.modules.app.assets.path, assetPath("app", "1.0.0"));
     assert.equal(startup.config.modules.addon.assets.path, "/_assets/addon/1.0.0.dev");
-    const mapping = startup.worker.message.payload.rules.find(rule => rule.name === "addon");
+    const mapping = startup.worker.message.payload.rules.find(rule => rule.src.endsWith("/_assets/addon/1.0.0.dev"));
     assert.equal(mapping.src, origin + "/app/_assets/addon/1.0.0.dev");
     assert.equal(mapping.dst, new URL("./", addonUrl).href);
     assert.equal(Object.hasOwn(mapping, "hash"), false);
@@ -1532,8 +1543,10 @@ test("bootstrap reports malformed roots, invalid assets and unresolved dependenc
     const cases = [
         [application(), { root: "module:bad/id:latest" }, /Invalid module reference/],
         [application({ dependencies: { missing: "module:missing:latest" } }), {}, /Cannot resolve module: module:missing:latest/],
-        [application({ assets: { url: "app:/assets" } }), {}, /Module index must not define assets\.url/],
-        [application({ assets: { path: "/forged" } }), {}, /must not define assets\.path/],
+        [application({ assets: { url: "app:/assets" } }), {}, /Module index must not define assets/],
+        [application({ assets: { path: "/forged" } }), {}, /must not define assets/],
+        [application({ xshell: { assets: {} } }), {}, /framework-owned metadata/],
+        [application({ xshell: { serviceWorker: { mappings: [] } } }), {}, /framework-owned metadata/],
         [application({ hash: "" }), { environment: "Production" }, /Invalid generation directory: app@1.0.0/],
         [application({ controller: "../outside.js" }), {}, /Module URL escapes asset root/],
         [application({ dependencies: { child: "module:child:latest" } },

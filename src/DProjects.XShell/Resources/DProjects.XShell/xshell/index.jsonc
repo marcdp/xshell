@@ -12,11 +12,6 @@
         "publish": ["/bootstrap/index.js", "/bootstrap/sw.js"]
     },
 
-    // framework configuration
-    "assets": {
-        "basePath": "app:/_assets"
-    },
-
     // resolver
     "resolver": {
         "component": {

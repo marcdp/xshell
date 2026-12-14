@@ -7,13 +7,14 @@ import RepositoryDetailsPage from "../../src/DProjects.XShell/Resources/DProject
 import { createModuleSelection } from "./helpers/module-index-composition.mjs";
 
 const first = {id: "first", url: "https://example.test/first/catalog/index.json", label: "First repository", tags: ["local"]};
+const noActiveAssets = () => null;
 const second = {id: "second", url: "https://example.test/second/index.json"};
 
 test("activating repository rows opens stacked details by configured position, including zero", async t => {
     const repositories = [first, { ...second, id: first.id }];
     const state = structuredClone(ModulesPage.state), page = {};
     const navigation = { navigate: t.mock.fn() };
-    const modules = { registry: [], getAvailableModules: async () => ({ modules: [] }) };
+    const modules = { getActiveModuleAssets: noActiveAssets, registry: [], getAvailableModules: async () => ({ modules: [] }) };
     const controller = ModulesPage.controller({ state, page, navigation, config: { app: { repositories }, xshell: {} }, modules });
     const discover = t.mock.method(controller, "discoverAvailableModules");
     controller.load();
@@ -133,13 +134,15 @@ test("module details show effective metadata, inventoried files and the ZIP down
     const page = {};
     const config = { app: { repositories: [first] }, modules: { orders: {
         version: "1.0.0", label: "Orders", description: "Ordering", tags: ["business"], repositoryId: first.id,
-        configUrl: "https://example.test/packages/orders/index.json", assets: { path: "/_assets/orders/1.0.0.hash", url: zip, size: 120 },
+        configUrl: "https://example.test/packages/orders/index.json", assets: { path: "/_assets/orders/1.0.0.hash" },
         dependencies: { x: "module:x:latest" }, files: [
             { path: "/_assets/orders/1.0.0.hash/pages/index.js", size: 400 },
             { path: "/_assets/orders/1.0.0.hash/empty.txt", size: 0 }
         ]
     } } };
-    const controller = ModuleDetailsPage.controller({ state, page, config });
+    let assets = Object.freeze({ url: zip, hash: "a".repeat(64), size: 120 });
+    const modules = { getActiveModuleAssets(id) { assert.equal(id, "orders"); return assets; } };
+    const controller = ModuleDetailsPage.controller({ state, page, config, modules });
     await controller.readDetails();
     assert.equal(page.label, "Orders");
     assert.equal(state.details.repositoryUrl, first.url);
@@ -152,9 +155,11 @@ test("module details show effective metadata, inventoried files and the ZIP down
     assert.equal(state.details.fileSize, 400);
     assert.equal(state.details.archiveSize, 120);
 
-    delete config.modules.orders.assets.size;
+    assert.equal(state.details.packageType, "ZIP archive");
+    assets = Object.freeze({ url: "https://example.test/orders/1.0.0.dev/" });
     await controller.readDetails();
     assert.equal(state.details.archiveSize, null);
+    assert.equal(state.details.packageType, "Directory");
     assert.equal(state.details.fileSize, 400);
     assert.equal(fetch.mock.callCount(), 0);
 });
@@ -198,7 +203,7 @@ test("active module details do not infer a repository position from a duplicate 
         const state = { ...structuredClone(ModuleDetailsPage.state), id: "orders" };
         const config = { app: { repositories: [first, alternate] },
             modules: { orders: { label: "Active orders", version: "2.0.0", repositoryId: first.id } } };
-        await ModuleDetailsPage.controller({ state, page: {}, config }).readDetails();
+        await ModuleDetailsPage.controller({ state, page: {}, config, modules: { getActiveModuleAssets: noActiveAssets } }).readDetails();
         assert.equal(state.details.repositoryPosition, null);
         assert.equal(state.details.repositoryUrl, first.url === alternate.url ? first.url : undefined);
     }
@@ -230,7 +235,7 @@ function loadPage(t, repositories, fetchIndex) {
     const state = structuredClone(ModulesPage.state);
     t.mock.method(console, "warn", () => {});
     const config = { app: { id: "x-test", baseUrl: "https://example.test/", repositories }, modules: { x: {}, "x-test": {} }, xshell: { label: "XShell" } };
-    const modules = { registry: [{ id: "x", label: "X" }, { id: "x-test", label: "XShell Test" }],
+    const modules = { getActiveModuleAssets: noActiveAssets, registry: [{ id: "x", label: "X" }, { id: "x-test", label: "XShell Test" }],
         getAvailableModules: createModuleSelection(config).getAvailableModules };
     const controller = ModulesPage.controller({state, config, modules});
     const discover = t.mock.method(controller, "discoverAvailableModules");
@@ -372,7 +377,7 @@ test("Modules Preferences confirms installation once, stages the selected versio
 test("Modules Preferences follows active profile metadata without changing the module capability", () => {
     const state = structuredClone(ModulesPage.state);
     const profiles = {current:{id:"development", label:"Development"}};
-    const modules = {registry:[], async getAvailableModules() { return {modules:[], loadedRepositories:0, failedRepositories:0}; }};
+    const modules = {getActiveModuleAssets: noActiveAssets, registry:[], async getAvailableModules() { return {modules:[], loadedRepositories:0, failedRepositories:0}; }};
     const bus = {};
     let change;
     const events = {on(emitter, type, method) {
@@ -391,8 +396,8 @@ test("Modules Preferences follows active profile metadata without changing the m
 
 test("Modules Preferences uses registry rows during normal startup", () => {
     const state = structuredClone(ModulesPage.state);
-    const config = { app: { id: "app" }, xshell: { assets: { size: 33 }, files: [{ size: 78 }] }, modules: { empty: { files: [] } } };
-    const modules = { registry: [
+    const config = { app: { id: "app" }, xshell: { assets: { path: "/_assets/xshell" }, files: [{ size: 78 }] }, modules: { empty: { files: [] } } };
+    const modules = { getActiveModuleAssets: id => id === "xshell" ? { url: "https://example.test/module.zip", size: 33 } : null, registry: [
         { id: "app", files: [{ size: 10 }, { size: 50 }] }, { id: "addon", version: "1.0.0", files: [{ size: null }] }, { id: "empty" }
     ] };
     const controller = ModulesPage.controller({ state, config, modules });
@@ -408,7 +413,7 @@ test("Modules Preferences distinguishes root dependencies, explicit selections a
     const registry = ["app", "required", "indirect"].map(id => ({ id, version: "2.0.0" }));
     const selections = Promise.withResolvers();
     const modules = {
-        registry, getInstalledModules: () => selections.promise,
+        registry, getActiveModuleAssets: noActiveAssets, getInstalledModules: () => selections.promise,
         getAvailableModules: async () => ({ modules: [{ id: "advertised" }, { id: "other" }], loadedRepositories: 1, failedRepositories: 0 }),
         uninstall: t.mock.fn(async id => references.splice(references.findIndex(reference => reference.startsWith(`module:${id}:`)), 1))
     };
@@ -450,7 +455,7 @@ test("Modules Preferences removes a redundant explicit selection and reloads in 
     t.after(() => { globalThis.location = previousLocation; });
     const state = structuredClone(ModulesPage.state);
     const config = { app: { id: "app", requiredModules: ["required"] }, xshell: {} };
-    const modules = { registry: [{ id: "required", version: "1.0.0" }], uninstall: t.mock.fn() };
+    const modules = { getActiveModuleAssets: noActiveAssets, registry: [{ id: "required", version: "1.0.0" }], uninstall: t.mock.fn() };
     const confirm = t.mock.fn(async () => "yes");
     const controller = ModulesPage.controller({ state, config, modules, dialog: { confirm } });
     controller.showInstalledModules(["module:required:1.0.0"]);

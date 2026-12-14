@@ -6,6 +6,7 @@ import { fillResolverRules, composeModuleIndexes, normalizeConfiguration } from 
 import DiagnosticsPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/index.js";
 import BusPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/runtime/bus.js";
 import ModulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/application/modules.js";
+import ServiceWorkerPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/browser/service-worker.js";
 import ServicesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/services/services.js";
 import InspectorPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/detail/service-inspector.js";
 import LoaderPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell-diagnostics/pages/resources/loader.js";
@@ -27,6 +28,26 @@ import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshe
 import Navigation from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/navigation.js";
 import createStateEngine from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/state-engines/proxy.js";
 import NavigationContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/navigation.json" with { type: "json" };
+
+test("Service Worker diagnostics project only the current composition and retain filters at nested mounts", () => {
+    const state = structuredClone(ServiceWorkerPage.state);
+    const config = {
+        app: { baseUrl: "https://example.test/demo/" },
+        xshell: { version: "0.9.0", assets: { path: "/_assets/xshell/0.9.0.dev" } },
+        modules: { orders: { version: "1.0.0", assets: { path: "/_assets/orders/1.0.0.dev" } } }
+    };
+    const physical = { xshell: { url: "https://repo.test/xshell/" }, orders: { url: "https://repo.test/orders/" }, historical: { url: "https://repo.test/old/" } };
+    const controller = ServiceWorkerPage.controller({ state, config, modules: { getActiveModuleAssets: id => physical[id] } });
+    controller.refresh();
+    assert.deepEqual(state.items, [
+        { name: "xshell", version: "0.9.0", src: "/demo/_assets/xshell/0.9.0.dev", dst: physical.xshell.url },
+        { name: "orders", version: "1.0.0", src: "/demo/_assets/orders/1.0.0.dev", dst: physical.orders.url }
+    ]);
+    Object.assign(state, { name: "ord", version: "1.0", src: "/demo/", dst: "/orders/" });
+    controller.refresh();
+    assert.deepEqual(state.items.map(item => item.name), ["orders"]);
+    assert.doesNotMatch(ServiceWorkerPage.template, /Exceptions/);
+});
 
 function createEvents(getController) {
     return {
@@ -190,7 +211,7 @@ test("Modules diagnostics displays and filters the framework alongside the modul
     const framework = Object.freeze({
         label: "XShell", description: "Core application framework and runtime.", tags: Object.freeze(["framework", "runtime", "infrastructure"]),
         icon: "x-xshell", version: "0.9.0", builtAt: "2026-11-20T10:00:00Z", repositoryId: "core",
-        assets: Object.freeze({ basePath: "/_assets", path: assetsPath, url: "https://repo.example/xshell/0.9.0.release/xshell.zip" }),
+        assets: Object.freeze({ basePath: "/_assets", path: assetsPath }),
         configUrl: "https://repo.example/xshell/0.9.0.release/index.json",
         files: Object.freeze(["pages/index.js", "components/x-page.js", "services/modules.js", "contracts/modules.json", "xshell.js"]
             .map((path, index) => Object.freeze({ path: assetsPath + "/" + path, size: 10 * index, hash: `file-${index}` })))
@@ -198,7 +219,7 @@ test("Modules diagnostics displays and filters the framework alongside the modul
     const archive = { id: "z-archive", version: "1.0.0", assets: { path: "/_assets/z-archive" }, configUrl: "/archive/index.json", files: [] };
     const orders = {
         id: "orders", label: "Orders", description: "Manage orders.", tags: ["commerce"], icon: "x-shop", version: "2.0.0",
-        assets: { path: "/_assets/orders", url: "https://repo.example/orders/" }, configUrl: "/orders/index.json",
+        assets: { path: "/_assets/orders" }, configUrl: "/orders/index.json",
         files: [{ path: "/_assets/orders/pages/index.js", size: 12 }]
     };
     const modules = Object.freeze({ registry: Object.freeze([Object.freeze(archive), Object.freeze(orders)]) });
@@ -216,7 +237,7 @@ test("Modules diagnostics displays and filters the framework alongside the modul
     assert.deepEqual(state.modules[1], {
         id: "xshell", label: framework.label, description: framework.description, tags: framework.tags, icon: framework.icon,
         repositoryId: "core", statuses: ["XShell framework"],
-        version: framework.version, builtAt: framework.builtAt, assets: { path: assetsPath, url: framework.assets.url },
+        version: framework.version, builtAt: framework.builtAt, assets: { path: assetsPath },
         configUrl: framework.configUrl, configUrlName: "index.json", status: "loaded",
         files: { all: 5, pages: 1, components: 1, services: 1, contracts: 1, others: 1 }, size: 100
     });
@@ -276,11 +297,11 @@ test("Modules diagnostics opens the shared stacked details by keyboard and doubl
 test("Modules diagnostics preserves module filters and handles legacy framework metadata", () => {
     const state = { id: "", version: "", label: "", tags: "MER", assetPath: "/_assets/orders", configUrl: "", modules: [] };
     const modules = { registry: [{
-        id: "orders", label: "Orders", version: "", tags: ["commerce", "orders"], assets: { path: "/_assets/orders", url: "https://example.test/orders/" },
+        id: "orders", label: "Orders", version: "", tags: ["commerce", "orders"], assets: { path: "/_assets/orders" },
         configUrl: "/orders/index.jsonc", files: []
     }] };
     const config = { xshell: {
-        version: "0.9.0", assets: { path: "/_assets/xshell", url: "https://example.test/xshell/" },
+        version: "0.9.0", assets: { path: "/_assets/xshell" },
         configUrl: "https://example.test/xshell/index.json", files: []
     } };
     const controller = ModulesPage.controller({ state, modules, config });

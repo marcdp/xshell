@@ -32,13 +32,14 @@ async function verifyModulesPreferences() {
     const catalog = Promise.withResolvers(), requests = [], reads = [];
     const defaults = { component: { renderEngine: "x-client", stateEngine: "proxy" }, page: { renderEngine: "x-client", stateEngine: "proxy" } };
     const services = {
-        config: { app: { id: "x", repositories }, xshell: { assets: { size: 1024 } }, modules: { x: { version: "1.0.0", defaults } } },
+        config: { app: { id: "x", repositories }, xshell: { assets: { path: "/_assets/xshell" } }, modules: { x: { version: "1.0.0", defaults } } },
         logger: console, bus: Object.assign(new EventTarget(), { emit() {} }),
         modules: {
             registry: [], getAvailableModules: async () => ({ repositorySizes: [2048, null], modules: [
                 { id: "addon", repository: "shared", url: repositories[0].url, size: 512 },
                 { id: "unknown", repository: "shared", url: repositories[0].url, size: null }
             ] }),
+            getActiveModuleAssets: id => id === "xshell" ? { url: origin + "/packages/xshell/module.zip", size: 1024 } : null,
             getRepository(position) { reads.push(position); return catalog.promise; },
             getRepositoryModule(id, options) {
                 reads.push([id, options.repositoryPosition]);

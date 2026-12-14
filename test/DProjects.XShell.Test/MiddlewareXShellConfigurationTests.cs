@@ -246,8 +246,10 @@ namespace DProjects.XShell.Test {
         [InlineData("type", "\"private-marker\"")]
         [InlineData("assets", """{"basePath":"/private-marker"}""")]
         [InlineData("assets", """{"size":123}""")]
+        [InlineData("assets", "{}")]
         [InlineData("resolver", """{"esm":{"xshell":{"src":"/private-marker"}}}""")]
         [InlineData("serviceWorker", """{"mappings":[]}""")]
+        [InlineData("serviceWorker", "{}")]
         public void Compose_RejectsGeneratedConfigurationForHandlersAndApplications(string key, string json) {
             // Generated infrastructure is reserved across both server publication sources.
             var authored = new Dictionary<string, JsonElement> { [key] = JsonSerializer.Deserialize<JsonElement>(json) };

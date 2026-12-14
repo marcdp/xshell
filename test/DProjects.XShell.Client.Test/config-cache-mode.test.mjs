@@ -14,7 +14,7 @@ function effectiveConfig() {
         modules: {},
         xshell: {
             version: "1.0.0",
-            assets: { basePath: "/_assets", path: "/_assets/xshell", url: "https://example.test/xshell/" },
+            assets: { basePath: "/_assets", path: "/_assets/xshell" },
             resolver: {},
             services: {
                 navigation: { contract: "navigation", implementation: "/services/navigation.js", lifetime: "singleton", options: { mode: "path" } },
@@ -27,7 +27,6 @@ function effectiveConfig() {
             },
             ui: { layouts: {}, components: {} },
             configUrl: "https://example.test/xshell/index.json",
-            serviceWorker: { mappings: [] },
             files: []
         }
     };

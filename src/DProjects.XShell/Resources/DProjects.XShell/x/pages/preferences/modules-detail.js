@@ -96,7 +96,7 @@ export default {
                     const active = id === "xshell" ? config.xshell : Object.hasOwn(effectiveModules, id) ? effectiveModules[id] : null;
                     const repositoryPosition = state.repositoryPosition ?? undefined;
                     const useEffectiveDefinition = active && repositoryPosition === undefined && !state.catalog && !state.version;
-                    const detail = useEffectiveDefinition ? this.activeDetails(active)
+                    const detail = useEffectiveDefinition ? this.activeDetails(id, active)
                         : await modules.getRepositoryModule(id, { version: state.version || undefined, repositoryPosition, signal: request.signal });
                     if (request.signal.aborted) return;
                     const { definition, repository, assetsUrl, assetsSize, configUrl, dependencies } = detail;
@@ -131,13 +131,14 @@ export default {
                 }
             },
 
-            activeDetails(definition) {
+            activeDetails(id, definition) {
                 // Keep the index link when its URL is known, but require a unique position for Repository Details.
                 const matches = [...(config.app.repositories ?? []).entries()].filter(([, repository]) => repository.id === definition.repositoryId);
                 const [position, match] = matches[0] ?? [];
                 const repository = match && matches.every(([, entry]) => entry.url === match.url) ? match : { id: definition.repositoryId };
+                const assets = modules.getActiveModuleAssets(id);
                 return { definition, repository, repositoryPosition: matches.length === 1 ? position : null, configUrl: definition.configUrl,
-                    assetsUrl: definition.assets?.url, assetsSize: definition.assets?.size, dependencies: definition.dependencies };
+                    assetsUrl: assets?.url, assetsSize: assets?.size, dependencies: definition.dependencies };
             },
 
             unload() {

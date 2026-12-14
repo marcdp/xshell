@@ -212,11 +212,8 @@ async function verifyRepository() {
         assert.deepEqual((await readdir(directory, {recursive: true})).map(path => path.replaceAll("\\", "/")).sort(), [...layout].sort());
         assert.equal(owner.version, module.Version);
         assert.equal(owner.hash, hash);
-        assert.equal(owner.assets?.url, undefined);
-        assert.equal(owner.assets?.integrity, undefined);
-        assert.equal(owner.assets?.hash, undefined);
+        assert.equal(owner.assets, undefined);
         if (id === "xshell") {
-            assert.equal(owner.assets.basePath, "app:/_assets");
             assert.equal(Object.hasOwn(owner, "xshell"), false);
             assert.equal(owner.resolver.esm.xshell.src, "/xshell.js");
             assert.equal(owner.services.temp.implementation, "/services/temp.js");
@@ -604,7 +601,24 @@ async function effectiveConfig(page) {
     for (const record of [config.app, ...config.app.repositories, config.xshell, ...Object.values(config.modules)]) {
         assert.equal(Object.hasOwn(record, "type"), false);
     }
+    assert.equal(Object.hasOwn(config.xshell, "serviceWorker"), false);
+    assert.deepEqual(Object.keys(config.xshell.assets).sort(), ["basePath", "path"]);
+    for (const definition of Object.values(config.modules)) assert.deepEqual(Object.keys(definition.assets), ["path"]);
     return config;
+}
+
+async function activeModuleAssets(page, config) {
+    // Inspect the pinned physical metadata through the live Modules service.
+    const url = new URL(config.xshell.assets.path.substring(1) + "/xshell.js", config.app.baseUrl).href;
+    const prototype = await page.send("Runtime.evaluate", { expression: `import(${JSON.stringify(url)}).then(module => module.default.prototype)`, awaitPromise: true });
+    const { objects } = await page.send("Runtime.queryObjects", { prototypeObjectId: prototype.result.objectId });
+    const result = await page.send("Runtime.callFunctionOn", { objectId: objects.objectId, returnByValue: true, functionDeclaration: `function () {
+        const services = this.find(instance => instance._servicesInitialized)._services;
+        const modules = services.resolve("modules");
+        return Object.fromEntries(["xshell", ...Object.keys(services.resolve("config").modules)].map(id => [id, modules.getActiveModuleAssets(id)]));
+    }` });
+    assert.equal(result.exceptionDetails, undefined, result.exceptionDetails?.exception?.description);
+    return result.result.value;
 }
 
 async function verifyVault(page, xshellUrl, exercisePreferences = false) {
@@ -1820,7 +1834,7 @@ async function runHostedCookbook({packed = false} = {}) {
             assertPhysicalBootstrap(page, config);
             if (tempScenario || filesystemScenario) await verifyResolverDefaults(page, address, config);
             if (tempScenario) {
-                if (packed) assert.ok(config.xshell.assets.hash);
+                if (packed) assert.ok((await activeModuleAssets(page, config)).xshell.hash);
                 else assert.match(config.xshell.assets.path, /\.dev$/);
                 await verifyTempProviders(page, address + config.xshell.assets.path + "/xshell.js", tempMounts);
                 assertBrowserHealthy(page);
@@ -1828,8 +1842,9 @@ async function runHostedCookbook({packed = false} = {}) {
                 return;
             }
             assert.match(config.xshell.assets.path, /\.dev$/);
-            assert.equal(config.xshell.assets.hash, undefined);
-            assert.equal(config.modules["x-demo"].assets.hash, undefined);
+            const active = await activeModuleAssets(page, config);
+            assert.deepEqual(Object.keys(active.xshell), ["url"]);
+            assert.deepEqual(Object.keys(active["x-demo"]), ["url"]);
 
             if (filesystemScenario) {
                 // Exercise the HTTP provider loaded through the development bootstrap against the native filesystem endpoint.
@@ -1856,15 +1871,12 @@ async function runHostedCookbook({packed = false} = {}) {
                 assert.match(root.assets.path, /\.dev$/);
                 assert.equal(new URL(chart.configUrl).origin, productionOrigin);
                 assert.match(chart.hash, /^[0-9a-f]{64}$/);
-                assert.match(chart.assets.hash, /^[0-9a-f]{64}$/);
+                assert.match(active["x-chart"].hash, /^[0-9a-f]{64}$/);
                 const chartPath = `/_assets/x-chart/${chart.version}.${chart.hash}`;
                 assert.equal(chart.assets.path, chartPath);
                 assert.ok(chart.files.length > 0 && chart.files.every(file => file.path.startsWith(chartPath + "/")));
                 assert.equal(config.xshell.resolver.component["x-chart:x-chart-{name}"].modulePath, chartPath);
-                const mapping = config.xshell.serviceWorker.mappings.find(rule => rule.name === "x-chart");
-                assert.equal(mapping.src, address + chartPath);
-                assert.equal(mapping.dst, chart.assets.url);
-                assert.equal(mapping.hash, chart.assets.hash);
+                assert.equal(active["x-chart"].url, new URL("module.zip", chart.configUrl).href);
                 const moduleIndexPath = join(directory, "x-demo", "index.jsonc");
                 const authored = await readFile(moduleIndexPath, "utf8");
                 const label = "Reloaded Development Cookbook";
@@ -3202,20 +3214,16 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
         }
         visit("x-demo");
         assert.deepEqual(Object.keys(config.modules), [...ordered].slice(1));
+        const physical = await activeModuleAssets(page, config);
         for (const id of ordered) {
             const info = packages.get(id);
             const definition = id === "xshell" ? config.xshell : config.modules[id];
             assert.equal(definition.hash, info.hash);
             assert.equal(definition.assets.path, assets(id, info).slice(prefix.length));
-            assert.equal(definition.assets.url, zipUrl(id, info));
-            assert.equal(definition.assets.hash, info.zipHash);
+            assert.deepEqual(physical[id], { url: zipUrl(id, info), hash: info.zipHash, size: physicalFile(info.entry, "/module.zip").size });
             assert.equal(definition.configUrl, `${packageOrigin}/repository/${info.entry.baseUrl}index.json`);
             assert.ok(countDownloads(definition.configUrl), definition.configUrl);
             assert.equal(countDownloads(`${packageOrigin}/repository/${id}/index.json`), 0, id);
-            const mapping = config.xshell.serviceWorker.mappings.find(rule => rule.name === id);
-            assert.equal(mapping.src, app + assets(id, info));
-            assert.equal(mapping.dst, zipUrl(id, info));
-            assert.equal(mapping.hash, info.zipHash);
         }
         const virtualRequests = () => page.events.filter(event => event.method === "Network.responseReceived")
             .map(event => event.params.response).filter(response => response.url.startsWith(base + "/_assets/"));
@@ -3552,7 +3560,7 @@ async function verifyConcurrentProfiles(packages) {
                 }
                 if (await vault.ready() === "locked") await vault.unlock({password});
                 return {id:${resolve("profiles")}.current.id, modules:app.installedModules, version:modules["x-logs"].version,
-                    path:modules["x-logs"].assets.path, zip:modules["x-logs"].assets.url,
+                    path:modules["x-logs"].assets.path, zip:${resolve("modules")}.getActiveModuleAssets("x-logs").url,
                     logs:canResolve("page:x-logs:/pages/logs.js"), docs:canResolve("page:xshell-docs:/pages/index.md"),
                     logService:Boolean(${resolve("logReader")}), preference:await prefs.get("profile-test"), identityLabels,
                     ownedSecret:await identity.secrets.get("profile-test", {interactive:false}), workers:testVaultWorkers,

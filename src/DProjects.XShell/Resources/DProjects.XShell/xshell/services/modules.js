@@ -57,8 +57,7 @@ export default class Modules {
             version: module.config.version || "",
             tags: Object.freeze([...(module.config.tags || [])]),
             assets: Object.freeze({
-                path: module.config.assets.path,
-                url: module.config.assets.url || ""
+                path: module.config.assets.path
             }),
             builtAt: module.config.builtAt || "",
             configUrl: module.config.configUrl || "",
@@ -290,6 +289,11 @@ export default class Modules {
     async getRepository(position, options) {
         // Inspect one configured catalog through the host.
         return this.#getModuleSelection().getRepository(position, options);
+    }
+
+    getActiveModuleAssets(id) {
+        // Inspect the pinned generation without a repository lookup.
+        return this.#moduleSelection ? this.#moduleSelection.getActiveModuleAssets(id) : null;
     }
 
     async getRepositoryModule(id, options) {

@@ -99,14 +99,11 @@ The runtime always emits all fields shown above. The current schema defines them
 
 ## Effective modules and asset locations
 
-A selected module becomes a complete effective `config.modules.<id>` definition. The bootstrap supplies three different location values:
+A selected module becomes an effective `config.modules.<id>` definition. Bootstrap supplies the index URL and the virtual resource path.
 
 | Property | Meaning |
 | --- | --- |
 | `configUrl` | Absolute URL of the selected module index document. |
-| `assets.url` | Repository-derived absolute directory or ZIP URL. |
-| `assets.hash` | Repository-derived hexadecimal SHA-256 of the physical ZIP. Omitted for directory assets. |
-| `assets.size` | Repository-derived size of the physical ZIP in bytes. Omitted for directory assets. |
 | `assets.path` | Application-root-relative generation-qualified virtual asset path. |
 
 For example:
@@ -119,7 +116,6 @@ For example:
       "version": "1.2.3",
       "configUrl": "https://repo.example/x/1.2.3.dev/index.json",
       "assets": {
-        "url": "https://repo.example/x/1.2.3.dev/",
         "path": "/_assets/x/1.2.3.dev"
       },
       "files": [
@@ -132,8 +128,8 @@ For example:
 
 The selected repository generation determines the virtual asset path in every application environment. Development directories use
 `<version>.dev` and Production packages use `<version>.<hash>` with the full lowercase hexadecimal canonical generation digest.
-The active host sets `xshell.assets.basePath` to `/_assets` explicitly. The module index still authors
-`app:/_assets`, but the current host does not use that value to select a different virtual namespace.
+Bootstrap generates `xshell.assets.basePath` as `/_assets` and reserves `assets` in physical indexes and configuration contributions.
+Repository inventories own physical directory and ZIP metadata. Use `modules.getActiveModuleAssets(id)` to inspect the pinned selection.
 
 Physical inventory entries in served module indexes are package-relative. Recursive module index normalization changes their effective copies to virtual
 generation paths while preserving `size` and `hash`.
@@ -147,7 +143,6 @@ can be passed to browser URL, fetch, or import APIs. For example:
 app.basePath = "/demo"
 app.baseUrl  = "https://example.test/demo/"
 assets.path  = "/_assets/x/1.2.3.dev"
-assets.url   = "https://repo.example/x/1.2.3.dev/"
 ```
 
 Bootstrap recursively normalizes recognized string forms in each selected module index:
@@ -239,9 +234,8 @@ Effective configuration requires all four engine names. This ownership makes ren
 For definition-based resources, each engine is selected independently: resource `meta.renderEngine` or `meta.stateEngine` takes precedence
 over the corresponding effective Module default. Module engine defaults are distinct from global UI infrastructure under `xshell.ui`.
 
-Bootstrap then generates `xshell.serviceWorker.mappings`. An authored `mappings` value is replaced, not appended. The effective array describes this
-application startup. The worker's durable registry can contain additional generations. Each ZIP mapping carries the hexadecimal `hash` of the
-physical ZIP from the repository inventory. Directory mappings omit it.
+Bootstrap builds the worker registration batch directly from the selected generations. The batch is infrastructure state outside effective
+configuration. Each ZIP mapping carries the physical ZIP digest from the repository inventory. Directory mappings omit it.
 
 `config.schema.json` describes the final merged object passed to `xshell.init()`. The framework Bootstrap freezes the configuration and
 calls `xshell.init(config)`. The runtime performs schema and cross-reference validation before constructing the remaining subsystems.

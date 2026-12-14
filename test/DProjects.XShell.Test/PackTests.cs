@@ -267,7 +267,7 @@ namespace DProjects.XShell.Test {
             if (withMetadata) {
                 File.WriteAllText(Path.Combine(source, "index.jsonc"), $$"""
                     { "type": "module", "id": "xshell", "version": "{{XShellVersion}}", "label": "XShell", "description": "Core runtime.",
-                        "tags": ["framework", "runtime"], "icon": "x-xshell", "assets": { "basePath": "app:/_assets" },
+                        "tags": ["framework", "runtime"], "icon": "x-xshell",
                         "resolver": { "esm": { "xshell": { "src": "/xshell.js" } } }, "services": {}, "ui": {} }
                     """);
             }
@@ -291,7 +291,7 @@ namespace DProjects.XShell.Test {
             Assert.False(archivedDescriptor.RootElement.TryGetProperty("builtAt", out _));
             foreach (var framework in new[] { xshell, archivedDescriptor.RootElement }) {
                 Assert.False(framework.TryGetProperty("xshell", out _));
-                Assert.Equal("app:/_assets", framework.GetProperty("assets").GetProperty("basePath").GetString());
+                Assert.False(framework.TryGetProperty("assets", out _));
                 Assert.Equal("/xshell.js", framework.GetProperty("resolver").GetProperty("esm").GetProperty("xshell").GetProperty("src").GetString());
                 Assert.Equal("{}", framework.GetProperty("services").GetRawText());
                 Assert.Equal("{}", framework.GetProperty("ui").GetRawText());
@@ -592,7 +592,7 @@ namespace DProjects.XShell.Test {
             // Construct the XShell source for use by the fixture.
             Directory.CreateDirectory(Path.Combine(path, "assets"));
             File.WriteAllText(Path.Combine(path, "index.jsonc"), $$"""
-                { "type": "module", "id": "xshell", "version": "{{XShellVersion}}", "assets": { "basePath": "app:/_assets" },
+                { "type": "module", "id": "xshell", "version": "{{XShellVersion}}",
                     "resolver": { "esm": { "xshell": { "src": "/xshell.js" } } }, "services": {}, "ui": {} }
                 """);
             File.WriteAllText(Path.Combine(path, "assets", "runtime.txt"), "runtime");

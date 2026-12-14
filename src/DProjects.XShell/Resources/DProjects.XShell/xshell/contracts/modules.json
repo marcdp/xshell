@@ -17,7 +17,7 @@
             "path": {"type": "string"},
             "version": {"type": "string"},
             "tags": {"type": "array", "items": {"type": "string"}, "description": "Frozen authored module tag identifiers in declaration order."},
-            "assets": {"type": "object", "properties": {"path": {"type": "string"}, "url": {"type": "string"}}},
+            "assets": {"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}}, "additionalProperties": false},
             "builtAt": {"type": "string"},
             "configUrl": {"type": "string"},
             "icon": {"type": ["string", "null"]},
@@ -76,6 +76,25 @@
         {"name": "options", "type": "object", "description": "Optional object with an AbortSignal in signal."}
       ],
       "returns": {"type": "any", "description": "Promise resolving to an object with the configured id and position, normalized url, current metadata and advertised modules. Each module has id, the catalog url, the latest stable version or null, and its resolved manifestUrl or null."}
+    },
+    "getActiveModuleAssets": {
+      "description": "Returns the read-only physical asset snapshot of the generation selected at startup. This inspection needs no network request.",
+      "parameters": [{"name": "id", "type": "string", "required": true, "description": "Active module ID, including xshell for the framework."}],
+      "returns": {
+        "type": "any",
+        "description": "A frozen object with the directory or ZIP url. ZIP packages also include the physical digest and size in bytes. Returns null when unavailable.",
+        "schema": {
+          "type": ["object", "null"],
+          "required": ["url"],
+          "properties": {
+            "url": {"type": "string", "format": "uri"},
+            "hash": {"type": "string", "pattern": "^[0-9a-f]{64}(?![\\s\\S])"},
+            "size": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+          },
+          "dependentRequired": {"hash": ["size"], "size": ["hash"]},
+          "additionalProperties": false
+        }
+      }
     },
     "getRepositoryModule": {
       "description": "Reads the selected descriptor for a module from the configured repositories.",

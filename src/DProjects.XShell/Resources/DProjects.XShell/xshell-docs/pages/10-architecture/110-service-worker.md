@@ -47,45 +47,24 @@ Keep old package generations available during the rollout when existing tabs may
 
 ## Virtual asset routing
 
-The module index contains this authored value, while the active host explicitly initializes the effective value:
+Bootstrap generates `config.xshell.assets.basePath` as `/_assets`. A virtual path such as `/_assets/x/1.4.0.dev/components/x-button.js`
+is served under `/myapp/_assets/...` when the application base is `/myapp/`. Bootstrap creates one rule per selected generation directly
+from its virtual path and repository record. The registration batch stays in Bootstrap.
 
-```text
-authored:
-    xshell.assets.basePath = "app:/_assets"
-
-effective:
-    xshell.assets.basePath = "/_assets"
-```
-
-The active host currently fixes the effective virtual base to `/_assets`; it does not select it dynamically from the authored manifest. This produces
-effective application Paths such as
-`/_assets/x/1.4.0.dev/components/x-button.js` (served under `/myapp/_assets/...` when the application base is `/myapp/`). It sends a mapping for each
-selected module definition and the XShell framework files. Each rule maps the virtual prefix to `assets.url` and carries `configUrl` in an
-`exceptions` field. The current worker does not apply that field;
-configuration discovery still fetches the original document URL before worker setup. The worker rewrites matching requests and fetches the physical
-resource. Repeated
-references to a definition share one mapping; they do not create additional live module instances.
-
-Bootstrap generates the mappings in `config.xshell.serviceWorker.mappings` after resolving the effective XShell and module configuration and
-finalizing each `assets.path`, `assets.url`, and `configUrl`. The array contains one XShell rule followed by one rule per effective module. Each rule has
-an absolute virtual `src` URL under the application base URL, a normalized physical `dst` URL, and `version`, `name`, and `exceptions` metadata.
-ZIP destinations require a lowercase hexadecimal SHA-256 `hash` from the ZIP entry in the selected repository generation. Directory destinations
-omit `hash`. Bootstrap sends the rules with `registerMappings` and `mappingVersion: 2` to the matching controller. The worker validates
-the whole batch and persists its routing fields in IndexedDB. Bootstrap requires the same protocol version in the controlling worker's `registered`
-acknowledgement before importing the runtime. `xshell.serviceWorker` is normal
-authored configuration and participates in the ordinary merge
-order, allowing framework defaults and module/root contributions. Its `mappings` property is different: bootstrap replaces any merged authored
-value with the generated mappings for this effective application generation, so authored mappings are not runtime mapping inputs.
+Each rule has an absolute virtual `src` URL and a physical `dst` URL. ZIP destinations require the lowercase hexadecimal SHA-256 `hash`
+from the repository's ZIP entry. Directory rules contain `src` and `dst`. Bootstrap sends `registerMappings` with `mappingVersion: 2`.
+The matching controller validates and writes the batch to IndexedDB before acknowledging it. Bootstrap waits for that acknowledgment
+before importing the runtime.
 
 ```text
 client: /_assets/<module-id>/<generation>/<resource>
     → Service Worker mapping
-    → assets.url (expanded directory or immutable ZIP package)
+    → repository destination (expanded directory or immutable ZIP package)
     → resource response
 ```
 
-`configUrl` identifies the selected module index document. `assets.url` identifies the physical directory or package holding its assets. Normal clients
-must use `/_assets/<module-id>/<generation>/...` and remain independent of whether storage is expanded or packaged. A destination whose URL pathname
+`configUrl` identifies the selected module index document. Runtime clients resolve resources under
+`/_assets/<module-id>/<generation>/...`. A destination whose URL pathname
 ends in `.zip` is ZIP-backed. The worker verifies the full archive, indexes its central directory, and serves the matched package-relative entry.
 Other destinations retain expanded-directory URL rewriting. The ZIP reader accepts single-disk classic ZIP archives
 with stored or DEFLATE entries, UTF-8-compatible filenames, and a 256 MiB extracted-size limit per entry. It checks safe relative
@@ -134,10 +113,9 @@ does not require worker mappings: Development and published module indexes alrea
 Bootstrap normalizes those embedded package-relative paths while preparing each descriptor, before Service Worker registration, and later uses them
 to generate resolver rules.
 
-`config.xshell.serviceWorker.mappings` records only the mappings requested by this application bootstrap generation. The worker's IndexedDB registry
-is the durable additive union of registrations from active and historical generations. For example, two tabs can have different effective mapping
-arrays while the worker retains both generations. The worker does not read from IndexedDB into effective config or mutate that config after
-registration. Authored Service Worker configuration, generated effective mappings, and this persisted worker registry are separate layers.
+The Service Worker diagnostics page reconstructs this tab's requested mappings from effective virtual paths and
+`modules.getActiveModuleAssets(id)`. The worker's IndexedDB registry retains the durable union of active and historical registrations. Two tabs
+can request different generation mappings while the worker retains both sets.
 
 Every descriptor-embedded physical inventory uses package-relative paths such as `/pages/home.js`. Bootstrap exposes those entries as virtual
 application resource paths such as `/_assets/x/1.4.0.dev/pages/home.js` in `config.modules.x.files` or
@@ -244,7 +222,7 @@ namespace boundary. The worker preserves the incoming query, method, and headers
 Location/Content-Location from the returned response.
 
 IndexedDB stores mappings, not resource bytes. ZIP-backed destinations use Cache Storage for the fetched immutable package; expanded-directory
-responses are not cached by this worker. Rule version/name/exceptions and inventory hashes are not used for cache versioning or exclusion. ZIP entry
+responses are not cached by this worker. ZIP entry
 size and CRC are verified against the package central directory when an entry is served.
 
 See [Hosting](40-hosting.md) and [Packaging](50-packaging.md).

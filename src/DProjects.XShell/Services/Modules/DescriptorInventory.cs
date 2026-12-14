@@ -20,7 +20,6 @@ namespace DProjects.XShell.Services.Modules {
             // Replace generated metadata with the current resource inventory.
             root.Remove("hash");
             root.Remove("builtAt");
-            if (root["assets"] is JsonObject { Count: 0 }) root.Remove("assets");
             var physicalInventory = await new FilesIndexer().CreateAsync(directory, cancellationToken, null, skipLinks: true);
             root["files"] = CreateJsonArray(await new ResourceMetadataBuilder().EnrichAsync(directory, physicalInventory, cancellationToken));
             return root.ToJsonString(JsonOptions);

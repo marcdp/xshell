@@ -347,7 +347,7 @@ test("the checked-in demo starts with its repository and API mounts", async () =
             assert.equal(definition.version, "0.9.0");
             if (id === "xshell") {
                 assert.equal(Object.hasOwn(definition, "xshell"), false);
-                assert.equal(definition.assets.basePath, "app:/_assets");
+                assert.equal(Object.hasOwn(definition, "assets"), false);
                 assert.equal(definition.resolver.esm.xshell.src, "/xshell.js");
                 assert.equal(definition.services.temp.implementation, "/services/temp.js");
             } else assert.ok(definition.xshell.services);

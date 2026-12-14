@@ -152,10 +152,7 @@ export default {
                             description: target.description || "",
                             tags: target.tags || [],
                             icon: target.icon || "x-module",
-                            assets: {
-                                path: target.assets.path,
-                                url: target.assets.url || ""
-                            },
+                            assets: { path: target.assets.path },
                             builtAt: target.builtAt || "",
                             configUrl: target.configUrl,
                             configUrlName: target.configUrl.split("/").pop() || "",

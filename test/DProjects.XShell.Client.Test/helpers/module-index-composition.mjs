@@ -20,7 +20,7 @@ const normalize = vm.compileFunction(
 );
 const resolverRules = frameworkScript.slice(
     frameworkScript.indexOf("function fillXShellResolverRules(config)"),
-    frameworkScript.indexOf("config = fillXShell(config);")
+    frameworkScript.indexOf("config = fillModuleDefaults(config);")
 ).trim();
 
 export const fillResolverRules = vm.runInNewContext("(" + resolverRules + ")", { isConfigurationObject: framework.isConfigurationObject });
@@ -38,8 +38,7 @@ export function composeModuleIndexes(modules, app, applicationXShell) {
     return framework.composeConfiguration(order.map(module => {
         const { definition, shared } = framework.splitModuleIndex({ id: module.name, ...module.manifest }, module.indexUrl);
         if (module.assetsPath !== undefined) {
-            definition.assets = { ...definition.assets, path: module.assetsPath };
-            if (module.assetsUrl !== undefined) definition.assets.url = module.assetsUrl;
+            definition.assets = module.name === "xshell" ? { basePath: "/_assets", path: module.assetsPath } : { path: module.assetsPath };
         }
         if (module.indexUrl !== undefined) definition.configUrl = module.indexUrl;
         return { ...module, shared, definition };
