@@ -348,6 +348,10 @@ its own policy. See [the Me endpoint contract](../30-subsystems/65-server-authen
 
 If an embedding host rewrites the request path or sets a path base, place that middleware before an explicit `UseRouting()` call.
 
+`DProjects.XShell.Endpoints.LoginEndpoint` is an opt-in route group. Its discovery and exchange operations explicitly allow anonymous HTTPS requests.
+The declaration's `authorization` policy still applies to its OpenAPI document. Independent middleware authorization still applies to requests
+within its own mount. [Login endpoint configuration and limits](../30-subsystems/65-server-authentication.md#login-http-endpoint)
+
 ### OpenAPI
 
 Set `"openApi": true` on an endpoint declaration to expose its OpenAPI 3.0 JSON at its mount followed by `/openapi.json`. For example,

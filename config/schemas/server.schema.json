@@ -49,6 +49,10 @@
                         "then": { "properties": { "options": { "$ref": "#/$defs/meEndpoint" } } }
                     },
                     {
+                        "if": { "properties": { "handler": { "pattern": "^DProjects\\.XShell\\.Endpoints\\.LoginEndpoint(?:\\s*,|$)" } } },
+                        "then": { "properties": { "options": { "$ref": "#/$defs/loginEndpoint" } } }
+                    },
+                    {
                         "if": { "properties": { "handler": { "pattern": "^\\s*DProjects\\.XShell\\.Endpoints\\.FilesystemEndpoint\\s*(?:,|$)" } } },
                         "then": { "required": ["options"], "properties": { "options": { "$ref": "#/$defs/filesystemEndpoint" } } }
                     }
@@ -131,6 +135,13 @@
                     "items": { "type": "string", "pattern": "\\S" },
                     "description": "Exact claim types allowed in the Identity response's claims array."
                 }
+            }
+        },
+        "loginEndpoint": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "maxRequestBodyBytes": { "type": "integer", "minimum": 1, "maximum": 1048576, "default": 65536 }
             }
         },
         "filesystemEndpoint": {

@@ -3,9 +3,8 @@
 ## Status
 
 Configuration consolidation, class-based authentication registration, and the optional JSON Identity Store with API key, HTTP Basic, and
-HTTP Message Signature integration are implemented. Login Provider registration, discovery, programmatic resolution, the shared interactive
-protocol, and the built-in username/password Login Provider are implemented. HTTP exposure, client presentation and the token lifecycle remain
-proposed.
+HTTP Message Signature integration are implemented. Login Provider registration, the shared interactive protocol, the built-in username/password
+provider, and optional HTTPS exposure with OpenAPI are implemented. Client presentation and the token lifecycle remain proposed.
 
 ## Context
 
@@ -119,8 +118,8 @@ Transaction management belongs to the provider. Stateless providers can omit ref
 their transactions, validate ownership, handle concurrency and cancellation, and prevent reuse after completion. Authentication progress and
 identity come from the server. Providers must account for separate DI instances across exchanges.
 
-`LoginResponse` excludes the internal result from JSON serialization. The proposed HTTP integration will expose discovery and invocation through
-an explicitly mapped public response. Credential issuance and renewal are independent of the provider contract. See the
+`LoginResponse` excludes the internal result from JSON serialization. The Login Endpoint uses an explicitly mapped public response for interaction
+over HTTPS. Credential issuance and renewal are independent of the provider contract. See the
 [single-stage and multi-stage examples](../30-subsystems/65-server-authentication.md#example-exchanges).
 
 ### Local username and password login
@@ -134,10 +133,22 @@ transaction state. The provider rejects malformed submissions before verificatio
 unavailable identity data, or saturation. Success returns the authoritative issuer, subject, and ordered claims through the same principal
 construction used by the store-backed HTTP schemes. The configured Login Provider ID is the authentication type.
 
+### HTTP login and OpenAPI
+
+`LoginEndpoint` is an optional ASP.NET Core endpoint declaration. Its anonymous `GET /providers` and `POST /providers/{id}` operations require
+HTTPS and use `LoginProviders` from the request scope. The native route group protects its optional `/openapi.json` with the configured policy.
+Separately configured middleware security applies to its own mount.
+
+The HTTP adapter validates a bounded UTF-8 JSON envelope, limits concurrent exchanges and admissions per mount and process, and sets `no-store`
+on operation responses. Providers control their own challenges and transactions. All protocol outcomes use HTTP 200. Transport errors and
+unexpected failures use sanitized error responses. The OpenAPI document describes the public envelope, and each provider describes dynamic
+input with its challenge schema. Success confirms authentication for the exchange without issuing credentials or changing the HTTP principal.
+[Login HTTP contract](../30-subsystems/65-server-authentication.md#login-http-endpoint)
+
 ### Initial implementation
 
-The following token lifecycle and client integration remain proposed. The future HTTP interface will enforce transport security and request
-limits for programmatic login, map public responses, and keep credentials and internal results out of logs.
+The following token lifecycle and client integration remain proposed. A future issuance step can consume the internal authentication result
+after a successful exchange. The public response and refresh operations will be defined with that lifecycle.
 
 Issue a short-lived signed JWT access token (for example, 15 minutes) and a separately scoped signed refresh token with fixed expiration (for example, seven days). Lifetimes are configurable. Enforce separate validation rules for token purpose, signature, trusted algorithm, issuer, audience and expiration. Explicit local JWT trust must not require an OIDC discovery server.
 
@@ -176,10 +187,12 @@ Membership administration, registration, account recovery, MFA, passkeys, federa
 3. Implemented the shared password source and validator, opt-in HTTP Basic, and interactive password hash provisioning.
 4. Implemented named Login Provider registration, scope-aware discovery and resolution, and startup validation of keyed registrations.
 5. Implemented the shared interactive protocol with form challenges, provider-managed transactions and server-side authentication results.
-   A synthetic multi-stage provider exercises repeated challenges, cancellation and successful completion. HTTP exposure remains proposed.
+   A synthetic multi-stage provider exercises repeated challenges, cancellation and successful completion.
 6. Implemented the stateless, built-in password Login Provider. Regression tests verify the authoritative principal, cancellation, input validation,
    and the shared verification budget with HTTP Basic.
-7. Proposed token issuance, independent validation, bounded renewal and Vault integration.
+7. Implemented the optional HTTPS Login Endpoint and per-mount OpenAPI exposure. Integration tests exercise password and multi-stage workflows,
+   transport limits, authorization, and public response projection.
+8. Proposed token issuance, independent validation, bounded renewal and Vault integration.
 
 Review the remaining proposal as later phases are implemented and validated.
 

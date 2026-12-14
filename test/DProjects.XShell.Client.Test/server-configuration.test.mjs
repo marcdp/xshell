@@ -161,6 +161,21 @@ test("the server schema places boolean OpenAPI exposure on endpoint declarations
     assert.match(rejected.stderr, /\$\.server\.openApi/);
 });
 
+test("the server schema validates LoginEndpoint body limits", () => {
+    const validator = new Validator(ServerSchema, "2020-12");
+    const settings = { handler: "DProjects.XShell.Endpoints.LoginEndpoint", path: "/api/login", openApi: true };
+    const config = options => ({ endpoints: [{ ...settings, options }] });
+    assert.equal(validator.validate({ endpoints: [settings] }).valid, true);
+    assert.equal(validator.validate(config({})).valid, true);
+    for (const limit of [1, 65536, 1048576]) assert.equal(validator.validate(config({ maxRequestBodyBytes: limit })).valid, true);
+    for (const limit of [0, -1, 1.5, 1048577, "65536", null]) assert.equal(validator.validate(config({ maxRequestBodyBytes: limit })).valid, false);
+    assert.equal(validator.validate(config({ unsupported: true })).valid, false);
+    assert.equal(ServerSchema.$defs.loginEndpoint.properties.maxRequestBodyBytes.default, 65536);
+    const rejected = command(["--config", writeConfig("invalid-login-limit.json", config({ maxRequestBodyBytes: 0 }))]);
+    assert.equal(rejected.status, 126, rejected.error ?? rejected.stderr);
+    assert.match(rejected.stderr, /options\.maxRequestBodyBytes/);
+});
+
 test("the server schema validates Temp names and limits and the host rejects impossible limits", () => {
     const validator = new Validator(ServerSchema, "2020-12");
     const settings = { handler: "DProjects.XShell.Endpoints.TempEndpoint", path: "/temp" };
