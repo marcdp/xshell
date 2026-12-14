@@ -1847,6 +1847,7 @@ test("mapping registration prevents startup on worker errors and reloads an unco
     const docs = application();
     for (const [reply, expected] of [
         [{ type: "error", mappingVersion: 2, message: "Invalid mapping" }, /Invalid mapping/],
+        [{ type: "error", mappingVersion: 2 }, /Service Worker mapping registration failed\./],
         [{ type: "unexpected", mappingVersion: 2 }, /Unexpected Service Worker mapping registration response/],
         [null, /Service Worker did not reply in time/]
     ]) {

@@ -293,15 +293,33 @@ test("central-directory sizes support entries that use a data descriptor", async
     assert.equal(await response.text(), "descriptor");
 });
 
-test("the longest matching mapping remains authoritative when it is ZIP-backed", async () => {
-    const worker = createWorker();
-    await worker.register([
-        { src: "https://example.test/app/_assets/orders/1.0.0.dev", dst: "https://cdn.test/legacy/" },
-        { src: virtualRoot, dst: packageUrl, hash: zipHash(createArchive()) }
-    ]);
-    const response = await worker.request("pages/index.js");
-    assert.equal(await response.text(), "export default 'orders';");
-    assert.deepEqual(worker.fetches, [packageUrl]);
+test("ZIP and directory mappings route complete generations at root and nested mounts", async t => {
+    for (const mount of ["/", "/app/nested/"]) await t.test(mount, async () => {
+        const scope = "https://example.test" + mount;
+        const assets = scope + "_assets/";
+        const directory = assets + "orders/1.0.0.dev";
+        const similar = assets + "orders-extra/1.0.0.dev";
+        const zip = assets + "orders/1.0.0." + "a".repeat(64);
+        const worker = createWorker({ scope });
+
+        assert.equal((await worker.register([
+            { src: directory, dst: "https://cdn.test/orders/" },
+            { src: similar, dst: "https://cdn.test/orders-extra/" },
+            { src: zip, dst: packageUrl, hash: zipHash(createArchive()) }
+        ])).type, "registered");
+
+        assert.equal(await (await worker.request(zip + "/pages/index.js?mode=full")).text(), "export default 'orders';");
+        assert.equal((await worker.request(zip)).status, 400);
+        await worker.request(directory + "?mode=full");
+        await worker.request(similar + "/pages/index.js");
+        const unmatched = zip + "a/pages/index.js";
+        await worker.request(unmatched);
+        assert.equal(await worker.request(directory.replace("example.test", "other.test")), undefined);
+        assert.equal(await worker.request(scope + "other/_assets/orders/1.0.0.dev"), undefined);
+        assert.deepEqual(worker.fetches, [
+            packageUrl, "https://cdn.test/orders/?mode=full", "https://cdn.test/orders-extra/pages/index.js", unmatched
+        ]);
+    });
 });
 
 test("same-version packages coexist with a persisted legacy .dev ZIP mapping", async () => {

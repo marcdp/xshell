@@ -217,9 +217,9 @@ load current development configuration, inventories, and resources
 A development tab uses the effective configuration and file inventory loaded during its bootstrap. Changes on disk do not mutate that already
 loaded configuration or inventory; after reload, bootstrap can load the current development inventory again.
 
-For requests matching multiple persisted rules, the worker selects the longest `src` path whose origin matches and whose path matches at a complete
-namespace boundary. The worker preserves the incoming query, method, and headers, fetches the rewritten destination, and removes
-Location/Content-Location from the returned response.
+Each mapping source identifies a complete module generation. The worker uses the first mapping with the same origin whose source path is either
+the request path itself or a prefix ending at a complete path-segment boundary. For directory-backed mappings, the worker preserves the incoming
+query, method, and headers, fetches the rewritten destination, and removes Location/Content-Location from the returned response.
 
 IndexedDB stores mappings, not resource bytes. ZIP-backed destinations use Cache Storage for the fetched immutable package; expanded-directory
 responses are not cached by this worker. ZIP entry

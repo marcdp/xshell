@@ -1908,7 +1908,6 @@ export async function start({ appBaseUrl, environment, params, applicationXShell
                     } else if (event.data.type === "registered") {
                         resolve();
                     } else if (event.data.type === "error") {
-                        debugger;
                         reject(new Error(event.data.message || "Service Worker mapping registration failed."));
                     } else {
                         reject(new Error(`Unexpected Service Worker mapping registration response: '${event.data?.type}'.`));

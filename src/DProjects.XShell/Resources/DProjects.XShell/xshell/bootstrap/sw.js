@@ -79,7 +79,7 @@ class ZipHandler {
     }
 
     // serve one virtual request from a ZIP package
-    async handleRequest(request, rule, ruleSrcUrl, debug) {
+    async handleRequest(request, rule, ruleSrcUrl) {
         let entryName;
 
         // resolve and validate the requested package-relative entry path
@@ -87,8 +87,7 @@ class ZipHandler {
             const requestUrl = new URL(request.url);
             const pathSuffix = requestUrl.pathname.substring(ruleSrcUrl.pathname.length);
             entryName = this._normalizeEntryPath(pathSuffix.startsWith("/") ? pathSuffix.substring(1) : pathSuffix);
-        } catch (error) {
-            if (debug) console.log("sw: invalid ZIP entry path: " + error.message);
+        } catch {
             return new Response(null, { status: 400, statusText: "Bad Request" });
         }
 
@@ -712,47 +711,35 @@ self.addEventListener("fetch", event => {
 
 // resolve a virtual application request through the registered mappings
 async function handleRequest(request, requestUrl) {
-    const debug = false;
-
-    // bypass requests when no mappings have been registered
-    if (!state?.rules?.length) {
-        if (debug) console.log("sw: request no rules, just fetch: " + request.url);
-        return fetch(request);
-    }
-
     let rule = null;
     let ruleSrcUrl = null;
 
-    // select the longest matching virtual asset mapping
-    for (const targetRule of state.rules) {
+    // Validated module generation paths cannot be nested, so the first match is unique.
+    for (const targetRule of state?.rules ?? []) {
         const srcUrl = new URL(targetRule.src, self.location.origin);
 
         if (requestUrl.origin === srcUrl.origin &&
             (requestUrl.pathname === srcUrl.pathname || requestUrl.pathname.startsWith(srcUrl.pathname + "/"))) {
-            if (!ruleSrcUrl || srcUrl.pathname.length > ruleSrcUrl.pathname.length) {
-                rule = targetRule;
-                ruleSrcUrl = srcUrl;
-            }
+            rule = targetRule;
+            ruleSrcUrl = srcUrl;
+            break;
         }
     }
 
     // bypass requests that do not belong to a registered mapping
-    if (!rule) {
-        if (debug) console.log("sw: no matching rule: " + request.url);
-        return fetch(request);
-    }
+    if (!rule) return fetch(request);
 
     // delegate package-backed destinations to a matching asset handler
     const assetHandler = assetHandlers.find(handler => handler.canHandle(rule.dst));
-    if (assetHandler) return assetHandler.handleRequest(request, rule, ruleSrcUrl, debug);
+    if (assetHandler) return assetHandler.handleRequest(request, rule, ruleSrcUrl);
 
     // resolve ordinary directory-backed destinations
     const relativePath = requestUrl.pathname.substring(ruleSrcUrl.pathname.length).replace(/^\/+/, "");
-    return handleDirectoryRequest(request, rule, relativePath, requestUrl, debug);
+    return handleDirectoryRequest(request, rule, relativePath, requestUrl);
 }
 
 // proxy a virtual request to a directory-backed physical asset location
-async function handleDirectoryRequest(request, rule, relativePath, requestUrl, debug) {
+async function handleDirectoryRequest(request, rule, relativePath, requestUrl) {
     // Resolve only within the assigned directory, including for URL-like resource paths.
     const baseUrl = new URL(rule.dst);
     const url = new URL("./" + relativePath, baseUrl);
@@ -764,8 +751,6 @@ async function handleDirectoryRequest(request, rule, relativePath, requestUrl, d
     url.search = requestUrl.search;
 
     // fetch the corresponding physical resource
-    if (debug) console.log("sw: fetching: " + request.url + " --> " + url.toString());
-
     const response = await fetch(url, {
         method: request.method,
         headers: request.headers,
