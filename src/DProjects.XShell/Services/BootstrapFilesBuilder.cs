@@ -19,6 +19,7 @@ namespace DProjects.XShell.Services {
         internal const string DefaultContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-src 'self' blob:";
         private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         private static readonly string[] TemplateFiles = ["/index.html", "/index.js", "/sw.js", "/favicon.svg"];
+        private static readonly Uri ValidationBaseUrl = new("https://localhost/");
         private const string BootstrapConfiguration = "/* xshell-application */ \"{}\"";
         private const string WorkerRepositories = "/* xshell-repositories */ []";
 
@@ -70,12 +71,9 @@ namespace DProjects.XShell.Services {
                 throw new ServerConfigurationException($"{field}.repositories must list at least one repository index URL, for example /repository/index.json.");
             }
             for (var index = 0; index < repositories.Length; index++) {
-                var reference = repositories[index];
-                if (string.IsNullOrWhiteSpace(reference) || reference != reference.Trim() || reference.Any(char.IsControl) ||
-                    reference.IndexOfAny(['\\', '?', '#']) >= 0 || !reference.EndsWith("index.json", StringComparison.Ordinal) ||
-                    !Uri.TryCreate(new Uri("https://localhost/"), reference, out var url) || url.Scheme is not ("http" or "https") ||
-                    url.UserInfo.Length != 0 || !url.AbsolutePath.EndsWith("index.json", StringComparison.Ordinal)) {
-                    throw new ServerConfigurationException($"{field}.repositories[{index}] must be an HTTP repository index URL ending in index.json, without credentials.");
+                if (ResolveRepositoryIndex(repositories[index], ValidationBaseUrl) == null) {
+                    throw new ServerConfigurationException($"{field}.repositories[{index}] must resolve to an HTTP(S) URL with a pathname ending in /index.json, " +
+                        "without credentials, query strings, fragments, ambiguous path encodings, backslashes or surrounding whitespace.");
                 }
             }
             if (parameters == null || parameters.ContainsValue(null!)) throw new ServerConfigurationException($"{field}.params must contain string values.");
@@ -99,7 +97,8 @@ namespace DProjects.XShell.Services {
             // Restrict script imports to configured origins. Physical assets retain their independent repository URLs.
             var origins = new HashSet<string>(StringComparer.Ordinal);
             foreach (var reference in repositories) {
-                if (!Uri.TryCreate(appBaseUrl, reference, out var url) || url.Scheme is not ("http" or "https") || url.UserInfo.Length != 0) continue;
+                var url = ResolveRepositoryIndex(reference, appBaseUrl);
+                if (url == null) continue;
                 if (url.Scheme == appBaseUrl.Scheme && url.IdnHost == appBaseUrl.IdnHost && url.Port == appBaseUrl.Port) {
                     origins.Add("'self'");
                     continue;
@@ -113,9 +112,37 @@ namespace DProjects.XShell.Services {
         }
 
         // methods private
+        private static Uri? ResolveRepositoryIndex(string? reference, Uri baseUrl) {
+            // Check the authored spelling before URI normalization can erase ambiguous escapes or rewrite the file name.
+            if (string.IsNullOrEmpty(reference) || reference != reference.Trim() || reference[0] == '\uFEFF' || reference[^1] == '\uFEFF' ||
+                reference.Any(char.IsControl) || reference.IndexOfAny(['\\', '?', '#']) >= 0 || AmbiguousPathEscape().IsMatch(reference) ||
+                (reference != "index.json" && !reference.EndsWith("/index.json", StringComparison.Ordinal))) return null;
+            var authority = RepositoryAuthority().Match(reference);
+            if (authority.Success && (authority.Groups[1].Length == 0 || authority.Groups[1].Value.Any(ch => ch is '@' or '%' || char.IsWhiteSpace(ch) || ch == '\uFEFF'))) {
+                return null;
+            }
+
+            // Resolve relative references and check the same catalog path syntax required by the worker.
+            if (!Uri.TryCreate(baseUrl, reference, out var url) || url.Scheme is not ("http" or "https") || url.UserInfo.Length != 0 ||
+                url.Query.Length != 0 || url.Fragment.Length != 0 || !url.AbsolutePath.EndsWith("/index.json", StringComparison.Ordinal) ||
+                AmbiguousPathEscape().IsMatch(url.AbsolutePath)) return null;
+
+            // Browsers interpret numeric final host labels as IPv4, while System.Uri can accept them as DNS names.
+            try {
+                return url.HostNameType != UriHostNameType.IPv4 && NumericHostEnding().IsMatch(url.IdnHost) ? null : url;
+            } catch (UriFormatException) {
+                return null;
+            }
+        }
         [GeneratedRegex(@"\{(?:description|basePath|contentSecurityPolicy)\}|<!-- xshell-manifest -->")]
         private static partial Regex Placeholder();
         [GeneratedRegex(@"\Amodule:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:(?:latest|[~^]?(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\z")]
         private static partial Regex ModuleReference();
+        [GeneratedRegex(@"\A(?:[A-Za-z][A-Za-z0-9+.-]*:|(?=//))(?://([^/]*))?")]
+        private static partial Regex RepositoryAuthority();
+        [GeneratedRegex(@"%(?![0-9a-f]{2})|%(?:0[0-9a-f]|1[0-9a-f]|25|2e|2f|5c|7f)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        private static partial Regex AmbiguousPathEscape();
+        [GeneratedRegex(@"(?:\A|\.)(?:[0-9]+|0[xX][0-9a-fA-F]*)\.?\z")]
+        private static partial Regex NumericHostEnding();
     }
 }

@@ -9,6 +9,7 @@ import { indexedDBName, lastActiveProfileKey, profileLifecycleName, tabProfileKe
 import modulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules.js";
 import { frameworkPath, frameworkScript, extendModuleGraph, fillResolverRules, loadModuleIndex, loadRepositories, moduleSelectionKey, normalizeConfiguration } from "./helpers/module-index-composition.mjs";
 import dependencyRequirements from "./fixtures/dependency-requirements.json" with { type: "json" };
+import repositoryReferences from "./fixtures/repository-references.json" with { type: "json" };
 
 import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with { type: "json" };
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
@@ -146,7 +147,9 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
         async fetch(url, options) {
             phases.push(url);
             requests.push({ url, options });
-            assert.notEqual(url, origin + basePath + "/index.json", "Bootstrap must not request an application index");
+            if (url === origin + basePath + "/index.json") {
+                assert.equal(documents.get(url)?.type, "repository", "Only an explicitly configured repository may use the application's index.json URL.");
+            }
             calls.push(url);
             fetchFailure?.(url);
             if (url.endsWith("/bootstrap/sw.js")) return workerResponse ? workerResponse(url, options) : new Response(" ".repeat(10));
@@ -227,23 +230,42 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
 }
 
 test("the Bootstrap URL anchors all embedded repository URL forms", async () => {
-    const basePath = "/apps/demo%20shop";
-    const relative = origin + basePath + "/repositories/main/index.json";
-    const urls = [relative, relative, origin + "/_repositories/xshell-dev/index.json", repositoryUrl];
-    const repositories = ["repositories/main/index.json", "./repositories/main/index.json", "/_repositories/xshell-dev/index.json", repositoryUrl];
-    const docs = application();
-    docs.set(relative, { type: "repository", modules: {} });
-    docs.set(urls[2], { type: "repository", modules: {} });
+    const repositories = [...repositoryReferences.valid, "repository/index.json"];
+    for (const basePath of ["", "/apps/demo%20shop"]) {
+        const baseUrl = origin + basePath + "/";
+        const urls = repositories.map(reference => new URL(reference, baseUrl).href);
+        const distinct = [...new Set(urls)];
+        const docs = application();
+        for (const url of distinct) if (!docs.has(url)) docs.set(url, { type: "repository", modules: {} });
 
-    for (const route of ["/", "/orders/details/123?category=retail#details"]) {
-        const result = await start(docs, { basePath, repositories, href: origin + basePath + route });
-        assert.deepEqual(result.errors, []);
-        assert.equal(result.requests[0].url, relative);
-        assert.deepEqual(result.calls.slice(0, 3), [...new Set(urls)]);
-        assert.deepEqual(plain(result.config.app.repositories.map(repo => repo.url)), urls);
-        assert.equal(result.config.app.basePath, basePath);
-        assert.equal(result.config.app.baseUrl, origin + basePath + "/");
-        assert.ok(result.calls.includes(moduleIndexHref("app", "1.0.0")));
+        for (const route of ["/", "/orders/details/123?category=retail#details"]) {
+            const result = await start(docs, { basePath, repositories, href: origin + basePath + route });
+            assert.deepEqual(result.errors, []);
+            assert.deepEqual(result.calls.slice(0, distinct.length), distinct);
+            assert.deepEqual(plain(result.config.app.repositories.map(repo => repo.url)), urls);
+            assert.equal(result.config.app.basePath, basePath);
+            assert.equal(result.config.app.baseUrl, baseUrl);
+            assert.ok(result.calls.includes(moduleIndexHref("app", "1.0.0")));
+        }
+    }
+});
+
+test("framework repository discovery uses the same catalog URL syntax", async t => {
+    // Profile and module inspection discovery can call the framework's loader again.
+    const urls = [];
+    t.mock.method(globalThis, "fetch", async url => {
+        urls.push(url);
+        return Response.json({ type: "repository", modules: {} });
+    });
+    t.mock.method(console, "warn", () => {});
+    for (const baseUrl of [origin + "/", origin + "/apps/demo%20shop/"]) {
+        urls.length = 0;
+        const references = [...repositoryReferences.valid, ...repositoryReferences.invalid, repositoryReferences.valid[0]];
+        const result = await loadRepositories(references, baseUrl);
+        const resolved = repositoryReferences.valid.map(reference => new URL(reference, baseUrl).href);
+        assert.deepEqual(urls, [...new Set(resolved)]);
+        assert.deepEqual([...result.repositoriesByPosition.values()].map(({url}) => url), [...resolved, resolved[0]]);
+        assert.equal(result.failedRepositories, repositoryReferences.invalid.length);
     }
 });
 
@@ -262,7 +284,7 @@ test("invalid embedded configuration fails before repository discovery without r
             [{ root: "module:APP:latest" }, /module reference/i], [{ environment: " " }, /environment/],
             [{ repositories: undefined }, /repositories/], [{ repositories: [] }, /repositories/], [{ repositories: "repo" }, /repositories/],
             [{ repositories: [repositoryUrl, "file:///repo/index.json"] }, /repositories\[1\]/],
-            [{ repositories: ["https://user:pass@repo.test/index.json"] }, /credentials/],
+            ...repositoryReferences.invalid.map(reference => [{ repositories: [repositoryUrl, reference] }, /repositories\[1\]/]),
             [{ repositories: [null] }, /repositories/], [{ params: { count: 1 } }, /params/], [{ params: [] }, /params/],
             [{ client: { "services.logger.options.provider": "console" } }, /Invalid application configuration/],
             [{ xshell: null }, /xshell must be an object/], [{ xshell: [] }, /xshell must be an object/],
@@ -280,6 +302,11 @@ test("invalid embedded configuration fails before repository discovery without r
         assert.deepEqual(result.phases, []);
         assert.equal(result.delegated, undefined);
     }
+
+    // A relative catalog can inherit a forbidden escape from the actual application mount.
+    const inherited = await start(application(), { basePath: "/app%2fother", repositories: ["index.json"] });
+    assert.match(inherited.errors[0]?.message, /repositories\[0\]/);
+    assert.deepEqual(inherited.calls, []);
     const malformed = await start(application(), { applicationJson: "{" });
     assert.equal(malformed.errors[0]?.name, "SyntaxError");
     assert.deepEqual(malformed.phases, []);
@@ -611,6 +638,17 @@ test("named Bootstrap archives agree with the selected catalog and stay outside 
             assert.match(result.errors[0]?.message, /Published artifact|Unexpected Bootstrap archive|Invalid Bootstrap configuration/, issue);
             assert.equal(result.worker.registration, undefined);
         }
+    }
+});
+
+test("framework Bootstrap rejects named package configurations with invalid catalog references", async () => {
+    for (const reference of repositoryReferences.invalid) {
+        const docs = application();
+        const descriptor = docs.get(moduleIndexHref("app", "1.0.0"));
+        descriptor.package = { bootstraps: { default: { repositories: [reference] } } };
+        const result = await start(docs);
+        assert.match(result.errors[0]?.message, /Invalid Bootstrap configuration 'default'/, reference);
+        assert.equal(result.worker.registration, undefined);
     }
 });
 

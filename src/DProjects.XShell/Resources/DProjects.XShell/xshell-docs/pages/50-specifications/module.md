@@ -152,7 +152,7 @@ identifier grammar, for example `default` or `enterprise-eu`. Each value is an i
 
 | Property | Behavior |
 |---|---|
-| `repositories` | Required nonempty, ordered list of HTTP(S) repository index locations. Use application-relative, origin-relative, or absolute references ending in `index.json`. |
+| `repositories` | Required nonempty, ordered list of [repository index references](application.md#repository-index-references) whose resolved path ends in `/index.json`. |
 | `environment` | Defaults to `Production`. |
 | `basePath` | Defaults to the origin root. Use `/` or an empty string for root and a rooted URL path such as `/apps/shop` for a nested mount. A nested mount has no trailing slash. |
 | `description` | Defaults to the owning module description. |

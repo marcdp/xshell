@@ -122,10 +122,20 @@ function selectVersion(versions, requirement) {
     return Object.keys(versions).filter(version => matches(version, requirement)).sort((a, b) => compareVersions(b, a))[0];
 }
 
-function normalizeRepositoryUrl(repositoryUrl, baseUrl) {
-    // Resolve the host-configured catalog URL against the document base.
-    if (!repositoryUrl.endsWith("index.json")) throw new Error(`Invalid repository URL: ${repositoryUrl}`);
-    return new URL(repositoryUrl, baseUrl).href;
+// Keep catalog URL validation aligned with the self-contained host Bootstrap and worker.
+const ambiguousPathEscape = /%(?![\da-f]{2})|%(?:0[\da-f]|1[\da-f]|25|2e|2f|5c|7f)/i;
+
+function resolveRepositoryIndex(reference, baseUrl) {
+    // Check the authored spelling before URL normalization can remove ambiguous escapes.
+    if (typeof reference !== "string" || reference !== reference.trim() || /[\\?#\x00-\x1f\x7f-\x9f]/.test(reference) ||
+        ambiguousPathEscape.test(reference) || (reference !== "index.json" && !reference.endsWith("/index.json"))) return null;
+    const authority = /^(?:[a-z][a-z0-9+.-]*:|(?=\/\/))(?:\/\/([^/]*))?/i.exec(reference);
+    if (authority && (!authority[1] || /[@%\s]/.test(authority[1]))) return null;
+
+    // Apply the same rules to the resolved catalog path, including any inherited mount segments.
+    const catalog = URL.parse(reference, baseUrl);
+    return catalog && ["http:", "https:"].includes(catalog.protocol) && !catalog.username && !catalog.password &&
+        !/[?#]/.test(catalog.href) && catalog.pathname.endsWith("/index.json") && !ambiguousPathEscape.test(catalog.pathname) ? catalog : null;
 }
 
 function resolvePublishedUrl(baseUrl, path) {
@@ -228,10 +238,8 @@ function toIntegrity(hash) {
 
 function isRepositoryWorkerSource(source, artifact, repositoryUrl) {
     // Keep the executable at its conventional path under the catalog and reject ambiguous path encodings.
-    const catalog = new URL(repositoryUrl);
-    return !catalog.username && !catalog.password && catalog.pathname.endsWith("/index.json") && !/[?#]/.test(catalog.href) &&
-        !/%(?![\da-f]{2})|%(?:0[\da-f]|1[\da-f]|25|2e|2f|5c|7f)/i.test(source.pathname) &&
-        new URL(artifact, catalog).href === source.href;
+    const catalog = resolveRepositoryIndex(repositoryUrl);
+    return catalog !== null && !ambiguousPathEscape.test(source.pathname) && new URL(artifact, catalog).href === source.href;
 }
 
 function serviceWorkerRegistrationUrl(appBaseUrl, source, digest) {
@@ -339,7 +347,9 @@ async function loadRepositories(repositoryUrls, baseUrl, { repositoryPosition, s
     const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
     const positions = repositoryPosition === undefined ? [...repositoryUrls.keys()] : [repositoryPosition];
     const results = await Promise.allSettled(positions.map(async position => {
-        const url = normalizeRepositoryUrl(repositoryUrls[position], baseUrl);
+        const catalog = resolveRepositoryIndex(repositoryUrls[position], baseUrl);
+        if (!catalog) throw new Error(`Invalid repository URL at position ${position}.`);
+        const url = catalog.href;
         const repositoryIndex = await fetchIndex(url);
         if (!isRecord(repositoryIndex) || repositoryIndex.type !== "repository") {
             throw new Error(`Repository index must declare root-level type 'repository': ${url}`);
@@ -1084,11 +1094,6 @@ function readPackageDeclaration(index, indexUrl) {
     const stringFields = ["environment", "basePath", "description", "contentSecurityPolicy"];
     const objectFields = ["params", "xshell", "manifest"];
     const supportedFields = [...stringFields, ...objectFields, "repositories"];
-    const validRepository = reference => {
-        const url = typeof reference === "string" && reference.endsWith("index.json") && reference === reference.trim() &&
-            !/[\\?#\x00-\x1f\x7f]/.test(reference) ? URL.parse(reference, "https://localhost/") : null;
-        return url && ["http:", "https:"].includes(url.protocol) && !url.username && !url.password && url.pathname.endsWith("index.json");
-    };
     const validMount = path => {
         if (!/^(?:\/|(?:\/(?:[a-zA-Z0-9._~!$&'()+,;=:@-]|%[a-fA-F0-9]{2})+)*)(?![\s\S])/.test(path)) return false;
         try {
@@ -1100,7 +1105,8 @@ function readPackageDeclaration(index, indexUrl) {
             Object.keys(config).some(key => !supportedFields.includes(key)) ||
             stringFields.some(key => Object.hasOwn(config, key) && typeof config[key] !== "string") ||
             objectFields.some(key => Object.hasOwn(config, key) && !isConfigurationObject(config[key])) ||
-            !Array.isArray(config.repositories) || !config.repositories.length || !config.repositories.every(validRepository) ||
+            !Array.isArray(config.repositories) || !config.repositories.length ||
+            !config.repositories.every(reference => resolveRepositoryIndex(reference, "https://localhost/")) ||
             Object.values(config.params ?? {}).some(value => typeof value !== "string") ||
             (Object.hasOwn(config, "environment") && !config.environment.trim()) ||
             (Object.hasOwn(config, "basePath") && !validMount(config.basePath))) {

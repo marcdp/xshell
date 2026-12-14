@@ -1,0 +1,38 @@
+{
+  "valid": [
+    "index.json",
+    "./repository/index.json",
+    "../../repository/index.json",
+    "/repository/index.json",
+    "/repository%20archive/index.json",
+    "https://repository.test/catalog/index.json",
+    "//mirror.test/index.json"
+  ],
+  "invalid": [
+    "/repository/catalog-index.json",
+    "/repository/INDEX.JSON",
+    "/repository/index.json/",
+    "/repository/index.json?version=1",
+    "/repository/index.json?",
+    "/repository/index.json#catalog",
+    "/repository/index.json#",
+    "https://user:password@example.com/index.json",
+    "https://@example.com/index.json",
+    "ftp://repository.example.com/index.json",
+    "https:repository/index.json",
+    " /repository/index.json",
+    "/repository/index.json ",
+    "/reposito\try/index.json",
+    "/repository\\index.json",
+    "/repository/%2e/index.json",
+    "/repository/%2E%2e/index.json",
+    "/repository%2Fname/index.json",
+    "/repository%5cname/index.json",
+    "/repository%252fname/index.json",
+    "/repository%00name/index.json",
+    "/repository%7fname/index.json",
+    "/repository%GG/index.json",
+    "/repository/%69ndex.json",
+    "https://example.123/index.json"
+  ]
+}

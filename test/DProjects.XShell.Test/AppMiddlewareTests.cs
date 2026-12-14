@@ -62,6 +62,46 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain("sensitive", exception.Message);
         }
         [Theory]
+        [InlineData("")]
+        [InlineData("/apps/demo")]
+        public async Task UseXShell_PreservesRepositoryReferencesAtTheApplicationMount(string mount) {
+            // Verify that the shared builder accepts every valid reference and preserves order and duplicates.
+            var references = BootstrapFilesBuilderTests.ReadRepositoryReferences("valid");
+            string[] repositories = [.. references, references[0]];
+            var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+            builder.WebHost.UseTestServer();
+            builder.AddXShell(new ServerConfiguration {
+                Middlewares = [new() {
+                    Path = mount,
+                    Handler = typeof(AppMiddleware).FullName!,
+                    Options = JsonSerializer.SerializeToElement(new { root = "module:x-demo:0.9.0", repositories })
+                }]
+            });
+            await using var app = builder.Build();
+            app.UseXShell();
+            var token = TestContext.Current.CancellationToken;
+            await app.StartAsync(token);
+            using var client = app.GetTestClient();
+            using var index = BootstrapFilesBuilderTests.ReadEmbeddedConfiguration(await client.GetStringAsync(mount + "/index.js", token));
+            Assert.Equal(repositories, index.RootElement.GetProperty("repositories").Deserialize<string[]>()!);
+        }
+        [Fact]
+        public async Task UseXShell_RejectsInvalidRepositoryReferencesAtStartup() {
+            // Reject invalid catalogs before the host serves either startup script.
+            foreach (var reference in BootstrapFilesBuilderTests.ReadRepositoryReferences("invalid")) {
+                var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+                builder.WebHost.UseTestServer();
+                builder.AddXShell(new ServerConfiguration {
+                    Middlewares = [Declaration("/apps/demo", "module:x-demo:0.9.0", reference, [])]
+                });
+                await using var app = builder.Build();
+                app.UseXShell();
+                var exception = await Assert.ThrowsAsync<ServerConfigurationException>(() => app.StartAsync(TestContext.Current.CancellationToken));
+                Assert.Contains("options.repositories[0]", exception.Message);
+                Assert.DoesNotContain(reference, exception.Message);
+            }
+        }
+        [Theory]
         [InlineData("""{"module":"sensitive","repositories":["/repository/index.json"]}""")]
         [InlineData("""{"Module":null,"root":"module:x-demo:latest","repositories":["/repository/index.json"]}""")]
         public void AddXShell_RejectsTheOldModuleOptionWithMigrationGuidance(string options) {

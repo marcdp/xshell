@@ -337,6 +337,11 @@ namespace DProjects.XShell.Test {
                 Assert.Equal(expected, JsonSerializer.Deserialize<string[]>(line[binding.Length..^1]));
             }
         }
+        internal static string[] ReadRepositoryReferences(string outcome) {
+            // Share the same valid and invalid catalog locations with the browser and worker tests.
+            using var fixture = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "repository-references.json")));
+            return fixture.RootElement.GetProperty(outcome).Deserialize<string[]>()!;
+        }
         internal static JsonDocument ReadEmbeddedConfiguration(string script) {
             // Extract the generated JavaScript string literal and parse its JSON payload.
             const string binding = "const applicationJson = ";

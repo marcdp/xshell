@@ -20,7 +20,7 @@ only the repository allowlist to `sw.js`.
 | --- | --- |
 | `root` | Required root module reference. Supports an exact stable version, `latest`, a full caret requirement, or a full tilde requirement. |
 | `environment` | Required nonempty hosting environment string. |
-| `repositories` | Required nonempty ordered array of credential-free HTTP(S) index URLs ending in `index.json`. |
+| `repositories` | Required nonempty ordered array of [repository index references](#repository-index-references). |
 | `params` | Optional object with string values and authored keys. Defaults to `{}`. |
 | `xshell` | Optional structured deployment contribution to `config.xshell` with native JSON values. Defaults to `{}`. |
 
@@ -31,6 +31,22 @@ Repository indexes advertise available generations and physical files. Each modu
 The root module is the host-selected entry point and the last module manifest merged into effective configuration. The application includes
 the root, explicitly user-selected modules, their dependencies, the selected XShell framework, and host configuration. No `main`, `isRoot`,
 or `moduleType` field marks a module.
+
+### Repository index references
+
+Each reference must resolve to an HTTP(S) URL whose pathname ends exactly in the case-sensitive segment `/index.json`.
+Use an application-relative reference such as `index.json`, `./repository/index.json`, or `../../repository/index.json`, an origin-relative
+reference such as `/repository/index.json`, or an absolute URL such as `https://repository.example.com/index.json`.
+Relative references resolve against the application mount, and the configured order and duplicates are preserved. The resolved pathname
+includes any prefix inherited from the mount.
+
+Use the literal filename and omit credentials, query strings, fragments, backslashes, surrounding whitespace, and control characters.
+Malformed percent escapes and escapes for percent signs, dots, slashes, backslashes, or ASCII control bytes are rejected. Unambiguous
+path escapes such as `%20` for a space are allowed. For example, `/repository/catalog-index.json`, `/repository/INDEX.JSON`, and
+`/repository/index.json?version=1` are invalid catalog locations.
+
+This syntax is shared by Pack, ASP.NET hosting, browser discovery, and the application worker. The selected executable worker still requires
+HTTPS, with loopback HTTP permitted for Development generations. [Service Worker installation](../10-architecture/110-service-worker.md#installation-and-updates)
 
 ## Root module manifest
 

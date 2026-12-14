@@ -99,6 +99,22 @@ function selectVersion(versions, requirement) {
     return Object.keys(versions).filter(version => matches(version, requirement)).sort((a, b) => compareVersions(b, a))[0];
 }
 
+// Keep catalog URL validation aligned with the self-contained framework Bootstrap and worker.
+const ambiguousPathEscape = /%(?![\da-f]{2})|%(?:0[\da-f]|1[\da-f]|25|2e|2f|5c|7f)/i;
+
+function resolveRepositoryIndex(reference, baseUrl) {
+    // Check the authored spelling before URL normalization can remove ambiguous escapes.
+    if (typeof reference !== "string" || reference !== reference.trim() || /[\\?#\x00-\x1f\x7f-\x9f]/.test(reference) ||
+        ambiguousPathEscape.test(reference) || (reference !== "index.json" && !reference.endsWith("/index.json"))) return null;
+    const authority = /^(?:[a-z][a-z0-9+.-]*:|(?=\/\/))(?:\/\/([^/]*))?/i.exec(reference);
+    if (authority && (!authority[1] || /[@%\s]/.test(authority[1]))) return null;
+
+    // Apply the same rules to the resolved catalog path, including any inherited mount segments.
+    const catalog = URL.parse(reference, baseUrl);
+    return catalog && ["http:", "https:"].includes(catalog.protocol) && !catalog.username && !catalog.password &&
+        !/[?#]/.test(catalog.href) && catalog.pathname.endsWith("/index.json") && !ambiguousPathEscape.test(catalog.pathname) ? catalog : null;
+}
+
 function prepareApplication(application, appBaseUrl) {
     // Validate startup input types before using any part of the index.
     const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -121,9 +137,9 @@ function prepareApplication(application, appBaseUrl) {
 
     // Resolve every catalog URL against the application root, preserving order and duplicates.
     const repositoryUrls = repositories.map((reference, position) => {
-        const url = typeof reference === "string" && reference.endsWith("index.json") ? URL.parse(reference, appBaseUrl) : null;
-        if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) {
-            throw new Error(`Invalid application repositories[${position}]. Expected an HTTP(S) index URL without credentials.`);
+        const url = resolveRepositoryIndex(reference, appBaseUrl);
+        if (!url) {
+            throw new Error(`Invalid application repositories[${position}]. Expected an HTTP(S) URL ending in /index.json without credentials, query or fragment.`);
         }
         return url.href;
     });

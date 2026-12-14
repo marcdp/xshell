@@ -241,7 +241,7 @@ See [server authentication and access policies](../30-subsystems/65-server-authe
 | Option | Meaning |
 | --- | --- |
 | `root` | Required root module reference. |
-| `repositories` | Required ordered repository index URLs. Supports application-relative, origin-relative, and absolute HTTP(S) URLs. |
+| `repositories` | Required ordered [repository index references](../50-specifications/application.md#repository-index-references). The resolved HTTP(S) pathname must end in `/index.json`. |
 | `description` | Optional HTML description, empty by default. |
 | `params` | String map of application parameters, empty by default. |
 | `xshell` | Structured application contribution to `config.xshell`, empty by default. |

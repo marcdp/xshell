@@ -24,7 +24,7 @@ namespace DProjects.XShell.Services.Modules {
                 throw new InvalidOperationException($"{field} must be a Bootstrap configuration object with only supported properties. Pack supplies root.");
             }
 
-            // Snapshot authored values and use the same validation as the application middleware.
+            // Check the JSON shape here and leave repository URL validation to the shared application builder.
             try {
                 if (config["repositories"] is not JsonArray repositories || repositories.Any(item => item is not JsonValue url || !url.TryGetValue<string>(out _))) {
                     throw new InvalidOperationException($"{field}.repositories must be an array of repository index URLs.");

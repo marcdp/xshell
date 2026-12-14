@@ -239,6 +239,36 @@ namespace DProjects.XShell.Test {
             Assert.Equal(committed, File.ReadAllText(catalogPath));
         }
         [Theory]
+        [InlineData("")]
+        [InlineData("/apps/demo")]
+        public async Task NamedBootstrap_ValidatesRepositoryReferencesBeforeReplacingThePublication(string mount) {
+            // Publish all valid reference forms, then confirm that invalid edits cannot replace the catalog or generation.
+            using var workspace = new TemporaryDirectory();
+            var source = CreateModuleSource(workspace.PathFor("source"));
+            var descriptor = Path.Combine(source, "index.jsonc");
+            var output = workspace.PathFor("repository");
+            var repositories = BootstrapFilesBuilderTests.ReadRepositoryReferences("valid");
+            var package = new { bootstraps = new { @default = new { basePath = mount, repositories } } };
+            WriteBootstrapSource(descriptor, JsonSerializer.Serialize(package));
+            var generation = await PackAsync(source, output);
+            var archive = Path.Combine(generation, "bootstrap.default.zip");
+            var original = File.ReadAllBytes(archive);
+            var catalog = Path.Combine(output, "index.json");
+            var committed = File.ReadAllBytes(catalog);
+            using var startup = BootstrapFilesBuilderTests.ReadEmbeddedConfiguration(Encoding.UTF8.GetString(ReadZipFiles(archive)["index.js"]));
+            Assert.Equal(repositories, startup.RootElement.GetProperty("repositories").Deserialize<string[]>()!);
+
+            foreach (var reference in BootstrapFilesBuilderTests.ReadRepositoryReferences("invalid")) {
+                var invalid = new { bootstraps = new { @default = new { basePath = mount, repositories = new[] { reference } } } };
+                WriteBootstrapSource(descriptor, JsonSerializer.Serialize(invalid));
+                var error = await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutePackAsync(source, output));
+                Assert.Contains("package.bootstraps.default.repositories[0]", error.Message);
+                Assert.Equal(committed, File.ReadAllBytes(catalog));
+                Assert.Equal(original, File.ReadAllBytes(archive));
+                Assert.Equal(generation, Assert.Single(Directory.GetDirectories(Path.Combine(output, ModuleId))));
+            }
+        }
+        [Theory]
         [InlineData("""{"bootstraps":true}""", "1.2.3")]
         [InlineData("""{"bootstraps":{"default":true}}""", "1.2.3")]
         [InlineData("""{"bootstraps":{"Default":{"repositories":["/repo/index.json"]}}}""", "1.2.3")]

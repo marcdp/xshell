@@ -12,7 +12,8 @@ integrity and a response size check. Development requires a successful readable 
 
 The page registers `<app-base>/sw.js?src=<encoded-artifact-url>&hash=<physical-sha256>` with application scope and `updateViaCache: "none"`.
 Development omits the `hash` parameter. The application worker authorizes the canonical origin and artifact path against its embedded
-repository index locations, then synchronously calls `importScripts()`. Production executable repositories require HTTPS and must serve those
+[repository index references](../50-specifications/application.md#repository-index-references), then synchronously calls `importScripts()`.
+Production executable repositories require HTTPS and must serve those
 URLs directly under the selected catalog's directory. The worker response's CSP restricts script sources to the configured origins.
 
 Fetch preflight and classic worker execution are separate requests. Preflight verifies the currently selected Production response. The installed
