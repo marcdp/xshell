@@ -127,19 +127,72 @@ revoked independently of the dialog. The worker checks the authoritative owner o
 state, while the supported proxy carries the arguments. User interaction and remote network I/O run outside Identity lifecycle admission.
 Disposal prevents resume. If a commit or dispatch outcome is uncertain, the proxy reports failure without replaying the operation.
 
-## LoginEndpoint form challenges
+## LoginEndpoint client
+
+`x-login` is an optional module for the [LoginEndpoint HTTP protocol](65-server-authentication.md#login-http-endpoint). An application
+that uses the client declares its own dependency on `module:x-login:latest`. The module depends on `x` and uses the conventional ESM
+resolver. `xshell`, `x`, and `x-oidc` can be used without it. OpenID Connect and LoginEndpoint have independent workflows.
+
+```js
+const LoginClient = await loader.load("esm:x-login:/utils/login-client.js");
+const client = new LoginClient({endpoint: "https://server.example/api/login"});
+const {signal} = new AbortController();
+const providers = await client.listProviders({signal});
+const first = await client.exchange("local", {}, {signal});
+```
+
+`listProviders({signal} = {})` issues `GET /providers` and preserves discovery order and the exact spelling of each provider ID.
+Labels and descriptions are untrusted display text. A caller chooses the provider and calls `exchange(providerId, request = {}, {signal} = {})`
+to post one interaction to `/providers/{id}`. An empty envelope starts an exchange. Subsequent exchanges can carry an opaque `transaction`
+string and a `data` object. The caller owns provider selection and transaction state, and can use one client for independent simultaneous exchanges.
+
+The configured HTTPS URL fixes the origin and mount for both operations. The client rejects credentials in the URL, queries, fragments,
+empty or relative path segments, and encoded path separators or escapes that could be decoded again. Provider IDs follow the server's
+case-sensitive ASCII rule, with up to 128 letters, digits, dots, underscores or hyphens. The client excludes the standalone URL segments
+`.` and `..`. Fetch uses `credentials: "omit"`, `redirect: "error"`, `cache: "no-store"`, and `referrerPolicy: "no-referrer"`.
+Cross-origin exchanges require the destination's normal browser CORS permissions.
+
+HTTP 200 may carry a challenge, success, or ordinary authentication failure. Only a challenge can carry a continuation. A form challenge
+must pass admission before the client returns it. Other challenge types and their permitted JSON stay inert. Success can omit credentials,
+as it does when the server has no Token Issuer. A credential set contains an access credential and can include a refresh credential.
+The client preserves each opaque value and UTC expiration as returned, checks expiration order at the server's fractional-second precision,
+and leaves ownership and retention to the trusted caller. The caller also owns display of untrusted server messages and release of its
+references to submitted values, transactions and returned credentials.
+
+| Limit | Value |
+| --- | --- |
+| Request body | 64 KiB of serialized UTF-8 JSON. The endpoint can enforce a lower limit. |
+| Responses | 256 KiB for discovery and 1 MiB for exchange. The client bounds the bytes read from Fetch before parsing JSON. |
+| Provider metadata | 128 providers, 256 UTF-16 code units per label, and 2,048 per description. |
+| Exchange metadata | 8,192 UTF-16 code units per transaction, 4,096 per message, 256 per challenge type, and 131,072 per credential value. |
+| JSON complexity | At most 32 levels of container nesting and 16,384 JSON values per request or response. Form challenges also have the limits below. |
+
+The response media type is `application/json` with an optional UTF-8 charset. Invalid UTF-8, malformed JSON, inconsistent outcomes and
+unexpected envelope fields are rejected. The default request timeout is 15 seconds and covers Fetch and body reading. Set `timeoutMs` on
+the constructor to an integer from 1 through 60,000 milliseconds. Each method accepts a caller's AbortSignal. Cancellation retires the
+operation, including pending body reads. A transport failure or timeout can occur after the server advances a transaction. The caller decides
+how to recover, with no automatic replay by the client.
+
+`LoginClientError.code` distinguishes `invalid-endpoint`, `invalid-options`, `invalid-request`, `request-too-large`,
+`invalid-response`, `response-too-large`, `unsupported-challenge`, `http`, `network`, `timeout`, and `cancelled`.
+An `http` error adds the numeric `status`. Client diagnostics use fixed messages. Request and response data stays in memory for the
+operation and returned result. The generic login Page, Login Identity Provider, MeEndpoint integration, Vault credential provisioning,
+and credential renewal belong to later phases. The server's renewal response uses the same opaque credential set shape as a successful exchange.
+
+### Form challenges
 
 The [server login endpoint](65-server-authentication.md#login-http-endpoint) passes through the Login Provider's challenge. The built-in
 Password Login Provider declares a required username and password with length limits of 1–256 and 1–512 respectively. XShell interprets
 `writeOnly: true` on a string as a password-style field. The JSON Schema annotation describes write access, and masking is an XShell
 presentation convention.
 
-The local browser fixture passes parsed challenge schemas through `admitAuthenticationChallengeSchema` before binding them to
-`x-schema.schema`. The existing `x-schema` generates an XTemplate, and `x-template` renders it with `x-datafields` and `x-datafield`.
+The protocol client and local browser fixture use `x-login/utils/authentication-challenge-schema.js` to admit form schemas.
+The fixture binds admitted schemas to `x-schema.schema`. The existing `x-schema` generates an XTemplate, and `x-template` renders it
+with `x-datafields` and `x-datafield`.
 The fixture uses `x-form` to validate and signal submission, and reads the JSON input from the bound Page model. The real server password schema
 and a separate six-character verification fixture exercise this pipeline. Code values remain strings and preserve leading zeroes.
 
-### Schema admission
+#### Schema admission
 
 The policy admits a single object with explicit `properties`, `additionalProperties: false`, and an optional `required` list of unique
 declared names. It accepts one to eight string fields with the following vocabulary.
@@ -156,10 +209,10 @@ declared names. It accepts one to eight string fields with the following vocabul
 Field names start with an ASCII letter and contain up to 48 ASCII letters, digits, or underscores. Prototype members are reserved.
 The admitted schema's JSON serialization is capped at 2,048 UTF-16 code units. Admission returns a detached copy and rejects any other
 keyword or field type. This excludes schema references, defaults, examples, patterns, enums, nested objects, arrays, numbers, booleans,
-format validation, and schema composition. The flat shape and field limit bound the generated markup. A separate transport limit is
-needed before parsing a server response. The verification fixture exercises exact length only. The server owns credential validation.
+format validation, and schema composition. The flat shape and field limit bound the generated markup. The verification fixture
+exercises exact length only. The server owns credential validation.
 
-### Confidential input and readiness
+#### Confidential input and readiness
 
 The interaction owner supplies a fresh model for each challenge, reads values only from the current model, and releases its own references on
 completion, rejection, or cancellation. Keep model contents out of logs, URLs, and persistent storage. The browser fixture checks exact password
@@ -177,8 +230,7 @@ To reproduce the readiness blocker, set `XSHELL_TEST_BROWSER` to a Chromium exec
 It holds the local renderer's component dependency, waits for the editor placeholder, and requires validation to reject the unavailable renderer.
 The assertion currently fails.
 
-The UI remains blocked for interactive login until renderer readiness can be enforced. Work on the LoginEndpoint protocol client can proceed
-independently of rendering or submitting a challenge.
+The production login UI remains blocked until renderer readiness can be enforced. The LoginEndpoint protocol client is independent of the renderer.
 
 ## Related documentation
 

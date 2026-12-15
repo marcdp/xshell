@@ -6,9 +6,9 @@ import {chromiumOnly, runInChromium} from "./helpers/chromium.mjs";
 async function verifyChallengeForm() {
     const [{createComponentClassFromJsDefinition}, {default: renderer}, {default: proxy}, {default: Events},
         {default: JsonValidator}, {admitAuthenticationChallengeSchema: admit}] = await Promise.all([
-        "loaders/component-js.js", "render-engines/x-client.js", "state-engines/proxy.js", "services/events.js",
-        "services/json-validator.js", "utils/authentication-challenge-schema.js"
-    ].map(path => import("/resources/xshell/" + path)));
+        "xshell/loaders/component-js.js", "xshell/render-engines/x-client.js", "xshell/state-engines/proxy.js", "xshell/services/events.js",
+        "xshell/services/json-validator.js", "x-login/utils/authentication-challenge-schema.js"
+    ].map(path => import("/resources/" + path)));
     const [componentSchema, contractSchema] = await Promise.all(["component", "contract"].map(async name =>
         (await fetch("/resources/xshell/schemas/" + name + ".schema.json")).json()));
     const check = (condition, message) => { if (!condition) throw new Error(message); };

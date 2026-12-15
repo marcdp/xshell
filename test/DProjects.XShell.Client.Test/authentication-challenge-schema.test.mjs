@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {admitAuthenticationChallengeSchema as admit} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/authentication-challenge-schema.js";
+import {admitAuthenticationChallengeSchema as admit} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-login/utils/authentication-challenge-schema.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import {passwordSchema, verificationSchema} from "./fixtures/login-challenge-schemas.mjs";
 
