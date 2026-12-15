@@ -148,7 +148,8 @@
                         "signing": {
                             "algorithm": "ES256",
                             "keyId": "demo-refresh",
-                            "privateKeyPem": "${env:XSHELL_AUTH_REFRESH_PRIVATE_KEY}"
+                            // "xshell generate-key-pair --algorithm ES256" (the publickey is not required, because the JWT refresh token service derives the public verification key from the configured private key internall)
+                            "privateKeyPem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgOgNEBG\u002BZvEyZfyHY\nspUkvZUJBWP6vS5dqaBHs4gGCRahRANCAAS5HSNzjiLc6uqQhOCAX58Ee\u002BkV9kET\nbG4UQH42pRRAXONSlFTAL2aGBMuVjAnNU9yJtq68CO1ZoUfOFu3nlc9s\n-----END PRIVATE KEY-----"
                         }
                     }
                 }
