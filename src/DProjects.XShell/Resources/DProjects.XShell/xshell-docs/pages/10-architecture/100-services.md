@@ -528,7 +528,7 @@ on load, when its filters change, and when the user clicks Refresh.
 
 The directly registered core names are `bus`, `config`, `loader`, `resolver`, `contracts`, and `services`; these preconstructed registrations are
 singletons. `areas`, `commands`, `dialog`, `i18n`, `identities`,
-`jsonValidator`, `modules`, `navigation`, `preferences`, `queries`, `registry`, `runtime`, `vault`, `tasks`, and `temp` are framework-owned services
+`jsonValidator`, `modules`, `navigation`, `preferences`, `queries`, `registry`, `runtime`, `vault`, and `tasks` are framework-owned services
 registered through `xshell.services`. Modules still receives `bus`, `config`, `loader`, `resolver`, and `services` through normal constructor
 injection; each Module controller provider exposes its owner scope as `services`, resolves named services through that scope, and retains the
 module-specific `moduleAssetsPath` and `moduleConfig` values.

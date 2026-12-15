@@ -42,6 +42,11 @@ namespace DProjects.XShell.Test {
             return RunProductionRuntimeAsync("development-temp");
         }
         [Fact]
+        public Task DevelopmentAppUsesXWithoutTemp() {
+            // Launch a minimal application with the real x module and exercise a button without Temp.
+            return RunProductionRuntimeAsync("development-without-temp");
+        }
+        [Fact]
         public Task PackedCookbookUsesNamedTempProviders() {
             // Load the HTTP provider from verified packed assets and exercise both native Temp endpoints.
             return RunProductionRuntimeAsync("production-temp");
@@ -178,6 +183,7 @@ namespace DProjects.XShell.Test {
                         "filesystem-authentication" => "Verified packed authenticated Filesystems",
                         "development-filesystem" => "Verified the development Cookbook against the filesystem endpoint",
                         "development-temp" => "Verified named Temp providers in the development Cookbook",
+                        "development-without-temp" => "Verified the x module starts and renders an interactive button without Temp",
                         "production-temp" => "Verified named Temp providers in the packed Cookbook",
                         "profiles" => "Verified concurrent packed profile compositions",
                         _ => "Verified production browser scenarios"

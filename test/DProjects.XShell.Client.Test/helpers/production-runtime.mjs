@@ -1785,9 +1785,10 @@ async function runHostedCookbook({packed = false} = {}) {
     const filesystemMount = "/api/filesystems/documents";
     const filesystemScenario = scenario === "development-filesystem";
     const tempScenario = scenario === "development-temp" || scenario === "production-temp";
+    const withoutTemp = scenario === "development-without-temp";
     const tempMounts = {default: "/temp", large: "/temp-large"};
     const mixed = scenario === "module-index-integrity";
-    const directory = mixed ? join(workspace, "development-resources") : resources;
+    const directory = mixed || withoutTemp ? join(workspace, "development-resources") : resources;
     const repositories = ["repository/index.json"];
     const productionOrigin = mixed ? origin(repoServer) : localhostOrigin(repoServer);
     if (mixed) {
@@ -1795,15 +1796,51 @@ async function runHostedCookbook({packed = false} = {}) {
         await cp(resources, directory, {recursive: true, filter: path => path !== join(resources, "x-chart")});
         repositories.push(productionOrigin + "/repository/index.json");
     }
+    if (withoutTemp) {
+        // Serve a minimal application against the real framework and UI module.
+        const fixture = join(directory, "app");
+        await mkdir(join(fixture, "pages"), {recursive: true});
+        await Promise.all(["xshell", "x"].map(id => cp(join(resources, id), join(directory, id), {recursive: true})));
+        await writeFile(join(fixture, "index.json"), JSON.stringify({
+            type: "module", id: "app", version: "1.0.0", label: "UI fixture", icon: "", copyright: "",
+            dependencies: {xshell: "module:xshell:latest", x: "module:x:latest"},
+            xshell: {services: {
+                areas: {options: {definitions: {main: {menus: {navigation: "home"}}}}},
+                menus: {options: {definitions: {home: {scope: "area", items: [{label: "Home", href: "/pages/home.js"}]}}}}
+            }}
+        }));
+        await writeFile(join(fixture, "pages/home.js"), `export default {
+            meta: {title: "Home"},
+            state: {tempAbsent: false, clicked: false},
+            template: \`
+                <p>Minimal UI fixture</p>
+                <p x-if="state.tempAbsent">Temp is absent</p>
+                <x-button label="Continue" x-on:click="continue"></x-button>
+                <p x-if="state.clicked">Button activated</p>
+            \`,
+            controller({state, services, contracts}) {
+                return {
+                    load() {
+                        // Check the live registries after Bootstrap has initialized the application.
+                        state.tempAbsent = !services.has("temp") && !contracts.getContractById("temp");
+                    },
+                    continue() {
+                        // Confirm the real UI control delivers its event to the Page.
+                        state.clicked = true;
+                    }
+                };
+            }
+        };`);
+    }
     const chartApp = {handler:"DProjects.XShell.Middlewares.AppMiddleware",
-        options:{root:`module:x-demo:${expected.get("x-demo").Version}`, repositories,
-            params:{integration:"hosted + JSON"}, xshell:{services:{logger:{options:{provider:"console"}}},
+        options:{root:withoutTemp ? "module:app:1.0.0" : `module:x-demo:${expected.get("x-demo").Version}`, repositories,
+            params:{integration:"hosted + JSON"}, xshell:withoutTemp ? {} : {services:{logger:{options:{provider:"console"}}},
                 resolver:{component:{"x:x-{name}":{cache:false}}, object:{"x-demo:/{path}":{cache:true}}}},
             contentSecurityPolicy:"default-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
                 "connect-src 'self' " + productionOrigin + "; object-src 'none'; base-uri 'self'; frame-src 'self' blob:"}};
     await writeFile(configPath, JSON.stringify({
         server:{environment:packed ? "Production" : "Development"},
-        endpoints:[
+        endpoints:withoutTemp ? [] : [
             {path:tempMounts.default, handler:"DProjects.XShell.Endpoints.TempEndpoint", options:{directory:"./temp",
                 ...(tempScenario ? {fileSizeLimit:16 * 1024 * 1024, partSizeLimit:65536} : {})}},
             ...(tempScenario ? [{path:tempMounts.large, handler:"DProjects.XShell.Endpoints.TempEndpoint",
@@ -1836,14 +1873,28 @@ async function runHostedCookbook({packed = false} = {}) {
         if (mixed) developmentOrigin = address;
         await withChromiumPage(join(workspace, "profile-development"), async page => {
             await page.send("Page.navigate", {url:address + "/"});
-            await waitForPage(page, home);
+            await waitForPage(page, withoutTemp ? "Minimal UI fixture" : home).catch(error => {
+                if (withoutTemp) assertBrowserHealthy(page);
+                throw error;
+            });
             const config = await effectiveConfig(page);
             assert.equal(config.app.environment, packed ? "Production" : "Development");
             assert.equal(config.app.params.integration, "hosted + JSON");
-            assert.equal(config.xshell.services.logger.options.provider, "console");
+            if (!withoutTemp) assert.equal(config.xshell.services.logger.options.provider, "console");
             assert.equal(config.app.repositories[0].url, address + "/repository/index.json");
             assert.ok(!page.events.some(event => event.method === "Network.requestWillBeSent" && event.params.request.url === address + "/index.json"));
             assertPhysicalBootstrap(page, config);
+            if (withoutTemp) {
+                assert.deepEqual(Object.keys(config.modules), ["x", "app"]);
+                await waitFor(page, `(${domMatches})("p", "Temp is absent")`, "The runtime registered Temp or discovered its contract");
+                const button = `(${phase6Element})('x-button[label="Continue"]')?.shadowRoot?.querySelector("button")`;
+                await waitFor(page, `Boolean(${button})`, "The button did not render");
+                await page.evaluate(`(${button}).click(); true`);
+                await waitFor(page, `(${domMatches})("p", "Button activated")`, "The button click did not update the Page");
+                assertBrowserHealthy(page);
+                console.log("Verified the x module starts and renders an interactive button without Temp");
+                return;
+            }
             if (tempScenario || filesystemScenario) await verifyResolverDefaults(page, address, config);
             if (tempScenario) {
                 if (packed) assert.ok((await activeModuleAssets(page, config)).xshell.hash);
@@ -3402,7 +3453,7 @@ try {
     const [ready] = await once(input, "line");
     input.close();
     assert.equal(ready, "ready");
-    if (scenario === "development-filesystem" || scenario === "development-temp") await runHostedCookbook();
+    if (["development-filesystem", "development-temp", "development-without-temp"].includes(scenario)) await runHostedCookbook();
     else await runPackedScenarios();
 } finally {
     for (const server of [appServer, repoServer]) {

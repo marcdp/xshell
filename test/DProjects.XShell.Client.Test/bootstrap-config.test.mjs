@@ -968,7 +968,7 @@ test("the browser runtime initializes without optional services and diagnoses a 
         try {
             await new XShell().init(config);
         } catch (error) {
-            if (/Invalid config at '#\/xshell\/services\/temp':.*(?:contract|implementation|lifetime)/i.test(error.message)) return;
+            if (/Invalid config at '#\/xshell\/services\/temp': A complete service registration is required\. Select the module.*(?:contract|implementation|lifetime)/.test(error.message)) return;
             throw error;
         }
         throw new Error("The runtime accepted a provider fragment without its owning service registration");

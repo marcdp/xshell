@@ -138,7 +138,11 @@ export default class XShell {
             const detail = result.errors.find(error => error.keyword === "required" && error.instanceLocation && error.error)
                 ?? result.errors.find(error => error.instanceLocation && error.error) ?? result.errors[0];
             const location = detail?.instanceLocation ?? "#";
-            const message = detail?.error ?? "Schema validation failed.";
+            // Explain missing service registration fields while retaining the schema detail.
+            const missingRegistrationFields = detail?.keyword === "required" && /^#\/xshell\/services\/[^/]+$/.test(location);
+            const message = missingRegistrationFields
+                ? `A complete service registration is required. Select the module that registers this service or supply its registration. ${detail.error}`
+                : detail?.error ?? "Schema validation failed.";
             throw new Error(`Invalid config at '${location}': ${message}`, { cause: result.errors });
         }
     }
