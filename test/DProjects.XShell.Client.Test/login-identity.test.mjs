@@ -10,7 +10,6 @@ const access = {value:"fixture-access", expiresAt:"2026-12-15T12:15:00Z"};
 const refresh = {value:"fixture-refresh", expiresAt:"2026-12-22T12:00:00Z"};
 const original = {issuer:" https://Issuer.example ", subject:" Account-123 ", claims:[], expiresAt:null};
 const signal = () => new AbortController().signal;
-const secretName = connection => connection.description.slice("Login credential details: ".length);
 const success = tokens => ({providerId:"Local", response:{status:"success", tokens, data:{confidential:"never project"}}});
 
 function providerFixture(t) {
@@ -18,7 +17,7 @@ function providerFixture(t) {
     const state = {authentication:success({access, refresh}), account:original, calls:[], fetches:[], vaultSession:new AbortController()};
     t.mock.method(globalThis, "fetch", async (url, request) => {
         state.fetches.push({url, request});
-        return Response.json(state.account);
+        return Response.json(state.account, {status:state.meStatus ?? 200});
     });
     const services = {resolve(name) {
         if (name === "config") return {xshell:{assets:{path:"/_assets/xshell/1.0.0.dev"}}};
@@ -43,7 +42,9 @@ function managedIdentity(metadata) {
     const expect = (record, {signal, interactive, ...condition}) => {
         assert.ok(signal instanceof AbortSignal && !signal.aborted);
         assert.equal(interactive, false);
-        assert.deepEqual(condition, {expectedId:record.id, expectedRevision:record.revision});
+        if (condition.expectedId !== record?.id || condition.expectedRevision !== record?.revision) {
+            throw new Error("Connection changed during authentication.");
+        }
     };
     const identity = {
         async getInfo() { return {...info}; },
@@ -53,24 +54,13 @@ function managedIdentity(metadata) {
             info = {...info, ...fields, revision:info.revision + 1};
         },
         secrets:{
-            async set(name, value, settings) {
-                assert.equal(settings.createOnly, true);
-                assert.ok(!secrets.has(name));
-                operations.push("write-secret");
-                secrets.set(name, {id:crypto.randomUUID(), revision:1, value});
-            },
-            async getInfo(name) {
-                const item = secrets.get(name);
-                return item && {id:item.id, revision:item.revision};
-            },
-            async remove(name, condition) {
-                expect(secrets.get(name), condition);
-                operations.push("remove-secret");
-                secrets.delete(name);
-            }
+            async set() { assert.fail("Login provisioning must not write Secrets"); },
+            async getInfo() { assert.fail("Login management must not resolve Secrets"); },
+            async remove() { assert.fail("Login management must not remove Secrets"); }
         },
         connections:{
-            async create(name, fields) {
+            async create(name, {signal, ...fields}) {
+                assert.ok(signal instanceof AbortSignal && !signal.aborted);
                 assert.ok(!connections.has(name));
                 operations.push("create-connection");
                 connections.set(name, {id:crypto.randomUUID(), revision:1, ...fields});
@@ -84,7 +74,6 @@ function managedIdentity(metadata) {
             async update(name, fields, condition) {
                 const connection = connections.get(name);
                 expect(connection, condition);
-                assert.ok(secrets.has(secretName(fields)), "Credential details must exist before switching the Connection");
                 operations.push("update-connection");
                 connections.set(name, {...connection, ...fields, revision:connection.revision + 1});
             }
@@ -128,11 +117,9 @@ test("creation associates exact account identifiers and provisions only the requ
         const connection = managed.connections.get("login-bearer");
         assert.equal(connection.authType, "httpBearer");
         assert.equal(connection.realm, options.resource + "/");
-        assert.deepEqual(connection.authInfo, {token:access.value});
-        const details = managed.secrets.get(secretName(connection)).value;
-        assert.deepEqual(details, {accessExpiresAt:access.expiresAt, ...(tokens.refresh && {refresh})});
-        assert.doesNotMatch(JSON.stringify(details), /fixture-access/u);
-        assert.deepEqual(managed.operations, ["write-secret", "create-connection"]);
+        assert.deepEqual(connection.authInfo, {token:access.value, expiresAt:access.expiresAt, ...(tokens.refresh && {refresh})});
+        assert.equal(connection.description, undefined);
+        assert.deepEqual(managed.operations, ["create-connection"]);
     }
 });
 
@@ -144,6 +131,9 @@ test("creation handles cancellation and refuses credential-free or unidentified 
     await assert.rejects(provider.create({signal:signal()}), /did not issue an access credential/u);
     assert.deepEqual(fetches, []);
     state.authentication = success({access});
+    state.meStatus = 403;
+    await assert.rejects(provider.create({signal:signal()}), /did not return valid authenticated account information/u);
+    state.meStatus = 200;
     for (const invalid of [{issuer:null}, {subject:" "}, {subject:access.value}]) {
         state.account = {...original, ...invalid};
         await assert.rejects(provider.create({signal:signal()}), /stable issuer and subject/u);
@@ -160,14 +150,14 @@ test("management verifies the original account before replacing the one Connecti
     const draft = await provider.create({signal:signal()});
     const {identity, secrets, connections, operations} = managedIdentity(draft.metadata);
     await draft.provision(identity, {signal:signal()});
-    await identity.secrets.set("unrelated", {keep:true}, {createOnly:true});
+    secrets.set("unrelated", {keep:true});
     const connection = connections.get("login-bearer");
     operations.length = 0;
     for (const invalid of [{issuer:original.issuer.toUpperCase()}, {subject:original.subject.trim()}]) {
         state.account = {...original, ...invalid};
         await assert.rejects(provider.manage(identity, {signal:signal()}), /original account/u);
         assert.strictEqual(connections.get("login-bearer"), connection);
-        assert.equal(secrets.get(secretName(connection)).value.refresh, refresh);
+        assert.deepEqual(connection.authInfo, {token:access.value, expiresAt:access.expiresAt, refresh});
         assert.deepEqual(operations, []);
     }
     state.account = {...original, claims:[{type:"name", value:"Updated Account"}]};
@@ -177,18 +167,16 @@ test("management verifies the original account before replacing the one Connecti
     const updated = connections.get("login-bearer");
     assert.equal(connections.size, 1);
     assert.equal(updated.id, connection.id);
-    assert.deepEqual(updated.authInfo, {token:replacement.value});
-    assert.deepEqual(secrets.get(secretName(updated)).value, {accessExpiresAt:replacement.expiresAt});
-    assert.equal(secrets.has(secretName(connection)), false);
-    assert.deepEqual(secrets.get("unrelated").value, {keep:true});
+    assert.deepEqual(updated.authInfo, {token:replacement.value, expiresAt:replacement.expiresAt});
+    assert.deepEqual(secrets.get("unrelated"), {keep:true});
     assert.equal((await identity.getInfo()).label, "Updated Account");
-    assert.deepEqual(operations, ["write-secret", "update-connection", "remove-secret", "update-info"]);
+    assert.deepEqual(operations, ["update-connection", "update-info"]);
 });
 
 test("management stops on cancellation and obsolete records, and leaves committed credentials intact on failed replacement", async t => {
     const {provider, state} = providerFixture(t);
     const draft = await provider.create({signal:signal()});
-    const {identity, connections, secrets, operations} = managedIdentity(draft.metadata);
+    const {identity, connections, operations} = managedIdentity(draft.metadata);
     await draft.provision(identity, {signal:signal()});
     operations.length = 0;
     const connection = connections.get("login-bearer");
@@ -202,20 +190,55 @@ test("management stops on cancellation and obsolete records, and leaves committe
     };
     await assert.rejects(provider.manage(identity, {signal:signal()}), /Connection changed during authentication/u);
     assert.deepEqual(operations, []);
+    const getInfo = identity.getInfo;
     state.authenticate = () => {
-        const details = secrets.get(secretName(connection));
-        details.revision++;
+        identity.getInfo = async () => ({...await getInfo(), revision:2});
         return state.authentication;
     };
-    await assert.rejects(provider.manage(identity, {signal:signal()}), /credential details changed during authentication/u);
+    await assert.rejects(provider.manage(identity, {signal:signal()}), /Identity changed during authentication/u);
     assert.deepEqual(operations, []);
+    identity.getInfo = getInfo;
     state.authenticate = undefined;
     identity.connections.update = async () => { throw new Error("Write failed"); };
     await assert.rejects(provider.manage(identity, {signal:signal()}), /Write failed/u);
-    assert.equal(connections.get("login-bearer").description, connection.description);
-    assert.ok(secrets.has(secretName(connection)));
-    assert.deepEqual(operations, ["write-secret"]);
+    assert.deepEqual(connections.get("login-bearer").authInfo, connection.authInfo);
+    assert.deepEqual(operations, []);
     state.authenticate = () => { state.vaultSession.abort(); return state.authentication; };
     await assert.rejects(provider.manage(identity, {signal:signal()}), {name:"AbortError"});
-    assert.deepEqual(operations, ["write-secret"]);
+    assert.deepEqual(operations, []);
+});
+
+test("committed credentials remain successful when informational metadata cannot be updated", async t => {
+    const {provider, state} = providerFixture(t);
+    const draft = await provider.create({signal:signal()});
+    const {identity, connections, operations} = managedIdentity(draft.metadata);
+    await draft.provision(identity, {signal:signal()});
+    identity.update = async () => { throw new Error("Identity metadata revision changed"); };
+    const next = {value:"replacement-access", expiresAt:"2026-12-17T12:15:00Z"};
+    state.authentication = success({access:next, refresh});
+
+    assert.equal(await provider.manage(identity, {signal:signal()}), true);
+    assert.deepEqual(connections.get("login-bearer").authInfo, {token:next.value, expiresAt:next.expiresAt, refresh});
+    assert.equal((await identity.getInfo()).revision, 1);
+    assert.deepEqual(operations, ["create-connection", "update-connection"]);
+});
+
+test("reauthentication upgrades a legacy token-only Connection without following its description", async t => {
+    const {provider} = providerFixture(t);
+    const {identity, connections, secrets} = managedIdentity(original);
+    const legacy = "login-credential-details-12345678-1234-1234-1234-123456789abc";
+    const description = "Login credential details: " + legacy;
+    await identity.connections.create("login-bearer", {
+        authType:"httpBearer", realm:options.resource + "/", description, authInfo:{token:"old-access"}, signal:signal()
+    });
+    const previous = connections.get("login-bearer");
+    const oldDetails = {accessExpiresAt:access.expiresAt, refresh:{...refresh, value:"old-refresh"}};
+    secrets.set(legacy, oldDetails);
+
+    assert.equal(await provider.manage(identity, {signal:signal()}), true);
+    const current = connections.get("login-bearer");
+    assert.equal(current.id, previous.id);
+    assert.equal(current.description, description);
+    assert.deepEqual(current.authInfo, {token:access.value, expiresAt:access.expiresAt, refresh});
+    assert.strictEqual(secrets.get(legacy), oldDetails);
 });

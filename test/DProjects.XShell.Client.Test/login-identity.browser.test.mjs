@@ -90,9 +90,10 @@ async function exercise({framework, login, password}) {
     const options = {endpoint, meEndpoint:me, resource:location.origin + "/api/"};
     const identities = new Identities({config, bus, services, loader, jsonValidator:new JsonValidator()}, {providers:{
         login:{label:"Fixture Login", implementation:"esm:x-login:/providers/identity-login.js", options},
+        denied:{label:"Fixture denied", implementation:"esm:x-login:/providers/identity-login.js",
+            options:{...options, meEndpoint:location.origin + "/api/admin/me"}},
         failed:{label:"Fixture rollback", implementation:"esm:failed-fixture", options}
     }});
-    const detailsName = connection => connection.description.slice("Login credential details: ".length);
     try {
         await vault.ready();
         await vault.initialize({password:localPassword});
@@ -100,6 +101,8 @@ async function exercise({framework, login, password}) {
         closeSignIn = true;
         assert(await identities.createWithProvider("login") === undefined && unlocks === 0, "Sign-in cancellation accessed Vault");
         closeSignIn = false;
+        await reject(identities.createWithProvider("denied"), "A failed account lookup published an Identity");
+        assert(unlocks === 0 && (await identities.list()).length === 0, "A failed account lookup accessed Vault or provisioned an Identity");
         await reject(identities.createWithProvider("login"), "Cancelling Vault unlock published an Identity");
         assert(!await identities.list().then(items => items.length) && unlocks === 1 && vault.status === "locked",
             "Cancelling local unlock exposed pending resources");
@@ -111,12 +114,10 @@ async function exercise({framework, login, password}) {
             "The browser did not associate the authenticated server account");
         const connection = await identity.connections.getInfo("login-bearer");
         const firstTokens = issued;
-        const details = await identity.secrets.get(detailsName(connection));
         assert(connection.authType === "httpBearer" && connection.identityId === info.id && !Object.hasOwn(connection, "authInfo"),
             "The Connection was improperly scoped or exposed its credentials");
-        assert(details.accessExpiresAt === issued.access.expiresAt && details.refresh.value === issued.refresh.value &&
-            details.refresh.expiresAt === issued.refresh.expiresAt && !JSON.stringify(details).includes(issued.access.value),
-            "Vault did not preserve the complete issued credential information");
+        assert(!connection.description && (await identity.secrets.list()).length === 0,
+            "The Connection referenced or created a separate credential Secret");
         const selection = info.name + ":login-bearer";
         const fetchIdentity = async () => {
             const response = await identity.connections.fetch(me, {connection:selection});
@@ -130,14 +131,12 @@ async function exercise({framework, login, password}) {
         username = "other-user";
         await reject(identities.manage(info.id), "Management accepted the wrong account");
         assert((await identity.connections.getInfo("login-bearer")).revision === connection.revision &&
-            (await identity.secrets.get(detailsName(connection))).refresh.value === firstTokens.refresh.value &&
             (await fetchIdentity()).subject === "test-user", "Wrong-account sign-in replaced resources");
         username = "test-user";
         assert(await identities.manage(info.id) === true, "Reauthentication failed");
         const replacement = await identity.connections.getInfo("login-bearer");
         assert(replacement.id === connection.id && replacement.revision > connection.revision &&
-            (await identity.connections.list()).length === 1 && (await identity.secrets.list()).length === 1 &&
-            (await identity.secrets.get(detailsName(replacement))).refresh.value === issued.refresh.value &&
+            (await identity.connections.list()).length === 1 && (await identity.secrets.list()).length === 0 &&
             (await fetchIdentity()).subject === "test-user", "Reauthentication did not switch the committed credentials");
         await reject(identities.createWithProvider("failed"), "A failed provisioning callback published an Identity");
         assert((await identities.list()).length === 1 && (await vault.orphans.list()).length === 0,

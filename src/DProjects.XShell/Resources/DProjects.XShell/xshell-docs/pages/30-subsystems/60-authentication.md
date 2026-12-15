@@ -321,19 +321,19 @@ whitespace. The provider projects selected informational name and email claims. 
 metadata does not establish authorization at the remote service.
 
 Creation uses the [pending Identity provisioning lifecycle](70-identity.md#provisioning-and-recovery). The Identity owns a `login-bearer`
-Connection using the existing `httpBearer` provider. Its encrypted configuration stores the access value. An encrypted Secret stores
-the access expiration and the optional refresh value and expiration. The Connection description names that Secret. This uses the
-Connection's existing token field and preserves the remaining issued information without duplicating the access value. Vault prompts
-for local authentication when needed. Sign-in cancellation ends creation, and failed provisioning keeps the pending Identity hidden
-while the existing rollback or recovery removes its resources.
+Connection using the existing `httpBearer` provider. Its encrypted `authInfo` contains the access value and expiration and, when issued,
+the refresh value and expiration. Passwords, challenge inputs, and transaction references stay in memory during the login workflow.
+Vault provisioning starts after successful authentication and account verification. Vault prompts for local authentication when needed.
+Sign-in cancellation ends creation, and failed provisioning keeps the pending Identity hidden while the existing rollback or recovery removes its resources.
 
 To reauthenticate, manage the Identity in Preferences and sign in with the original account. A different issuer or subject leaves its
-resources and metadata intact. The provider prepares a fresh Secret, then writes the new access value and Secret reference in one
-revision-checked Connection update in the original Vault session. If Vault locks during sign-in, retry the management workflow.
-The provider removes the previous Secret and updates the informational metadata afterward. Vault writes and
-the Identity metadata update are separate transactions. An interruption can leave an unused Identity-owned Secret or leave metadata
-at its previous revision after the active credentials have changed. The Connection always identifies the Secret for its committed
-credentials. Identity cascade deletion includes both active and unused Secrets.
+resources and metadata intact. One revision-checked Connection update replaces the complete credential set in the original Vault session.
+If Vault locks during sign-in, retry the management workflow. An interruption at the point of commit can leave the outcome unknown to the caller,
+while the stored configuration contains one complete set. Informational metadata updates follow the credential write and can be retried on a
+later sign-in. A metadata conflict leaves the committed credentials usable.
+
+Identities created with an earlier version can reauthenticate through their existing Connection. Any older details Secrets remain encrypted
+and Identity-owned until explicitly removed or included in Identity cascade deletion. The provider uses the Connection's confidential configuration.
 
 Use the existing [Identity-scoped Connection API](70-identity.md#scoped-vault-resources) for authenticated requests. The Connection uses the
 static Bearer value until the user reauthenticates. Automatic credential renewal is deferred. After access expiry, reauthenticate

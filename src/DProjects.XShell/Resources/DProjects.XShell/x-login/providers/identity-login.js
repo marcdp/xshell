@@ -3,9 +3,6 @@ import MeClient from "../utils/me-client.js";
 
 // consts
 const connectionName = "login-bearer";
-const secretPrefix = "login-credential-details-";
-const secretDescription = "Login credential details: ";
-const referencePattern = /^Login credential details: (login-credential-details-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?![\s\S])/u;
 const displayClaims = new Set(["name", "preferred_username", "given_name", "family_name", "email"]);
 
 // class
@@ -48,14 +45,13 @@ export default class LoginIdentityProvider {
         const authentication = await this.#authenticate("Create Identity", signal);
         if (!authentication) return;
         const {metadata} = authentication;
-        let issued = authentication.tokens;
+        let issued = this.#credentials(authentication.tokens);
         return {metadata:{...metadata, name:"login-" + crypto.randomUUID()}, provision:async (identity, {signal}) => {
             // Hand the credentials to the one pending provisioning operation.
-            const tokens = issued;
+            const authInfo = issued;
             issued = undefined;
-            const secret = await this.#storeCredentialDetails(identity, tokens, {signal});
-            await identity.connections.create(connectionName, {label:"Login API", description:secretDescription + secret,
-                realm, authType:"httpBearer", authInfo:{token:tokens.access.value}});
+            signal.throwIfAborted();
+            await identity.connections.create(connectionName, {label:"Login API", realm, authType:"httpBearer", authInfo, signal});
             signal.throwIfAborted();
         }};
     }
@@ -66,16 +62,12 @@ export default class LoginIdentityProvider {
         const info = await identity.getInfo();
         if (!info?.issuer?.trim() || !info.subject?.trim()) throw new Error("The Identity has no associated Login account.");
         const connection = await identity.connections.getInfo(connectionName);
-        const oldSecretName = referencePattern.exec(connection?.description)?.[1];
-        if (!oldSecretName || connection.authType !== "httpBearer" || connection.realm !== realm) {
+        if (connection?.authType !== "httpBearer" || connection.realm !== realm) {
             throw new Error("The Identity's Login Connection is unavailable or its destination changed.");
         }
         // Keep all management reads and writes in the Vault session that admitted the Connection.
         const session = this.#services.resolve("vault").sessionSignal;
         const active = AbortSignal.any([signal, session]);
-        const access = {signal:active, interactive:false};
-        const oldSecret = await identity.secrets.getInfo(oldSecretName, access);
-        if (!oldSecret) throw new Error("The Identity's Login credential details are unavailable.");
 
         // Confirm the original account before writing any resources or descriptive metadata.
         const authentication = await this.#authenticate("Reauthenticate Identity", active);
@@ -89,24 +81,16 @@ export default class LoginIdentityProvider {
         if (current?.revision !== info.revision || current.issuer !== info.issuer || current.subject !== info.subject) {
             throw new Error("The Identity changed during authentication.");
         }
-        const currentConnection = await identity.connections.getInfo(connectionName, access);
-        if (currentConnection?.id !== connection.id || currentConnection.revision !== connection.revision) {
-            throw new Error("The Identity's Login Connection changed during authentication.");
-        }
-        const currentSecret = await identity.secrets.getInfo(oldSecretName, access);
-        if (currentSecret?.id !== oldSecret.id || currentSecret.revision !== oldSecret.revision) {
-            throw new Error("The Identity's Login credential details changed during authentication.");
-        }
+        // Replace the complete encrypted credential set in one revision-checked Connection write.
+        active.throwIfAborted();
+        await identity.connections.update(connectionName, {authInfo:this.#credentials(tokens)},
+            {expectedId:connection.id, expectedRevision:connection.revision, signal:active, interactive:false});
 
-        // Switch both the token and its Secret reference in the same revision-checked Connection write.
-        const secret = await this.#storeCredentialDetails(identity, tokens, access);
-        await identity.connections.update(connectionName, {authInfo:{token:tokens.access.value}, description:secretDescription + secret},
-            {...this.#preconditions(connection), ...access});
-        active.throwIfAborted();
-        await identity.secrets.remove(oldSecretName, {...this.#preconditions(oldSecret), ...access});
-        active.throwIfAborted();
-        await identity.update(metadata, {expectedRevision:info.revision});
-        active.throwIfAborted();
+        // A metadata conflict cannot undo or invalidate the committed credentials.
+        if (!active.aborted) {
+            try { await identity.update(metadata, {expectedRevision:info.revision}); }
+            catch { /* Informational metadata can be refreshed on a later sign-in. */ }
+        }
         return true;
     }
 
@@ -148,18 +132,9 @@ export default class LoginIdentityProvider {
         return {issuer, subject, label, claims};
     }
 
-    async #storeCredentialDetails(identity, tokens, {signal, interactive = true}) {
-        // Give each issuance its own Secret so changing the Connection can publish the pair together.
-        const name = secretPrefix + crypto.randomUUID();
-        signal.throwIfAborted();
-        await identity.secrets.set(name, {accessExpiresAt:tokens.access.expiresAt, ...(tokens.refresh && {refresh:tokens.refresh})},
-            {label:"Login credential details", createOnly:true, interactive, signal});
-        signal.throwIfAborted();
-        return name;
-    }
-
-    #preconditions({id, revision}) {
-        // Bind a resource write to the observed record and revision.
-        return {expectedId:id, expectedRevision:revision};
+    #credentials({access, refresh}) {
+        // Project only issued credential fields into the Connection's confidential configuration.
+        return {token:access.value, expiresAt:access.expiresAt,
+            ...(refresh && {refresh:{value:refresh.value, expiresAt:refresh.expiresAt}})};
     }
 }

@@ -178,6 +178,21 @@ test("x-schema renders a required Basic password field and rejects an empty stri
 });
 
 
+test("x-schema renders Bearer refresh as confidential and supports a token-only replacement", async () => {
+    const schema = available.find(provider => provider.id === "httpBearer").optionsSchema;
+    const state = {...structuredClone(SchemaComponent.state), schema, value:{token:"manual-token"}, ready:false};
+    let editor;
+    const component = SchemaComponent.controller({state, jsonValidator:new JsonValidator(), postRender() {},
+        host:{shadowRoot:{querySelector:() => editor}, dispatchEvent() {}}});
+    await component.mount();
+    const {template, revision} = state.editors[0];
+    assert.match(template, /<x-datafield[^>]*type="password"[^>]*label="Refresh credential value"/u);
+    editor = {dataset:{revision:String(revision)}, template, value:state.value, ready:true};
+    component.editorReadyChanged({event:{currentTarget:editor}});
+    assert.deepEqual(component.validate(true), []);
+    assert.deepEqual(JSON.parse(JSON.stringify(state.value)), {token:"manual-token"});
+});
+
 test("Connection creation uses the Identity in the route and stops when the Vault session ends", async () => {
     const f = fixture();
     await f.controller.load();

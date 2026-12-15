@@ -536,7 +536,7 @@ supply the complete provider configuration. Omitted metadata is preserved. A non
 | ID | Configuration |
 | --- | --- |
 | `httpBasic` | Requires nonempty `username` and `password` strings. The username cannot contain a colon. Uses UTF-8 Basic authentication. |
-| `httpBearer` | `{ token }`. Uses an RFC 6750 bearer token in the Authorization header. |
+| `httpBearer` | `{ token, expiresAt?, refresh? }`. Uses an RFC 6750 bearer token in the Authorization header. |
 | `httpApiKey` | `{ headerName, apiKey }`. Uses a custom `X-` header (for example `X-API-Key`), excluding reserved names such as routing and method-override headers. No query-string credentials. |
 | `httpAuthorization` | `{ scheme, token }`. Sends a preconfigured credential in `Authorization` under a custom HTTP authentication scheme. |
 | `httpSignature` | `{ algorithm, keyId, key }`. Signs requests with ECDSA P-256/SHA-256, HMAC-SHA256, or ML-DSA. |
@@ -544,8 +544,14 @@ supply the complete provider configuration. Omitted metadata is preserved. A non
 
 Each trusted built-in provider declares a static JSON Schema named `optionsSchema`. The Vault SharedWorker validates the entire `authInfo`
 object against that schema on creation, replacement, testing, and after decryption for Fetch. Each implementation owns its operation and uses the
-worker's guarded Fetch helper. The schemas require all listed fields and reject additional properties. Passwords, bearer and custom Authorization tokens,
+worker's guarded Fetch helper. The schemas enforce required fields and reject additional properties. Passwords, bearer and custom Authorization tokens,
 API keys, and signing keys are marked `writeOnly: true` so `x-schema` renders them as confidential fields.
+
+The optional Bearer `refresh` object requires `value` and `expiresAt`, plus the access `expiresAt` on the enclosing configuration. Both timestamps
+are UTC, and the refresh expiration must be at or after the access expiration. Vault stores these fields only in encrypted `authInfo`.
+Fetch uses the access token with static Bearer behavior. Expiration enforcement and automatic renewal are deferred. The Connection
+editor's **Keep current configuration** option preserves the entire saved credential set. **Replace entire configuration** starts with blank
+fields and stores exactly the submitted configuration, including a token-only replacement when the optional fields are omitted.
 
 Connection creation, Fetch, and tests require HTTPS. HTTP Basic also accepts `http://localhost` and `http://127.0.0.1` on any port.
 The other five providers accept those exact loopback hosts over HTTP only when Vault loads from an XShell development generation

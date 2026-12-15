@@ -72,11 +72,11 @@ with the application's privileges. The management scope guards against accidenta
 
 An application selects `x-login` and registers `esm:x-login:/providers/identity-login.js` with its trusted LoginEndpoint,
 MeEndpoint, and Vault Connection realm. Creation authenticates interactively and associates MeEndpoint's exact issuer and subject. The pending
-Identity becomes visible after Vault provisions its Bearer Connection and credential details. Local Vault unlock still applies.
+Identity becomes visible after Vault provisions its Bearer Connection with the complete encrypted credential set. Local Vault unlock still applies.
 
-Manage the Identity to sign in again. The provider checks the original issuer and subject before replacing the Connection's access
-credential and its linked Secret. Requests through `identity.connections.fetch()` use the configured realm and keep the decrypted
-access value inside Vault. See [Login Identity Provider configuration and lifecycle](60-authentication.md#login-identity-provider).
+Manage the Identity to sign in again. The provider checks the original issuer and subject before replacing the Connection's complete
+confidential configuration with a revision-checked update. Requests through `identity.connections.fetch()` use the configured realm
+and keep the decrypted access value inside Vault. See [Login Identity Provider configuration and lifecycle](60-authentication.md#login-identity-provider).
 
 ### OpenID Connect integration
 

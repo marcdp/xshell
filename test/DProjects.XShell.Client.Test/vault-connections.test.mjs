@@ -836,6 +836,56 @@ test("locked provider discovery returns only cloned schemas; the worker enforces
     }
 });
 
+test("Bearer credential details stay encrypted, survive metadata edits, and are wholly replaced under revision checks", async t => {
+    const {database, make, events} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const identity = await createOwner(vault, "fixture");
+    const expiresAt = "2024-02-29T12:15:00.1234567Z";
+    const refresh = {value:"opaque refresh with spaces", expiresAt:"2024-02-29T12:15:00.1234568Z"};
+    const issued = {token:"issued-access", expiresAt, refresh};
+    for (const invalid of [
+        {token:issued.token, refresh},
+        {...issued, expiresAt:"2025-02-29T12:15:00Z"},
+        {...issued, expiresAt:"2024-02-29T12:15:00+00:00"},
+        {...issued, refresh:{...refresh, value:" "}},
+        {...issued, refresh:{value:refresh.value}},
+        {...issued, refresh:{...refresh, extra:true}},
+        {...issued, refresh:{...refresh, expiresAt:"2024-02-29T12:15:00.1234566Z"}}
+    ]) await assert.rejects(identity.connections.create("invalid", {...bearer(), authInfo:invalid}), {name:"TypeError"});
+
+    const created = await identity.connections.create("complete", {...bearer(), authInfo:issued});
+    const encrypted = database.records("connections")[0].authInfo;
+    await identity.connections.update("complete", {label:"New label"}, expectRecord(created));
+    const updated = await identity.connections.getInfo("complete");
+    assert.deepEqual(database.records("connections")[0].authInfo, encrypted);
+    await assert.rejects(identity.connections.update("complete", {authInfo:{token:"obsolete"}}, expectRecord(created)), conflict);
+    await assert.rejects(identity.connections.update("complete", {authInfo:{...issued, refresh:{...refresh, value:" "}}}, expectRecord(updated)),
+        {name:"TypeError"});
+
+    // Observe the existing Vault decrypt path only in the fixture, using synthetic credentials.
+    const opened = [];
+    const decrypt = crypto.subtle.decrypt;
+    t.mock.method(crypto.subtle, "decrypt", async function (algorithm, ...args) {
+        const plaintext = await decrypt.call(this, algorithm, ...args);
+        if (new TextDecoder().decode(algorithm.additionalData).includes(',"authInfo",')) {
+            opened.push(JSON.parse(new TextDecoder().decode(plaintext)));
+        }
+        return plaintext;
+    });
+    setGlobal("fetch", async request => new Response(request.headers.get("authorization")));
+    assert.equal(await (await identity.connections.fetch(root)).text(), "Bearer " + issued.token);
+    assert.deepEqual(opened.at(-1), issued);
+    assert.doesNotMatch(JSON.stringify([await identity.connections.list(), events]), /issued-access|opaque refresh|123456[78]/u);
+    await identity.connections.update("complete", {authInfo:{token:"manual-replacement"}}, expectRecord(updated));
+    assert.equal(await (await identity.connections.fetch(root)).text(), "Bearer manual-replacement");
+    assert.deepEqual(opened.at(-1), {token:"manual-replacement"});
+    const accessOnly = {token:"access-only", expiresAt};
+    await identity.connections.update("complete", {authInfo:accessOnly}, expectRecord(await identity.connections.getInfo("complete")));
+    assert.equal(await (await identity.connections.fetch(root)).text(), "Bearer access-only");
+    assert.deepEqual(opened.at(-1), accessOnly);
+});
+
 test("Connection mutations preserve encrypted identity, enforce atomic uniqueness, and broadcast no confidential data", async () => {
     const {database, make, events} = fixture();
     const vault = make(), remote = make();

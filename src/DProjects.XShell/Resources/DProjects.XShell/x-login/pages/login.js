@@ -10,12 +10,6 @@ const errorMessages = {
     "request-too-large": "The sign-in input is too large."
 };
 
-function failureMessage(error) {
-    // Keep exception text and server responses out of the Page.
-    if (error?.code === "http" && error.status === 429) return "The sign-in service is temporarily limiting requests.";
-    return Object.hasOwn(errorMessages, error?.code) ? errorMessages[error.code] : "Could not complete the sign-in request.";
-}
-
 export default {
     contract: {description: "Complete an interactive LoginEndpoint workflow with a trusted caller."},
     meta: {title: "Sign in"},
@@ -122,7 +116,7 @@ export default {
                     state.selected = providers.length === 1 ? providers[0].id : "";
                     state.phase = "select";
                 } catch (error) {
-                    if (this.isCurrent()) Object.assign(state, {phase:"discovery-error", message:failureMessage(error)});
+                    if (this.isCurrent()) Object.assign(state, {phase:"discovery-error", message:this.failureMessage(error)});
                 }
             },
             chooseProvider() {
@@ -207,7 +201,7 @@ export default {
                     request = undefined;
                     response = await pending;
                 } catch (error) {
-                    if (attempt === current && !active.aborted && this.isCurrent()) this.fail("error", failureMessage(error));
+                    if (attempt === current && !active.aborted && this.isCurrent()) this.fail("error", this.failureMessage(error));
                     return;
                 }
                 if (attempt !== current || active.aborted || !this.isCurrent()) return;
@@ -254,6 +248,11 @@ export default {
                 // A failed attempt can only be restarted with a new initial exchange.
                 this.retireAttempt();
                 Object.assign(state, {phase, message});
+            },
+            failureMessage(error) {
+                // Keep exception text and server responses out of the Page.
+                if (error?.code === "http" && error.status === 429) return "The sign-in service is temporarily limiting requests.";
+                return Object.hasOwn(errorMessages, error?.code) ? errorMessages[error.code] : "Could not complete the sign-in request.";
             },
             clearChallenge() {
                 // Drop the Page's reference to editable input and revoke readiness immediately.
