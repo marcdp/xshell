@@ -139,7 +139,7 @@
                     "signing": {
                         "algorithm": "ES256",
                         "keyId": "demo-access",
-                        // "xshell generate-key-pair --algorithm ES256" (privateKeyPem pair in auth.authentication.jwt-bearer.options.verification.publicKeyPem)
+                        // "xshell generate-key-pair --algorithm ES256" (privateKeyPem, same pair as JWT Bearer publicKeyPem)
                         "privateKeyPem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg/gGhZNrxoHCFWce7\nZUV1c0aktdiDVfHHDX4OS8jQyxmhRANCAAStddXPX6NUa3gtrPkJpr4kdlfVEjlt\n0GHMvzVQqvqRc6LZfcwOtOf\u002BLpTRqjjTp5HVZn3ddsJLSqgbWCharAV2\n-----END PRIVATE KEY-----"
                     },
                     "refresh": {
@@ -148,7 +148,7 @@
                         "signing": {
                             "algorithm": "ES256",
                             "keyId": "demo-refresh",
-                            // "xshell generate-key-pair --algorithm ES256" (the publickey is not required, because the JWT refresh token service derives the public verification key from the configured private key internall)
+                            // "xshell generate-key-pair --algorithm ES256" (privateKeyPem, independent refresh key pair, the publickey is not required)
                             "privateKeyPem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgOgNEBG\u002BZvEyZfyHY\nspUkvZUJBWP6vS5dqaBHs4gGCRahRANCAAS5HSNzjiLc6uqQhOCAX58Ee\u002BkV9kET\nbG4UQH42pRRAXONSlFTAL2aGBMuVjAnNU9yJtq68CO1ZoUfOFu3nlc9s\n-----END PRIVATE KEY-----"
                         }
                     }
@@ -181,7 +181,7 @@
             "authorization": "authenticated",
             "openApi": true,
             "options": { 
-                "claims": ["name", "scope"] 
+                "claims": ["name", "role", "scope"] 
             }
         },
         {

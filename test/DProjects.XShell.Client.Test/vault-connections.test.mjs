@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {createHash, verify} from "node:crypto";
 import {afterEach, test} from "node:test";
 import {setImmediate as flush} from "node:timers/promises";
-import {createIndexedDB, createWorkerEnvironment, Identities, scopedConnections, Vault, withIdentityDatabase} from "./fixtures/vault.mjs";
+import {createIndexedDB, createWorkerEnvironment, dialogServices, Identities, scopedConnections, Vault, withIdentityDatabase} from "./fixtures/vault.mjs";
 import {managedFixtureHandle, managedVaultFixture, withTestIdentityProvider} from "./fixtures/identity-provider.mjs";
 import {mlDsaPublicKey, mlDsaVectors, signingCredentials, verifyDigest, verifySignature} from "./fixtures/vault-http.mjs";
 import VaultCore from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/core.js";
@@ -16,6 +16,7 @@ import {identityLifecycleName} from "../../src/DProjects.XShell/Resources/DProje
 import {CONNECTION_RECORD_VERSION} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage-schema.js";
 
 const password = "connections synthetic test password";
+const unlockOptions = {pageUnlock:"page:x:/pages/preferences/vault-unlock.js"};
 const root = "https://storage.example/";
 const bearer = (realm = root, token = "synthetic-token") => ({authType:"httpBearer", realm, authInfo:{token}});
 const expectRecord = ({id, revision}) => ({expectedId:id, expectedRevision:revision});
@@ -45,10 +46,9 @@ function fixture(onMessage) {
     setGlobal("indexedDB", indexedDB);
     worker = createWorkerEnvironment(setGlobal, onMessage);
     const events = [];
-    const make = dependencies => {
+    const make = (dependencies, options) => {
         const bus = {emit:(event, detail) => events.push({event, detail})};
-        const vault = new Vault({bus, ...dependencies},
-            dependencies?.dialog ? {pageUnlock:"page:x:/pages/preferences/vault-unlock.js"} : undefined);
+        const vault = new Vault({bus, ...dependencies}, options);
         const {service, manage} = withTestIdentityProvider(Identities, {bus, config:{app:{}}, services:{resolve:name => name === "vault" ? vault : undefined}});
         const fixture = managedVaultFixture(vault, manage);
         identityServices.set(fixture, service);
@@ -1663,7 +1663,7 @@ test("Connection upload bodies are admitted once and active operations do not in
         if (message.type === "fetch-body") handoffs.push(message.body.kind);
     });
     const opened = Promise.withResolvers(), proceed = Promise.withResolvers();
-    let vault = make({dialog:{async open() { opened.resolve(); await proceed.promise; await vault.unlock({password}); }}});
+    let vault = make({services:dialogServices({async open() { opened.resolve(); await proceed.promise; await vault.unlock({password}); }})}, unlockOptions);
     await vault.initialize({password});
     const identity = await createOwner(vault, "fixture");
     await identity.connections.create("storage", bearer());
@@ -1814,7 +1814,7 @@ test("cancellation before headers is isolated; replacement, expiration, and remo
 test("Connection tests return local diagnostics for all providers without persisting or disclosing data", async () => {
     const messages = [];
     const {database, make, events} = fixture((_source, message) => messages.push(message));
-    const vault = make({dialog:{open() { assert.fail("Testing must not open the unlock dialog."); }}});
+    const vault = make({services:dialogServices({open() { assert.fail("Testing must not open the unlock dialog."); }})}, unlockOptions);
     await vault.initialize({password});
     const identity = await createOwner(vault, "fixture");
     const configurations = [

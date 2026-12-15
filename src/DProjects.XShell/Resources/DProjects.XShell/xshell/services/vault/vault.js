@@ -98,9 +98,9 @@ export default class Vault {
     };
 
     // fields
-    #dialog;
     #bus;
     #logger;
+    #services;
     #options;
     #basePath;
     #profileId;
@@ -124,11 +124,11 @@ export default class Vault {
     #resetRevision = 0;
 
     // ctor
-    constructor({bus, dialog, config, logger, services} = {}, options) {
+    constructor({bus, config, logger, services} = {}, options) {
         // Keep document integrations and the stable Service surface outside the worker.
         this.#bus = bus;
-        this.#dialog = dialog;
         this.#logger = logger;
+        this.#services = services;
         this.#options = effectiveOptions(options);
         this.#basePath = normalizeUrlPrefix(config?.app?.basePath ?? "").slice(0, -1);
         this.#profileId = activeProfileId(services);
@@ -652,13 +652,15 @@ export default class Vault {
         const open = async () => {
             if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
             if (this.status === "unlocked") return this.#state.revision;
-            if (typeof this.#dialog?.open !== "function") throw new Error("Vault authentication requires the Dialog service.");
             // An invalidated waiter does not create a second dialog while the first is still visible.
             if (!connection.openDialog) {
                 connection.openDialog = Promise.resolve().then(() => {
                     if (this.#connection !== connection || this.#state?.barrier !== barrier) throw new Error(STALE_ACCESS);
                     if (this.status === "unlocked") return;
-                    return this.#dialog.open({href:this.#options.pageUnlock, context:{vaultGeneration:connection.lifetime.signal}});
+                    // Resolve Dialog only when this flight is about to open the authentication Page.
+                    const dialog = this.#services?.has?.("dialog") ? this.#services.resolve("dialog") : null;
+                    if (typeof dialog?.open !== "function") throw new Error("Vault authentication requires the Dialog service.");
+                    return dialog.open({href:this.#options.pageUnlock, context:{vaultGeneration:connection.lifetime.signal}});
                 }).finally(() => { connection.openDialog = null; });
             }
             const result = await connection.openDialog;

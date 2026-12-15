@@ -894,9 +894,11 @@ ownership is an error, not evidence of an orphan. If the original UUID is restor
 ```
 
 The `x` module supplies the authentication and management Pages when it participates in the application. `pageUnlock` identifies the Page opened
-by interactive `identity.secrets.get()`, `vault.connections.fetch()`, and other protected Identity handle operations through the Dialog Service. Set it to `null` to disable automatic dialogs. `pageManager`
-identifies the Page for explicit management navigation. Either option may be null or a nonempty Page reference, including a path normalized from
-a module manifest. Page selection governs user interaction. Same-origin Services can use an unlocked vault directly.
+by interactive `identity.secrets.get()`, `vault.connections.fetch()`, and other protected Identity handle operations. Vault requires the Dialog
+Service only when it opens this Page. Vault startup, explicit password or passkey unlock, and non-interactive operations work without Dialog.
+Set `pageUnlock` to `null` to disable automatic dialogs. `pageManager` identifies the Page for explicit management navigation. Either option
+may be null or a nonempty Page reference, including a path normalized from a module manifest. Page selection governs user interaction.
+Same-origin Services can use an unlocked vault directly.
 
 Vault accepts integer durations from **0** through **43,200** minutes (30 days). A fresh or uninitialized Vault defaults to **60 minutes**.
 For a positive duration, the worker sets one deadline when it installs the key after successful initialization, password unlock, or passkey unlock.

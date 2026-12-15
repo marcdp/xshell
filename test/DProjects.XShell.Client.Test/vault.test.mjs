@@ -13,7 +13,7 @@ import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xsh
 import VaultCore from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/core.js";
 import VaultStorage from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/storage.js";
 import {indexedDBName} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
-import {createIndexedDB, createWorkerEnvironment, rewrapTestPassword, Vault, withIdentityDatabase, Identities} from "./fixtures/vault.mjs";
+import {createIndexedDB, createWorkerEnvironment, dialogServices, rewrapTestPassword, Vault, withIdentityDatabase, Identities} from "./fixtures/vault.mjs";
 import {managedVaultFixture, withTestIdentityProvider} from "./fixtures/identity-provider.mjs";
 import {mlDsaPublicKey, mlDsaVectors} from "./fixtures/vault-http.mjs";
 import {vaultAuthentication} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/authentication.js";
@@ -431,7 +431,7 @@ test("secrets.has authenticates the exact name within an unlocked Identity scope
     installEnvironment(database);
     let dialogCalls = 0;
     const config = vaultConfig("page:x:/pages/preferences/vault-unlock.js");
-    const vault = createVault(config, {config, dialog:{async open() { dialogCalls++; throw new Error("must not authenticate"); }}});
+    const vault = createVault(config, {config, services:dialogServices({async open() { dialogCalls++; throw new Error("must not authenticate"); }})});
 
     await assert.rejects(vault.secrets.has("stored"), /locked/u);
     assert.equal(vault.status, "uninitialized");
@@ -520,7 +520,7 @@ test("secrets.get transparently shares one configured authentication dialog and 
             return {unlocked:true};
         }
     };
-    vault = createVault(config, {config, dialog});
+    vault = createVault(config, {config, services:dialogServices(dialog)});
     assert.equal(vault.options.pageManager, "page:x:/pages/preferences/vault.js");
     await vault.ready();
     await vault.initialize({password:"synthetic master passphrase"});
@@ -543,12 +543,12 @@ test("secrets.get distinguishes authentication cancellation, retries later, and 
     let opens = 0;
     const opened = Promise.withResolvers();
     const release = Promise.withResolvers();
-    const vault = createVault(config, {config, dialog:{async open() {
+    const vault = createVault(config, {config, services:dialogServices({async open() {
         opens++;
         opened.resolve();
         await release.promise;
         return null;
-    }}});
+    }})});
     await vault.ready();
     await vault.initialize({password:"synthetic master passphrase"});
     await vault.secrets.set("token", "value");
@@ -566,7 +566,7 @@ test("secrets.get distinguishes authentication cancellation, retries later, and 
     await assert.rejects(vault.secrets.get("token", {interactive:false}), /locked/u);
     assert.equal(opens, 2);
 
-    const disabled = createVault(vaultConfig(), {dialog:{async open() { throw new Error("must not open"); }}});
+    const disabled = createVault(vaultConfig(), {services:dialogServices({async open() { throw new Error("must not open"); }})});
     assert.equal(await disabled.ready(), "locked");
     await assert.rejects(disabled.secrets.get("token"), /locked/u);
 });
@@ -577,18 +577,18 @@ test("secrets.get supports dialog initialization without creating a missing secr
     const config = vaultConfig("page:x:/pages/preferences/vault-unlock.js");
     let vault;
     let received;
-    vault = createVault(config, {config, dialog:{async open(options) {
+    vault = createVault(config, {config, services:dialogServices({async open(options) {
         received = options;
         await vault.initialize({password:"synthetic master passphrase"});
         return {unlocked:true};
-    }}});
+    }})});
     assert.equal(await vault.secrets.get("missing"), undefined);
     assert.ok(received.context.vaultGeneration instanceof AbortSignal);
     assert.equal(JSON.stringify(received).includes("synthetic master passphrase"), false);
 
     await vault.lock();
     const failure = new Error("Authentication Page could not be loaded.");
-    const failing = createVault(config, {config, dialog:{async open() { throw failure; }}});
+    const failing = createVault(config, {config, services:dialogServices({async open() { throw failure; }})});
     assert.equal(await failing.ready(), "locked");
     await assert.rejects(failing.secrets.get("missing"), error => error === failure);
 });
@@ -3162,7 +3162,7 @@ test("password change rejects malformed, unknown, and short credentials and neve
     const newPassword = "🗝".repeat(12);
     const options = {currentPassword, newPassword};
     let prompts = 0;
-    const vault = new Vault({logger, dialog:{open() { prompts++; }}}, {pageUnlock:"page:x:/pages/preferences/vault-unlock.js"});
+    const vault = new Vault({logger, services:dialogServices({open() { prompts++; }})}, {pageUnlock:"page:x:/pages/preferences/vault-unlock.js"});
     await assert.rejects(vault.changePassword(options), /Vault is locked/u);
     await vault.initialize({password:currentPassword});
     const before = database.records("metadata");

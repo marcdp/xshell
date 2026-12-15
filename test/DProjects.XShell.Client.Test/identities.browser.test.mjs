@@ -23,8 +23,13 @@ const fixture = `<!doctype html><script type="module">
         const events = [];
         const profiles = {get current() { return {id:scope}; }};
         const config = {app:{basePath:mount}};
-        const getVault = () => vault ??= new Vault({config, dialog:authenticate && {open:authenticate}, services:{
-            has:name => name === "profiles", resolve:() => ({current:{id:initialProfile}})
+        const getVault = () => vault ??= new Vault({config, services:{
+            has:name => name === "profiles" || (name === "dialog" && Boolean(authenticate)),
+            resolve(name) {
+                if (name === "profiles") return {current:{id:initialProfile}};
+                if (name === "dialog" && authenticate) return {open:authenticate};
+                throw Error("Service not found: " + name);
+            }
         }}, authenticate && {pageUnlock:"/unlock.js"});
         const {service, manage} = withTestIdentityProvider(Identities, {
             config,

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {setImmediate as flush} from "node:timers/promises";
 import {afterEach, test} from "node:test";
 
-import {createIndexedDB, controlledPorts, createWorkerEnvironment, Identities, Vault, withIdentityDatabase} from "./fixtures/vault.mjs";
+import {createIndexedDB, controlledPorts, createWorkerEnvironment, dialogServices, Identities, Vault, withIdentityDatabase} from "./fixtures/vault.mjs";
 import {managedFixtureHandle, managedVaultFixture, withTestIdentityProvider} from "./fixtures/identity-provider.mjs";
 import {signingCredentials} from "./fixtures/vault-http.mjs";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
@@ -150,7 +150,6 @@ test("Vault survives child disposal and page suspension, then disconnects perman
     dispose.push(() => environment.close());
     const root = new Services();
     root.register("bus", {emit() {}});
-    root.register("dialog", {});
     root.register("config", {app:{}});
     root.register("logger", {});
     root.register("vault", null, {implementationItem:{class:Vault}});
@@ -331,7 +330,7 @@ test("scoped authentication shares the dialog, preserves mutation inputs and nev
     const environment = createWorkerEnvironment(setGlobal);
     dispose.push(() => environment.close());
     let dialog = Promise.withResolvers(), opened = Promise.withResolvers(), prompts = 0;
-    const vault = new Vault({dialog:{open() { prompts++; opened.resolve(); return dialog.promise; }}}, {pageUnlock:"/unlock.js"});
+    const vault = new Vault({services:dialogServices({open() { prompts++; opened.resolve(); return dialog.promise; }})}, {pageUnlock:"/unlock.js"});
     const runtime = identityRuntime(() => vault), one = await runtime.hold(first.id), two = await runtime.hold(second.id);
     const wait = () => { dialog = Promise.withResolvers(); opened = Promise.withResolvers(); return opened.promise; };
     const metadata = {label:"Original"};
@@ -427,6 +426,52 @@ test("worker resume grants are single-use, session-specific, scoped, and only is
     assert.deepEqual(vault.records("secrets").map(item => [item.identityId, item.revision]), [[first.id, 1]]);
 });
 
+test("Vault resolves Dialog only for an authentication flight and can retry when Dialog becomes available", async t => {
+    // Observe real service lookups and worker challenges while starting with no Dialog registration.
+    const {first} = ownershipDatabases();
+    const messages = [];
+    const environment = createWorkerEnvironment(setGlobal, (_, message) => messages.push(message));
+    dispose.push(() => environment.close());
+    const services = new Services();
+    const has = t.mock.method(services, "has");
+    const resolve = t.mock.method(services, "resolve");
+    const dialogCalls = method => method.mock.calls.filter(({arguments:args}) => args[0] === "dialog").length;
+    const vault = new Vault({services}, {pageUnlock:"/unlock.js"});
+    dispose.push(() => vault.dispose());
+    assert.equal(dialogCalls(has), 0);
+    assert.equal(dialogCalls(resolve), 0);
+
+    const handle = await identityRuntime(() => vault).service.get(first.id);
+    assert.equal(await vault.ready(), "uninitialized");
+    await vault.initialize({password});
+    await handle.secrets.set("token", "value");
+    assert.equal(await handle.secrets.get("token"), "value");
+    await vault.lock();
+    await assert.rejects(handle.secrets.get("token", {interactive:false}), /locked/i);
+    await vault.unlock({password});
+    assert.equal(await handle.secrets.get("token", {interactive:false}), "value");
+    await vault.lock();
+    assert.equal(dialogCalls(has), 0);
+    assert.equal(dialogCalls(resolve), 0);
+
+    // A missing Dialog rejects the request and revokes its worker grant.
+    await assert.rejects(handle.secrets.get("token"), {message:"Vault authentication requires the Dialog service."});
+    await flush();
+    const challenges = messages.filter(message => message.error?.code === "authentication-required");
+    assert.equal(challenges.length, 1);
+    assert.deepEqual(messages.filter(message => message.type === "request-cancel").map(({id}) => id), [challenges[0].id]);
+    assert.equal(dialogCalls(has), 1);
+    assert.equal(dialogCalls(resolve), 0);
+
+    // The failed flight clears, allowing concurrent callers to share one later Dialog lookup and open.
+    const open = t.mock.fn(async () => { await vault.unlock({password}); });
+    services.register("dialog", {open});
+    assert.deepEqual(await Promise.all([handle.secrets.get("token"), handle.secrets.get("token")]), ["value", "value"]);
+    assert.equal(dialogCalls(has), 2);
+    assert.equal(dialogCalls(resolve), 1);
+    assert.equal(open.mock.callCount(), 1);
+});
+
 test("abandoned authentication grants are revoked by request without exhausting the port", async () => {
     const {first} = ownershipDatabases();
     const messages = [];
@@ -442,7 +487,7 @@ test("abandoned authentication grants are revoked by request without exhausting 
     messages.length = 0;
 
     let flight, opened;
-    const vault = new Vault({dialog:{open() { opened.resolve(); return flight.promise; }}}, {pageUnlock:"/unlock.js"});
+    const vault = new Vault({services:dialogServices({open() { opened.resolve(); return flight.promise; }})}, {pageUnlock:"/unlock.js"});
     const runtime = identityRuntime(() => vault), handle = await runtime.service.get(first.id);
     for (let attempt = 0; attempt < 257; attempt++) {
         flight = Promise.withResolvers();
@@ -546,7 +591,7 @@ test("scoped Fetch waits for authenticated handoff and a scoped mutation is neve
     dispose.push(() => environment.close());
     const opened = Promise.withResolvers(), dialog = Promise.withResolvers();
     let prompts = 0;
-    const vault = new Vault({dialog:{open() { prompts++; opened.resolve(); return dialog.promise; }}}, {pageUnlock:"/unlock.js"});
+    const vault = new Vault({services:dialogServices({open() { prompts++; opened.resolve(); return dialog.promise; }})}, {pageUnlock:"/unlock.js"});
     const runtime = identityRuntime(() => vault), identity = await runtime.hold(first.id);
     const url = "https://example.test/team/";
     await vault.initialize({password});
@@ -1777,7 +1822,7 @@ test("global lock invalidates pending interactive reads without opening dialogs 
     dispose.push(() => environment.close());
     const opened = Promise.withResolvers(), dialog = Promise.withResolvers();
     let prompts = 0;
-    const a = fixtureVault({dialog:{open() { prompts++; opened.resolve(); return dialog.promise; }}}, {pageUnlock:"/unlock.js"});
+    const a = fixtureVault({services:dialogServices({open() { prompts++; opened.resolve(); return dialog.promise; }})}, {pageUnlock:"/unlock.js"});
     const b = fixtureVault({});
     await a.initialize({password});
     await a.secrets.set("token", "value");
@@ -1914,9 +1959,9 @@ test("remote authentication resumes a pending Secret read only in the resulting 
     const environment = createWorkerEnvironment(setGlobal);
     dispose.push(() => environment.close());
     const dialogs = [];
-    const a = fixtureVault({dialog:{open() {
+    const a = fixtureVault({services:dialogServices({open() {
         return new Promise(resolve => dialogs.push(resolve));
-    }}}, {pageUnlock:"/unlock.js"});
+    }})}, {pageUnlock:"/unlock.js"});
     const b = fixtureVault({});
     await a.initialize({password});
     await a.secrets.set("token", "value");
@@ -1945,7 +1990,7 @@ test("Secret authentication resumes the captured owner scope and revalidates the
     const environment = createWorkerEnvironment(setGlobal);
     dispose.push(() => environment.close());
     const dialogs = [];
-    const proxy = new Vault({dialog:{open() { return new Promise(resolve => dialogs.push(resolve)); }}}, {pageUnlock:"/unlock.js"});
+    const proxy = new Vault({services:dialogServices({open() { return new Promise(resolve => dialogs.push(resolve)); }})}, {pageUnlock:"/unlock.js"});
     const {manage} = identityRuntime(() => proxy);
     const vault = managedVaultFixture(proxy, manage);
     await vault.initialize({password});

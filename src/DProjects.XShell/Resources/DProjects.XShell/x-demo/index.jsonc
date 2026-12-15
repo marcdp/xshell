@@ -15,8 +15,9 @@
     },
     "dependencies": {
         "x":                    "module:x:latest",
-        "x-chart":             "module:x-chart:latest",
+        "x-chart":              "module:x-chart:latest",
         "x-filesystem":         "module:x-filesystem:latest",
+        "x-login":              "module:x-login:latest",
         "x-logs":               "module:x-logs:latest",
         "x-store":              "module:x-store:latest",
         "x-temp":               "module:x-temp:latest",

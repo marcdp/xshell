@@ -1,5 +1,16 @@
 function copy(value) { return structuredClone(value); }
 
+export function dialogServices(dialog) {
+    // Expose Dialog through the same lookup API as the Services container.
+    return {
+        has: name => name === "dialog",
+        resolve(name) {
+            if (name !== "dialog") throw new Error(`Service not found: ${name}`);
+            return dialog;
+        }
+    };
+}
+
 export async function rewrapTestPassword(metadata, password, iterations) {
     // Build a compatible fixture independently of Vault's KDF policy; this also runs in browser tests.
     const {kdf, wrappedDek} = metadata.password;

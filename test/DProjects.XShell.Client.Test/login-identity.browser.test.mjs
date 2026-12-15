@@ -30,10 +30,10 @@ function passwordHash(password) {
 async function exercise({framework, login, password}) {
     const load = path => import(path);
     const [{default:Identities}, {default:Vault}, {default:JsonValidator}, {default:Login}, {default:LoginClient},
-        {default:Provider}, {default:normalizeRealm}] = await Promise.all([
+        {default:Provider}, {default:normalizeRealm}, {default:Services}] = await Promise.all([
         framework + "services/identities/identities.js", framework + "services/vault/vault.js", framework + "services/json-validator.js",
         login + "services/login.js", login + "utils/login-client.js", login + "providers/identity-login.js",
-        framework + "services/vault/connections/realm.js"
+        framework + "services/vault/connections/realm.js", framework + "services.js"
     ].map(load));
     const assert = (condition, message) => { if (!condition) throw new Error(message); };
     const reject = async (operation, message) => {
@@ -45,10 +45,12 @@ async function exercise({framework, login, password}) {
     const activity = [], bus = {emit(event, detail) { activity.push({event, detail}); }};
     const localPassword = "Synthetic local Vault passphrase";
     let unlocks = 0, allowUnlock = false;
-    const vault = new Vault({config, bus, dialog:{async open() {
+    const vaultServices = new Services();
+    vaultServices.register("dialog", {async open() {
         unlocks++;
         if (allowUnlock) await vault.unlock({password:localPassword});
-    }}}, {pageUnlock:"page:x:/pages/preferences/vault-unlock.js"});
+    }});
+    const vault = new Vault({config, bus, services:vaultServices}, {pageUnlock:"page:x:/pages/preferences/vault-unlock.js"});
     let issued, username = "test-user", closeSignIn = false;
 
     // Replace only the interactive navigation step. LoginClient and MeClient use the real TLS host.

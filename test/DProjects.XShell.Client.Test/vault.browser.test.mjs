@@ -932,6 +932,7 @@ test("Chromium resets historical Vault storage only after explicit authorization
         await eventually(() => page.evaluate('document.querySelector("#activity") !== null'), "Vault document did not load");
         const results = await page.evaluate(`(async () => {
             const {default: Vault} = await import("/_assets/xshell/${version}/services/vault/vault.js");
+            const {default: Services} = await import("/_assets/xshell/${version}/services.js");
             const {vaultSchema} = await import("/_assets/xshell/${version}/services/vault/storage-schema.js");
             const results = [];
             for (const [label, schema, corruption] of [
@@ -983,7 +984,9 @@ test("Chromium resets historical Vault storage only after explicit authorization
                 const original = JSON.stringify(await snapshot(db));
                 db.close();
                 let prompts = 0;
-                const vault = new Vault({config:{app:{basePath:"/" + label}}, dialog:{open() { prompts++; }}}, {pageUnlock:"/unlock.js"});
+                const services = new Services();
+                services.register("dialog", {open() { prompts++; }});
+                const vault = new Vault({config:{app:{basePath:"/" + label}}, services}, {pageUnlock:"/unlock.js"});
                 const code = await vault.ready().then(() => null, error => error.code);
                 const reopened = await new Promise((resolve, reject) => {
                     const request = indexedDB.open(name);
@@ -1355,13 +1358,16 @@ test("Chromium reset invalidates a passkey interaction and a pending authenticat
             await fixture.vault.lock();
         })()`);
         await a.evaluate(`(async () => {
+            const {default: Services} = await import("/_assets/xshell/${version}/services.js");
             const opened = Promise.withResolvers();
             fixture.dialog = Promise.withResolvers();
-            const vault = new fixture.Vault({dialog:{open({context}) {
+            const services = new Services();
+            services.register("dialog", {open({context}) {
                 fixture.authenticationSignal = context.vaultGeneration;
                 opened.resolve();
                 return fixture.dialog.promise;
-            }}}, {pageUnlock:"/unlock.js"});
+            }});
+            const vault = new fixture.Vault({services}, {pageUnlock:"/unlock.js"});
             fixture.challenge = fixture.withVault(vault).secrets.get("old").then(() => false, () => true);
             await opened.promise;
         })()`);
