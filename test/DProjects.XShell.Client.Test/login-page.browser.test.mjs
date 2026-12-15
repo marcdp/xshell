@@ -1,5 +1,12 @@
+import assert from "node:assert/strict";
+import {once} from "node:events";
+import {mkdtemp, readFile, realpath, rm} from "node:fs/promises";
+import {createServer} from "node:http";
+import {tmpdir} from "node:os";
+import {basename, dirname, join} from "node:path";
+import {setTimeout as delay} from "node:timers/promises";
 import test from "node:test";
-import {chromiumOnly, runInChromium} from "./helpers/chromium.mjs";
+import {chromiumOnly, withChromiumPage} from "./helpers/chromium.mjs";
 import {passwordSchema, verificationSchema} from "./fixtures/login-challenge-schemas.mjs";
 
 async function verifyLoginPage() {
@@ -19,7 +26,7 @@ async function verifyLoginPage() {
         }
         throw new Error(message);
     };
-    const {passwordSchema, verificationSchema} = JSON.parse(new URL(location.href).searchParams.get("schemas"));
+    const {passwordSchema, verificationSchema} = globalThis.loginFixtures;
     const endpoint = "https://login.example.test/account";
     const formResponse = (schema, transaction) => ({status:"challenge", transaction, challenge:{type:"form", schema}});
     const token = {value:"sample-opaque-credential", expiresAt:"2026-12-15T12:15:00Z"};
@@ -32,7 +39,7 @@ async function verifyLoginPage() {
     const nativeFetch = window.fetch.bind(window);
     window.fetch = async (url, request) => {
         if (!String(url).startsWith(endpoint + "/")) return nativeFetch(url, request);
-        wire.push({url:String(url), body:request.body && JSON.parse(request.body)});
+        wire.push({url:String(url), body:request.body && JSON.parse(request.body), signal:request.signal});
         check(replies.length, "Unexpected authentication request");
         return new Response(JSON.stringify(await replies.shift()), {headers:{"Content-Type":"application/json"}});
     };
@@ -117,8 +124,8 @@ async function verifyLoginPage() {
         input.value = value;
         input.dispatchEvent(new Event("change", {bubbles:true}));
     };
-    const enter = (input, repeat = false) => input.dispatchEvent(new KeyboardEvent("keydown", {
-        key:"Enter", repeat, bubbles:true, composed:true, cancelable:true
+    const enter = (input, options) => input.dispatchEvent(new KeyboardEvent("keydown", {
+        key:"Enter", bubbles:true, composed:true, cancelable:true, ...options
     }));
 
     // A Page opened without context cannot authenticate. Cancellation closes it normally.
@@ -135,7 +142,13 @@ async function verifyLoginPage() {
 
     // Gate both dependency loading and renderer initialization for the first challenge.
     const delivered = [];
-    const closed = open({endpoint, onAuthenticated:result => delivered.push(result)});
+    const acknowledgement = Promise.withResolvers();
+    let deliverySignal;
+    const closed = open({endpoint, onAuthenticated(result, {signal}) {
+        deliverySignal = signal;
+        delivered.push(result);
+        return acknowledgement.promise;
+    }});
     await until(() => nativeButton("Sign in") && !nativeButton("Sign in").disabled, "Provider discovery did not complete");
     check(wire.length === 1, "The Page started an exchange before user action");
     const picker = host().querySelector("x-datafield").shadowRoot.querySelector("select");
@@ -153,11 +166,14 @@ async function verifyLoginPage() {
     dependencies = null;
     await pending.entered.promise;
     check(!editor().ready && nativeButton("Continue").disabled && wire.length === 2, "Submission was enabled during initialization");
+    enter(editor());
     pending.resolve();
 
     await until(() => editor().ready && inputs().every(Boolean) && inputs().length === 2 && !nativeButton("Continue").disabled,
         "The password renderer never became ready");
     check(inputs()[0].type === "text" && inputs()[1].type === "password", "The server password schema did not select the expected controls");
+    enter(inputs()[1]);
+    check(wire.length === 2, "Enter submitted an incomplete challenge");
     nativeButton("Continue").click();
     await until(() => host().querySelector("x-notice[type='error']"), "Invalid input was not reported");
     check(wire.length === 2 && !host().querySelector("x-form").errors.length, "Invalid input was submitted or raw diagnostics were retained");
@@ -166,16 +182,35 @@ async function verifyLoginPage() {
     nativeButton("Continue").click();
     check(wire.length === 2, "The Page accepted the overlong password");
     const password = "  Éxample password  ";
-    inputs()[1].value = password;
-    enter(inputs()[1]);
-    enter(inputs()[1], true);
+    const oldInput = inputs()[1];
+    oldInput.value = password;
+    enter(oldInput, {isComposing:true});
+    enter(oldInput, {keyCode:229});
+    enter(oldInput, {repeat:true});
+    check(wire.length === 2, "Composition or repeated Enter submitted the form");
+    enter(oldInput);
+    enter(oldInput, {repeat:true});
     await until(() => editor()?.ready && inputs().length === 1 && inputs()[0], "The verification challenge did not render");
     check(wire.length === 3 && wire[2].body.data.password === password && wire[2].body.transaction === "fixture-transaction",
         "Enter did not submit the exact current input once");
     check(inputs()[0].value === "", "The new challenge carried a previous value");
-    commit(inputs()[0], "001234");
-    nativeButton("Continue").click();
+    // Let the debugger type and click through native focus and change behavior.
+    inputs()[0].focus();
+    const continueButton = nativeButton("Continue");
+    continueButton.scrollIntoView();
+    const {x, y, width, height} = continueButton.getBoundingClientRect();
+    globalThis.loginPointer = {x:x + width / 2, y:y + height / 2};
+    await until(() => deliverySignal && host()?.querySelector("x-notice[type='working']"),
+        "Pointer submission did not reach completion");
+    check(!deliverySignal.aborted && !host().querySelector("x-schema") && nativeButton("Cancel")?.disabled === false,
+        "The Page did not keep completion active and cancellable");
+    let closedEarly = false;
+    closed.then(() => { closedEarly = true; });
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    check(!closedEarly, "The Page closed before callback acknowledgment");
+    acknowledgement.resolve();
     check(await closed === true, "Successful stack close did not acknowledge completion");
+    check(deliverySignal.aborted, "Completed Page disposal did not abort its delivery signal");
     check(delivered.length === 1 && delivered[0].providerId === "Local" && delivered[0].response.tokens.access.value === token.value,
         "The trusted callback did not receive the validated response");
     check(wire.length === 4 && wire[3].body.data.code === "001234" && !Object.hasOwn(wire[3].body, "transaction"),
@@ -197,10 +232,130 @@ async function verifyLoginPage() {
     late.resolve({status:"success", tokens:{access:token}});
     await new Promise(resolve => requestAnimationFrame(resolve));
     check(delivered.length === 1 && wire.length === 6, "A late response completed a cancelled workflow or caused another exchange");
+
+    // Retire one exchange with Back, then deliver its response while a newer workflow is open.
+    const begin = async (reply, onAuthenticated) => {
+        const before = wire.length;
+        replies.push(catalog, reply);
+        const result = open({endpoint, onAuthenticated});
+        await until(() => nativeButton("Sign in") && !nativeButton("Sign in").disabled, "The next workflow did not discover providers");
+        nativeButton("Sign in").click();
+        await until(() => wire.length === before + 2, "The next workflow did not dispatch an exchange");
+        return {result, signal:wire.at(-1).signal};
+    };
+    const unexpected = () => delivered.push("obsolete callback");
+    const backResponse = Promise.withResolvers();
+    const back = await begin(backResponse.promise, unexpected);
+    history.back();
+    check(await back.result == null && back.signal.aborted, "Back did not retire the pending exchange");
+    const replacementResponse = Promise.withResolvers();
+    const replacement = await begin(replacementResponse.promise, unexpected);
+    backResponse.resolve({status:"success", tokens:{access:token}});
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    check(host() && delivered.length === 1, "The retired exchange affected the newer login Page");
+    await navigation.navigate({href:"/home.js", open:"top", replace:true});
+    check(await replacement.result == null && replacement.signal.aborted, "Replacing the stack did not retire the exchange");
+    replacementResponse.resolve({status:"success", tokens:{access:token}});
+
+    // Keep an outgoing host connected during Back, then release the callback before layout removal.
+    const backDelivery = Promise.withResolvers();
+    let backSignal;
+    const completing = await begin({status:"success", tokens:{access:token}}, (_result, {signal}) => {
+        backSignal = signal;
+        return backDelivery.promise;
+    });
+    await until(() => backSignal, "The next callback did not start");
+    const outgoing = host();
+    const layoutClosing = Promise.withResolvers(), removeLayout = Promise.withResolvers();
+    outgoing.shadowRoot.firstElementChild.controller.close = () => {
+        layoutClosing.resolve();
+        return removeLayout.promise;
+    };
+    history.back();
+    await layoutClosing.promise;
+    try {
+        check(outgoing.isConnected, "The layout did not retain the outgoing host during close");
+        backDelivery.resolve();
+        await until(() => backSignal.aborted, "Late acknowledgment did not release its retired lifetime");
+    } finally {
+        removeLayout.resolve();
+    }
+    check(await completing.result == null, "Late callback acknowledgment reported a successful result");
+
+    // Confirm explicit cancellation and rejection produce no public acknowledgment.
+    let cancelSignal;
+    const uncooperative = Promise.withResolvers();
+    const pendingDelivery = await begin({status:"success", tokens:{access:token}}, (_result, {signal}) => {
+        cancelSignal = signal;
+        return uncooperative.promise;
+    });
+    await until(() => cancelSignal && host()?.querySelector("x-notice[type='working']"), "The completion UI did not appear");
+    nativeButton("Cancel").click();
+    check(await pendingDelivery.result == null && cancelSignal.aborted, "Cancel did not retire the pending callback");
+    uncooperative.reject(new Error("sample private completion diagnostic"));
+    const rejected = await begin({status:"success", tokens:{access:token}}, async () => {
+        throw new Error("sample private completion diagnostic");
+    });
+    check(await rejected.result == null, "Callback rejection reported successful completion");
+    const finalExposure = JSON.stringify(activity) + location.href + JSON.stringify(history.state) + errors.join(" ");
+    check(![token.value, "sample private completion diagnostic"].some(value => finalExposure.includes(value)),
+        "Confidential completion data escaped the workflow");
+    check(delivered.length === 1 && wire.length === 16 && replies.length === 0, "Cancellation or failure replayed authentication");
+    check(localStorage.length === 0 && sessionStorage.length === 0, "Completion persisted credentials");
 }
 
 test("the generic login Page drives the real stack, schema editors and trusted result callback", chromiumOnly, async () => {
-    await runInChromium(verifyLoginPage, [new URLSearchParams({schemas:JSON.stringify({passwordSchema, verificationSchema})})], {
-        realTime:true, csp:"default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'"
+    const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
+    const script = "globalThis.loginFixtures = " + JSON.stringify({passwordSchema, verificationSchema}) +
+        "; await (" + verifyLoginPage + ")().then(() => { globalThis.loginResult = 'passed'; }, " +
+        "error => { globalThis.loginResult = error.stack; });";
+    const server = createServer(async (request, response) => {
+        const path = new URL(request.url, "http://localhost").pathname;
+        if (path === "/app/test") {
+            return response.writeHead(200, {"Content-Type":"text/html",
+                "Content-Security-Policy":"default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'"})
+                .end('<!doctype html><meta charset="utf-8"><script type="module" src="/app/test.js"></script>');
+        }
+        if (path === "/app/test.js") return response.writeHead(200, {"Content-Type":"text/javascript"}).end(script);
+        if (path === "/favicon.ico") return response.writeHead(204).end();
+        if (/^\/resources\/[\w./-]+\.(?:js|json)$/.test(path)) {
+            try {
+                const content = await readFile(new URL(path.slice("/resources/".length), resources));
+                const type = path.endsWith(".js") ? "text/javascript" : "application/json";
+                return response.writeHead(200, {"Content-Type":type}).end(content);
+            } catch {}
+        }
+        response.writeHead(404).end();
     });
+    const temp = await realpath(tmpdir());
+    const profile = await mkdtemp(join(temp, "xshell-login-browser-"));
+    try {
+        server.listen(0, "127.0.0.1");
+        await once(server, "listening");
+        await withChromiumPage(profile, async tab => {
+            const until = async expression => {
+                for (let attempt = 0; attempt < 160; attempt++) {
+                    if (await tab.evaluate(expression)) return;
+                    await delay(20);
+                }
+                assert.fail("Timed out waiting for the login browser fixture");
+            };
+            await tab.send("Page.navigate", {url:"http://127.0.0.1:" + server.address().port + "/app/test"});
+            await until("globalThis.loginPointer || globalThis.loginResult");
+            const pointer = await tab.evaluate("globalThis.loginPointer");
+            assert.ok(pointer, await tab.evaluate("globalThis.loginResult"));
+            await tab.send("Input.insertText", {text:"001234"});
+            for (const type of ["mousePressed", "mouseReleased"]) {
+                await tab.send("Input.dispatchMouseEvent", {type, ...pointer, button:"left", clickCount:1});
+            }
+            await until("globalThis.loginResult");
+            assert.equal(await tab.evaluate("globalThis.loginResult"), "passed");
+        });
+    } finally {
+        server.close();
+        const resolved = await realpath(profile);
+        if (dirname(resolved) === temp && basename(resolved).startsWith("xshell-login-browser-")) {
+            await rm(resolved, {recursive:true, force:true, maxRetries:3});
+        }
+    }
 });

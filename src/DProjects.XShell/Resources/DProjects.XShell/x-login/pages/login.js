@@ -19,7 +19,6 @@ function failureMessage(error) {
 export default {
     contract: {description: "Complete an interactive LoginEndpoint workflow with a trusted caller."},
     meta: {title: "Sign in"},
-    state: {phase: "initial", label: "", providers: [], selected: "", providerLabel: "", challenges: [], editorReady: false, message: ""},
     template: `
         <p x-if="state.label" x-text="state.label"></p>
         <p x-if="state.providerLabel" x-text="state.providerLabel"></p>
@@ -27,6 +26,7 @@ export default {
 
         <x-form x-if="state.phase == 'discovering' || state.phase == 'exchanging'" loading loading-label="Signing in"
             x-attr:loading-message="state.phase == 'discovering' ? 'Finding sign-in providers…' : 'Contacting the sign-in service…'"></x-form>
+        <x-notice x-if="state.phase == 'completing'" type="working" label="Finishing sign-in"></x-notice>
 
         <x-form x-if="state.phase == 'select'">
             <x-datafield type="select" label="Sign-in provider" placeholder="Choose a provider" x-prop:domain="state.providers" x-model="state.selected"></x-datafield>
@@ -48,6 +48,16 @@ export default {
             label="Change provider" x-on:click="chooseProvider"></x-button>
         <x-button x-if="state.phase != 'closed'" class="cancel" label="Cancel" x-on:click="cancel"></x-button>
     `,
+    state: {
+        phase: "initial",
+        label: "",
+        providers: [],
+        selected: "",
+        providerLabel: "",
+        challenges: [],
+        editorReady: false,
+        message: ""
+    },
     controller({state, context, page, navigation}) {
         const lifetime = new AbortController();
         const {endpoint, signal, label, onAuthenticated} = context ?? {};
@@ -214,19 +224,31 @@ export default {
             async complete(providerId, response) {
                 // Page results are published on the Page-change bus. Deliver credentials only to the context callback.
                 this.retireAttempt();
-                state.phase = "completed";
-                let acknowledged = true;
-                try {
-                    const delivery = onAuthenticated({providerId, response});
-                    response = undefined;
-                    await delivery;
-                } catch {
-                    acknowledged = undefined;
-                }
-                if (this.isCurrent()) {
+                if (!this.isCurrent()) {
                     this.dispose();
-                    await page.close(acknowledged);
+                    return;
                 }
+                state.phase = "completing";
+
+                // The Page lifetime outlives the retired attempt and lets this wait end even if the caller keeps working.
+                const signal = lifetime.signal;
+                const cancelled = Promise.withResolvers();
+                const stopWaiting = () => cancelled.resolve(false);
+                signal.addEventListener("abort", stopWaiting, {once:true});
+                let acknowledged = false;
+                try {
+                    const delivery = onAuthenticated({providerId, response}, {signal});
+                    response = undefined;
+                    acknowledged = await Promise.race([Promise.resolve(delivery).then(() => true, () => false), cancelled.promise]);
+                } catch {
+                    // The caller handles application-specific completion errors.
+                } finally {
+                    response = undefined;
+                    signal.removeEventListener("abort", stopWaiting);
+                }
+                const current = this.isCurrent();
+                this.dispose();
+                if (current) await page.close(acknowledged ? true : undefined);
             },
             fail(phase, message) {
                 // A failed attempt can only be restarted with a new initial exchange.
@@ -253,8 +275,9 @@ export default {
             },
             cancel() {
                 // Close without a result while the workflow still owns its stack entry.
-                if (!this.isCurrent()) return;
+                const current = this.isCurrent();
                 this.dispose();
+                if (!current) return;
                 state.phase = "closed";
                 return page.close();
             }

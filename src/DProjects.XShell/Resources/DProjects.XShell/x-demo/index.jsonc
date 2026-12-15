@@ -67,7 +67,11 @@
                     }
                 }
             },
-            "logReader": {"options": {"provider": "indexeddb"}}
+            "logReader": {
+                "options": {
+                    "provider": "indexeddb"
+                }
+            }
         }
     }
 }

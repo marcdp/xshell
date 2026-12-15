@@ -198,16 +198,29 @@ const completed = await navigation.navigate({
         endpoint: "https://server.example/api/login",
         label: "Example service",
         signal: controller.signal,
-        onAuthenticated(result) { authentication = result; }
+        async onAuthenticated(result, {signal}) {
+            signal.throwIfAborted();
+
+            // The trusted caller may perform cancellable preparation here.
+
+            authentication = result;
+        }
     }
 });
 ```
 
 The callback receives `{providerId, response}` once, where `response` is the validated terminal success returned by LoginClient.
 It can contain opaque credentials, or represent a success without credentials. The caller owns that object and its lifetime.
-The Page closes with the boolean `true` after the callback completes. Cancellation and an unsuccessful callback produce no success
-indicator. The normal Page result setter publishes a global Page-change event, so the stack close result carries only the boolean.
-The callback receives the confidential data directly in memory. Credentials never enter Page result, presentation state or history.
+The Page retires the interactive attempt before invoking the callback. Its second argument carries a separate Page-lifetime signal,
+which remains active during result delivery. Cancellation, Back navigation, stack replacement and Page disposal abort that signal.
+The Page stops waiting when it retires the workflow. The trusted caller must observe the signal before subsequent operations and side
+effects. Aborting cannot forcibly stop arbitrary JavaScript or undo side effects the caller has already performed.
+
+The Page closes with the boolean `true` only after the callback completes successfully and while the Page still owns the workflow.
+Cancellation and callback failure close without a success indicator. A callback exception or rejection triggers neither a callback retry
+nor authentication replay. The trusted caller handles application-specific completion errors and can retain its own sanitized outcome
+if it needs to distinguish failure from cancellation. The normal Page result setter publishes a global Page-change event, so the callback
+receives confidential data directly in memory. Credentials never enter Page result, presentation state or history.
 
 The Page discovers the catalog and preselects a sole provider. Multiple providers require a selection, and every initial exchange
 requires an explicit sign-in action. Provider labels and descriptions are plain text. The catalog order is preserved and IDs are matched

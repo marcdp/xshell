@@ -234,3 +234,103 @@ test("closing, unloading and navigation away prevent a late successful handoff",
         });
     }
 });
+
+test("successful result delivery uses the active Page lifetime and waits for acknowledgment", async t => {
+    for (const asynchronous of [false, true]) {
+        await t.test(asynchronous ? "asynchronous" : "synchronous", async sub => {
+            const entered = Promise.withResolvers(), delivery = Promise.withResolvers();
+            const {controller, calls, results, state} = workflow(sub, [providers, {status:"success", tokens:{access:token}}], {
+                onAuthenticated(result, {signal}) {
+                    entered.resolve({result, signal});
+                    if (asynchronous) return delivery.promise;
+                }
+            });
+            await tick();
+            const pending = controller.start();
+            const {result, signal} = await entered.promise;
+            assert.deepEqual(result, {providerId:"Local", response:{status:"success", tokens:{access:token}}});
+            assert.ok(signal instanceof AbortSignal);
+            assert.ok(calls.at(-1).signal.aborted);
+            assert.equal(signal.aborted, false);
+            assert.equal(state.phase, "completing");
+            await controller.start();
+            assert.deepEqual(results, []);
+            delivery.resolve();
+            await pending;
+            assert.deepEqual(results, [true]);
+            assert.ok(signal.aborted);
+            assert.equal(calls.length, 2);
+        });
+    }
+});
+
+test("callback errors close silently and do not replay authentication or delivery", async t => {
+    for (const asynchronous of [false, true]) {
+        await t.test(asynchronous ? "rejection" : "exception", async sub => {
+            let deliveries = 0;
+            let completionSignal;
+            const {controller, results, calls, state} = workflow(sub, [providers, {status:"success", tokens:{access:token}}], {
+                onAuthenticated(result, {signal}) {
+                    deliveries++;
+                    completionSignal = signal;
+                    const error = new Error(result.response.tokens.access.value);
+                    if (asynchronous) return Promise.reject(error);
+                    throw error;
+                }
+            });
+            await tick();
+            await controller.start();
+            assert.deepEqual(results, [undefined]);
+            assert.ok(completionSignal.aborted);
+            assert.equal(deliveries, 1);
+            assert.equal(calls.length, 2);
+            assert.doesNotMatch(JSON.stringify(state), /fixture opaque credential/);
+        });
+    }
+});
+
+test("retirement releases the Page's wait even when result delivery ignores cancellation", async t => {
+    const retirements = {
+        cancel: ({controller}) => controller.cancel(),
+        caller: (_, caller) => caller.abort(),
+        close: ({page}) => page.host.dispatchEvent(new Event("close")),
+        unmount: ({controller}) => controller.unmount(),
+        unload: ({controller}) => controller.unload(),
+        navigation: ({navigation, controller}) => { navigation.stack.pop(); controller.unmount(); },
+        "caller after navigation": ({navigation}, caller) => { navigation.stack.pop(); caller.abort(); }
+    };
+    for (const [mode, retire] of Object.entries(retirements)) {
+        await t.test(mode, async sub => {
+            const caller = new AbortController();
+            const entered = Promise.withResolvers(), delivery = Promise.withResolvers();
+            let deliveries = 0;
+            const fixture = workflow(sub, [providers, {status:"success", tokens:{access:token}}], {
+                signal:caller.signal,
+                onAuthenticated(_, {signal}) {
+                    deliveries++;
+                    entered.resolve(signal);
+                    return delivery.promise;
+                }
+            });
+            await tick();
+            let settled = false;
+            const pending = fixture.controller.start().then(() => { settled = true; });
+            const signal = await entered.promise;
+            retire(fixture, caller);
+            await tick();
+            assert.ok(signal.aborted);
+            assert.ok(settled, "The Page is still waiting for the callback");
+            const expected = ["cancel", "caller"].includes(mode) ? [undefined] : [];
+            assert.deepEqual(fixture.results, expected);
+            const retiredState = structuredClone(fixture.state);
+            if (mode === "cancel") delivery.reject(new Error("fixture opaque credential"));
+            else delivery.resolve();
+            await pending;
+            await tick();
+            assert.deepEqual(fixture.results, expected);
+            assert.deepEqual(fixture.state, retiredState);
+            assert.equal(fixture.calls.length, 2);
+            assert.equal(deliveries, 1);
+        });
+    }
+});
