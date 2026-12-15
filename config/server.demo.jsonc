@@ -108,11 +108,26 @@
 
     // endpoints
     "endpoints": [
+        { 
+            "path": "/api/login", 
+            "handler": "DProjects.XShell.Endpoints.LoginEndpoint", 
+            "openApi": true, 
+            "authorization": "authenticated" 
+        },
+        {
+            "path": "/api/me",
+            "handler": "DProjects.XShell.Endpoints.MeEndpoint",
+            "authorization": "authenticated",
+            "openApi": true,
+            "options": { 
+                "claims": ["name", "scope"] 
+            }
+        },
         {
             "path": "/api/filesystems/documents",
             "handler": "DProjects.XShell.Endpoints.FilesystemEndpoint",
             "openApi": true,
-            "authorization": null,
+            "authorization": "authenticated",
             "options": {
                 "filesystemUrl": "file:///D/Reps/zzzz",
                 "mode": "readWrite"
@@ -122,32 +137,11 @@
             "path": "/api/temp",
             "handler": "DProjects.XShell.Endpoints.TempEndpoint",
             "openApi": true,
-            "authorization": null,
+            "authorization": "authenticated",
             "options": {
                 "name": "default",
                 "directory": "../obj/demo-temp"
             }
-        },
-        {
-            "path": "/api/auth/signature/me",
-            "handler": "DProjects.XShell.Endpoints.MeEndpoint",
-            "openApi": true,
-            "authorization": "signature-admin-only",
-            "options": {"claims": ["name", "role"]}
-        },
-        {
-            "path": "/api/auth/basic/me",
-            "handler": "DProjects.XShell.Endpoints.MeEndpoint",
-            "openApi": true,
-            "authorization": "basic-admin-only",
-            "options": {"claims": ["name", "role"]}
-        },
-        {
-            "path": "/api/auth/me",
-            "handler": "DProjects.XShell.Endpoints.MeEndpoint",
-            "openApi": true,
-            "authorization": "admin-only",
-            "options": {"claims": ["name", "role"]}
         }
     ],
 

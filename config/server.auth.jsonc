@@ -74,7 +74,12 @@
         }
     },
     "endpoints": [
-        { "path": "/api/login", "handler": "DProjects.XShell.Endpoints.LoginEndpoint", "openApi": true, "authorization": "identity" },
+        { 
+            "path": "/api/login", 
+            "handler": "DProjects.XShell.Endpoints.LoginEndpoint", 
+            "openApi": true, 
+            "authorization": "identity" 
+        },
         {
             "path": "/api/me",
             "handler": "DProjects.XShell.Endpoints.MeEndpoint",
