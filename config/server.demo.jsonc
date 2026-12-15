@@ -35,10 +35,11 @@
                         "verification": {
                             "algorithm": "ES256",
                             "keyId": "demo-access",
-                            "publicKeyPem": "${env:XSHELL_AUTH_ACCESS_PUBLIC_KEY}"
+                            // "xshell generate-key-pair --algorithm ES256" (publicKeyPem)
+                            "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAErXXVz1\u002BjVGt4Laz5Caa\u002BJHZX1RI5\nbdBhzL81UKr6kXOi2X3MDrTn/i6U0ao406eR1WZ93XbCS0qoG1goWqwFdg==\n-----END PUBLIC KEY-----"
                         }
                     }
-                }
+                } 
             }
         },
         // authorization policies
@@ -81,7 +82,8 @@
                         ],
                         "credentials": {
                             "password": {
-                                "hash": "AQAAAAIAAYagAAAAEMCW+438yvZdF8Op+qycugpRUpszVZV5IfoTxcckPtwVniUqd7Z4eWKGLwbwBS6ULA==" // "xshell hash-password 123456"
+                                // "xshell hash-password 123456"
+                                "hash": "AQAAAAIAAYagAAAAEMCW+438yvZdF8Op+qycugpRUpszVZV5IfoTxcckPtwVniUqd7Z4eWKGLwbwBS6ULA==" 
                             }
                         }
                     },
@@ -96,24 +98,28 @@
                                 { 
                                     "id": "admin-key-1", 
                                     "scheme": "api-key", 
-                                    "hash": "cc94a28bda359926fbfa607c0aebbe9169e04eefefa05bb9c796ec0ea2c61a59"  // "xshell generate-api-key" (hash)
+                                    // "xshell generate-api-key" (hash)
+                                    "hash": "cc94a28bda359926fbfa607c0aebbe9169e04eefefa05bb9c796ec0ea2c61a59"  
                                 }
                             ],
                             "password": {
-                                "hash": "AQAAAAIAAYagAAAAEMCW+438yvZdF8Op+qycugpRUpszVZV5IfoTxcckPtwVniUqd7Z4eWKGLwbwBS6ULA==" // "xshell hash-password 123456"
+                                // "xshell hash-password 123456"
+                                "hash": "AQAAAAIAAYagAAAAEMCW+438yvZdF8Op+qycugpRUpszVZV5IfoTxcckPtwVniUqd7Z4eWKGLwbwBS6ULA==" 
                             },
                             "httpSignatures": [
                                 {
                                     "keyId": "demo-p256",
                                     "scheme": "http-signature",
                                     "algorithm": "ecdsa-p256-sha256",
-                                    "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEg3CE73JviIr6tl+leaIpZPEis2kF\n3fiAzCRIaBmlUFtzCXgRnXtDGjJH5hbtBUukcIXUiNjc6g/g2n043VobVQ==\n-----END PUBLIC KEY-----" // "xshell generate-key-pair --algorithm ES256" (publicKeyPem)
+                                    // "xshell generate-key-pair --algorithm ES256" (publicKeyPem)
+                                    "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEg3CE73JviIr6tl+leaIpZPEis2kF\n3fiAzCRIaBmlUFtzCXgRnXtDGjJH5hbtBUukcIXUiNjc6g/g2n043VobVQ==\n-----END PUBLIC KEY-----" 
                                 },
                                 {
                                     "keyId": "demo-hmac",
                                     "scheme": "http-signature",
                                     "algorithm": "hmac-sha256",
-                                    "secretKey": "Q/PQ\u002Bp3wyLoVvqsRX54j98qVyMQ\u002BggC7jEyxUNgHcOw=" // "xshell generate-secret-key"
+                                    // "xshell generate-secret-key"
+                                    "secretKey": "Q/PQ\u002Bp3wyLoVvqsRX54j98qVyMQ\u002BggC7jEyxUNgHcOw=" 
                                 }
                             ]
                         }
@@ -133,7 +139,8 @@
                     "signing": {
                         "algorithm": "ES256",
                         "keyId": "demo-access",
-                        "privateKeyPem": "${env:XSHELL_AUTH_ACCESS_PRIVATE_KEY}"
+                        // "xshell generate-key-pair --algorithm ES256" (privateKeyPem pair in auth.authentication.jwt-bearer.options.verification.publicKeyPem)
+                        "privateKeyPem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg/gGhZNrxoHCFWce7\nZUV1c0aktdiDVfHHDX4OS8jQyxmhRANCAAStddXPX6NUa3gtrPkJpr4kdlfVEjlt\n0GHMvzVQqvqRc6LZfcwOtOf\u002BLpTRqjjTp5HVZn3ddsJLSqgbWCharAV2\n-----END PRIVATE KEY-----"
                     },
                     "refresh": {
                         "audience": "xshell-demo-refresh",
