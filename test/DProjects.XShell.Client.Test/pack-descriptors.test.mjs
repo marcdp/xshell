@@ -338,12 +338,12 @@ test("immutable generations reject missing, changed, and unexpected files before
 
 test("the optional OIDC package preserves its native callback and pinned local browser modules", t => {
     const root = fixture(t), output = join(root, "repository");
-    const source = fileURLToPath(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-oidc/", import.meta.url));
+    const source = fileURLToPath(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-login-oidc/", import.meta.url));
     const [path] = successfulPack(source, output);
-    assertCatalog(output, ["x-oidc"]);
-    const {published, archive} = assertPackage(path, "x-oidc", "0.9.0");
+    assertCatalog(output, ["x-login-oidc"]);
+    const {published, archive} = assertPackage(path, "x-login-oidc", "0.9.0");
     assert.deepEqual(published.dependencies, {x:"module:x:latest"});
-    assert.equal(published.xshell.resolver.esm["x-oidc:identity-provider"].src, "/providers/identity-oidc.js");
+    assert.equal(published.xshell.resolver.esm["x-login-oidc:identity-provider"].src, "/providers/identity-oidc.js");
     assert.equal(published.xshell.services?.identities, undefined);
     assert.ok(archive.has("pages/identity-oidc.js"));
     assert.match(archive.get("callback/return.htm").toString(), /script-src 'self'.*\n(?:.*\n)*.*src="\.\/return\.js"/u);

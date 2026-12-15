@@ -1,12 +1,12 @@
 # OpenID Connect
 
-`x-oidc` adds an OpenID Connect Identity Provider to [Preferences → Identities](../30-subsystems/70-identity.md). The external authority
+`x-login-oidc` adds an OpenID Connect Identity Provider to [Preferences → Identities](../30-subsystems/70-identity.md). The external authority
 hosts sign-in. XShell creates the local Identity and manages its Vault resources through the existing Identity Provider lifecycle.
 
 ## Installation and registration
 
-Publish `x-oidc` in the same repository catalog as other XShell modules. Add it as an application module dependency, or install it in the
-active Profile. Loading the module makes `esm:x-oidc:identity-provider` available. A deployment contributes one provider registration for
+Publish `x-login-oidc` in the same repository catalog as other XShell modules. Add it as an application module dependency, or install it in the
+active Profile. Loading the module makes `esm:x-login-oidc:identity-provider` available. A deployment contributes one provider registration for
 each configured public client. Installing the module by itself leaves the list of available providers unchanged.
 
 For example, include this configuration in the application root module's index. Replace the example authority and client ID with the
@@ -17,7 +17,7 @@ values from your client registration.
     "type": "module",
     "id": "your-app",
     "version": "1.0.0",
-    "dependencies": {"x-oidc": "module:x-oidc:0.9.0"},
+    "dependencies": {"x-login-oidc": "module:x-login-oidc:0.9.0"},
     "xshell": {
         "services": {
             "identities": {
@@ -26,7 +26,7 @@ values from your client registration.
                         "corporate": {
                             "label": "Corporate sign-in",
                             "icon": "x-profile",
-                            "implementation": "esm:x-oidc:identity-provider",
+                            "implementation": "esm:x-login-oidc:identity-provider",
                             "options": {
                                 "authority": "https://identity.example.com/issuer",
                                 "clientId": "xshell-public",
@@ -59,11 +59,16 @@ authentication method `none`.
 
 ## Authority and callback setup
 
+The module was renamed from `x-oidc` to `x-login-oidc`. Update application dependencies and provider implementation references
+to the new module ID. For the default callback, replace `/_assets/x-oidc/<generation>/callback/return.htm` in the external authority's
+redirect URI registration with the exact deployed `/_assets/x-login-oidc/<generation>/callback/return.htm` URL before switching.
+Deployments that use a stable explicit `redirectUri` can retain that registration while updating the callback files they serve.
+
 - Enable Authorization Code Flow, PKCE with `S256`, and `response_mode=fragment` for the public client. The callback fragment keeps the
   authorization code out of the callback HTTP request. The authority must issue a signed ID token carrying the request nonce and publish
   public verification keys in its discovery document's JWKS endpoint.
 - Register the exact redirect URI for the deployment. The packaged default is
-  `https://<app-host>/<mount>/_assets/x-oidc/<generation>/callback/return.htm`. Use the actual host, mount, and selected module asset
+  `https://<app-host>/<mount>/_assets/x-login-oidc/<generation>/callback/return.htm`. Use the actual host, mount, and selected module asset
   generation. Omit the mount segment for an application at the origin root. A Development directory uses `0.9.0.dev`. An immutable package uses
   the version and complete generation digest listed in the repository index. Register the new URI before switching virtual paths. The `.htm` callback
   is published as a browser document. XShell package compilation reserves `.html` for component and Page definitions.
@@ -130,7 +135,7 @@ The browser bundles use [oidc-client-ts 3.5.0](https://github.com/authts/oidc-cl
 The JOSE bundle exports only `createRemoteJWKSet` and `jwtVerify`. XShell fetches the bundles from the installed module only when a
 workflow opens. There are no CDN dependencies or runtime installations.
 
-| File in `x-oidc/vendor/` | SHA-256 |
+| File in `x-login-oidc/vendor/` | SHA-256 |
 | --- | --- |
 | `oidc-client-ts/oidc-client-ts.js` | `c291b5d41f5ec79bb2860c8235adeb6c9aa60a6f49e367b5ffa3bea3a840f302` |
 | `oidc-client-ts/LICENSE` | `24ac7cd1e3c72b3f1c3b6d6d2d1c54ad6192facac96537fb004fcf3a995a319f` |

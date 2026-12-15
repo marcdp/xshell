@@ -1,6 +1,6 @@
 import {provisioning} from "./provisioning.js";
 
-const workflowPage = "page:x-oidc:/pages/identity-oidc.js";
+const workflowPage = "page:x-login-oidc:/pages/identity-oidc.js";
 const text = {type:"string", minLength:1};
 const scopePattern = /^(?:[\x21\x23-\x5b\x5d-\x7e]+)(?: [\x21\x23-\x5b\x5d-\x7e]+)*$(?![\s\S])/u;
 const algorithms = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA", "Ed25519"];

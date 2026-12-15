@@ -1,2 +1,2 @@
 *.sh text eol=lf
-/src/DProjects.XShell/Resources/DProjects.XShell/x-oidc/vendor/** -text
+/src/DProjects.XShell/Resources/DProjects.XShell/x-login-oidc/vendor/** -text

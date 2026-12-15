@@ -14,10 +14,10 @@ import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with {type:"json"};
 import ModuleSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/module.schema.json" with {type:"json"};
-import Oidc from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-oidc/providers/identity-oidc.js";
+import Oidc from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-login-oidc/providers/identity-oidc.js";
 
 const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
-const reference = "esm:x-oidc:identity-provider";
+const reference = "esm:x-login-oidc:identity-provider";
 
 test("the optional OIDC module contributes a local implementation for explicit, independent registrations", async () => {
     const readManifest = async id => JSON.parse((await readFile(new URL(id + "/index.jsonc", root), "utf8"))
@@ -26,29 +26,29 @@ test("the optional OIDC module contributes a local implementation for explicit, 
         const module = {name, version:"0.9.0", hash:"dev", assetsPath:`/_assets/${name}/0.9.0.dev`,
             indexUrl:`https://example.test/${name}/index.json`, assetsUrl:`https://example.test/${name}/`,
             dependencies:manifest.dependencies ?? {}};
-        if (name === "x-oidc") manifest.files = [];
+        if (name === "x-login-oidc") manifest.files = [];
         return {...module, manifest:normalizeConfiguration(manifest, module)};
     };
-    const [framework, core, oidc] = await Promise.all(["xshell", "x", "x-oidc"].map(async id => make(id, await readManifest(id))));
+    const [framework, core, oidc] = await Promise.all(["xshell", "x", "x-login-oidc"].map(async id => make(id, await readManifest(id))));
     const makeApp = (extensions, providers = {}) => make("product", {id:"product", dependencies:{x:"module:x:latest", ...extensions},
         xshell:{services:{identities:{options:{providers}}}}});
     const rootOnly = makeApp({}), jsonValidator = new JsonValidator();
     const base = composeModuleIndexes([framework, core, rootOnly], rootOnly);
     assert.deepEqual(Object.keys(base.xshell.services.identities.options.providers), ["manual"]);
-    assert.equal(base.xshell.resolver.esm["x-oidc:identity-provider"], undefined);
+    assert.equal(base.xshell.resolver.esm["x-login-oidc:identity-provider"], undefined);
     const options = {authority:"https://identity.example.test", clientId:"public", redirectUri:"https://app.example.test/mount/oidc/return.htm"};
     const registration = (label, overrides = {}) => ({label, implementation:reference, options:{...options, ...overrides}});
-    const product = makeApp({"x-oidc":"module:x-oidc:latest"}, {
+    const product = makeApp({"x-login-oidc":"module:x-login-oidc:latest"}, {
         first:registration("First"), second:registration("Second", {authority:"https://other.example.test/issuer", clientId:"second"}),
         insecure:registration("Insecure", {authority:"http://identity.example.test"}), secret:registration("Secret", {clientSecret:"invalid"})
     });
     const config = fillModuleDefaults(composeModuleIndexes([framework, core, oidc, product], product));
-    assert.equal(config.xshell.resolver.esm["x-oidc:identity-provider"].src, "/_assets/x-oidc/0.9.0.dev/providers/identity-oidc.js");
-    const validation = jsonValidator.validate(config.modules["x-oidc"], ModuleSchema, {[ContractSchema.$id]:ContractSchema});
+    assert.equal(config.xshell.resolver.esm["x-login-oidc:identity-provider"].src, "/_assets/x-login-oidc/0.9.0.dev/providers/identity-oidc.js");
+    const validation = jsonValidator.validate(config.modules["x-login-oidc"], ModuleSchema, {[ContractSchema.$id]:ContractSchema});
     assert.equal(validation.valid, true, JSON.stringify(validation.errors));
     config.app = {baseUrl:"https://app.example.test/mount/", basePath:"/mount", environment:"Production"};
     const resolver = new Resolver({config});
-    assert.equal(resolver.resolve(reference).url, "https://app.example.test/mount/_assets/x-oidc/0.9.0.dev/providers/identity-oidc.js");
+    assert.equal(resolver.resolve(reference).url, "https://app.example.test/mount/_assets/x-login-oidc/0.9.0.dev/providers/identity-oidc.js");
     const identities = new Identities({bus:{}, config, jsonValidator, services:{resolve:name => name === "config" ? config : undefined},
         loader:{load:async ref => ref === reference ? Oidc : undefined}}, config.xshell.services.identities.options);
     try { assert.deepEqual((await identities.listProviders()).map(({id}) => id), ["first", "second"]); }
@@ -64,7 +64,7 @@ test("the optional OIDC module contributes a local implementation for explicit, 
 
 async function installBrowserWorkflow() {
     // Install the real worker and register the same generation mapping as Development bootstrap.
-    const mount = location.pathname.slice(0, -1), assetRoot = mount + "/_assets/x-oidc/0.9.0.dev";
+    const mount = location.pathname.slice(0, -1), assetRoot = mount + "/_assets/x-login-oidc/0.9.0.dev";
     const controlled = new Promise(resolve => navigator.serviceWorker.addEventListener("controllerchange", resolve, {once:true}));
     await navigator.serviceWorker.register("./sw.js");
     await navigator.serviceWorker.ready;
@@ -78,7 +78,7 @@ async function installBrowserWorkflow() {
         };
     });
     navigator.serviceWorker.controller.postMessage({type:"registerMappings", payload:{rules:[
-        {src:assetRoot, dst:location.origin + "/resources/x-oidc/"}
+        {src:assetRoot, dst:location.origin + "/resources/x-login-oidc/"}
     ]}}, [worker.port2]);
     await mapped;
 
@@ -104,7 +104,7 @@ async function installBrowserWorkflow() {
         return done.promise;
     }};
     const services = {resolve:name => ({vault, config, jsonValidator, navigation})[name]};
-    const registration = (label, options) => ({label, implementation:"esm:x-oidc:identity-provider", options});
+    const registration = (label, options) => ({label, implementation:"esm:x-login-oidc:identity-provider", options});
     const identities = new Identities({config, bus, services, jsonValidator, loader:{load:async () => Oidc}}, {providers:{
         first:registration("First", {authority:authority + "/issuer", clientId:"public-one", scope:"openid profile email"}),
         second:registration("Second", {authority:authority + "/other", clientId:"public-two",

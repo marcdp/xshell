@@ -19,12 +19,14 @@ test("the optional x-login module uses the ordinary module graph and ESM resolve
             indexUrl:"https://app.example.test/" + id + "/index.json", assetsUrl:"https://app.example.test/" + id + "/"};
         return {...module, manifest:normalizeConfiguration(index, module)};
     };
-    const [framework, core, oidc, login] = await Promise.all(["xshell", "x", "x-oidc", "x-login"].map(async id => {
+    const [framework, core, oidc, login] = await Promise.all(["xshell", "x", "x-login-oidc", "x-login"].map(async id => {
         const source = await readFile(new URL(id + "/index.jsonc", root), "utf8");
         return make(id, JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, "")));
     }));
     assert.deepEqual(login.dependencies, {x:"module:x:latest"});
+    assert.deepEqual(oidc.dependencies, {x:"module:x:latest"});
     assert.ok(![framework, core, oidc].some(module => Object.hasOwn(module.dependencies, "x-login")));
+    assert.ok(![framework, core, login].some(module => Object.hasOwn(module.dependencies, "x-login-oidc")));
     // Populate the fixture with the module inventory that Development serves.
     login.manifest.files = await Promise.all(["/utils/login-client.js", "/utils/authentication-challenge-schema.js"].map(async path => {
         const content = await readFile(new URL("x-login" + path, root));
@@ -37,12 +39,12 @@ test("the optional x-login module uses the ordinary module graph and ESM resolve
         fillResolverRules(config);
         return config;
     };
-    const without = compose({"x-oidc":"module:x-oidc:latest"});
+    const without = compose({"x-login-oidc":"module:x-login-oidc:latest"});
     assert.equal(without.modules["x-login"], undefined);
-    assert.ok(without.xshell.resolver.esm["x-oidc:identity-provider"]);
+    assert.ok(without.xshell.resolver.esm["x-login-oidc:identity-provider"]);
 
     const withLogin = compose({"x-login":"module:x-login:latest"});
-    assert.equal(withLogin.modules["x-oidc"], undefined);
+    assert.equal(withLogin.modules["x-login-oidc"], undefined);
     assert.equal(withLogin.xshell.resolver.esm["x-login:identity-provider"], undefined);
     assert.deepEqual(Object.keys(withLogin.xshell.services.identities.options.providers), ["manual"]);
     const validator = new JsonValidator();
@@ -55,4 +57,20 @@ test("the optional x-login module uses the ordinary module graph and ESM resolve
     const sourcePath = new URL(resolved.url).pathname.split("/0.9.0.dev/")[1];
     const Client = await new EsmLoader().load(new URL("x-login/" + sourcePath, root).href);
     assert.equal(Client.name, "LoginClient");
+
+    const both = compose({"x-login":"module:x-login:latest", "x-login-oidc":"module:x-login-oidc:latest"});
+    const bothResolver = new Resolver({config:both});
+    assert.equal(bothResolver.resolve(reference).url, resolved.url);
+    assert.deepEqual(Object.keys(both.xshell.services.identities.options.providers), ["manual"]);
+    const oidcAssets = "https://app.example.test/mount/_assets/x-login-oidc/0.9.0.dev/";
+    for (const [locator, path] of [
+        ["esm:x-login-oidc:identity-provider", "providers/identity-oidc.js"],
+        ["page:x-login-oidc:/pages/identity-oidc.js", "pages/identity-oidc.js"],
+        ["bytes:x-login-oidc:/callback/return.htm", "callback/return.htm"],
+        ["esm:x-login-oidc:/callback/return.js", "callback/return.js"]
+    ]) assert.equal(bothResolver.resolve(locator).url, oidcAssets + path);
+
+    const neither = compose({});
+    assert.equal(neither.modules["x-login"], undefined);
+    assert.equal(neither.modules["x-login-oidc"], undefined);
 });

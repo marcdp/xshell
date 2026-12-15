@@ -131,7 +131,8 @@ Disposal prevents resume. If a commit or dispatch outcome is uncertain, the prox
 
 `x-login` is an optional module for the [LoginEndpoint HTTP protocol](65-server-authentication.md#login-http-endpoint). An application
 that uses the client declares its own dependency on `module:x-login:latest`. The module depends on `x` and uses the conventional ESM
-resolver. `xshell`, `x`, and `x-oidc` can be used without it. OpenID Connect and LoginEndpoint have independent workflows.
+resolver. `x-login` handles native LoginEndpoint authentication, and [`x-login-oidc`](../40-extensions/x-oidc.md) handles OpenID Connect.
+Each module depends on `x`. Applications can select either module, both, or neither.
 
 ```js
 const LoginClient = await loader.load("esm:x-login:/utils/login-client.js");

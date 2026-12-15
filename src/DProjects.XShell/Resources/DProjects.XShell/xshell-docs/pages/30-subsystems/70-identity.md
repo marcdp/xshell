@@ -70,7 +70,7 @@ with the application's privileges. The management scope guards against accidenta
 
 ### OpenID Connect integration
 
-The [optional `x-oidc` module](../40-extensions/x-oidc.md) uses Authorization Code Flow with PKCE in a popup. Deployments register an issuer
+The [optional `x-login-oidc` module](../40-extensions/x-oidc.md) uses Authorization Code Flow with PKCE in a popup. Deployments register an issuer
 and public client ID for each available provider. The module maps selected informational claims after validating the external account and can
 provision Vault resources from a configured endpoint. Local Identity UUIDs continue to identify Vault owners.
 
