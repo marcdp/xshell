@@ -915,7 +915,7 @@ function validateEffectiveConfig(config) {
     });
 }
 
-test("bootstrap hands off an application without x, Search, Shortcuts, or Temp", async () => {
+test("bootstrap hands off an application without x, Dialog, Search, Shortcuts, or Temp", async () => {
     // Load the authored framework index through startup without selecting the UI module.
     const docs = application(moduleMetadata);
     const { config, errors, imported } = await start(docs);
@@ -923,11 +923,12 @@ test("bootstrap hands off an application without x, Search, Shortcuts, or Temp",
     assert.deepEqual(errors, []);
     assert.ok(imported);
     assert.deepEqual(Object.keys(config.modules), ["app"]);
-    for (const service of ["search", "shortcuts", "temp"]) {
+    for (const service of ["dialog", "search", "shortcuts", "temp"]) {
         assert.equal(Object.hasOwn(config.xshell.services, service), false);
         assert.equal(Object.hasOwn(config.xshell.resolver.contract, service), false);
     }
-    for (const resource of ["contracts/search.json", "services/search.js", "contracts/shortcuts.json", "services/shortcuts",
+    assert.equal(config.xshell.ui.layouts.dialog, null);
+    for (const resource of ["contracts/dialog.json", "services/dialog.js", "contracts/search.json", "services/search.js", "contracts/shortcuts.json", "services/shortcuts",
         "contracts/temp.json", "services/temp.js", "providers/temp-http.js"]) {
         assert.equal(existsSync(new URL("xshell/" + resource, resources)), false);
     }
@@ -959,6 +960,9 @@ test("the browser runtime initializes without optional services and diagnoses a 
         const { default: XShell } = await import("/app" + config.xshell.assets.path + "/xshell.js");
         const shell = new XShell();
         await shell.init(config);
+        if (shell._services.has("dialog") || shell._contracts.getContractById("dialog")) throw new Error("Dialog is available without x");
+        const vault = shell._services.resolve("vault");
+        if (await vault.ready() !== "uninitialized") throw new Error("Vault did not start without Dialog");
         if (shell._services.has("search") || shell._contracts.getContractById("search")) throw new Error("Search is available without x");
         if (shell._services.has("shortcuts") || shell._contracts.getContractById("shortcuts")) throw new Error("Shortcuts is available without x");
         if (shell._services.has("temp") || shell._contracts.getContractById("temp")) throw new Error("Temp is available without x-temp");
@@ -1041,6 +1045,49 @@ test("the Cookbook selects x-temp and bootstrap resolves its service, contract, 
             assert.equal(resolved.url, origin + "/app" + modulePath + path);
             assert.ok(config.modules["x-temp"].files.some(file => file.path === resolved.path));
         }
+    }
+});
+
+test("bootstrap resolves Dialog from the selected x inventory in Development and Production", async t => {
+    const defaults = Object.fromEntries(["confirm", "message", "prompt", "picker"].map(name => [name, `/pages/dialog-${name}.js`]));
+    const definition = {contract: "dialog", implementation: "/services/dialog.js", lifetime: "singleton", options: defaults};
+    const contractPath = "/contracts/dialog.json";
+    for (const environment of ["Development", "Production"]) {
+        await t.test(environment, async () => {
+            // Select the real registration and measure each canonical Dialog resource.
+            const moduleIndex = readModuleIndex("x");
+            assert.deepEqual(moduleIndex.xshell.services.dialog, definition);
+            const {version} = moduleIndex;
+            const hash = environment === "Development" ? "dev" : generationHash("x", version);
+            moduleIndex.files = [contractPath, definition.implementation, ...Object.values(defaults)].map(path => inventoryFile("x", path));
+            const root = {...moduleMetadata, dependencies: {x: "module:x:latest"}};
+            const modules = {x: {[version]: {moduleIndex, hash}}};
+            const {config, errors} = await start(application(root, modules), {environment});
+            assert.deepEqual(errors, []);
+
+            const modulePath = assetPath("x", version, hash);
+            const registration = config.xshell.services.dialog;
+            assert.deepEqual(plain(registration), {
+                ...definition, implementation: modulePath + definition.implementation,
+                options: Object.fromEntries(Object.entries(defaults).map(([name, path]) => [name, modulePath + path]))
+            });
+            const resolver = new Resolver({config});
+            for (const [resource, path] of [["contract:dialog", contractPath], ["esm:" + registration.implementation, definition.implementation]]) {
+                const resolved = resolver.resolve(resource);
+                assert.equal(resolved.definition.moduleId, "x");
+                assert.equal(resolved.url, origin + "/app" + modulePath + path);
+                assert.ok(config.modules.x.files.some(file => file.path === resolved.path));
+            }
+
+            // A later module can override one Page without taking ownership of the service.
+            const contribution = {services: {dialog: {options: {prompt: "/pages/custom-prompt.js"}}}};
+            const overridden = await start(application({...root, xshell: contribution}, modules), {environment});
+            assert.deepEqual(overridden.errors, []);
+            assert.deepEqual(plain(overridden.config.xshell.services.dialog), {
+                ...plain(registration),
+                options: {...registration.options, prompt: overridden.config.modules.app.assets.path + "/pages/custom-prompt.js"}
+            });
+        });
     }
 });
 

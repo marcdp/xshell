@@ -221,7 +221,9 @@ async function verifyRepository() {
             assert.equal(Object.hasOwn(owner, "xshell"), false);
             assert.equal(owner.resolver.esm.xshell.src, "/xshell.js");
             assert.equal(owner.services.temp, undefined);
+            assert.equal(owner.services.dialog, undefined);
             assert.ok(!owner.files.some(file => ["/contracts/temp.json", "/services/temp.js", "/providers/temp-http.js"].includes(file.path)));
+            assert.ok(!owner.files.some(file => ["/contracts/dialog.json", "/services/dialog.js"].includes(file.path)));
             assert.ok(owner.ui.components);
             assert.ok(owner.builtAt);
         } else assert.equal(owner.assets, undefined);
@@ -229,6 +231,13 @@ async function verifyRepository() {
         assert.deepEqual(Object.entries(owner.dependencies ?? {}), dependencies);
         const worker = createZipWorker({archive});
         assert.equal((await worker.register()).type, "registered");
+        if (id === "x") {
+            assert.equal(owner.xshell.services.dialog.implementation, "/services/dialog.js");
+            for (const path of ["/contracts/dialog.json", "/services/dialog.js"]) {
+                assert.ok(owner.files.some(file => file.path === path), path);
+                assert.equal((await worker.request(path.slice(1))).status, 200);
+            }
+        }
         if (id === "x-temp") {
             assert.equal(owner.xshell.services.temp.implementation, "/services/temp.js");
             for (const path of ["/contracts/temp.json", "/services/temp.js", "/providers/temp-http.js"]) {
@@ -636,6 +645,7 @@ async function activeModuleAssets(page, config) {
 async function verifyVault(page, xshellUrl, exercisePreferences = false) {
     // Resolve the registered Service from the live XShell instance created by bootstrap.
     const realm = (exercisePreferences ? localhostOrigin(repoServer) : xshellUrl.split("/_assets/")[0]) + "/authenticated-fetch/";
+    const password = "production integration Vault passphrase";
     const prototype = await page.send("Runtime.evaluate", {expression:`import(${JSON.stringify(xshellUrl)}).then(module => module.default.prototype)`,
         awaitPromise:true});
     const {objects} = await page.send("Runtime.queryObjects", {prototypeObjectId:prototype.result.objectId});
@@ -646,7 +656,7 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
             const manage = (id, operation) => (${manageManualFixture})(services, id, operation);
             const before = await vault.ready();
             const defaultDuration = vault.sessionMinutes;
-            const password = "production integration Vault passphrase";
+            const password = ${JSON.stringify(password)};
             if (${exercisePreferences}) {
                 // Open Preferences before creating the Vault to check its uninitialized rendering.
                 await services.resolve("navigation").navigate({href:"page:x:/pages/preferences/vault.js", open:"top"});
@@ -703,6 +713,8 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
                         href:"page:x:/pages/preferences/vault-connection.js", params:{"identity-id":identity.id, ...(id && {"connection-id":id})}, open:"stack"
                     })
                 };
+            } else {
+                globalThis.readProtectedSecret = () => identity.secrets.get("package-test");
             }
             return [before, value, vault.status, defaultDuration, vault.sessionMinutes, unchangedDeadline, localRealm, communication,
                 connection.realm, Object.hasOwn(connection, "data"), providers.map(p => p.id), providers[0].optionsSchema.properties.password.writeOnly];
@@ -712,6 +724,17 @@ async function verifyVault(page, xshellUrl, exercisePreferences = false) {
         exercisePreferences ? "http://localhost:5000/service1/" : "This Connection provider requires an HTTPS realm.",
         [true, 200, {items:["authenticated"]}, 200, {items:["authenticated"]}],
         "https://example.invalid/package/", false, ["httpBasic", "httpBearer", "httpApiKey", "httpAuthorization", "httpSignature", "httpDigest"], true]);
+
+    if (!exercisePreferences) {
+        // A locked Vault prompts through the registered service and resumes the protected read after Page close.
+        const unlock = "preferences/vault-unlock.js";
+        const {match, set, click} = identityPreferencesControls(page);
+        await page.evaluate("globalThis.protectedRead = readProtectedSecret(); true");
+        await set("Master password", password, unlock);
+        await click("Unlock", unlock);
+        assert.deepEqual(await page.evaluate("protectedRead"), {loaded:true});
+        assert.equal(await page.evaluate(`Boolean(${match("x-form", unlock)})`), false);
+    }
 }
 
 function vaultControl(selector, label, host = false, anchorLabel) {
@@ -753,6 +776,38 @@ async function manageManualFixture(services, id, operation) {
         secrets:{set:edit("secrets", "set")},
         connections:Object.fromEntries(["create", "update", "remove"].map(method => [method, edit("connections", method)]))
     });
+}
+
+async function verifyDialog(page, config) {
+    // Resolve the real singleton and open a standard Page through the application's navigation.
+    const url = new URL(config.xshell.assets.path.slice(1) + "/xshell.js", config.app.baseUrl).href;
+    const prototype = await page.send("Runtime.evaluate", {
+        expression: `import(${JSON.stringify(url)}).then(module => module.default.prototype)`, awaitPromise: true
+    });
+    const {objects} = await page.send("Runtime.queryObjects", {prototypeObjectId: prototype.result.objectId});
+    const opened = await page.send("Runtime.callFunctionOn", {
+        objectId: objects.objectId, returnByValue: true, functionDeclaration: `function () {
+            const services = this.find(instance => instance._servicesInitialized)._services;
+            const dialog = services.resolve("dialog");
+            globalThis.dialogResult = dialog.confirm({message: "Confirm the Dialog service result", variant: "yesno"});
+            return {
+                singleton: services.resolve("dialog") === dialog,
+                services: services.registry.filter(item => item.id === "dialog").map(item => item.moduleId),
+                contract: services.resolve("contracts").getContractItemById("dialog").moduleId
+            };
+        }`
+    });
+    assert.equal(opened.exceptionDetails, undefined, opened.exceptionDetails?.exception?.description);
+    assert.deepEqual(opened.result.value, {singleton: true, services: ["x"], contract: "x"});
+    const button = `(${phase6Element})('x-button[command="no"]', "/pages/dialog-confirm.js")?.shadowRoot?.querySelector("button")`;
+    const dialog = `(${phase6Element})("dialog[open]", "/pages/dialog-confirm.js")`;
+    await waitFor(page, `Boolean(${button} && ${dialog})`, "The standard confirmation did not open");
+    const result = await page.evaluate(`(async () => {
+        const host = document.querySelector('x-page[layout="dialog"]');
+        (${button}).click();
+        return {value: await dialogResult, removed: !host.isConnected};
+    })()`);
+    assert.deepEqual(result, {value: "no", removed: true});
 }
 
 async function installPhase6Services(page, xshellUrl, withFilesystems = false) {
@@ -1914,6 +1969,8 @@ async function runHostedCookbook({packed = false} = {}) {
                 assert.match(xAssets, /\.dev$/);
                 assert.equal(config.xshell.services.shortcuts.implementation, xAssets + "/services/shortcuts.js");
                 assert.equal(config.xshell.resolver.contract.shortcuts.moduleId, "x");
+                assert.equal(config.xshell.services.dialog.implementation, xAssets + "/services/dialog.js");
+                await verifyDialog(page, config);
                 await waitFor(page, `(${domMatches})("p", "Temp is absent")`, "The runtime registered Temp or discovered its contract");
                 const button = `(${phase6Element})('x-button[label="Continue"]')?.shadowRoot?.querySelector("button")`;
                 await waitFor(page, `Boolean(${button})`, "The button did not render");
@@ -3381,6 +3438,11 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
             assert.equal((await effectiveConfig(page)).app.repositories[0].url, packageOrigin + "/repository/index.json");
             assertBrowserHealthy(page);
             return;
+        }
+        assert.equal(config.xshell.services.dialog.implementation, xPath + "/services/dialog.js");
+        await verifyDialog(page, config);
+        for (const path of ["/contracts/dialog.json", "/services/dialog.js", "/pages/dialog-confirm.js"]) {
+            assert.ok(virtualRequests().some(response => response.url === base + xPath + path && response.fromServiceWorker), path);
         }
         await verifyVault(page, app + xshellAssets + "/xshell.js");
         assert.ok(virtualRequests().some(response => response.url === app + xshellAssets + "/services/vault/vault.js" && response.fromServiceWorker));

@@ -66,6 +66,9 @@
                 }
             },
             "dialog": {
+                "contract": "dialog",
+                "implementation": "/services/dialog.js",
+                "lifetime": "singleton",
                 "options": {
                     "confirm": "/pages/dialog-confirm.js",
                     "message": "/pages/dialog-message.js",

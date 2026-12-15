@@ -59,17 +59,6 @@
             "implementation": "/services/queries.js",
             "lifetime": "singleton"
         },
-        "dialog": {
-            "contract": "dialog",
-            "implementation": "/services/dialog.js",
-            "lifetime": "singleton",
-            "options": {
-                "confirm": null,
-                "message": null,
-                "prompt": null,
-                "picker": null
-            }
-        },
         "events": {
             "contract": "events",
             "implementation": "/services/events.js",

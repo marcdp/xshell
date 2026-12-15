@@ -3,10 +3,10 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with { type: "json" };
-import DialogContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/dialog.json" with { type: "json" };
+import DialogContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/contracts/dialog.json" with { type: "json" };
 import dialogLayout from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/layouts/x-layout-dialog.js";
 import stackLayout from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/layouts/x-layout-stack.js";
-import Dialog from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/dialog.js";
+import Dialog from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/dialog.js";
 import Events from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/events.js";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
@@ -18,15 +18,14 @@ function createDialogServices(options) {
     const services = new Services({
         config: {
             app: { baseUrl: "https://example.test/" },
-            modules: {},
+            modules: { x: { files: [{ path: "/_assets/x/0.9.0.dev/services/dialog.js", size: 1 }] } },
             xshell: {
-                files: [{ path: "/services/dialog.js", size: 1 }],
-                services: { dialog: { contract: "dialog", implementation: "/services/dialog.js", lifetime: "singleton", options } }
+                services: { dialog: { contract: "dialog", implementation: "/_assets/x/0.9.0.dev/services/dialog.js", lifetime: "singleton", options } }
             }
         },
         loader: { async load() { return Dialog; } },
         contracts: { getContractItemById(id) { return { id, contract: { methods: {}, properties: {} } }; } },
-        resolver: { resolve() { return { definition: { moduleId: "xshell" } }; } }
+        resolver: { resolve() { return { definition: { moduleId: "x" } }; } }
     });
     services.register("navigation", navigation);
     services.register("i18n", i18n);

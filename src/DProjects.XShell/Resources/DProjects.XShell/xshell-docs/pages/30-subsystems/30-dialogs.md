@@ -1,6 +1,11 @@
 # Dialogs
 
-The `dialog` service opens Pages through `navigation.navigate({ open: "dialog", ... })` and awaits their closing result.
+The `x` UI module registers the optional `dialog` singleton and owns its contract and standard Dialog Pages. Applications that select `x` directly
+or through a module dependency receive the service. Applications without `x` can still open Pages through Core Navigation's
+`navigation.navigate({ open: "dialog", ... })` with a configured dialog layout. The convenience methods await the Page's closing result.
+
+Vault resolves Dialog only for interactive authentication that opens a Page. Vault startup, explicit password or passkey unlock, and
+non-interactive operations work without the service.
 
 | Method | Parameters and selected resource |
 | --- | --- |
@@ -14,9 +19,10 @@ The `dialog` service opens Pages through `navigation.navigate({ open: "dialog", 
 The first four helpers pass fields as Page creation context. `language()` uses `i18n.config.langs`, excludes IDs in `current`, and defaults to
 required selection. It forwards `value` to the radios picker and returns the selection without switching language.
 
-`xshell.services.dialog.options` selects the standard **Page resources**. The Dialog implementation owns and validates these optional settings through
-its static `optionsSchema` when the service is first resolved. `xshell.ui.layout.dialog` selects the **presentation layout**. Changing the layout does
-not change the helper Page.
+`xshell.services.dialog.options` selects the standard **Page resources**. Services validates these settings against Dialog's static
+`optionsSchema` during service registration. `xshell.ui.layouts.dialog` configures the **presentation layout** independently.
+
+The `x` module declares these defaults relative to its own index. Other selected modules can contribute overrides relative to their own indexes.
 
 ```jsonc
 "xshell": {

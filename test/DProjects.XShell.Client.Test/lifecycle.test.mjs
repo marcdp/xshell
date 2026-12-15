@@ -5,7 +5,7 @@ import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShel
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/vendor/json-schema/4.1.1/json-schema.js";
-import Dialog from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/dialog.js";
+import Dialog from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/dialog.js";
 import pickerDefinition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/dialog-picker.js";
 import mainLayoutDefinition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/layouts/x-layout-main.js";
 import {createThrowingLogger} from "./fixtures/throwing-logger.mjs";
@@ -1207,7 +1207,7 @@ test("dialog close completes after one final Page unload and host removal", asyn
         bus: {},
         config: { app: { basePath: "", baseUrl: "https://example.test/" }, xshell: {} }
     }, { mode: "path" }, { container });
-    const resultPromise = navigation.navigate({ href: "/pages/dialog.js", open: "dialog", context: {} });
+    const resultPromise = new Dialog({navigation}).open({href: "/pages/dialog.js", context: {}});
     const xpage = container.firstChild;
     xpage._page = {
         async unmount() { commands.push("unmount"); },
@@ -1242,7 +1242,7 @@ test("dialog close rejects its promise when final Page cleanup fails", async () 
         bus: {},
         config: { app: { basePath: "", baseUrl: "https://example.test/" }, xshell: {} }
     }, { mode: "path" }, { container });
-    const resultPromise = navigation.navigate({ href: "/pages/dialog.js", open: "dialog", context: {} });
+    const resultPromise = new Dialog({navigation}).open({href: "/pages/dialog.js", context: {}});
     const xpage = container.firstChild;
     const failure = new Error("unload failed");
     xpage._page = {
@@ -1374,8 +1374,9 @@ test("x-page and dialog preserve falsy results", async () => {
         areas: { }, menus: { resolvePath() { return null; }, resolveHref: () => null }, bus: {},
         config: { app: { basePath: "", baseUrl: "https://example.test/" }, xshell: {} }
     }, { mode: "path" }, { container });
+    const dialog = new Dialog({navigation});
     for (const value of [false, 0, "", null]) {
-        const resultPromise = navigation.navigate({ href: "/pages/dialog.js", open: "dialog", context: {} });
+        const resultPromise = dialog.open({href: "/pages/dialog.js", context: {}});
         const host = container.firstChild;
         assert.equal(host.result, null);
         host._page = { async unmount() {}, async unload() {} };

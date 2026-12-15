@@ -5,6 +5,7 @@ import {afterEach, test} from "node:test";
 import {createIndexedDB, controlledPorts, createWorkerEnvironment, dialogServices, Identities, Vault, withIdentityDatabase} from "./fixtures/vault.mjs";
 import {managedFixtureHandle, managedVaultFixture, withTestIdentityProvider} from "./fixtures/identity-provider.mjs";
 import {signingCredentials} from "./fixtures/vault-http.mjs";
+import Dialog from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/dialog.js";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import {VaultWorkerHost} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/worker.js";
 import {VERSION, DISCONNECTED, INCOMPATIBLE, INTERACTION_TIMEOUT, REQUEST_TIMEOUT, STALE_SESSION, SETTINGS_EVENT, requiresSession,
@@ -464,12 +465,16 @@ test("Vault resolves Dialog only for an authentication flight and can retry when
     assert.equal(dialogCalls(resolve), 0);
 
     // The failed flight clears, allowing concurrent callers to share one later Dialog lookup and open.
-    const open = t.mock.fn(async () => { await vault.unlock({password}); });
-    services.register("dialog", {open});
+    const navigate = t.mock.fn(async ({href, open}) => {
+        assert.equal(href, "/unlock.js");
+        assert.equal(open, "dialog");
+        await vault.unlock({password});
+    });
+    services.register("dialog", new Dialog({navigation: {navigate}}));
     assert.deepEqual(await Promise.all([handle.secrets.get("token"), handle.secrets.get("token")]), ["value", "value"]);
     assert.equal(dialogCalls(has), 2);
     assert.equal(dialogCalls(resolve), 1);
-    assert.equal(open.mock.callCount(), 1);
+    assert.equal(navigate.mock.callCount(), 1);
 });
 
 test("abandoned authentication grants are revoked by request without exhausting the port", async () => {
