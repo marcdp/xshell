@@ -177,8 +177,8 @@ how to recover, with no automatic replay by the client.
 `LoginClientError.code` distinguishes `invalid-endpoint`, `invalid-options`, `invalid-request`, `request-too-large`,
 `invalid-response`, `response-too-large`, `unsupported-challenge`, `http`, `network`, `timeout`, and `cancelled`.
 An `http` error adds the numeric `status`. Client diagnostics use fixed messages. Request and response data stays in memory for the
-operation and returned result. The Login Identity Provider, MeEndpoint integration, Vault credential provisioning,
-and credential renewal belong to later phases. The server's renewal response uses the same opaque credential set shape as a successful exchange.
+operation and returned result. The [Login Identity Provider](#login-identity-provider) uses the validated result to discover the account and
+provision Vault resources. The server's renewal response uses the same opaque credential set shape as a successful exchange.
 
 ### Interactive login service
 
@@ -215,8 +215,8 @@ and failed calls release their captured result. Navigation governs presentation 
 
 Use the programmatic API so the endpoint and confidential result stay in the trusted workflow. The generic Invoke Page can read URL
 arguments and hold returned values in Tasks and its result view. Login's option-name schema is outside that Page's supported form
-schema and blocks invocation there. The trusted caller owns the returned credentials. Identity creation, MeEndpoint integration,
-and Vault credential management belong to later phases.
+schema and blocks invocation there. The trusted caller owns the returned credentials. Use the [Login Identity Provider](#login-identity-provider)
+when the account should become a local Identity with Vault resources.
 
 ### Generic login Page
 
@@ -280,8 +280,64 @@ ordinary authentication failure, timeout, network or protocol errors, and HTTP a
 
 Cancellation from the Page or caller aborts pending work and closes the Page without credentials. The Page also invalidates work on
 host closure, unmount and unload, and checks stack ownership before accepting an asynchronous result. It releases its draft and
-continuation when the attempt ends. Login Identity Provider registration, Identity creation and Vault credential storage belong to
-later integration phases.
+continuation when the attempt ends.
+
+### Login Identity Provider
+
+Select the optional `x-login` module and explicitly register its Identity Provider in the application's XShell contribution.
+An application can register several independently configured providers. Each local Identity belongs to the provider that created it.
+
+```jsonc
+{
+    "xshell": {
+        "services": {
+            "identities": {
+                "options": {
+                    "providers": {
+                        "company-login": {
+                            "label": "Company account",
+                            "implementation": "esm:x-login:/providers/identity-login.js",
+                            "options": {
+                                "endpoint": "https://server.example/api/login",
+                                "meEndpoint": "https://server.example/api/me",
+                                "resource": "https://server.example/api/"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+The three URLs must be unambiguous HTTPS destinations on the same origin. `resource` is the [Vault Connection realm](100-vault.md#connections).
+Its origin and path restrict where the Connection can send credentials. The provider uses `login.authenticate()` and requires an access
+credential before calling `MeClient.getIdentity(accessToken, {signal})` at the configured MeEndpoint. MeClient uses a bounded GET with Bearer
+authentication, no redirects, and no ambient credentials. The outer Identity workflow signal covers account discovery and subsequent writes.
+
+MeEndpoint supplies the authoritative issuer and subject. Both must be nonblank and are stored and compared exactly, including case and
+whitespace. The provider projects selected informational name and email claims. Local Identity names are independently generated. Local
+metadata does not establish authorization at the remote service.
+
+Creation uses the [pending Identity provisioning lifecycle](70-identity.md#provisioning-and-recovery). The Identity owns a `login-bearer`
+Connection using the existing `httpBearer` provider. Its encrypted configuration stores the access value. An encrypted Secret stores
+the access expiration and the optional refresh value and expiration. The Connection description names that Secret. This uses the
+Connection's existing token field and preserves the remaining issued information without duplicating the access value. Vault prompts
+for local authentication when needed. Sign-in cancellation ends creation, and failed provisioning keeps the pending Identity hidden
+while the existing rollback or recovery removes its resources.
+
+To reauthenticate, manage the Identity in Preferences and sign in with the original account. A different issuer or subject leaves its
+resources and metadata intact. The provider prepares a fresh Secret, then writes the new access value and Secret reference in one
+revision-checked Connection update in the original Vault session. If Vault locks during sign-in, retry the management workflow.
+The provider removes the previous Secret and updates the informational metadata afterward. Vault writes and
+the Identity metadata update are separate transactions. An interruption can leave an unused Identity-owned Secret or leave metadata
+at its previous revision after the active credentials have changed. The Connection always identifies the Secret for its committed
+credentials. Identity cascade deletion includes both active and unused Secrets.
+
+Use the existing [Identity-scoped Connection API](70-identity.md#scoped-vault-resources) for authenticated requests. The Connection uses the
+static Bearer value until the user reauthenticates. Automatic credential renewal is deferred. After access expiry, reauthenticate
+interactively if the server rejects the credential.
 
 ### Form challenges
 
@@ -290,8 +346,8 @@ Password Login Provider declares a required username and password with length li
 `writeOnly: true` on a string as a password-style field. The JSON Schema annotation describes write access, and masking is an XShell
 presentation convention.
 
-The protocol client and local browser fixture use `x-login/utils/authentication-challenge-schema.js` to admit form schemas.
-The fixture binds admitted schemas to `x-schema.schema`. The existing `x-schema` generates an XTemplate, and `x-template` renders it
+LoginClient admits form schemas before returning them from `exchange()`. The local browser fixture exercises the same method and binds
+admitted schemas to `x-schema.schema`. The existing `x-schema` generates an XTemplate, and `x-template` renders it
 with `x-datafields` and `x-datafield`.
 The fixture uses `x-form` to validate and signal submission, and reads the JSON input from the bound Page model. The real server password schema
 and a separate six-character verification fixture exercise this pipeline. Code values remain strings and preserve leading zeroes.

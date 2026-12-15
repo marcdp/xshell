@@ -360,7 +360,7 @@ test("the optional OIDC package preserves its native callback and pinned local b
     }
 });
 
-test("the optional Login package includes its service, contract, Page and utilities", t => {
+test("the optional Login package includes its service, contract, Identity Provider, Page and utilities", t => {
     const root = fixture(t), output = join(root, "repository");
     const source = fileURLToPath(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-login/", import.meta.url));
     const [path] = successfulPack(source, output);
@@ -373,10 +373,12 @@ test("the optional Login package includes its service, contract, Page and utilit
     // Pack precompiles Page templates. Service and utility resources keep their authored bytes.
     const page = archive.get("pages/login.js");
     assert.match(page.toString(), /templateRenderer:/u);
-    for (const resource of ["contracts/login.json", "services/login.js", "utils/login-client.js", "utils/authentication-challenge-schema.js"]) {
+    const authored = ["contracts/login.json", "services/login.js", "providers/identity-login.js", "utils/me-client.js",
+        "utils/login-client.js"];
+    for (const resource of authored) {
         assert.ok(archive.get(resource).equals(readFileSync(join(source, resource))), resource);
     }
-    for (const resource of ["contracts/login.json", "services/login.js", "pages/login.js", "utils/login-client.js", "utils/authentication-challenge-schema.js"]) {
+    for (const resource of [...authored, "pages/login.js"]) {
         assert.ok(published.files.some(file => file.path === "/" + resource), resource);
     }
 });

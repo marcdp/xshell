@@ -5,9 +5,9 @@ import {chromiumOnly, runInChromium} from "./helpers/chromium.mjs";
 
 async function verifyChallengeForm() {
     const [{createComponentClassFromJsDefinition}, {default: renderer}, {default: proxy}, {default: Events},
-        {default: JsonValidator}, {admitAuthenticationChallengeSchema: admit}] = await Promise.all([
+        {default: JsonValidator}, {default: LoginClient}] = await Promise.all([
         "xshell/loaders/component-js.js", "xshell/render-engines/x-client.js", "xshell/state-engines/proxy.js", "xshell/services/events.js",
-        "xshell/services/json-validator.js", "x-login/utils/authentication-challenge-schema.js"
+        "xshell/services/json-validator.js", "x-login/utils/login-client.js"
     ].map(path => import("/resources/" + path)));
     const [componentSchema, contractSchema] = await Promise.all(["component", "contract"].map(async name =>
         (await fetch("/resources/xshell/schemas/" + name + ".schema.json")).json()));
@@ -84,12 +84,14 @@ async function verifyChallengeForm() {
         target.value = value;
         target.dispatchEvent(new Event("change", {bubbles: true}));
     };
-    const replace = received => {
+    const replace = async received => {
         // Clear the fixture's previous interaction before admitting a new one.
         submitted = undefined;
         model.data = {};
         try {
-            model.schema = admit(received);
+            const client = new LoginClient({endpoint: "https://login.example.test/account", fetch: async () =>
+                Response.json({status: "challenge", challenge: {type: "form", schema: received}})});
+            model.schema = (await client.exchange("Local")).challenge.schema;
             model.unavailable = false;
         } catch {
             model.schema = null;
@@ -100,7 +102,7 @@ async function verifyChallengeForm() {
     if (params.get("case") === "readiness") {
         // Hold the normal dynamic component load while validating an otherwise valid empty model.
         dependencyGate = Promise.withResolvers();
-        replace({type: "object", properties: {note: {type: "string", maxLength: 24}}, additionalProperties: false});
+        await replace({type: "object", properties: {note: {type: "string", maxLength: 24}}, additionalProperties: false});
         try {
             await until(() => editor(), "The placeholder editor did not appear");
             check(fields().length === 0, "The fixture did not hold renderer dependencies");
@@ -111,7 +113,7 @@ async function verifyChallengeForm() {
         return;
     }
 
-    replace(passwordSchema);
+    await replace(passwordSchema);
     await until(() => button() && input(0) && input(1), "The current server password schema did not render");
     check(input(0).type === "text" && input(1).type === "password", "Incorrect server challenge input types");
     check(fields()[0].label === "Username" && fields()[1].label === "Password", "Missing server challenge labels");
@@ -133,7 +135,7 @@ async function verifyChallengeForm() {
         "Submission did not contain the exact committed credentials");
 
     const oldInput = input(1);
-    replace(verificationSchema);
+    await replace(verificationSchema);
     await until(() => input(0)?.autocomplete === "one-time-code" && !input(1), "The replacement verification challenge did not render");
     check(!oldInput.isConnected && !Object.hasOwn(model.data, "password") && input(0).value === "",
         "The replacement challenge retained an old control or draft");
@@ -157,7 +159,7 @@ async function verifyChallengeForm() {
     check(submissionCount === 2 && Object.keys(submitted).join() === "code" && submitted.code === "001234",
         "The verification submission lost leading zeroes or reused prior values");
 
-    replace({$ref: "/app/disallowed-schema"});
+    await replace({$ref: "/app/disallowed-schema"});
     await until(() => !form() && app.shadowRoot.querySelector("x-notice"), "A rejected schema left a form mounted");
     check(submitted === undefined && !Object.keys(model.data).length, "The fixture retained its draft after rejection");
     check(localStorage.length === 0 && sessionStorage.length === 0, "The fixture persisted authentication input");
