@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
-import Search from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/search.js";
-import SearchContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/search.json" with {type: "json"};
+import Search from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/search.js";
+import SearchContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/contracts/search.json" with {type: "json"};
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with {type: "json"};
 import ServiceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/service.schema.json" with {type: "json"};
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";

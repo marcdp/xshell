@@ -1,8 +1,9 @@
 # Search
 
-Search is a core, domain-independent Service that federates queries across declaratively configured providers. It does not maintain a central index,
-persist search data, execute results, or know about optional domains such as Filesystems. Providers discover current domain metadata when queried and
-return serializable navigation records.
+The `x` UI module provides the `search` Service, its public contract, and its built-in providers. An application receives Search when its selected
+module graph includes `x`. Search is domain-independent and federates queries across declaratively configured providers. It does not maintain a
+central index, persist search data, execute results, or know about optional domains such as Filesystems. Providers discover current domain metadata
+when queried and return serializable navigation records.
 
 ## Public contract
 
@@ -85,7 +86,8 @@ Provider IDs are the keys below `providers`. `label` and `implementation` are re
 duplicates within one provider are invalid. A module can declare several aliases for a provider, as shown by `catalog:` and `cat:`, and
 different providers can share a prefix. In a manifest, use `"literal:/"`, `"literal:./"`, or `"literal:app:"` for aliases that would otherwise
 resolve as URLs. An alias such as `"catalog:"` already survives normalization. The implementation path resolves against the declaring module.
-Ordinary manifest merging composes the contribution into `xshell.services.search.options`.
+Ordinary manifest merging adds the provider to `xshell.services.search.options.providers`. A provider module can ensure Search is available by
+declaring a dependency on `x`.
 
 Provider implementations follow `providers/<domain>-<provider>.js`. The directory identifies the architectural role, while the filename identifies
 the domain and specialization: `providers/search-commands.js`, `providers/search-filesystems.js`, `providers/filesystem-http.js`, and

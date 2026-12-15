@@ -1,19 +1,23 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
+import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/contracts.js";
+import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import { indexedDBName, lastActiveProfileKey, profileLifecycleName, tabProfileKey } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
 import modulesPage from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/modules.js";
 import { frameworkPath, frameworkScript, extendModuleGraph, fillResolverRules, loadModuleIndex, loadRepositories, moduleSelectionKey, normalizeConfiguration } from "./helpers/module-index-composition.mjs";
+import { chromiumOnly, runInChromium } from "./helpers/chromium.mjs";
 import dependencyRequirements from "./fixtures/dependency-requirements.json" with { type: "json" };
 import repositoryReferences from "./fixtures/repository-references.json" with { type: "json" };
 
 import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with { type: "json" };
 import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
 import ModuleSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/module.schema.json" with { type: "json" };
+import ServiceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/service.schema.json" with { type: "json" };
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
@@ -40,6 +44,12 @@ const indexBytes = value => Buffer.from(JSON.stringify(value));
 const plain = value => JSON.parse(JSON.stringify(value));
 const readModuleIndex = id => JSON.parse(readFileSync(new URL(id + "/index.jsonc", resources), "utf8")
     .replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
+
+function inventoryFile(id, path) {
+    // Measure authored files for the fixture's generated resource inventory.
+    const content = readFileSync(new URL(id + path, resources));
+    return { path, size: content.length, hash: createHash("sha256").update(content).digest("hex") };
+}
 
 function repository(modules, repositoryIndexUrl = repositoryUrl) {
     // Publish one catalog plus the selected module indexes.
@@ -905,6 +915,136 @@ function validateEffectiveConfig(config) {
         "./contract.schema.json": ContractSchema
     });
 }
+
+test("bootstrap hands off an application without x or Search", async () => {
+    // Load the authored framework index through startup without selecting the UI module.
+    const docs = application(moduleMetadata);
+    const { config, errors, imported } = await start(docs);
+
+    assert.deepEqual(errors, []);
+    assert.ok(imported);
+    assert.deepEqual(Object.keys(config.modules), ["app"]);
+    assert.equal(Object.hasOwn(config.xshell.services, "search"), false);
+    assert.equal(Object.hasOwn(config.xshell.resolver.contract, "search"), false);
+    for (const resource of ["contracts/search.json", "services/search.js"]) {
+        assert.equal(existsSync(new URL("xshell/" + resource, resources)), false);
+    }
+    const validation = validateEffectiveConfig(plain(config));
+    assert.equal(validation.valid, true, JSON.stringify(validation.errors));
+});
+
+test("the browser runtime initializes an application without x or Search", chromiumOnly, async () => {
+    // Give the minimal application its own home Page and layout.
+    const docs = application({ ...moduleMetadata, xshell: {
+        services: {
+            areas: { options: { definitions: { main: { menus: { navigation: "home" } } } } },
+            menus: { options: { definitions: { home: { scope: "area", items: [{ label: "Home", href: "/pages/home.js" }] } } } }
+        },
+        ui: { layouts: { main: "app-layout-main" } }
+    } });
+    const frameworkIndex = docs.get(moduleIndexHref("xshell", "0.9.0"));
+    for (const directory of ["contracts", "schemas"]) {
+        const files = readdirSync(new URL("xshell/" + directory + "/", resources)).filter(name => name.endsWith(".json"));
+        frameworkIndex.files.push(...files.map(name => inventoryFile("xshell", `/${directory}/${name}`)));
+    }
+    const { config, errors } = await start(docs);
+    assert.deepEqual(errors, []);
+
+    await runInChromium(async () => {
+        const config = await (await fetch("/app/fixture.json")).json();
+        config.app.baseUrl = location.origin + "/app/";
+        history.replaceState(null, "", "/app/");
+        const { default: XShell } = await import("/app" + config.xshell.assets.path + "/xshell.js");
+        const shell = new XShell();
+        await shell.init(config);
+        if (shell._services.has("search") || shell._contracts.getContractById("search")) throw new Error("Search is available without x");
+    }, [""], { realTime: true, handleRequest(request, response) {
+        const path = new URL(request.url, origin).pathname;
+        if (path === "/app/fixture.json") {
+            response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(config));
+            return true;
+        }
+        const frameworkPath = "/app" + config.xshell.assets.path + "/";
+        if (path.startsWith(frameworkPath)) {
+            const src = "/resources/xshell/" + path.slice(frameworkPath.length);
+            response.writeHead(302, { Location: src }).end();
+            return true;
+        }
+        const appPath = "/app" + config.modules.app.assets.path;
+        const files = {
+            [appPath + "/pages/home.js"]: 'export default { label: "Home" };',
+            [appPath + "/layouts/app-layout-main.js"]: "export default class extends HTMLElement {};"
+        };
+        if (!Object.hasOwn(files, path)) return false;
+        response.writeHead(200, { "Content-Type": "text/javascript" }).end(files[path]);
+        return true;
+    } });
+});
+
+test("bootstrap composes the x Search registration and discovers its contract and providers", async () => {
+    // Select the real UI and provider module indexes and inventory the relocated Search resources.
+    const modules = Object.fromEntries(["x", "x-filesystem", "x-store"].map(id => {
+        const moduleIndex = readModuleIndex(id);
+        const hash = generationHash(id, moduleIndex.version);
+        return [id, { [moduleIndex.version]: { moduleIndex, hash, dependencies: moduleIndex.dependencies } }];
+    }));
+    const x = Object.values(modules.x)[0].moduleIndex;
+    const providers = ["areas", "modules", "commands", "queries", "shortcuts", "filesystems", "stores"];
+    const { options, ...registration } = x.xshell.services.search;
+    assert.deepEqual(registration, { contract: "search", implementation: "/services/search.js", lifetime: "singleton" });
+    assert.deepEqual(Object.keys(options.providers), providers.slice(0, 5));
+    x.files = ["/contracts/search.json", registration.implementation].map(path => inventoryFile("x", path));
+    const docs = application({ ...moduleMetadata, dependencies: {
+        "x-filesystem": "module:x-filesystem:latest", "x-store": "module:x-store:latest"
+    } }, modules);
+    const { config, errors } = await start(docs);
+    assert.deepEqual(errors, []);
+    const validation = validateEffectiveConfig(plain(config));
+    assert.equal(validation.valid, true, JSON.stringify(validation.errors));
+
+    // Verify provider order and each contribution's module-relative implementation.
+    const searchDefinition = config.xshell.services.search;
+    assert.deepEqual(Object.keys(searchDefinition.options.providers), providers);
+    for (const [moduleId, module] of Object.entries(modules)) {
+        const contributed = Object.values(module)[0].moduleIndex.xshell.services.search;
+        if (moduleId !== "x") assert.deepEqual(Object.keys(contributed), ["options"]);
+        for (const [id, provider] of Object.entries(contributed.options.providers)) {
+            assert.deepEqual(plain(searchDefinition.options.providers[id]), {
+                ...provider, implementation: config.modules[moduleId].assets.path + provider.implementation
+            });
+        }
+    }
+
+    // Use real contract discovery and service registration with a loader backed by the local files.
+    const resolver = new Resolver({ config });
+    const contract = resolver.resolve("contract:search");
+    const implementation = resolver.resolve("esm:" + searchDefinition.implementation);
+    const path = config.modules.x.assets.path;
+    assert.equal(contract.path, path + "/contracts/search.json");
+    assert.equal(contract.definition.moduleId, "x");
+    assert.equal(implementation.path, path + "/services/search.js");
+    assert.equal(implementation.definition.moduleId, "x");
+    const loader = { async load(resource) {
+        if (resource === "schema:service") return { ...ServiceSchema, $defs: { ...ServiceSchema.$defs, [ContractSchema.$id]: ContractSchema } };
+        const { path: resolvedPath } = resolver.resolve(resource);
+        const local = new URL("x" + resolvedPath.slice(path.length), resources);
+        return resource.startsWith("contract:") ? JSON.parse(readFileSync(local, "utf8")) : (await import(local)).default;
+    } };
+    const contracts = new Contracts({ config, loader }, { xshellAssetsPath: config.xshell.assets.path, xshellFiles: config.xshell.files });
+    await contracts.init();
+    assert.deepEqual(contracts.registry.map(item => [item.id, item.moduleId]), [["search", "x"]]);
+    assert.deepEqual(Object.keys(contracts.getContractById("search").methods), ["listProviders", "query"]);
+    const serviceConfig = { ...config, xshell: { ...config.xshell, services: { search: searchDefinition } } };
+    const services = new Services({ config: serviceConfig, loader, contracts, resolver });
+    services.register("loader", loader);
+    services.register("logger", { debug() {}, trace() {} });
+    await services.init();
+    const search = services.resolve("search");
+    assert.strictEqual(services.resolve("search"), search);
+    assert.equal(services.registry.filter(item => item.id === "search").length, 1);
+    assert.deepEqual(search.listProviders().map(provider => provider.id), providers);
+    assert.deepEqual(await search.query(""), { results: [], errors: [] });
+});
 
 test("bootstrap skips package metadata before normalization and composition", async () => {
     const addon = entry("addon", "1.0.0", {...moduleMetadata, package: {publish: ["/nested/addon.js"]}});

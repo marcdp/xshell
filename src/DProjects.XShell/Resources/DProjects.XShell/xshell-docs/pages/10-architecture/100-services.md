@@ -35,6 +35,9 @@ It resolves Areas and Menus to prepare routing and expose global menus, then ini
 Menus contextualizes the registered definitions and `areas.init({ menus })` derives Area homes. XShell registers the XPage element, initializes
 Navigation, then initializes Shortcuts if registered. This sequence is explicit; Services does not initialize every registered service.
 
+[Search](../30-subsystems/140-search.md) is a singleton registered by the `x` UI module. Its contract is discovered from the module inventory,
+and modules can contribute providers through `xshell.services.search.options.providers`. Framework startup is independent of Search.
+
 The X module controller declares `theme` as a constructor dependency, so normal service
 injection resolves it while modules initialize. The service starts with System mode, the Blue accent, and Default animations, then restores each
 preference independently through Preferences. It uses `data-theme`, `data-accent`, and `data-animations` on the document root to apply selections.

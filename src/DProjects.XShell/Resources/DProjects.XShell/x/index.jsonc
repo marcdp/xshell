@@ -102,6 +102,9 @@
                 }
             },
             "search": {
+                "contract": "search",
+                "implementation": "/services/search.js",
+                "lifetime": "singleton",
                 "options": {
                     "providers": {
                         "areas": {"label": "Pages","description": "Search effective Area navigation Pages","icon": "x-page","implementation": "/providers/search-areas.js","mode": "default","prefixes": ["page:"]},

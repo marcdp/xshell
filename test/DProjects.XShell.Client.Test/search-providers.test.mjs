@@ -11,7 +11,7 @@ import FilesystemsSearchProvider from "../../src/DProjects.XShell/Resources/DPro
 import StoresSearchProvider from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-store/providers/search-stores.js";
 import SampleStore from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-store/samples/store.json" with {type: "json"};
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
-import Search from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/search.js";
+import Search from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/search.js";
 import Areas from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/areas.js";
 import Menus from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/menus.js";
 

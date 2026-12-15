@@ -1,5 +1,5 @@
 {
-  "$schema": "../schemas/contract.schema.json",
+  "$schema": "../../xshell/schemas/contract.schema.json",
   "label": "Search",
   "description": "Discovers declaratively contributed Search providers and aggregates their results without maintaining a central index.",
   "types": {
