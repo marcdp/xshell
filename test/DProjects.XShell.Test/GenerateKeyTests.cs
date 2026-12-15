@@ -1,7 +1,5 @@
 using System.Diagnostics;
-using System.Security.AccessControl;
 using System.Security.Cryptography;
-using System.Security.Principal;
 using System.Text.Json;
 
 using DProjects.Commands;
@@ -25,18 +23,18 @@ namespace DProjects.XShell.Test {
             Assert.Equal(0, result.ExitCode);
             Assert.Empty(result.Err);
             Assert.Contains("generate-key --algorithm ES256", result.Out);
-            foreach (var option in new[] { "--algorithm", "--format", "--include-private", "--output" }) {
+            foreach (var option in new[] { "--algorithm", "--format", "--include-private" }) {
                 Assert.Contains(option, result.Out);
             }
+            Assert.DoesNotContain("--output", result.Out);
             Assert.DoesNotContain("BEGIN", result.Out);
         }
         [Theory]
         [InlineData("required", "--format", "json")]
         [InlineData("Unsupported algorithm", "--algorithm", "RS256")]
         [InlineData("Unsupported output format", "--algorithm", "ES256", "--format", "der")]
-        [InlineData("value required", "--algorithm", "ES256", "--output")]
-        [InlineData("single nonempty", "--algorithm", "ES256", "--include-private", "--output=")]
-        [InlineData("single nonempty", "--algorithm", "ES256", "--output=one", "--output=two")]
+        [InlineData("invalid", "--algorithm", "ES256", "--output", "key.json")]
+        [InlineData("invalid", "--algorithm", "ES256", "-o", "key.json")]
         [InlineData("invalid", "--algorithm", "ES256", "--unknown")]
         public async Task InvalidArgumentsProduceOnlyDiagnostics(string diagnostic, params string[] args) {
             // Reject invalid arguments without generating machine-readable output or falling back to stdout.
@@ -90,104 +88,32 @@ namespace DProjects.XShell.Test {
             using var otherKey = ImportPublicKey(root.GetProperty("publicKeyPem").GetString()!);
             Assert.NotEqual(keyId, AssertFingerprint(root, otherKey));
         }
-        [Fact]
-        public async Task FileOutputProtectsPrivateKeysAndNeverOverwrites() {
-            // Create a private file and verify its contents and access controls before trying to reuse its path.
-            var directory = Directory.CreateTempSubdirectory("xshell-key-");
-            try {
-                var path = Path.Combine(directory.FullName, "key pair.json");
-                var result = await RunAsync("--algorithm", "ES256", "--format", "json", "--include-private", "--output", path);
-                Assert.Equal(0, result.ExitCode);
-                Assert.Empty(result.Out);
-                Assert.Empty(result.Err);
-                if (OperatingSystem.IsWindows()) {
-                    using var identity = WindowsIdentity.GetCurrent();
-                    var acl = new FileInfo(path).GetAccessControl();
-                    Assert.Equal(identity.User, acl.GetOwner(typeof(SecurityIdentifier)));
-                    Assert.True(acl.AreAccessRulesProtected);
-                    var rule = Assert.Single(acl.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>());
-                    Assert.Equal(identity.User, rule.IdentityReference);
-                    Assert.Equal(AccessControlType.Allow, rule.AccessControlType);
-                    Assert.Equal(FileSystemRights.FullControl, rule.FileSystemRights);
-                } else {
-                    Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
-                }
-                using var document = JsonDocument.Parse(await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
-                Assert.True(document.RootElement.TryGetProperty("privateKeyPem", out _));
-                var original = SHA256.HashData(await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken));
-                result = await RunAsync("--algorithm", "ES256", "--include-private", "--output", path);
-                Assert.Equal(Errors.ERROR_GENERIC, result.ExitCode);
-                Assert.Empty(result.Out);
-                Assert.Contains("destination does not exist", result.Err);
-                Assert.DoesNotContain("BEGIN", result.Err);
-                Assert.Equal(original, SHA256.HashData(await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken)));
-
-                // An unwritable destination leaves no extra output and never redirects key material to stdout.
-                result = await RunAsync("--algorithm", "ES256", "--include-private", "--output", Path.Combine(path, "missing.pem"));
-                Assert.Equal(Errors.ERROR_GENERIC, result.ExitCode);
-                Assert.Empty(result.Out);
-                Assert.DoesNotContain("BEGIN", result.Err);
-                Assert.Single(directory.EnumerateFileSystemInfos());
-            } finally {
-                directory.Delete(recursive: true);
-            }
-        }
-        [Fact]
-        public async Task CallerCancellationLeavesNoOutputFile() {
-            // Dispatch through the command manager with a canceled token and a path that would otherwise be created.
+        [Theory]
+        [InlineData("generate-key", "--algorithm", "ES256", "--include-private")]
+        [InlineData("generate-api-key")]
+        public async Task CallerCancellationStopsGeneration(params string[] args) {
+            // Dispatch through the command manager with a canceled token before generating credentials.
             var registrations = new ServiceCollection();
             registrations.AddLogging();
             registrations.AddCommandsManager(configuration => configuration.AddCommandsFromAssembly(typeof(GenerateKey).Assembly));
             using var provider = registrations.BuildServiceProvider();
             using var cancellation = new CancellationTokenSource();
             cancellation.Cancel();
-            var path = Path.Combine(Path.GetTempPath(), "xshell-key-" + Guid.NewGuid().ToString("N"));
             var manager = provider.GetRequiredService<CommandsManager>();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => manager.ExecuteAsync(
-                ["generate-key", "--algorithm", "ES256", "--include-private", "--output", path], cancellation.Token));
-            Assert.False(File.Exists(path));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => manager.ExecuteAsync(args, cancellation.Token));
         }
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public async Task InterruptedPrivateOutputRemovesTheIncompleteFile(bool cancel) {
-            // Interrupt protected output after the exclusive create and first flushed bytes.
-            var directory = Directory.CreateTempSubdirectory("xshell-key-interrupted-");
-            try {
-                var path = Path.Combine(directory.FullName, "key.json");
-                using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-                var registrations = new ServiceCollection();
-                registrations.AddLogging();
-                registrations.AddCommandsManager();
-                using var services = registrations.BuildServiceProvider();
-                using var scope = services.CreateScope();
-                var command = new GenerateKey(scope.ServiceProvider.GetRequiredService<IEnvironment>()) { IncludePrivate = true };
-                var expectedFailure = new IOException("Fixture write failure.");
-                var wrotePrefix = false;
-                var output = command.WriteFileAsync(path, async (writer, token) => {
-                    await writer.WriteAsync("fixture prefix".AsMemory(), token);
-                    await writer.FlushAsync(token);
-                    wrotePrefix = true;
-                    if (!cancel) throw expectedFailure;
-                    cancellation.Cancel();
-                    token.ThrowIfCancellationRequested();
-                }, cancellation.Token);
-                if (cancel) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => output);
-                else Assert.Same(expectedFailure, await Assert.ThrowsAsync<IOException>(() => output));
-                Assert.True(wrotePrefix);
-                Assert.Empty(directory.EnumerateFileSystemInfos());
-            } finally {
-                directory.Delete(recursive: true);
-            }
+        internal static Task<CommandResult> RunAsync(params string[] args) {
+            // Run the signing-key command through the executable entry point.
+            return RunCommandAsync("generate-key", args);
         }
-        internal static async Task<CommandResult> RunAsync(params string[] args) {
+        internal static async Task<CommandResult> RunCommandAsync(string command, params string[] args) {
             // Start the executable entry point and capture its two streams independently.
             var cancellationToken = TestContext.Current.CancellationToken;
             var startInfo = new ProcessStartInfo(System.Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet") {
                 RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false
             };
             startInfo.ArgumentList.Add(typeof(GenerateKey).Assembly.Location);
-            startInfo.ArgumentList.Add("generate-key");
+            startInfo.ArgumentList.Add(command);
             foreach (var arg in args) startInfo.ArgumentList.Add(arg);
             using var process = Process.Start(startInfo)!;
             var output = process.StandardOutput.ReadToEndAsync(cancellationToken);

@@ -567,21 +567,17 @@ $assembly = './src/DProjects.XShell/bin/Release/net10.0/DProjects.XShell.dll'
 $env:XSHELL_AUTH_PASSWORD_HASH = dotnet $assembly hash-password
 if ($LASTEXITCODE -ne 0) { throw 'Password provisioning failed.' }
 
-$keyDirectory = New-Item -ItemType Directory -Path "./obj/auth-keys-$([guid]::NewGuid())"
-$accessPath = Join-Path $keyDirectory.FullName 'access.json'
-$refreshPath = Join-Path $keyDirectory.FullName 'refresh.json'
-dotnet $assembly generate-key --algorithm ES256 --format json --include-private --output $accessPath
+$accessJson = dotnet $assembly generate-key --algorithm ES256 --format json --include-private
 if ($LASTEXITCODE -ne 0) { throw 'Access key provisioning failed.' }
-dotnet $assembly generate-key --algorithm ES256 --format json --include-private --output $refreshPath
+$refreshJson = dotnet $assembly generate-key --algorithm ES256 --format json --include-private
 if ($LASTEXITCODE -ne 0) { throw 'Refresh key provisioning failed.' }
 
-$accessKey = Get-Content -Raw -LiteralPath $accessPath | ConvertFrom-Json
-$refreshKey = Get-Content -Raw -LiteralPath $refreshPath | ConvertFrom-Json
+$accessKey = $accessJson | ConvertFrom-Json
+$refreshKey = $refreshJson | ConvertFrom-Json
 $env:XSHELL_AUTH_ACCESS_PRIVATE_KEY = $accessKey.privateKeyPem
 $env:XSHELL_AUTH_ACCESS_PUBLIC_KEY = $accessKey.publicKeyPem
 $env:XSHELL_AUTH_REFRESH_PRIVATE_KEY = $refreshKey.privateKeyPem
-Remove-Variable accessKey, refreshKey
-Remove-Item -LiteralPath $accessPath, $refreshPath
+Remove-Variable accessJson, refreshJson, accessKey, refreshKey
 $env:ASPNETCORE_URLS = 'https://localhost:7443'
 dotnet $assembly server --config config/server.auth.jsonc
 ```
@@ -616,7 +612,7 @@ Invoke-RestMethod "$origin/protected/status.json" -Headers $headers
 ```
 
 For inline configuration, use the complete unencrypted PEM strings from `generate-key` in the same `privateKeyPem` and `publicKeyPem` fields.
-Keep the file private and out of source control. Environment variables and managed strings are also readable by processes or diagnostics
+Keep private configuration out of source control. Environment variables and managed strings are readable by processes or diagnostics
 with sufficient access. Removing a variable releases the reference and gives no guarantee of memory erasure.
 [Signing and verification key provisioning](#provision-signing-and-verification-keys)
 
@@ -724,7 +720,7 @@ OAuth 2.0 and OpenID Connect authorization-server functions are outside this iss
 Generate the access signing key pair and its ID with the [`generate-key` CLI command](90-commands.md#server-cli-key-generation).
 
 ```bash
-xshell generate-key --algorithm ES256 --format json --include-private --output access-keys.json
+xshell generate-key --algorithm ES256 --format json --include-private
 ```
 
 Copy the generated `algorithm`, `keyId`, and `privateKeyPem` into `auth.login.tokenIssuer.options.signing` on the issuing host. On the verifying
@@ -749,7 +745,7 @@ These are fragments for the existing issuer and [explicit local trust](#explicit
 
 For inline configuration, copy the JSON string values with their escaped `\n` newlines. For environment-variable substitution, set the PEM
 fields to references such as `"${env:XSHELL_ACCESS_PRIVATE_KEY}"` and `"${env:XSHELL_ACCESS_PUBLIC_KEY}"`, as in the full examples.
-Set each environment variable to the decoded PEM with actual line breaks. The generated JSON is a provisioning file. Copy the relevant values
+Set each environment variable to the decoded PEM with actual line breaks. Capture the generated JSON from stdout and copy the relevant values
 into private server configuration or the corresponding environment variables. Protect the unencrypted private key wherever it is stored.
 
 ### Stateless refresh credentials
@@ -794,7 +790,7 @@ Startup requires different audiences, key IDs, and P-256 key pairs for access an
 does not create a different key pair. Both private keys accept inline unencrypted PEM or an environment-variable reference in private
 server configuration. Install only the access public key on an independent JWT Bearer verifier.
 
-Run `xshell generate-key --algorithm ES256 --format json --include-private --output refresh-keys.json` for a second independent pair.
+Run `xshell generate-key --algorithm ES256 --format json --include-private` again for a second independent pair.
 Use its `algorithm`, `keyId`, and `privateKeyPem` in `options.refresh.signing`.
 
 When enabled, `IssueAsync` returns both credentials. The XShell-specific refresh JWT has type `xshell-refresh+jwt`, a dedicated signing
@@ -820,8 +816,9 @@ credentials. Previously issued access tokens continue to follow their own expira
 ## API keys
 
 `ApiKeyAuthentication` accepts a single opaque value in the configured custom header, which defaults to `X-API-Key`. The key must use printable
-ASCII without outer spaces or commas. Generate a unique API key secret with at least 256 bits of cryptographic entropy. The client sends the
-original secret. The server stores its SHA-256 digest in `hash` as exactly 64 lowercase hexadecimal characters. Both inline credentials and
+ASCII without outer spaces or commas. Provision a unique secret with [`generate-api-key`](90-commands.md#server-cli-api-key-generation).
+Use the default 32 random bytes for ordinary provisioning. The server stores its SHA-256 digest in `hash` as exactly 64 lowercase hexadecimal
+characters. Both inline credentials and
 Identity Store credentials use this format. A `${env:NAME}` reference must resolve to a digest in the same format. Keep the secret and its
 verifier in private provisioning channels. Password credentials use the separate password hashing format described under [HTTP Basic](#http-basic).
 
@@ -834,14 +831,19 @@ string hash = Convert.ToHexStringLower(
 );
 ```
 
-```powershell
-$apiKey = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$env:BACKUP_API_KEY_HASH = [Convert]::ToHexStringLower(
-    [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($apiKey)))
+```bash
+xshell generate-api-key
 ```
 
-Transfer `$apiKey` to the client through your secret manager. For rotation, add a credential ID with a new verifier and the intended claims,
-restart the host, update the client credential, then remove the old verifier and restart again. Removal plus restart also revokes a credential.
+Copy the JSON `hash` to the Identity Store enrollment or inline credential. Transfer `secret` to the client through your secret manager or
+save it in a Vault Connection. With the default header, the client sends the original secret as the entire field value over HTTPS.
+
+```http
+X-API-Key: <generated-secret>
+```
+
+For rotation, add a credential ID with a new verifier and the intended claims, restart the host, update the client credential, then remove the
+old verifier and restart again. Removal plus restart also revokes a credential.
 
 ### Identity Store
 

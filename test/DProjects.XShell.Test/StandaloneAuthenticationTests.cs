@@ -17,18 +17,15 @@ namespace DProjects.XShell.Test {
             // Provision separate signing keys with the CLI and trust only the fixture TLS certificate in this client.
             var directory = Directory.CreateTempSubdirectory("xshell-auth-example-");
             try {
-                var accessPath = Path.Combine(directory.FullName, "access.json");
-                var refreshPath = Path.Combine(directory.FullName, "refresh.json");
-                foreach (var path in new[] { accessPath, refreshPath }) {
-                    var generated = await GenerateKeyTests.RunAsync("--algorithm", "ES256", "--format", "json", "--include-private", "--output", path);
-                    Assert.True(generated.ExitCode == 0, generated.Err);
-                    Assert.Empty(generated.Out);
-                }
+                var accessOutput = await GenerateKeyTests.RunAsync("--algorithm", "ES256", "--format", "json", "--include-private");
+                Assert.True(accessOutput.ExitCode == 0, accessOutput.Err);
+                var refreshOutput = await GenerateKeyTests.RunAsync("--algorithm", "ES256", "--format", "json", "--include-private");
+                Assert.True(refreshOutput.ExitCode == 0, refreshOutput.Err);
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
                 deadline.CancelAfter(TimeSpan.FromSeconds(30));
                 var cancellationToken = deadline.Token;
-                using var access = JsonDocument.Parse(await File.ReadAllTextAsync(accessPath, cancellationToken));
-                using var refresh = JsonDocument.Parse(await File.ReadAllTextAsync(refreshPath, cancellationToken));
+                using var access = JsonDocument.Parse(accessOutput.Out);
+                using var refresh = JsonDocument.Parse(refreshOutput.Out);
                 Assert.NotEqual(access.RootElement.GetProperty("keyId").GetString(), refresh.RootElement.GetProperty("keyId").GetString());
                 using var certificate = CreateCertificate(X509KeyStorageFlags.Exportable);
                 var certPath = Path.Combine(directory.FullName, "tls.pfx");

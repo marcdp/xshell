@@ -113,7 +113,7 @@ Like other registered services, `commands` is available through `services.resolv
 Use `generate-key` to provision a fresh key pair for signing and verification. Each invocation generates an independent pair.
 
 ```bash
-xshell generate-key --algorithm ES256 [--format pem|json] [--include-private] [--output <file>]
+xshell generate-key --algorithm ES256 [--format pem|json] [--include-private]
 ```
 
 | Option | Behavior |
@@ -121,7 +121,6 @@ xshell generate-key --algorithm ES256 [--format pem|json] [--include-private] [-
 | `--algorithm` | Required. `ES256` generates an ECDSA key pair on NIST P-256. |
 | `--format` | `pem` (default) or `json`. |
 | `--include-private` | Include the unencrypted PKCS#8 private key. The default exports only public material. |
-| `--output` | Write to a new file. Omit to use standard output. Existing files are preserved. |
 
 PEM output contains a SubjectPublicKeyInfo `PUBLIC KEY` block. With `--include-private`, the PKCS#8 `PRIVATE KEY` block comes first.
 JSON output contains `algorithm`, `keyId`, and `publicKeyPem`, plus `privateKeyPem` only when requested. PEM newlines are escaped in the JSON string.
@@ -129,16 +128,35 @@ The nonsecret `keyId` is `p256-` followed by the lowercase hexadecimal SHA-256 d
 Use JSON to obtain the key ID for [JWT configuration](65-server-authentication.md#provision-signing-and-verification-keys).
 
 ```bash
-xshell generate-key --algorithm ES256 --format json --include-private --output keys.json
+xshell generate-key --algorithm ES256 --format json --include-private
 ```
 
-Private files are created with owner read and write permissions (`0600`) on Unix or an access control list granting access only to the current
-user on Windows. The command checks those controls before writing key bytes and fails if the destination cannot enforce them. Use a directory you
-control. An abrupt process termination can leave an incomplete file. For private output on stdout, the command warns on stderr.
-Shell redirection applies the shell's file creation permissions.
-
-The development launch profile emits public JSON only. Use explicit protected file output for private key provisioning. The
-[localhost lifecycle example](65-server-authentication.md#run-the-authentication-lifecycle-example) uses separate files for access and refresh keys.
+The command writes keys to stdout and warns on stderr when it emits a private key. The development launch profile emits public JSON only.
+The [localhost lifecycle example](65-server-authentication.md#run-the-authentication-lifecycle-example) captures access and refresh keys in
+separate PowerShell variables.
 
 The private key is unencrypted. Keep it out of source control, terminal recordings, and logs, and restrict access to copies, backups, and the
 issuing process. Terminal output, environment variables, and ordinary files provide no encryption or hardware-backed key protection on their own.
+
+## Server CLI API key generation
+
+```bash
+xshell generate-api-key [--length <bytes>]
+xshell generate-api-key --length 48
+```
+
+Use the 32-byte default for ordinary provisioning. `--length` (`-l`) accepts an integer from 16 to 64 and counts random bytes before encoding.
+The `secret` is unpadded Base64URL. The `hash` is the SHA-256 digest of the UTF-8 encoded secret as exactly 64 lowercase hexadecimal characters.
+The command emits only these two JSON properties.
+
+```json
+{
+    "secret": "<generated-secret>",
+    "hash": "<generated-lowercase-hexadecimal-hash>"
+}
+```
+
+The command writes JSON to stdout and a confidentiality warning to stderr. Keep the secret out of logs, terminal recordings, and source control.
+
+Copy `hash` to the server's [Identity Store or inline API key configuration](65-server-authentication.md#api-keys). Give the client `secret` to
+send as the entire value of the configured API key header, which defaults to `X-API-Key`. Apply server configuration changes separately.

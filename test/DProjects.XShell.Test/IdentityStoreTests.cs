@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -78,6 +79,37 @@ namespace DProjects.XShell.Test {
         private const string DisabledKey = "test-disabled-key";
 
         // methods
+        [Theory]
+        [InlineData(false, 32)]
+        [InlineData(true, 32)]
+        [InlineData(false, 48)]
+        [InlineData(true, 48)]
+        public async Task ApiKeyAuthentication_AcceptsGeneratedCredentials(bool stored, int length) {
+            // Enroll executable command output through the selected registration and use the actual API key handler.
+            var (secret, hash) = await GenerateApiKeyTests.GenerateAsync(length,
+                length == 32 ? [] : ["--length", length.ToString(CultureInfo.InvariantCulture)]);
+            var builder = CreateBuilder();
+            builder.AddXShell(new ServerConfiguration {
+                Auth = new() {
+                    IdentityStore = stored ? JsonStore(new { issuer = LocalIssuer, identities = new {
+                        member = new { enabled = true, credentials = new { apiKeys = new[] { new { id = "key", scheme = "api", hash } } } }
+                    } }) : null!,
+                    Authentication = new() { Schemes = new() {
+                        ["api"] = stored ? StoredApiScheme() : Scheme<ApiKeyAuthentication>(new { credentials = new { key = new { hash } } })
+                    } },
+                    Authorization = new() { Policies = new() { ["api"] = new() { Schemes = ["api"] } } }
+                },
+                Middlewares = [Mount("/api", "api")]
+            });
+            await using var app = builder.Build();
+            app.UseXShell();
+            await app.StartAsync(TestContext.Current.CancellationToken);
+            using var client = Client(app);
+            using var accepted = await Send(client, "/api", "X-API-Key", secret);
+            Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+            using var rejected = await Send(client, "/api", "X-API-Key", secret + "-wrong");
+            await AssertRejected(rejected, HttpStatusCode.Unauthorized);
+        }
         [Fact]
         public async Task IdentityStore_AuthenticatesWithCurrentAuthorityAndKeepsSchemesIndependent() {
             // Configure two independent store-backed schemes, an inline scheme and an external authority.
