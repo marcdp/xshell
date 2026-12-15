@@ -71,7 +71,7 @@ When using `AddXShell` with C# objects, construct the values from the embedding 
                         "headerName": "X-API-Key",
                         "credentials": {
                             "backup-agent": {
-                                "secretHash": "${env:BACKUP_API_KEY_HASH}",
+                                "hash": "${env:BACKUP_API_KEY_HASH}",
                                 "claims": [{ "type": "name", "value": "Backup agent" }, { "type": "role", "value": "backup" }]
                             }
                         }
@@ -819,15 +819,25 @@ credentials. Previously issued access tokens continue to follow their own expira
 
 ## API keys
 
-`ApiKeyAuthentication` registers a handler that accepts a single opaque value in the configured custom header and defaults to `X-API-Key`. It accepts printable ASCII
-without outer spaces or commas. Use a unique random key with at least 256 bits of entropy. Compute SHA-256 over the ASCII bytes of the exact key
-string, then save the digest as canonical standard Base64 in `secretHash`. Send the original key in the Connection. Keep the key and its
-verifier in private provisioning channels. This verifier format relies on high-entropy keys.
+`ApiKeyAuthentication` accepts a single opaque value in the configured custom header, which defaults to `X-API-Key`. The key must use printable
+ASCII without outer spaces or commas. Generate a unique API key secret with at least 256 bits of cryptographic entropy. The client sends the
+original secret. The server stores its SHA-256 digest in `hash` as exactly 64 lowercase hexadecimal characters. Both inline credentials and
+Identity Store credentials use this format. A `${env:NAME}` reference must resolve to a digest in the same format. Keep the secret and its
+verifier in private provisioning channels. Password credentials use the separate password hashing format described under [HTTP Basic](#http-basic).
+
+```csharp
+using System.Security.Cryptography;
+using System.Text;
+
+string hash = Convert.ToHexStringLower(
+    SHA256.HashData(Encoding.UTF8.GetBytes(secret))
+);
+```
 
 ```powershell
 $apiKey = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$env:BACKUP_API_KEY_HASH = [Convert]::ToBase64String(
-    [Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($apiKey)))
+$env:BACKUP_API_KEY_HASH = [Convert]::ToHexStringLower(
+    [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($apiKey)))
 ```
 
 Transfer `$apiKey` to the client through your secret manager. For rotation, add a credential ID with a new verifier and the intended claims,
@@ -854,7 +864,7 @@ If a scheme needs the Identity Store, both the store and its API key source must
                         "enabled": true,
                         "claims": [{ "type": "name", "value": "Test User" }, { "type": "role", "value": "admin" }],
                         "credentials": {
-                            "apiKeys": [{ "id": "test-key", "scheme": "api-key", "secretHash": "${env:TEST_API_KEY_HASH}" }]
+                            "apiKeys": [{ "id": "test-key", "scheme": "api-key", "hash": "${env:TEST_API_KEY_HASH}" }]
                         }
                     }
                 }

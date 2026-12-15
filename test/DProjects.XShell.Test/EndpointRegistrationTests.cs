@@ -406,7 +406,8 @@ namespace DProjects.XShell.Test {
                 Assert.Equal(HttpStatusCode.OK, document.StatusCode);
                 AssertPrivate(document);
                 var json = await document.Content.ReadAsStringAsync(Cancellation);
-                Assert.DoesNotContain("secretHash", json);
+                Assert.DoesNotContain(Hash("writer-key"), json);
+                Assert.DoesNotContain(Hash("reader-key"), json);
                 Assert.DoesNotContain("xshell-temp-openapi-", json);
                 using var parsed = JsonDocument.Parse(json);
                 var root = parsed.RootElement;
@@ -584,8 +585,8 @@ namespace DProjects.XShell.Test {
                             Options = JsonSerializer.SerializeToElement(new {
                                 headerName = "X-Temp-Key",
                                 credentials = new {
-                                    writer = new { secretHash = Hash("writer-key"), claims = new[] { new { type = "role", value = "writer" } } },
-                                    reader = new { secretHash = Hash("reader-key") }
+                                    writer = new { hash = Hash("writer-key"), claims = new[] { new { type = "role", value = "writer" } } },
+                                    reader = new { hash = Hash("reader-key") }
                                 }
                             })
                         }
@@ -599,7 +600,7 @@ namespace DProjects.XShell.Test {
         }
         private static string Hash(string key) {
             // Compute the fixture key verifier in the format expected by authentication registration.
-            return Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+            return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
         }
         private static async Task<HttpResponseMessage> Request(HttpClient client, HttpMethod method, string path, string? key = null,
             string? capability = null, HttpContent? content = null) {

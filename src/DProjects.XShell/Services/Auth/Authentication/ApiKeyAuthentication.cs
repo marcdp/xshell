@@ -19,7 +19,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         // inner classes
         private sealed class Options {
             internal sealed class Definition {
-                public required string SecretHash { get; init; }
+                public required string Hash { get; init; }
                 public CredentialClaim[] Claims { get; init; } = [];
             }
 
@@ -65,9 +65,9 @@ namespace DProjects.XShell.Services.Auth.Authentication {
             var result = new Dictionary<string, ApiKeyCredential>(StringComparer.Ordinal);
             var verifiers = new HashSet<string>(StringComparer.Ordinal);
             foreach (var (id, definition) in definitions) {
-                if (!AuthRegistration.IsName(id) || definition == null || !ApiKeyCredential.TryDecodeVerifier(definition.SecretHash, out var hash) ||
-                    !verifiers.Add(definition.SecretHash)) {
-                    throw new ServerConfigurationException($"{field}.credentials: Expected named credentials with distinct Base64 SHA-256 verifiers.");
+                if (!AuthRegistration.IsName(id) || definition == null || !ApiKeyCredential.TryDecodeVerifier(definition.Hash, out var hash) ||
+                    !verifiers.Add(definition.Hash)) {
+                    throw new ServerConfigurationException($"{field}.credentials: Expected named credentials with distinct lowercase hexadecimal SHA-256 verifiers.");
                 }
                 result.Add(id, new ApiKeyCredential(null, hash, Credentials.BindClaims(definition.Claims, $"{field}.credentials.claims")));
             }
@@ -87,19 +87,19 @@ namespace DProjects.XShell.Services.Auth.Authentication {
     public sealed class ApiKeyCredential {
 
         // fields
-        private readonly byte[] mSecretHash;
+        private readonly byte[] mHash;
 
         // ctor
-        public ApiKeyCredential(string subject, string secretHash) {
+        public ApiKeyCredential(string subject, string hash) {
             if (!IdentityRecord.IsIdentifier(subject)) throw new ArgumentException("Expected a valid subject.", nameof(subject));
-            if (!TryDecodeVerifier(secretHash, out mSecretHash)) {
-                throw new ArgumentException("Expected a canonical Base64 SHA-256 verifier.", nameof(secretHash));
+            if (!TryDecodeVerifier(hash, out mHash)) {
+                throw new ArgumentException("Expected a lowercase hexadecimal SHA-256 verifier.", nameof(hash));
             }
             Subject = subject;
         }
-        internal ApiKeyCredential(string? subject, byte[] secretHash, Claim[]? inlineClaims = null) {
+        internal ApiKeyCredential(string? subject, byte[] hash, Claim[]? inlineClaims = null) {
             Subject = subject;
-            mSecretHash = secretHash;
+            mHash = hash;
             InlineClaims = inlineClaims;
         }
 
@@ -110,11 +110,16 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         // methods
         internal bool Matches(ReadOnlySpan<byte> hash) {
             // Compare the candidate key with the stored verifier.
-            return CryptographicOperations.FixedTimeEquals(hash, mSecretHash);
+            return CryptographicOperations.FixedTimeEquals(hash, mHash);
         }
         internal static bool TryDecodeVerifier(string? value, out byte[] hash) {
-            // Accept only a verifier in the expected encoding and byte length.
-            return Credentials.TryDecode(value, 32, 32, out hash);
+            // Validate the canonical encoding before converting the 32 digest bytes.
+            if (value is not { Length: 64 } || value.AsSpan().ContainsAnyExcept("0123456789abcdef".AsSpan())) {
+                hash = [];
+                return false;
+            }
+            hash = Convert.FromHexString(value);
+            return true;
         }
     }
 

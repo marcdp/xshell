@@ -45,12 +45,22 @@
         "authorization": {
             "policies": {
                 "authenticated": {
-                    "schemes": ["api-key"],
+                    "schemes": [
+                        "api-key",
+                        "http-basic",
+                        "http-signature",
+                        "jwt-bearer"
+                    ],
                     "requireAuthenticatedUser": true,
                     "roles": []
                 }, 
                 "admin-only": {
-                    "schemes": ["api-key"],
+                    "schemes": [
+                        "api-key",
+                        "http-basic",
+                        "http-signature",
+                        "jwt-bearer"
+                    ],
                     "requireAuthenticatedUser": true,
                     "roles": ["admin"]
                 }
@@ -83,10 +93,10 @@
                         ],
                         "credentials": {
                             "apiKeys": [
-                                { "id": "admin-key-1", "scheme": "api-key", "secretHash": "zJSii9o1mSb7+mB8Cuu+kWngTu/voFu5x5bsDqLGGlk=" } // SHA-256 of the fixed localhost demo key
+                                { "id": "admin-key-1", "scheme": "api-key", "hash": "cc94a28bda359926fbfa607c0aebbe9169e04eefefa05bb9c796ec0ea2c61a59" } // SHA-256 of the fixed localhost demo key
                             ],
                             "password": {
-                                "hash": "AQAAAAIAAYagAAAAEMCW+438yvZdF8Op+qycugpRUpszVZV5IfoTxcckPtwVniUqd7Z4eWKGLwbwBS6ULA==" // 123456
+                                "hash": "AQAAAAIAAYagAAAAEMCW+438yvZdF8Op+qycugpRUpszVZV5IfoTxcckPtwVniUqd7Z4eWKGLwbwBS6ULA==" // "xshell hash-password 123456"
                             },
                             "httpSignatures": [
                                 {

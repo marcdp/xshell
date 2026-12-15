@@ -38,7 +38,7 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
         private sealed class ApiKeyDefinition {
             public required string Id { get; init; }
             public required string Scheme { get; init; }
-            public required string SecretHash { get; init; }
+            public required string Hash { get; init; }
         }
 
         private sealed class HttpSignatureDefinition {
@@ -105,8 +105,8 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
             HashSet<string> verifiers, string field) {
             // Require unique verifiers across the store and bound the inventory independently in each scheme.
             if (key == null || !AuthRegistration.IsName(key.Id) || !AuthRegistration.IsName(key.Scheme) ||
-                !ApiKeyCredential.TryDecodeVerifier(key.SecretHash, out var hash) || !verifiers.Add(key.SecretHash)) {
-                throw new ServerConfigurationException($"{field}: Expected valid credential IDs and scheme names with distinct Base64 SHA-256 verifiers.");
+                !ApiKeyCredential.TryDecodeVerifier(key.Hash, out var hash) || !verifiers.Add(key.Hash)) {
+                throw new ServerConfigurationException($"{field}: Expected valid credential IDs and scheme names with distinct lowercase hexadecimal SHA-256 verifiers.");
             }
             if (!apiKeys.TryGetValue(key.Scheme, out var scheme)) apiKeys.Add(key.Scheme, scheme = new(StringComparer.Ordinal));
             if (scheme.Count >= ApiKeyAuthentication.CredentialLimit || !scheme.TryAdd(key.Id, new ApiKeyCredential(subject, hash))) {

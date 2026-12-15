@@ -107,7 +107,7 @@ namespace DProjects.XShell.Test {
                 Auth = new() {
                     Authentication = new() { Schemes = new() {
                         ["key"] = new() { Handler = typeof(ApiKeyAuthentication).FullName!, Options = JsonSerializer.SerializeToElement(new {
-                            credentials = new { writer = new { secretHash = Convert.ToBase64String(SHA256.HashData("writer-key"u8)) } }
+                            credentials = new { writer = new { hash = Convert.ToHexStringLower(SHA256.HashData("writer-key"u8)) } }
                         }) }
                     } },
                     Authorization = new() { Policies = new() { ["documents"] = new() { Schemes = ["key"] } } }

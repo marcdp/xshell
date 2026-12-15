@@ -42,13 +42,13 @@ namespace DProjects.XShell.Test {
         public async Task Me_ApiKeyReturnsOnlySelectedClaimsAndEnforcesTransportPolicyAndRoute() {
             // Verify that me API key returns only selected claims and enforces transport policy and route.
             var api = Scheme<ApiKeyAuthentication>(new { credentials = new {
-                writer = new { secretHash = Hash(WriterKey), claims = new[] {
+                writer = new { hash = Hash(WriterKey), claims = new[] {
                     new { type = "iss", value = Issuer }, new { type = "sub", value = "writer-id" }, new { type = "sub", value = "writer-id" },
                     new { type = "name", value = "Writer" }, new { type = "role", value = "writer" }, new { type = "role", value = "reviewer" },
                     new { type = "Role", value = "private-role" }, new { type = "email", value = "writer@example.test" },
                     new { type = "exp", value = "1980000000" }, new { type = "exp", value = "1990000000" }
                 } },
-                reader = new { secretHash = Hash(ReaderKey), claims = new[] {
+                reader = new { hash = Hash(ReaderKey), claims = new[] {
                     new { type = "name", value = "Reader" }, new { type = "email", value = "reader@example.test" }
                 } }
             } });
@@ -179,7 +179,7 @@ namespace DProjects.XShell.Test {
         public async Task Me_RejectsConflictingIdentityMetadata(string type) {
             // Supply conflicting authenticated claims with no additional claims requested.
             var api = Scheme<ApiKeyAuthentication>(new { credentials = new {
-                writer = new { secretHash = Hash(WriterKey), claims = new[] { new { type, value = "first" }, new { type, value = "second" } } }
+                writer = new { hash = Hash(WriterKey), claims = new[] { new { type, value = "first" }, new { type, value = "second" } } }
             } });
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {

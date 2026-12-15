@@ -66,7 +66,7 @@ namespace DProjects.XShell.Test {
                     IdentityStore = JsonStore(new { issuer = LocalIssuer, identities = new Dictionary<string, object> {
                         [BasicSubject] = new { enabled = true, claims = (object[])[.. Claims("Local member", "admin", "view", "view", "edit"),
                             new { type = "internal", value = "basic-private-fixture" }], credentials = new {
-                            password = new { hash = BasicHash }, apiKeys = new[] { new { id = "key", scheme = "api", secretHash = Hash(LocalKey) } }
+                            password = new { hash = BasicHash }, apiKeys = new[] { new { id = "key", scheme = "api", hash = Hash(LocalKey) } }
                         } },
                         ["disabled"] = new { enabled = false, credentials = new { password = new { hash = BasicHash } } },
                         ["no-password"] = new { enabled = true }

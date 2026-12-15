@@ -394,7 +394,7 @@ namespace DProjects.XShell.Test {
             var builder = CreateBuilder();
             builder.Services.AddSingleton<HttpLoginProbe>();
             var auth = HttpLoginAuth();
-            auth.Authentication.Schemes["api"] = Scheme<ApiKeyAuthentication>(new { credentials = new { admin = new { secretHash = Hash(WriterKey) } } });
+            auth.Authentication.Schemes["api"] = Scheme<ApiKeyAuthentication>(new { credentials = new { admin = new { hash = Hash(WriterKey) } } });
             auth.Authorization.Policies["admins"] = new() { Schemes = ["api"] };
             builder.AddXShell(new ServerConfiguration {
                 Auth = auth, Middlewares = [Mount("/gated", "admins")],

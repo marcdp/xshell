@@ -437,6 +437,49 @@ test("server rejects obsolete and invalid auth declarations before listening", (
     }
 });
 
+test("the server schema and host enforce canonical API key hashes for both credential sources", async () => {
+    // Apply the same invalid credentials to both registrations and inspect redacted startup errors.
+    const validator = new Validator(ServerSchema, "2020-12");
+    const digest = createHash("sha256").update("test-api-key").digest();
+    const hash = digest.toString("hex");
+    const inline = credential => ({ handler: apiKeyHandler, options: { credentials: { key: credential } } });
+    const stored = credential => ({ handler: identityStoreHandler, options: {
+        issuer: "api-test", identities: { member: { enabled: true, credentials: { apiKeys: [{ id: "key", scheme: "local", ...credential }] } } }
+    } });
+    const storeScheme = { handler: apiKeyHandler, options: {} };
+    const inlineConfiguration = credential => ({ auth: { authentication: { schemes: { inline: inline(credential) } } } });
+    const storedConfiguration = credential => ({ auth: { identityStore: stored(credential), authentication: { schemes: { local: storeScheme } } } });
+    const variable = "XSHELL_TEST_API_KEY_HASH";
+    const reference = "${env:" + variable + "}";
+    const fullConfiguration = { auth: { identityStore: stored({ hash: reference }), authentication: { schemes: {
+        inline: inline({ hash }), local: storeScheme
+    } } } };
+    assert.equal(validator.validate(fullConfiguration).valid, true);
+    const path = writeConfig("valid-api-key.jsonc", fullConfiguration);
+    const { child } = await startServer(path, { ...env, [variable]: hash });
+    await stopServer(child);
+
+    const invalidHashes = [digest.toString("base64"), hash.toUpperCase(), hash.replace(/[a-f]/, letter => letter.toUpperCase()),
+        hash.slice(1), hash + "0", "g" + hash.slice(1), " " + hash, hash + " ", hash + "\n", "0x" + hash];
+    for (const [configure, field] of [[inlineConfiguration, "auth.authentication.schemes.inline.options.credentials"],
+        [storedConfiguration, "auth.identityStore.options"]]) {
+        assert.equal(validator.validate(configure({ hash })).valid, true);
+        for (const [credential, privateValue] of [...invalidHashes.map(value => [{ hash: value }, value.trim()]),
+            [{ secretHash: hash }, hash], [{ hash, secretHash: "private-marker" }, "private-marker"]]) {
+            const config = configure(credential);
+            assert.equal(validator.validate(config).valid, false, JSON.stringify(credential));
+            const result = command(["--config", writeConfig("invalid-api-key.jsonc", config)]);
+            assert.equal(result.status, 126, result.error ?? result.stderr);
+            assert.ok(result.stderr.includes(field), result.stderr);
+            assert.ok(!(result.stdout + result.stderr).includes(privateValue), "Startup output disclosed a credential value");
+        }
+    }
+    const badEnvironment = command(["--config", path], { env: { ...env, [variable]: hash + "\n" } });
+    assert.equal(badEnvironment.status, 126, badEnvironment.error ?? badEnvironment.stderr);
+    assert.match(badEnvironment.stderr, /auth\.identityStore\.options\.identities\.credentials\.apiKeys/);
+    assert.ok(!(badEnvironment.stdout + badEnvironment.stderr).includes(hash), "Startup output disclosed the resolved hash");
+});
+
 test("password hash provisioning requires a terminal and emits no verifier on redirected input", () => {
     const result = spawnSync("dotnet", [assemblyPath, "hash-password"], { input: "private-marker\nprivate-marker\n", encoding: "utf8", timeout: 5000 });
     assert.equal(result.status, 126, result.error ?? result.stderr);
@@ -590,7 +633,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
     const repositoryDirectory = join(directory, "published-repository");
     mkdirSync(repositoryDirectory);
     writeFileSync(join(repositoryDirectory, "index.json"), '{"type":"repository","modules":{}}');
-    const verifier = createHash("sha256").update("test-bootstrap-privacy").digest("base64");
+    const verifier = createHash("sha256").update("test-bootstrap-privacy").digest("hex");
     const signatureVerifier = createHash("sha256").update("test-signature-bootstrap-privacy").digest("base64");
     const config = writeConfig("private-host.jsonc", {
         server: { environment: "Development" },
@@ -599,7 +642,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
                 issuer: "https://private-store-issuer.test", identities: {
                     "private-store-subject": { enabled: true, claims: [{ type: "name", value: "private-store-claim" }],
                         credentials: {
-                            apiKeys: [{ id: "private-store-key-id", scheme: "local", secretHash: "${env:XSHELL_TEST_STORE_VERIFIER}" }],
+                            apiKeys: [{ id: "private-store-key-id", scheme: "local", hash: "${env:XSHELL_TEST_STORE_VERIFIER}" }],
                             httpSignatures: [{ keyId: "private-store-signature-id", scheme: "signed", algorithm: "hmac-sha256",
                                 key: "${env:XSHELL_TEST_SIGNATURE_VERIFIER}" }],
                             password: { hash: "${env:XSHELL_TEST_PASSWORD_VERIFIER}" }
@@ -684,7 +727,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
         assert.equal((await fetch(resources + "/x-demo/0.9.0.dev/index.json")).status, 200);
         assert.equal((await fetch(resources + "/private-host.jsonc")).status, 404);
         for (const body of [html, await (await fetch(base + "/index.js")).text(), await (await fetch(base + "/sw.js")).text(), JSON.stringify(catalog)]) {
-            assert.doesNotMatch(body, /private-storage-location|private-filesystem-location|private-host\.jsonc|fileSizeLimit|private-store-|identityStore|secretHash/);
+            assert.doesNotMatch(body, /private-storage-location|private-filesystem-location|private-host\.jsonc|fileSizeLimit|private-store-|identityStore|"apiKeys"/);
             assert.ok(!body.includes(verifier));
             assert.ok(!body.includes(passwordVerifier));
             assert.ok(!body.includes(signatureVerifier));
@@ -1020,7 +1063,7 @@ for (const linked of [false, true]) {
 
         // Compare the resolved subtree against both other endpoints and middleware storage.
         const auth = { authentication: { schemes: { key: { handler: apiKeyHandler, options: { credentials: {
-            writer: { secretHash: createHash("sha256").update("writer-key").digest("base64") }
+            writer: { hash: createHash("sha256").update("writer-key").digest("hex") }
         } } } } }, authorization: { policies: { private: { schemes: ["key"] } } } };
         const protectedMount = mount("/private", storage, "private", "/public");
         const aliasDirectory = join(alias, "public");

@@ -375,7 +375,7 @@ namespace DProjects.XShell.Test {
                 var hash = Hash(WriterKey);
                 await File.WriteAllTextAsync(path, """
                     {
-                        "auth": {"authentication": {"schemes":{"key":{"handler":"DProjects.XShell.Services.Auth.Authentication.ApiKeyAuthentication","options":{"credentials":{"writer":{"secretHash":"HASH"}}}}}}},
+                        "auth": {"authentication": {"schemes":{"key":{"handler":"DProjects.XShell.Services.Auth.Authentication.ApiKeyAuthentication","options":{"credentials":{"writer":{"hash":"HASH"}}}}}}},
                         "middlewares":[{"handler":"DProjects.XShell.Middlewares.AppMiddleware","options":{"root":"module:x-demo:0.9.0","repositories":["/repository/index.json"]}}]
                     }
                     """.Replace("HASH", hash, StringComparison.Ordinal), cancellation);
@@ -394,7 +394,7 @@ namespace DProjects.XShell.Test {
                 Assert.Equal("module:x-demo:0.9.0", index.RootElement.GetProperty("root").GetString());
                 foreach (var document in new[] { bootstrap, startup, worker }) {
                     Assert.DoesNotContain(hash, document);
-                    Assert.DoesNotContain("secretHash", document);
+                    Assert.DoesNotContain("\"credentials\"", document);
                 }
 
                 builder = CreateBuilder();
@@ -544,7 +544,7 @@ namespace DProjects.XShell.Test {
         }
         private static string Hash(string key) {
             // Compute the fixture key verifier in the format expected by authentication registration.
-            return Convert.ToBase64String(SHA256.HashData(Encoding.ASCII.GetBytes(key)));
+            return Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(key)));
         }
         private static ServerConfiguration.AuthenticationScheme Scheme<T>(object options) where T : IAuthenticationRegistrar {
             // Construct the named authentication scheme from a handler and its fixture options.
@@ -557,8 +557,8 @@ namespace DProjects.XShell.Test {
             // Create a named authentication scheme using the fixture's handler settings.
             return Scheme<ApiKeyAuthentication>(new {
                 headerName, credentials = new {
-                    writer = new { secretHash = Hash(writerKey), claims = Claims("writer", "writer", "other", "write") },
-                    reader = new { secretHash = Hash(readerKey), claims = Claims("reader", "reader") }
+                    writer = new { hash = Hash(writerKey), claims = Claims("writer", "writer", "other", "write") },
+                    reader = new { hash = Hash(readerKey), claims = Claims("reader", "reader") }
                 }
             });
         }

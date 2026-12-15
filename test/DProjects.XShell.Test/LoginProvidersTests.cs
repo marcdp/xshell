@@ -267,7 +267,7 @@ namespace DProjects.XShell.Test {
             builder.AddXShell(new ServerConfiguration {
                 Auth = new() {
                     IdentityStore = JsonStore(new { issuer = LocalIssuer, identities = new {
-                        member = new { enabled = true, credentials = new { apiKeys = new[] { new { id = "key", scheme = "local", secretHash = Hash(LocalKey) } } } }
+                        member = new { enabled = true, credentials = new { apiKeys = new[] { new { id = "key", scheme = "local", hash = Hash(LocalKey) } } } }
                     } }),
                     Login = new() { Providers = new() { ["local"] = LoginDeclaration("local", new { value = "interactive" }) } },
                     Authentication = new() { Schemes = new() { ["local"] = Scheme<ApiKeyAuthentication>(new { }) } },

@@ -83,6 +83,7 @@ JSON registrar validates enrollments and holds an immutable snapshot. The final 
 before listening.
 
 At startup, an API key scheme uses its inline `credentials` when provided and uses the Identity Store when `credentials` is omitted.
+Both credential sources use `hash` for the complete SHA-256 digest, encoded as 64 lowercase hexadecimal characters.
 The host rejects invalid inline credentials and requires the Identity Store and its API key source to resolve for store-backed schemes.
 The obsolete `credentialSource` option is rejected. Each stored credential references a subject and an exact scheme name.
 After key verification, the handler reads the identity’s current status and claims from the store, derives the issuer and subject

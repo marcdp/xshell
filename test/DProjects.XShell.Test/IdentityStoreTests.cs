@@ -15,13 +15,13 @@ namespace DProjects.XShell.Test {
         public sealed class MutableIdentityStoreRegistrar : IIdentityStoreRegistrar {
             private sealed class Options {
                 public required string Issuer { get; init; }
-                public required string SecretHash { get; init; }
+                public required string Hash { get; init; }
             }
 
             public void Register(IServiceCollection services, RegistrarOptions options) {
                 // Install the fixture service using the same registration surface as a configured application.
                 var config = options.Bind<Options>();
-                var credentials = new Dictionary<string, ApiKeyCredential> { ["key"] = new("member", config.SecretHash) };
+                var credentials = new Dictionary<string, ApiKeyCredential> { ["key"] = new("member", config.Hash) };
                 services.AddSingleton<MutableIdentityState>();
                 services.AddScoped<IIdentityStore>(provider => new MutableIdentityStore(config.Issuer, provider.GetRequiredService<MutableIdentityState>()));
                 services.AddKeyedScoped<ICredentialSource<ApiKeyCredential>>(ApiKeyAuthentication.IdentityStoreCredentialSource, (_, _) => new LocalSource(credentials));
@@ -90,15 +90,15 @@ namespace DProjects.XShell.Test {
                     Auth = new() {
                         IdentityStore = JsonStore(new { issuer = LocalIssuer, identities = new {
                             member = new { enabled = true, claims = Claims("Local member", "admin", "view", "edit"), credentials = new { apiKeys = new[] {
-                                new { id = "key", scheme = "local", secretHash = "${env:" + environmentName + "}" },
-                                new { id = "rotated", scheme = "local", secretHash = Hash(RotatedKey) },
-                                new { id = "key", scheme = "other", secretHash = Hash(OtherSchemeKey) }
+                                new { id = "key", scheme = "local", hash = "${env:" + environmentName + "}" },
+                                new { id = "rotated", scheme = "local", hash = Hash(RotatedKey) },
+                                new { id = "key", scheme = "other", hash = Hash(OtherSchemeKey) }
                             } } },
                             disabled = new { enabled = false, credentials = new { apiKeys = new[] {
-                                new { id = "disabled", scheme = "local", secretHash = Hash(DisabledKey) }
+                                new { id = "disabled", scheme = "local", hash = Hash(DisabledKey) }
                             } } },
                             reader = new { enabled = true, claims = Claims("Local reader", "reader"), credentials = new { apiKeys = new[] {
-                                new { id = "reader", scheme = "local", secretHash = Hash("test-local-reader-key") }
+                                new { id = "reader", scheme = "local", hash = Hash("test-local-reader-key") }
                             } } }
                         } }),
                         Authentication = new() { Schemes = new() {
@@ -112,7 +112,7 @@ namespace DProjects.XShell.Test {
                     },
                     Middlewares = [Mount("/other", "other"), Mount("/inline", "inline")],
                     Endpoints = [
-                        MeMount("/me", "admin", new { claims = new[] { "name", "role", "scope", "credentials", "secretHash" } }),
+                        MeMount("/me", "admin", new { claims = new[] { "name", "role", "scope", "credentials", "hash" } }),
                         MeMount("/jwt", "jwt")
                     ]
                 });
@@ -138,7 +138,7 @@ namespace DProjects.XShell.Test {
             Assert.False((await store.FindAsync("disabled", cancellation))!.Enabled);
             Assert.Null(await store.FindAsync("Member", cancellation));
             await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await store.FindAsync("member", new CancellationToken(true)));
-            Assert.DoesNotContain("secretHash", JsonSerializer.Serialize(identity));
+            Assert.DoesNotContain("\"hash\"", JsonSerializer.Serialize(identity), StringComparison.OrdinalIgnoreCase);
 
             // Both active keys establish the same principal through the existing Me and policy pipeline.
             foreach (var key in new[] { LocalKey, RotatedKey }) {
@@ -178,13 +178,41 @@ namespace DProjects.XShell.Test {
             await AssertRejected(untrusted, HttpStatusCode.Unauthorized);
         }
         [Fact]
+        public async Task IdentityStore_AuthenticatesTheCheckedInDemoApiKey() {
+            // Exercise the demo's actual enrollment in isolation from the other demo schemes.
+            using var demo = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "server.demo.jsonc")),
+                new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            var options = demo.RootElement.GetProperty("auth").GetProperty("identityStore").GetProperty("options");
+            var keys = options.GetProperty("identities").GetProperty("admin-user").GetProperty("credentials").GetProperty("apiKeys");
+            var builder = CreateBuilder();
+            builder.AddXShell(new ServerConfiguration {
+                Auth = new() {
+                    IdentityStore = JsonStore(new { issuer = options.GetProperty("issuer"), identities = new Dictionary<string, object> {
+                        ["admin-user"] = new { enabled = true, credentials = new { apiKeys = keys } }
+                    } }),
+                    Authentication = new() { Schemes = new() { ["api-key"] = StoredApiScheme() } },
+                    Authorization = new() { Policies = new() { ["demo"] = new() { Schemes = ["api-key"] } } }
+                },
+                Endpoints = [MeMount("/me", "demo")]
+            });
+            await using var app = builder.Build();
+            app.UseXShell();
+            await app.StartAsync(TestContext.Current.CancellationToken);
+            using var client = Client(app);
+            using var accepted = await Send(client, "/me", "X-API-Key", "xshell-security-demo-key");
+            using var identity = await ReadIdentity(accepted);
+            AssertIdentity(identity.RootElement, options.GetProperty("issuer").GetString()!, "admin-user", null);
+            using var rejected = await Send(client, "/me", "X-API-Key", "different-demo-key");
+            await AssertRejected(rejected, HttpStatusCode.Unauthorized);
+        }
+        [Fact]
         public async Task IdentityStore_UsesExternalScopedRegistrarAndRefreshesStatusAndClaims() {
             // Load a custom store and its API key source from this assembly through the public extension contracts.
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration {
                 Auth = new() {
                     IdentityStore = new() { Handler = typeof(MutableIdentityStoreRegistrar).AssemblyQualifiedName!,
-                        Options = JsonSerializer.SerializeToElement(new { issuer = LocalIssuer, secretHash = Hash(LocalKey) }) },
+                        Options = JsonSerializer.SerializeToElement(new { issuer = LocalIssuer, hash = Hash(LocalKey) }) },
                     Authentication = new() { Schemes = new() { ["local"] = StoredApiScheme() } },
                     Authorization = new() { Policies = new() { ["local"] = new() { Schemes = ["local"] } } }
                 },
@@ -223,7 +251,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"credentials":null}""", ".credentials")]
         [InlineData("""{"credentials":{}}""", ".credentials")]
         [InlineData("""{"credentials":[]}""", ".credentials")]
-        [InlineData("""{"credentials":{"key":{"secretHash":"private-marker"}}}""", ".credentials")]
+        [InlineData("""{"credentials":{"key":{"hash":"private-marker"}}}""", ".credentials")]
         [InlineData("""{"credentialSource":"identityStore"}""", ".credentialSource")]
         public void IdentityStore_RejectsInvalidApiKeyOptionsEvenWhenTheStoreIsRegistered(string options, string field) {
             // Verify that identity store rejects invalid API key options even when the store is registered.
@@ -238,6 +266,19 @@ namespace DProjects.XShell.Test {
             }));
             Assert.Contains("auth.authentication.schemes.local.options" + field, error.Message);
             Assert.DoesNotContain("private-marker", error.Message);
+        }
+        [Fact]
+        public void ApiKeyAuthentication_RejectsDuplicateInlineVerifiers() {
+            // Ensure different inline credential IDs cannot enroll the same verifier.
+            var builder = CreateBuilder();
+            var hash = Hash(LocalKey);
+            var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration {
+                Auth = new() { Authentication = new() { Schemes = new() {
+                    ["inline"] = Scheme<ApiKeyAuthentication>(new { credentials = new { first = new { hash }, second = new { hash } } })
+                } } }
+            }));
+            Assert.Contains("distinct lowercase hexadecimal SHA-256 verifiers", error.Message);
+            Assert.DoesNotContain(hash, error.Message);
         }
         [Theory]
         [InlineData(null, "IIdentityStore")]
@@ -263,7 +304,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"issuer":"issuer","identities":{"member":{"enabled":true,"claims":[{"type":"ISS","value":"private-marker"}]}}}""", ".identities")]
         [InlineData("""{"issuer":"issuer","identities":{"member":{"enabled":true,"claims":[{"type":"sub","value":"private-marker"}]}}}""", ".identities")]
         [InlineData("""{"issuer":"issuer","identities":{"member":{"enabled":true,"claims":[{"type":"http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier","value":"private-marker"}]}}}""", ".identities")]
-        [InlineData("""{"issuer":"issuer","identities":{"member":{"enabled":true,"credentials":{"apiKeys":[{"id":"key","scheme":"local","secretHash":"private-marker"}]}}}}""", ".apiKeys")]
+        [InlineData("""{"issuer":"issuer","identities":{"member":{"enabled":true,"credentials":{"apiKeys":[{"id":"key","scheme":"local","hash":"private-marker"}]}}}}""", ".apiKeys")]
         [InlineData("""{"issuer":"issuer","identities":{"member":{"enabled":true,"credentials":{"apiKeys":[null]}}}}""", ".apiKeys")]
         public void IdentityStore_RejectsMalformedConfiguration(string options, string field) {
             // Verify that identity store rejects malformed configuration.
@@ -290,15 +331,15 @@ namespace DProjects.XShell.Test {
         }
         [Theory]
         [InlineData("key", "local", RotatedKey, "distinct credential IDs")]
-        [InlineData("rotated", "local", LocalKey, "distinct Base64 SHA-256 verifiers")]
-        [InlineData("rotated", "other", LocalKey, "distinct Base64 SHA-256 verifiers")]
+        [InlineData("rotated", "local", LocalKey, "distinct lowercase hexadecimal SHA-256 verifiers")]
+        [InlineData("rotated", "other", LocalKey, "distinct lowercase hexadecimal SHA-256 verifiers")]
         public void IdentityStore_RejectsDuplicateEnrollments(string id, string scheme, string key, string expected) {
             // Verify that identity store rejects duplicate enrollments.
             var builder = CreateBuilder();
             var error = Assert.Throws<ServerConfigurationException>(() => builder.AddXShell(new ServerConfiguration { Auth = new() {
                 IdentityStore = JsonStore(new { issuer = LocalIssuer, identities = new {
-                    first = new { enabled = true, credentials = new { apiKeys = new[] { new { id = "key", scheme = "local", secretHash = Hash(LocalKey) } } } },
-                    second = new { enabled = true, credentials = new { apiKeys = new[] { new { id, scheme, secretHash = Hash(key) } } } }
+                    first = new { enabled = true, credentials = new { apiKeys = new[] { new { id = "key", scheme = "local", hash = Hash(LocalKey) } } } },
+                    second = new { enabled = true, credentials = new { apiKeys = new[] { new { id, scheme, hash = Hash(key) } } } }
                 } })
             } }));
             Assert.Contains(expected, error.Message);
@@ -313,7 +354,7 @@ namespace DProjects.XShell.Test {
             var builder = CreateBuilder();
             builder.AddXShell(new ServerConfiguration { Auth = new() {
                 IdentityStore = JsonStore(new { issuer = LocalIssuer, identities = new {
-                    member = new { enabled = true, credentials = new { apiKeys = new[] { new { id = "key", scheme = reference, secretHash = Hash(LocalKey) } } } }
+                    member = new { enabled = true, credentials = new { apiKeys = new[] { new { id = "key", scheme = reference, hash = Hash(LocalKey) } } } }
                 } }),
                 Authentication = new() { Schemes = new() { ["local"] = StoredApiScheme(), ["inline"] = ApiScheme(), ["jwt"] = JwtScheme() } }
             } });

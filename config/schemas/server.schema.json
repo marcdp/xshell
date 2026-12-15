@@ -329,11 +329,11 @@
                             "items": {
                                 "type": "object",
                                 "additionalProperties": false,
-                                "required": ["id", "scheme", "secretHash"],
+                                "required": ["id", "scheme", "hash"],
                                 "properties": {
                                     "id": { "$ref": "#/$defs/name" },
                                     "scheme": { "$ref": "#/$defs/name" },
-                                    "secretHash": { "$ref": "#/$defs/apiKeyVerifier" }
+                                    "hash": { "$ref": "#/$defs/apiKeyVerifier" }
                                 }
                             }
                         }
@@ -382,9 +382,9 @@
                     "additionalProperties": {
                         "type": "object",
                         "additionalProperties": false,
-                        "required": ["secretHash"],
+                        "required": ["hash"],
                         "properties": {
-                            "secretHash": { "$ref": "#/$defs/apiKeyVerifier" },
+                            "hash": { "$ref": "#/$defs/apiKeyVerifier" },
                             "claims": { "$ref": "#/$defs/claims" }
                         }
                     }
@@ -392,8 +392,9 @@
             }
         },
         "apiKeyVerifier": {
-            "$ref": "#/$defs/nonempty",
-            "description": "Canonical standard Base64 of the SHA-256 digest of the API key.",
+            "type": "string",
+            "pattern": "^(?:[0-9a-f]{64}|\\$\\{env:[A-Za-z_][A-Za-z0-9_]*\\})$(?![\\s\\S])",
+            "description": "The complete SHA-256 digest of the API key as 64 lowercase hexadecimal characters, or an environment reference that resolves to such a digest.",
             "writeOnly": true
         },
         "httpBasic": {
