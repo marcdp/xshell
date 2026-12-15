@@ -123,13 +123,19 @@ application-wide registry shared by all profiles at the mount.
 | Identities | `xshell-identities` | `xshell-identities@work` | `/admin:xshell-identities` | `/admin:xshell-identities@work` |
 | Vault | `xshell-vault` | `xshell-vault@work` | `/admin:xshell-vault` | `/admin:xshell-vault@work` |
 | Logs | `xshell-logs` | `xshell-logs@work` | `/admin:xshell-logs` | `/admin:xshell-logs@work` |
-| Historical Identity keys (removal only) | `xshell-x-identity` | `xshell-x-identity@work` | `/admin:xshell-x-identity` | `/admin:xshell-x-identity@work` |
+| Historical Identity keys | `xshell-x-identity` | `xshell-x-identity@work` | `/admin:xshell-x-identity` | `/admin:xshell-x-identity@work` |
 | OPFS directory | `xshell-opfs` | `xshell-opfs@work` | `%2Fadmin:xshell-opfs` | `%2Fadmin:xshell-opfs@work` |
 
 Only the pathname of a full application URL participates in the name. Origins, query strings, and fragments are ignored.
 Mount paths retain their slashes and hyphens, so `/apps/demo` and `/apps-demo` remain distinct. The path escapes percent signs as `%25`,
 colons as `%3A`, and at signs as `%40`. This keeps `/a@b/` (prefix `/a%40b`) distinct from `/a%40b/` (prefix `/a%2540b`).
 Service identifiers must be nonblank and may not contain `/`, `:`, or `@`.
+
+Every Profile-scoped IndexedDB database created by an XShell service or module must use `indexedDBName(service, basePath, profileId)`.
+It supplies the canonical application namespace and appends the exact `@<profile-id>` suffix for named Profiles. Default omits the suffix.
+Profiles discovers databases from the browser catalog by name, including databases left by uninstalled modules. The unsuffixed Profiles registry
+is shared within its application mount. Service Worker state is also shared. At the root mount, names that overlap the Service Worker's
+database namespace are reserved for that infrastructure and excluded from Default ownership.
 
 OPFS uses one directory immediately below the origin's root. Its name follows `[application-path:]xshell-opfs[@{profile-id}]`.
 The mount uses the same normalization and namespace escaping as IndexedDB, but also escapes separators and unsafe filename characters
@@ -141,9 +147,10 @@ scanned for migration, or removed, and are no longer visible through the normal 
 
 Supported databases remain accessible in place. See [Identity storage](70-identity.md#storage-and-privacy) and
 [Vault storage](100-vault.md#vault-storage) for their independent schema policies.
-Historical custom log databases are not renamed, merged, or deleted on update.
-Private registry metadata identifies previously registered non-default stores by their exact `:logs:` names for estimates, diagnostics, and
-explicit removal. A formerly shared Default custom store, or any unregistered store, is not owned by a profile. No new custom names are registered.
+Historical custom log databases are not renamed, merged, or deleted on update. A canonical name such as `:logs:/admin:xshell-logs:custom@work`
+identifies an owned named-Profile store by the exact historical application namespace, escaped resource name, and Profile suffix.
+Discovery works without historical `logNames` metadata. The registry continues to accept that metadata for compatibility. Raw historical
+Default custom log names are unclassified.
 See [Persistent logging](150-logging.md) for logging and how to inspect historical records.
 
 | Resource | Scope |
@@ -182,9 +189,8 @@ Empty or missing owned databases and OPFS directories contribute zero.
 A **partial** result displays the bytes that could be measured. **Unavailable** means the incomplete scan had no measurable bytes, such
 as when the browser could not enumerate databases. Estimates stay on the Page.
 
-The estimate includes the profile's standard Preferences, Identities, Vault, and persistent log databases plus any historical custom log databases previously
-registered to it. Profiles uses the same exact names as removal. Default's raw custom log databases can be shared and are
-excluded. The estimate also excludes the profile registry, historical Identity and other obsolete databases, Web Storage including
+The estimate includes all existing Profile-owned databases, including canonical historical Identity and named-Profile custom log databases.
+Profiles applies the same ownership rule during removal. The estimate excludes shared databases, raw historical Default custom logs, Web Storage including
 module selections, other apps and profiles, packages, Service Worker and Cache Storage data, unrelated and external files, and browser-managed
 credentials. Vault is measured from its stored encrypted records and can remain locked.
 
@@ -207,8 +213,8 @@ consumption, or space recovered by deleting a profile.
 ## Storage diagnostics
 
 **Preferences → Storage** inventories the whole origin. Each profile of the current application mount has its own list under its label and
-immutable ID, with the active profile first. A profile pending removal is marked **Removal incomplete**. The Page attributes IndexedDB
-databases and OPFS root directories using exact names, including registered historical logs. Optional module selections are grouped by their
+immutable ID, with the active profile first. A profile pending removal is marked **Removal incomplete**. The Page applies the same IndexedDB
+ownership rule as estimation and removal and attributes OPFS root directories by exact name. Optional module selections are grouped by their
 mount, root module ID, and profile ID. Each profile's logical subtotal reuses its measured rows, including module selections. A subtotal
 is marked partial if sizes are missing or an owned resource catalog could not be fully read.
 
@@ -247,8 +253,9 @@ fails if any such document still holds admission. Close the other tabs using the
 a history entry that still holds a lock. Removal also requires the capabilities used by
 [cooperative IndexedDB maintenance](../60-adr/0009-cooperative-indexeddb-maintenance.md).
 
-After explicit confirmation, removal takes exclusive profile admission and marks the record as deleting before requesting database
-maintenance. It queues the exclusive Vault database lock first. The current Vault worker closes request admission, cancels and drains its
+After explicit confirmation, removal takes exclusive Profile admission, marks the record as deleting, and enumerates its databases before requesting
+storage maintenance. The shared storage coordinator still derives the Vault and Identity barriers from the application mount and Profile ID,
+including when their databases are absent. It queues the exclusive Vault database lock first. The current Vault worker closes request admission, cancels and drains its
 work, and releases its generation lock. Maintenance then holds the Vault restart barrier, takes exclusive Identity generation admission
 (`xshell:identity-generation:<identity database name>`), exclusive Identity lifecycle admission
 (`xshell:identity-lifecycle:<identity database name>`), the exclusive Identity database lock, and finally the remaining
@@ -256,9 +263,8 @@ database locks in stable name order. Pending Connection work is cancelled, inclu
 The worker can hold Identity database admission until a usage write commits or aborts. Maintenance drains the worker before taking any
 Identity lock. Preparation failure preserves the Profile's stores for retry. See
 [Cooperative IndexedDB Maintenance](../60-adr/0009-cooperative-indexeddb-maintenance.md#identity-generation-and-maintenance-order).
-Only the exact names owned by the profile are deleted: Preferences, Identities, Vault, logs (including previously registered custom log
-stores), and the historical `x-identity` key database if present. Startup, profile creation, and profile switching do not open, create, or delete
-that legacy database. Core also recursively removes the exact owned OPFS directory, even without the optional Filesystems module.
+Removal deletes the discovered databases at their exact names, including matching historical stores. Startup, Profile creation, and switching do
+not inspect or create these historical databases. Core also recursively removes the exact owned OPFS directory, even without the optional Filesystems module.
 A missing directory is a successful no-op. Unavailable or inaccessible OPFS keeps removal incomplete. Shared data, other profiles'
 storage, unrelated origin files, browser credentials, and the registry itself are not deleted.
 Cleanup also removes all committed and pending module selections owned by the profile at this mount, across all root module IDs.
@@ -268,7 +274,8 @@ or recreated after removal.
 A blocked IndexedDB deletion cannot be canceled. XShell reports that it is pending and retains both admission barriers while
 the native requests are unresolved. New Vault generations cannot reopen the stores during maintenance.
 Startup checks the durable Profile record under its generation lock before opening the Vault database. Close DevTools or tabs that hold the affected databases open. If cleanup is interrupted or
-partially fails, **Incomplete removals** offers a retry; the profile stays unavailable. Completed removals retain only a private
+partially fails, **Incomplete removals** offers a retry and the Profile stays unavailable. Removal re-enumerates databases under the same locks
+and retires the Profile only after a successful catalog read confirms that no owned databases remain. Completed removals retain only a private
 retirement marker; this implementation never reuses a removed ID, including after reload or interrupted cleanup.
 Participating documents hold shared admission while their provider can access its files, so exclusive removal cannot race with their
 operations. Cooperative locks do not control arbitrary same-origin code or older runtimes; those clients can access or recreate

@@ -16,14 +16,23 @@ export function requireIdentityMaintenance(admission, database) {
 
 export function maintainIdentityStorage(basePath, profileId, signal, operation, prepareFailed) {
     // Derive both barriers from one admitted scope before issuing a permit for the registry write.
-    const vault = indexedDBName("vault", basePath, profileId);
-    const identities = indexedDBName("identities", basePath, profileId);
+    const barriers = profileStorageBarriers(basePath, profileId);
     return maintainStorage([], signal, async () => {
         const admission = {};
-        identityMaintenance.set(admission, identities);
+        identityMaintenance.set(admission, barriers.identities);
         try { return await operation(admission); }
         finally { identityMaintenance.delete(admission); }
-    }, prepareFailed, {vault, identities});
+    }, prepareFailed, barriers);
+}
+
+export function maintainProfileStorage(basePath, profileId, names, operation, prepareFailed) {
+    // Keep generation barriers even when the catalog does not yet contain their databases.
+    return maintainStorage(names, undefined, operation, prepareFailed, profileStorageBarriers(basePath, profileId));
+}
+
+function profileStorageBarriers(basePath, profileId) {
+    // Preserve the established Vault worker and Identity lifecycle protocols during Profile maintenance.
+    return {vault:indexedDBName("vault", basePath, profileId), identities:indexedDBName("identities", basePath, profileId)};
 }
 
 export function storageMaintenanceAvailable() {

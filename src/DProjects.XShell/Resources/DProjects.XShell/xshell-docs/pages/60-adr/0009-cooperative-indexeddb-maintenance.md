@@ -36,8 +36,9 @@ Identity replacement takes these locks in order, deriving all names from the ori
 5. Exclusive `xshell:identity-lifecycle:<identity database name>`, for short owner lifecycle operations.
 6. Exclusive physical Identity database name, through the authorized replacement transaction.
 
-Vault reset stops at the Vault barrier. Profile removal instead starts with exclusive Profile admission, marks the Profile deleting, takes
-the Vault and Identity barriers in the same order, and takes the remaining physical database locks in stable name order. Acquiring
+Vault reset stops at the Vault barrier. Profile removal starts with exclusive Profile admission, marks the Profile deleting, and discovers
+owned databases from the catalog. The shared storage coordinator derives the Vault and Identity barriers from the admitted Profile even
+when their databases are absent. It takes those barriers in the same order, then locks the remaining discovered databases in stable name order. Acquiring
 Vault first allows worker shutdown to cancel and drain ownership, usage, and protected network work without a circular wait. Document
 invalidation aborts protected callers without waiting for interactive UI. Existing non-default Profile lifetime admission is unchanged.
 

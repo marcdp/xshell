@@ -10,7 +10,7 @@ import contract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshe
 import vaultContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/vault.json" with {type:"json"};
 import contractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with {type:"json"};
 import serviceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/service.schema.json" with {type:"json"};
-import {profileDatabaseNames} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/profiles/storage.js";
+import {profileDatabaseOwner} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
 import {parseConnectionReference} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/connection.js";
 
 const id = "918983c6-40ea-4cfd-a6a2-78f915d6191c";
@@ -176,12 +176,12 @@ test("invalid metadata and preconditions reject before any persistence admission
     } finally { identities.dispose(); }
 });
 
-test("the standard Profile inventory identifies the Identity database at the exact mount", () => {
-    assert.ok(profileDatabaseNames("/", {id:"default"}).includes("xshell-identities"));
-    assert.ok(profileDatabaseNames("/", {id:"work"}).includes("xshell-identities@work"));
-    assert.ok(profileDatabaseNames("/apps/demo/", {id:"default"}).includes("/apps/demo:xshell-identities"));
-    assert.ok(profileDatabaseNames("/apps/demo/", {id:"work"}).includes("/apps/demo:xshell-identities@work"));
-    assert.ok(profileDatabaseNames("/apps/a:b@c/", {id:"work"}).includes("/apps/a%3Ab%40c:xshell-identities@work"));
+test("Profile ownership identifies the Identity database at the exact mount", () => {
+    assert.equal(profileDatabaseOwner("xshell-identities", "/"), "default");
+    assert.equal(profileDatabaseOwner("xshell-identities@work", "/"), "work");
+    assert.equal(profileDatabaseOwner("/apps/demo:xshell-identities", "/apps/demo/"), "default");
+    assert.equal(profileDatabaseOwner("/apps/demo:xshell-identities@work", "/apps/demo/"), "work");
+    assert.equal(profileDatabaseOwner("/apps/a%3Ab%40c:xshell-identities@work", "/apps/a:b@c/"), "work");
 });
 
 test("Identity admission fails closed without coordination and never resolves Vault", async () => {

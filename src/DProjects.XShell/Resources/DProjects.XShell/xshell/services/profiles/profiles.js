@@ -1,9 +1,9 @@
 import {checkProfileId, DEFAULT_PROFILE} from "./id.js";
 import {validProfileColor} from "./color.js";
-import {indexedDBName, lastActiveProfileKey, opfsDirectoryName, tabProfileKey} from "../../utils/storage-names.js";
-import {profileDatabaseNames} from "./storage.js";
-import {deleteDatabase, maintainStorage, storageMaintenanceAvailable} from "../../utils/storage-maintenance.js";
-import {estimateIndexedDBSize, estimateOpfsSize} from "../../utils/storage-estimation.js";
+import {lastActiveProfileKey, opfsDirectoryName, tabProfileKey} from "../../utils/storage-names.js";
+import {listProfileDatabases} from "../../utils/storage-discovery.js";
+import {deleteDatabase, maintainProfileStorage, storageMaintenanceAvailable} from "../../utils/storage-maintenance.js";
+import {estimateProfileIndexedDBSize, estimateOpfsSize} from "../../utils/storage-estimation.js";
 import {removeProfileModuleSelections} from "../../utils/module.js";
 import {checkProfileCoordination, initializeProfile, requireUsableProfile, withProfileLock, writeTabProfile} from "./startup.js";
 import ProfilesRegistry, {newProfileRecord, profileDefinition} from "./registry.js";
@@ -112,10 +112,8 @@ export default class Profiles {
         // Check membership around the read so an estimate cannot outlive profile removal.
         checkProfileId(id);
         signal?.throwIfAborted();
-        const record = requireUsableProfile(await this.#registry.get(id, {existingOnly:true}));
-        const databases = await estimateIndexedDBSize(profileDatabaseNames(this.#basePath, record), {
-            signal, identityDatabase:indexedDBName("identities", this.#basePath, id)
-        });
+        requireUsableProfile(await this.#registry.get(id, {existingOnly:true}));
+        const databases = await estimateProfileIndexedDBSize(this.#basePath, id, {signal});
         const opfs = await estimateOpfsSize(this.#basePath, id, {signal});
         requireUsableProfile(await this.#registry.get(id, {existingOnly:true}));
         signal?.throwIfAborted();
@@ -187,17 +185,20 @@ export default class Profiles {
         if (!storageMaintenanceAvailable() || typeof globalThis.indexedDB?.deleteDatabase !== "function") throw new Error(coordinationError);
         const outcome = Promise.withResolvers();
         void withProfileLock(this.#basePath, id, "exclusive", async () => {
-            const record = await this.#registry.edit(id, (value, store) => {
+            await this.#registry.edit(id, (value, store) => {
                 if (!value || value.status === "retired") throw new Error("Profile does not exist.");
                 if (!value.status) store.put({...value, status:"deleting"});
-                return value;
             });
             this.#notify();
-            // Reconstruct exact owned names, including custom log stores used under a previous configuration.
-            const names = profileDatabaseNames(this.#basePath, record);
-            // Include the retired Identity key database only in explicit profile removal and retries.
-            names.push(indexedDBName("x-identity", this.#basePath, id));
-            await maintainStorage(names, undefined, async () => {
+            // Catalog failures leave the Profile unavailable so cleanup can be retried.
+            const discover = async () => {
+                try { return await listProfileDatabases(this.#basePath, id); }
+                catch (cause) {
+                    throw new Error("Could not enumerate the profile's databases. Allow access to IndexedDB and retry removal.", {cause});
+                }
+            };
+            const names = await discover();
+            await maintainProfileStorage(this.#basePath, id, names, async () => {
                 try { removeProfileModuleSelections(this.#basePath, id); }
                 catch (cause) {
                     throw new Error("Could not remove the profile's module selections. Allow Local Storage and retry removal.", {cause});
@@ -206,7 +207,7 @@ export default class Profiles {
                     new Error("Profile removal is still pending. Close tabs or tools holding its databases open, then check Incomplete removals."),
                     {code:"profile-removal-pending"}
                 ));
-                const outcomes = await Promise.allSettled([...new Set(names)].map(name => deleteDatabase(name, blocked)));
+                const outcomes = await Promise.allSettled(names.map(name => deleteDatabase(name, blocked)));
                 if (outcomes.some(item => item.status === "rejected")) {
                     throw new Error("Profile storage cleanup was incomplete. Close other tabs or tools and retry removal.");
                 }
@@ -215,12 +216,11 @@ export default class Profiles {
                 catch (cause) {
                     throw new Error("Profile OPFS cleanup was incomplete. Allow access to origin-private storage and retry removal.", {cause});
                 }
-                // Keep a minimal retirement marker; never admit stale clients or reattach an ID to unresolved prior storage.
+                // Check for stores created or missed during cleanup while still holding admission and maintenance locks.
+                if ((await discover()).length) throw new Error("Profile storage cleanup was incomplete. Close other tabs or tools and retry removal.");
                 await this.#registry.edit(id, (_, store) => store.put({id, status:"retired"}));
                 this.#notify();
-            }, () => new Error("Could not prepare profile storage for removal. Close other tabs and retry removal."), {
-                vault:indexedDBName("vault", this.#basePath, id), identities:indexedDBName("identities", this.#basePath, id)
-            });
+            }, () => new Error("Could not prepare profile storage for removal. Close other tabs and retry removal."));
         }).then(outcome.resolve, outcome.reject);
         return outcome.promise;
     }

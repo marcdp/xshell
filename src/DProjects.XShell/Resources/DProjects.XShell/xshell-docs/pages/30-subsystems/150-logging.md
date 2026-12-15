@@ -68,7 +68,8 @@ The application version and log category do not participate in the database name
 
 Remove any former `databaseName` overrides from the built-in IndexedDB providers. XShell does not rename, copy, or merge those databases.
 Their records remain at their original names and can be inspected in the browser's IndexedDB storage panel, not the Logs Page.
-Previously registered non-default custom stores still follow [explicit profile removal](170-profiles.md#removing-a-profile).
+Historical custom stores with a canonical named-Profile database name are included in [explicit Profile removal](170-profiles.md#removing-a-profile),
+including stores without historical registry metadata.
 
 The version 1 database has a `logs` object store with an auto-incrementing `id` and non-unique `timestamp` and `level` indexes. Each record
 contains `{id, timestamp, level, category, args}`. The timestamp is epoch milliseconds captured when the logger receives the call. The reader

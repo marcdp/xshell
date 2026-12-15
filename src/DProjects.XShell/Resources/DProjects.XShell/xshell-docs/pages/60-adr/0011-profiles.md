@@ -28,7 +28,8 @@ remove its trailing slash, and escape percent signs, colons, and at signs. Omit 
 for Default. Service identifiers exclude `/`, `:`, and `@`. At `/admin/`, the mount-scoped registry is `/admin:xshell-profiles`.
 Selection keys have no profile suffix: `/admin:xshell-profile` is per tab and `/admin:xshell-profile-last-active` is shared at the mount.
 
-Keep physical names in `xshell/utils/storage-names.js`, shared by bootstrap and the runtime and based on the URL utility's mount normalization.
+Keep physical names in `xshell/utils/storage-names.js`, based on the URL utility's mount normalization. Bootstrap retains the same naming rules.
+Every Profile-scoped IndexedDB database uses `indexedDBName()` so that Profiles can discover owned storage without a service inventory.
 Use one standard log database per mount and profile. Vault uses its profile-aware database name as the SharedWorker and generation
 lock name. A versioned handshake validates this identity. The Identities Service owns a separate database for the same admitted Profile,
 with its own generation. Vault reset preserves it. See [ADR-0013](0013-first-class-identities-and-vault-ownership.md).
@@ -39,10 +40,10 @@ unrelated origin files and browser permissions are outside profile ownership. On
 as defined in [ADR-0008](0008-user-installed-modules.md).
 
 For non-default profiles, hold shared document admission (including documents in the back-forward cache) and require exclusive admission
-for removal. Build cleanup on [ADR-0009](0009-cooperative-indexeddb-maintenance.md) and exact, explicitly owned names.
-Retain existing custom log ownership metadata only to estimate and explicitly remove historically registered non-default stores.
-Do not register custom names, migrate old stores, or infer ownership. Remove only precisely matched module selections and the exact
-OPFS directory owned by that mount and profile. Retain a deletion marker through partial or blocked cleanup and a minimal retirement marker after success.
+for removal. Build cleanup on [ADR-0009](0009-cooperative-indexeddb-maintenance.md) and discover owned database names from the browser catalog.
+Match the exact canonical mount and Profile suffix, including historical named-Profile logs. Retain support for existing custom log metadata
+in registry records. Cleanup also removes precisely matched module selections and the exact OPFS directory. Retain a deletion marker through
+partial or blocked cleanup and write the minimal retirement marker only after a successful catalog read verifies that no owned databases remain.
 This conservatively prevents reuse across interrupted operations and
 stale clients without adding per-incarnation database generations.
 

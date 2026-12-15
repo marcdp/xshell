@@ -4,8 +4,9 @@ import test from "node:test";
 
 import {checkProfileId, validProfileId} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/profiles/id.js";
 import {
-    historicalProfileLogName, indexedDBName, lastActiveProfileKey, tabProfileKey, profileLifecycleName
+    historicalProfileLogName, indexedDBName, lastActiveProfileKey, tabProfileKey, profileLifecycleName, profileDatabaseOwner
 } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-names.js";
+import {listProfileDatabases} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-discovery.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import detail from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/profiles-detail.js";
 import selector from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/profile-selector.js";
@@ -301,6 +302,59 @@ test("profile storage identities separate services, slugs, mounts, and historica
             }
         }
     }
+});
+
+test("database ownership follows the exact mount, Profile suffix and legacy log encoding", () => {
+    // Cover canonical service names, root and mounted Profile identities, and ambiguous origin names.
+    const mounted = "/apps/a:b@c/%40/";
+    const historical = historicalProfileLogName(mounted, "work", "custom:@%\u0000\uD800/😀");
+    for (const [name, path, owner] of [
+        ["xshell-custom", "", "default"], ["xshell-custom@work", "/", "work"],
+        ["/apps/demo:xshell-uninstalled@work", "https://example.test/apps/demo/?a#b", "work"],
+        ["/apps/demo:xshell-x-identity", "/apps/demo", "default"],
+        ["/apps/demo:xshell-custom@workshop", "/apps/demo", "workshop"],
+        ["/apps/demo:xshell-custom@work", "/apps-demo", null],
+        ["/apps/demo:xshell-custom@work", "/apps/demo-child", null],
+        ["/apps/a%3Ab%40c/%2540:xshell-custom@work", mounted, "work"],
+        ["/apps/a%3Ab%40c/%2540:xshell-custom@work", "/apps/a%3Ab%40c/%40/", null],
+        [historical, mounted, "work"], [historical, "/apps", null],
+        [":logs:xshell-logs:custom@work", "/", "work"], [":logs:xshell-logs:custom", "/", null],
+        [":logs:xshell-logs:raw%40@work", "", "work"], [":logs:xshell-logs:raw%41@work", "", null],
+        [":logs:xshell-logs:raw%4a@work", "", null], [":logs:xshell-logs:raw@@work", "", null],
+        ["unrelated@work", "", null], ["xshell-foreign/name@work", "", null],
+        ["xshell-custom@other@work", "", null], ["xshell-custom@default", "", null],
+        ["xshell-custom@Work", "", null], ["xshell-custom@work\n", "", null], ["xshell-@work", "", null],
+        ["xshell-profiles", "", null], ["/admin:xshell-profiles", "/admin", null],
+        ["xshell-sw", "", null], ["xshell-team%2Dadmin-xshell-sw", "", null],
+        ["/admin:xshell-sw", "/admin", "default"], ["xshell-sw@work", "", "work"]
+    ]) assert.equal(profileDatabaseOwner(name, path), owner, name);
+});
+
+test("Profile discovery uses the catalog only and propagates incomplete enumeration and cancellation", async t => {
+    // Supply duplicate, unrelated and malformed catalog entries without an open method.
+    const factory = {};
+    const previous = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+    Object.defineProperty(globalThis, "indexedDB", {configurable:true, value:factory});
+    t.after(() => previous ? Object.defineProperty(globalThis, "indexedDB", previous) : delete globalThis.indexedDB);
+    await assert.rejects(listProfileDatabases("/admin", "work"), /enumeration is unavailable/);
+    factory.databases = async () => ["z", "a", "z"].map(service => ({name:indexedDBName(service, "/admin", "work")}))
+        .concat([{name:"/admin:xshell-a@workshop"}, {name:"/admin:xshell-profiles"}, {name:"unrelated@work"}]);
+    assert.deepEqual(await listProfileDatabases("/admin", "work"), ["/admin:xshell-a@work", "/admin:xshell-z@work"]);
+    factory.databases = async () => [{}];
+    await assert.rejects(listProfileDatabases("/admin", "work"), /did not report every name/);
+    const inaccessible = new Error("catalog inaccessible");
+    factory.databases = async () => { throw inaccessible; };
+    await assert.rejects(listProfileDatabases("/admin", "work"), error => error === inaccessible);
+
+    // Cancel a pending native enumeration and allow its late failure to settle independently.
+    const pending = Promise.withResolvers(), started = Promise.withResolvers(), controller = new AbortController();
+    factory.databases = () => { started.resolve(); return pending.promise; };
+    const discovery = listProfileDatabases("/admin", "work", {signal:controller.signal});
+    await started.promise;
+    controller.abort();
+    await assert.rejects(discovery, error => error === controller.signal.reason);
+    pending.reject(inaccessible);
+    await assert.rejects(listProfileDatabases("/admin", "work", {signal:controller.signal}), error => error === controller.signal.reason);
 });
 
 test("profile editor loads and submits icons while preserving the original profile ID", async () => {

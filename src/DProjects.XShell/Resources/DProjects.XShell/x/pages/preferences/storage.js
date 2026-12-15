@@ -132,27 +132,29 @@ export default {
 
                 // Read the origin catalog once and use its registry entry to resolve exact ownership.
                 const registryName = names.indexedDBName("profiles", basePath);
-                const databases = await storage.listIndexedDBDatabases().catch(() => null);
+                const databases = await storage.listIndexedDBDatabases({signal}).catch(() => null);
                 signal.throwIfAborted();
-                const registry = databases?.some(({name}) => name === registryName)
+                const registry = databases?.some(database => database?.name === registryName)
                     ? await ownership.inspectProfileRegistry(basePath, {signal}) : null;
-                if (!registry?.complete) state.error = "The Profiles registry could not be fully read. Some resources may be unclassified.";
+                if (!databases || databases.some(database => typeof database?.name !== "string")) {
+                    state.error = "The IndexedDB inventory could not be fully read.";
+                } else if (!registry?.complete) state.error = "The Profiles registry could not be fully read. Some resources may be unclassified.";
                 const active = profiles.current;
                 const known = new Map((registry?.profiles ?? []).map(profile => [profile.id, profile]));
-                if (!known.has(active.id)) known.set(active.id, {...active, databases:ownership.profileDatabaseNames(basePath, active)});
+                if (!known.has(active.id)) known.set(active.id, active);
                 const ordered = [...known.values()].sort((a, b) => Number(b.id === active.id) - Number(a.id === active.id) ||
                     Number(!!a.deleting) - Number(!!b.deleting) || (a.id < b.id ? -1 : 1));
-                const databaseOwners = new Map(), directoryOwners = new Map(), identityDatabases = new Set();
-                for (const profile of ordered) {
-                    for (const name of profile.databases) databaseOwners.set(name, profile.id);
-                    identityDatabases.add(names.indexedDBName("identities", basePath, profile.id));
-                    directoryOwners.set(names.opfsDirectoryName(basePath, profile.id), profile.id);
-                }
+                const databaseOwner = name => {
+                    const id = names.profileDatabaseOwner(name, basePath);
+                    return known.has(id) ? id : null;
+                };
+                const inspectDatabase = (name, id) => id ? storage.inspectProfileIndexedDB(name, basePath, id, {signal}) : storage.inspectIndexedDB(name, {signal});
+                const directoryOwners = new Map(ordered.map(({id}) => [names.opfsDirectoryName(basePath, id), id]));
 
                 // Bound native work to one IndexedDB and one OPFS traversal at a time.
                 const lastActiveKey = names.lastActiveProfileKey(basePath), tabKey = names.tabProfileKey(basePath);
                 const tasks = await Promise.allSettled([
-                    this.indexedDBs(databases, storage.inspectIndexedDB, databaseOwners, registryName, registry?.measurement, signal, identityDatabases),
+                    this.indexedDBs(databases, inspectDatabase, databaseOwner, registryName, registry?.measurement, signal),
                     this.opfs(storage.inspectOpfsEntry, directoryOwners, signal),
                     this.webStorage("Local Storage", () => window.localStorage, key => {
                         if (key === lastActiveKey) return [application, "Last active profile", "Application mount"];
@@ -197,25 +199,31 @@ export default {
                 state.groups = [...profileGroups, ...sharedGroups];
             },
 
-            async indexedDBs(databases, inspect, owners, registryName, registryMeasurement, signal, identityDatabases) {
+            async indexedDBs(databases, inspect, ownerOf, registryName, registryMeasurement, signal) {
                 // Inspect each enumerated database once, reusing the measured registry.
                 if (!databases) throw new Error("IndexedDB enumeration unavailable");
-                const items = [];
-                for (const {name, version} of databases) {
+                const items = [], seen = new Set();
+                let complete = true;
+                for (const database of databases) {
                     signal.throwIfAborted();
-                    if (name == null) {
+                    const {name, version} = database ?? {};
+                    if (typeof name !== "string") {
                         items.push(row(other, "IndexedDB", "Unnamed database", {note:"Inspection unavailable"}));
+                        complete = false;
                         continue;
                     }
-                    const result = name === registryName ? registryMeasurement : await inspect(name, {signal, coordinated:identityDatabases.has(name)});
-                    const group = name === registryName ? application : owners.get(name) ?? other;
-                    const {bytes, records, stores, complete} = result;
-                    const status = complete ? (records === 0 ? ". Empty" : "") : (bytes === null && !records ? ". Inspection unavailable" : ". Partial");
-                    const note = `Version ${version ?? "?"} · ${complete || stores ? stores : "Unknown number of"} stores · estimated keys and values${status}`;
-                    items.push(row(group, "IndexedDB", name, {bytes, count:complete || records ? records : null, complete, note}));
+                    if (seen.has(name)) continue;
+                    seen.add(name);
+                    const id = ownerOf(name), shared = name === registryName;
+                    const result = shared ? registryMeasurement : await inspect(name, id);
+                    const group = shared ? application : id ?? other;
+                    const {bytes, records, stores, complete:measured} = result;
+                    const status = measured ? (records === 0 ? ". Empty" : "") : (bytes === null && !records ? ". Inspection unavailable" : ". Partial");
+                    const note = `Version ${version ?? "?"} · ${measured || stores ? stores : "Unknown number of"} stores · estimated keys and values${status}`;
+                    items.push(row(group, "IndexedDB", name, {bytes, count:measured || records ? records : null, complete:measured, note}));
                 }
                 if (!items.length) items.push(row(other, "IndexedDB", "Databases", {bytes:0, count:0, note:"No databases reported"}));
-                return {items, complete:databases.every(({name}) => name != null)};
+                return {items, complete};
             },
 
             async opfs(inspect, owners, signal) {

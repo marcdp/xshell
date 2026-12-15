@@ -11,6 +11,7 @@ import {chromiumOnly, withChromiumPage} from "./helpers/chromium.mjs";
 import {managedVaultFixture, withTestIdentityProvider} from "./fixtures/identity-provider.mjs";
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
+const databaseNames = "indexedDB.databases().then(dbs => dbs.map(db => db.name))";
 const fixture = `<!doctype html><script type="module">
     import Identities from "/resources/xshell/services/identities/identities.js";
     import Profiles from "/resources/xshell/services/profiles/profiles.js";
@@ -251,7 +252,6 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.deepEqual(await root.evaluate("fixture.openedLegacy"), []);
         const workLegacy = "/apps/demo:xshell-x-identity@work";
         const legacyNames = [workLegacy, "/apps/demo:xshell-x-identity@development", "/apps-demo:xshell-x-identity@work", "xshell-x-identity@work"];
-        const databaseNames = "indexedDB.databases().then(dbs => dbs.map(db => db.name))";
         assert.ok(!(await root.evaluate(databaseNames)).some(name => name.includes("xshell-x-identity")));
         await root.evaluate(`Promise.all(${JSON.stringify(legacyNames)}.map(name => fixture.request(indexedDB.open(name)).then(db => db.close())))`);
 
@@ -334,12 +334,12 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         const workVault = "/apps/demo:xshell-vault@work";
         const workIdentities = "/apps/demo:xshell-identities@work";
         const owned = ["/apps/demo:xshell-preferences@work", workVault, "/apps/demo:xshell-logs@work", workLegacy, workIdentities,
-            ":logs:/apps/demo:xshell-logs:custom logs@work"];
+            ":logs:/apps/demo:xshell-logs:custom logs@work", ":logs:/apps/demo:xshell-logs:unregistered@work"];
         const unrelated = ["/apps/demo:xshell-vault@development", "xshell-vault@work", "unrelated@work"];
         const preserved = ["/apps/demo:xshell-profiles", "/apps-demo:xshell-profiles", "/apps/demo:xshell-preferences", "/apps/demo:xshell-vault",
             "/apps/demo:xshell-logs", "custom logs", "/apps-demo:xshell-preferences@work", "/apps-demo:xshell-vault@work",
             "/apps/demo:xshell-identities", "/apps-demo:xshell-identities@work",
-            "/apps-demo:xshell-logs@work", ":logs:/apps-demo:xshell-logs:custom logs@work", ":logs:/apps/demo:xshell-logs:unregistered@work",
+            "/apps-demo:xshell-logs@work", ":logs:/apps-demo:xshell-logs:custom logs@work",
             ...legacyNames.slice(1), ...unrelated];
         await root.evaluate(`Promise.all(${JSON.stringify(unrelated)}.map(name =>
             fixture.request(indexedDB.open(name)).then(db => db.close())))`);
@@ -376,6 +376,10 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         await close(sibling);
         await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.storageNames.profileLifecycleName(fixture.config.app.basePath, "work")))');
 
+        // An independent Default tab blocks native deletion without holding Work Profile admission.
+        const blocker = await tab(mount + "&tab=blocker&session-selection=default");
+        await blocker.evaluate(`fixture.request(indexedDB.open(${JSON.stringify(workIdentities)})).then(db => { window.blocker = db; })`);
+
         // Keep a protected request waiting for the Identity database when Profile removal starts.
         await root.evaluate(`(async () => {
             const entered = Promise.withResolvers(), held = Promise.withResolvers();
@@ -391,7 +395,6 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
             lock.name === ${JSON.stringify(workIdentities)} && lock.mode === "shared"))`);
 
         // Native blocked deletion must reject visibly but retain the tombstone and Vault restart barrier until completion.
-        await root.evaluate(`fixture.request(indexedDB.open(${JSON.stringify(workIdentities)})).then(db => { window.blocker = db; })`);
         await root.evaluate('window.removal = fixture.capture(fixture.profiles.remove("work")); true');
         assert.equal(await root.evaluate("retainedResult"), "closed");
         await eventually(root, `navigator.locks.query().then(({pending}) => pending.some(lock =>
@@ -413,7 +416,7 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         await root.evaluate('localStorage.setItem(fixture.lastKey, "work")');
         const late = await tab(mount + "&tab=deleting&session-selection=work");
         assert.equal(await late.evaluate("fixture.activeAtBootstrap"), "default");
-        await root.evaluate("blocker.close()");
+        await blocker.evaluate("blocker.close()");
         await eventually(root, "fixture.profiles.listPendingRemovals().then(ids => !ids.length)");
         assert.equal(await root.evaluate('workHandshake("/apps/demo", "work")'), "hello-error");
         const names = await root.evaluate(databaseNames);
@@ -525,9 +528,10 @@ test("Chromium distinguishes bad selection, registry failure, and interrupted cl
         })()`), /requires Web Locks and BroadcastChannel/);
         assert.notEqual(await root.evaluate('fixture.profiles.get("retry")'), null);
         assert.match(await root.evaluate(`(async () => {
+            await fixture.seedHistoricalLog("xshell-uninstalled@retry", "survives a deletion error");
             const native = indexedDB.deleteDatabase;
             indexedDB.deleteDatabase = function (name) {
-                if (name === fixture.storageNames.indexedDBName("vault", "", "retry")) throw new Error("fixture deletion error");
+                if (name === "xshell-uninstalled@retry") throw new Error("fixture deletion error");
                 return native.call(this, name);
             };
             try { return await fixture.capture(fixture.profiles.remove("retry")); }
@@ -539,6 +543,52 @@ test("Chromium distinguishes bad selection, registry failure, and interrupted cl
         assert.deepEqual(await recovery.evaluate("fixture.profiles.listPendingRemovals()"), ["retry"]);
         await recovery.evaluate('fixture.profiles.remove("retry")');
         assert.deepEqual(await recovery.evaluate("fixture.profiles.listPendingRemovals()"), []);
+    });
+});
+
+test("Chromium retries Profile removal when catalog verification fails or finds a late database", chromiumOnly, async () => {
+    await withFixture(async ({root, open}) => {
+        await open(root);
+        const result = await root.evaluate(`(async () => {
+            const {profiles, capture, seedHistoricalLog} = fixture;
+            const native = indexedDB.databases;
+            const owned = "xshell-uninstalled@retry", late = "xshell-late@retry", unrelated = "unrelated@retry";
+            const names = async () => (await native.call(indexedDB)).map(({name}) => name).sort();
+            await profiles.create({id:"retry", label:"Retry"});
+            await seedHistoricalLog(owned, "owned");
+            await seedHistoricalLog(unrelated, "unrelated");
+            const results = [];
+            try {
+                indexedDB.databases = undefined;
+                results.push(await profiles.estimateStorage("retry"), await capture(profiles.remove("retry")),
+                    await profiles.listPendingRemovals(), await names());
+
+                let enumerations = 0;
+                indexedDB.databases = async () => {
+                    if (++enumerations === 2) throw new DOMException("fixture enumeration denied", "SecurityError");
+                    return native.call(indexedDB);
+                };
+                results.push(await capture(profiles.remove("retry")), await profiles.listPendingRemovals(), await names());
+
+                enumerations = 0;
+                indexedDB.databases = async () => {
+                    if (++enumerations === 2) await seedHistoricalLog(late, "late");
+                    return native.call(indexedDB);
+                };
+                results.push(await capture(profiles.remove("retry")), await profiles.listPendingRemovals(), await names());
+            } finally { indexedDB.databases = native; }
+            await profiles.remove("retry");
+            results.push(await profiles.listPendingRemovals(), await names());
+            return results;
+        })()`);
+        const shared = ["unrelated@retry", "xshell-profiles"];
+        assert.deepEqual(result[0], {bytes:null, complete:false});
+        assert.match(result[1], /could not enumerate/i);
+        assert.deepEqual(result.slice(2, 4), [["retry"], [...shared, "xshell-uninstalled@retry"]]);
+        assert.match(result[4], /could not enumerate/i);
+        assert.deepEqual(result.slice(5, 7), [["retry"], shared]);
+        assert.match(result[7], /cleanup was incomplete/i);
+        assert.deepEqual(result.slice(8), [["retry"], ["unrelated@retry", "xshell-late@retry", "xshell-profiles"], [], shared]);
     });
 });
 
@@ -1378,7 +1428,7 @@ test("Chromium retries incomplete OPFS removal in Core without the filesystem mo
     });
 });
 
-test("Chromium estimates exact profile-owned Preferences, locked Vault, log databases and OPFS files", chromiumOnly, async () => {
+test("Chromium discovers, estimates and removes exact Profile storage including uninstalled modules", chromiumOnly, async () => {
     await withFixture(async ({root, open, tab, close}) => {
         await open(root, "?mount=/sizes");
         const estimate = (page, id) => page.evaluate(`fixture.profiles.estimateStorage("${id}")`);
@@ -1410,12 +1460,19 @@ test("Chromium estimates exact profile-owned Preferences, locked Vault, log data
         await eventually(work, 'fixture.reader.query().then(result => result.items[0]?.args[0] === "standard Work log")');
         const workLogs = await estimate(work, "work");
         assert.ok(workLogs.complete && workLogs.bytes > 0);
-        await work.evaluate(`fixture.seedHistoricalLog(":logs:/sizes:xshell-logs:custom logs@work", "owned historical Work log",
-            {id:"work", name:"custom logs"})`);
-        assert.ok((await estimate(work, "work")).bytes > workLogs.bytes);
+        const ownedExtras = ["/sizes:xshell-uninstalled@work", "/sizes:xshell-x-identity@work", ":logs:/sizes:xshell-logs:custom logs@work"];
+        const unrelated = ["/sizes:xshell-uninstalled@workshop", "/size:xshell-uninstalled@work", "other@work"];
+        for (const name of ownedExtras) {
+            const prior = await estimate(work, "work");
+            await work.evaluate(`fixture.seedHistoricalLog(${JSON.stringify(name)}, "owned payload")`);
+            assert.ok((await estimate(work, "work")).bytes > prior.bytes, name);
+        }
+        const extrasIncluded = await estimate(work, "work");
+        await work.evaluate(`Promise.all(${JSON.stringify(unrelated)}.map(name => fixture.seedHistoricalLog(name, "unrelated payload")))`);
+        assert.deepEqual(await estimate(work, "work"), extrasIncluded);
         await work.evaluate('fixture.preferences.set("large", "a".repeat(8192))');
         const workTotal = await estimate(root, "work");
-        assert.ok(workTotal.complete && workTotal.bytes >= workLogs.bytes + 8192);
+        assert.ok(workTotal.complete && workTotal.bytes >= extrasIncluded.bytes + 8192);
         // Add nested OPFS files to Work; neither legacy root files nor other mounts count.
         await work.evaluate(`(async () => {
             const fs = await fixture.openOpfs();
@@ -1435,22 +1492,32 @@ test("Chromium estimates exact profile-owned Preferences, locked Vault, log data
         assert.deepEqual(await estimate(root, "work"), combined);
         assert.ok((await estimate(other, "default")).bytes >= 12000);
 
-        // Only the registered exact names are opened and Vault stays locked.
+        // Native discovery opens nothing. Estimation opens only the discovered names and the membership registry.
+        const owned = ["/sizes:xshell-logs@work", "/sizes:xshell-preferences@work", ...ownedExtras].sort();
+        const discovered = await root.evaluate(`(async () => {
+            const {listProfileDatabases} = await import("/resources/xshell/utils/storage-discovery.js");
+            const open = indexedDB.open;
+            indexedDB.open = () => { throw new Error("Discovery must not open databases"); };
+            try { return await listProfileDatabases("/sizes/", "work"); }
+            finally { indexedDB.open = open; }
+        })()`);
+        assert.deepEqual(discovered, owned);
         const observed = await root.evaluate(`(async () => {
             const native = indexedDB.open, opened = [];
             indexedDB.open = function(name, ...args) { opened.push(name); return native.call(this, name, ...args); };
             try { await fixture.profiles.estimateStorage("work"); return [...new Set(opened)].sort(); }
             finally { indexedDB.open = native; }
         })()`);
-        assert.deepEqual(observed, ["/sizes:xshell-logs@work", "/sizes:xshell-preferences@work", "/sizes:xshell-profiles", ":logs:/sizes:xshell-logs:custom logs@work"]);
+        assert.deepEqual(observed, [...owned, "/sizes:xshell-profiles"].sort());
         assert.equal(await root.evaluate("fixture.vault.ready()"), "locked");
-        assert.deepEqual(await root.evaluate("fixture.openedLegacy"), []);
 
         await close(work);
         await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.storageNames.profileLifecycleName("/sizes", "work")))');
         await root.evaluate('fixture.profiles.remove("work")');
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.estimateStorage("work"))'), /does not exist|being removed/);
-        assert.equal(await root.evaluate('indexedDB.databases().then(list => list.some(db => db.name === "/sizes:xshell-preferences@work"))'), false);
+        const remaining = await root.evaluate(databaseNames);
+        for (const name of owned) assert.ok(!remaining.includes(name), name);
+        for (const name of [...unrelated, "/sizes:xshell-profiles"]) assert.ok(remaining.includes(name), name);
     });
 });
 
@@ -1470,12 +1537,12 @@ test("Chromium groups Storage Preferences by exact ownership and refreshes parti
             await fixture.preferences.set("theme", "private record payload");
             await fixture.vault.initialize({password:"storage diagnostics passphrase"});
             await fixture.vault.lock();
-            const work = "/sizes:xshell-preferences@work";
+            const work = "/sizes:xshell-uninstalled@work";
             const pending = "/sizes:xshell-logs@pending";
             const historical = storageNames.historicalProfileLogName("/sizes", "work", "custom");
             const unrelated = ["other@work", "/other:xshell-vault@work", "/sizes:xshell-vault@retired"];
             for (const name of [work, pending, ...unrelated]) await fixture.seedHistoricalLog(name, "private record payload");
-            await fixture.seedHistoricalLog(historical, "private record payload", {id:"work", name:"custom"});
+            await fixture.seedHistoricalLog(historical, "private record payload");
             const keys = [moduleSelectionKey("/sizes", "catalog"), moduleSelectionKey("/sizes", "app", "work"),
                 moduleSelectionKey("/sizes", "catalog", "work"), moduleSelectionKey("/other", "app", "work"),
                 moduleSelectionKey("/sizes", "app", "retired"), "unrecognized"];
@@ -1579,6 +1646,18 @@ test("Chromium groups Storage Preferences by exact ownership and refreshes parti
             databases:(await indexedDB.databases()).map(({name}) => name).sort(),
             local:{...localStorage}, session:{...sessionStorage}, dirs:(await Array.fromAsync((await navigator.storage.getDirectory()).keys())).sort()
         }))()`), seeded.original);
+
+        // A failed native catalog must show an unavailable inventory, never an empty catalog.
+        await root.evaluate(`(() => {
+            fixture.nativeDatabases = indexedDB.databases;
+            indexedDB.databases = async () => { throw new DOMException("catalog denied", "SecurityError"); };
+            document.querySelector('#storage x-button[command="refresh"]').shadowRoot.querySelector("button").click();
+        })()`);
+        await eventually(root, `(${getRows}).some(row => row.name === "Inventory" && row.cells[0] === "IndexedDB")`);
+        const unavailable = await root.evaluate(getRows);
+        assert.ok(unavailable.some(row => row.name === "Inventory" && row.cells[3] === "Inspection unavailable"));
+        assert.ok(!unavailable.some(row => row.name === "Databases"));
+        await root.evaluate("indexedDB.databases = fixture.nativeDatabases");
     });
 });
 

@@ -1,5 +1,8 @@
 import {watchStorageMaintenance} from "./storage-maintenance.js";
-import {opfsDirectoryName} from "./storage-names.js";
+import {indexedDBName, opfsDirectoryName} from "./storage-names.js";
+import {listIndexedDBDatabases, listProfileDatabases} from "./storage-discovery.js";
+
+export {listIndexedDBDatabases} from "./storage-discovery.js";
 
 function utf8Size(text) {
     // Count UTF-8 bytes without allocating an encoded copy of a potentially large string.
@@ -62,13 +65,6 @@ export function estimateLogicalSize(value, {signal} = {}) {
         else complete = false;
     }
     return {bytes, complete};
-}
-
-export async function listIndexedDBDatabases() {
-    // Enumeration is required before attempting any open.
-    const factory = globalThis.indexedDB;
-    if (typeof factory?.databases !== "function") throw new Error("IndexedDB database enumeration is unavailable.");
-    return factory.databases();
 }
 
 function openExistingDatabase(name, signal) {
@@ -151,6 +147,11 @@ export async function inspectIndexedDB(name, {signal, onRecord, coordinated = fa
     }
 }
 
+export function inspectProfileIndexedDB(name, basePath, profileId, {signal} = {}) {
+    // Profile readers share the existing Identity transaction barrier when inspecting its database.
+    return inspectIndexedDB(name, {signal, coordinated:name === indexedDBName("identities", basePath, profileId)});
+}
+
 async function scanIndexedDB(name, signal, onRecord, boundedOpen = false) {
     // Vault holds its database lock for the worker generation. Readers yield through maintenance hints and native version changes.
     const stop = new AbortController();
@@ -194,21 +195,33 @@ async function scanIndexedDB(name, signal, onRecord, boundedOpen = false) {
     return {bytes:complete || bytes > 0 ? bytes : null, complete, records, stores};
 }
 
-export async function estimateIndexedDBSize(databaseNames, {signal, identityDatabase} = {}) {
-    // Intersect exact owned names with the catalog and summarize one database at a time.
+export function estimateIndexedDBSize(databaseNames, {signal, identityDatabase} = {}) {
+    // Intersect the requested names with the catalog before inspecting any database.
+    return estimateDatabases(async () => {
+        const existing = new Set((await listIndexedDBDatabases({signal})).map(database => database.name));
+        return [...new Set(databaseNames)].filter(name => existing.has(name));
+    }, name => inspectIndexedDB(name, {signal, coordinated:name === identityDatabase}), signal);
+}
+
+export function estimateProfileIndexedDBSize(basePath, profileId, {signal} = {}) {
+    // Use the same ownership inventory as Profile removal.
+    return estimateDatabases(() => listProfileDatabases(basePath, profileId, {signal}),
+        name => inspectProfileIndexedDB(name, basePath, profileId, {signal}), signal);
+}
+
+async function estimateDatabases(discover, inspect, signal) {
+    // Summarize one database at a time and preserve incomplete measurements.
     signal?.throwIfAborted();
     let databases;
-    try { databases = await listIndexedDBDatabases(); }
+    try { databases = await discover(); }
     catch {
         signal?.throwIfAborted();
         return {bytes:null, complete:false};
     }
     signal?.throwIfAborted();
-    const existing = new Set(databases.map(database => database.name));
     let bytes = 0, complete = true;
-    for (const name of new Set(databaseNames)) {
-        if (!existing.has(name)) continue;
-        const estimate = await inspectIndexedDB(name, {signal, coordinated:name === identityDatabase});
+    for (const name of databases) {
+        const estimate = await inspect(name);
         complete &&= estimate.complete;
         bytes += estimate.bytes ?? 0;
     }
