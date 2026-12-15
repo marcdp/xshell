@@ -54,15 +54,6 @@
                     "requireAuthenticatedUser": true,
                     "roles": ["admin"]
                 }
-                /*,
-                "basic-admin-only": {
-                    "schemes": ["http-basic"],
-                    "roles": ["admin"]
-                },
-                "signature-admin-only": {
-                    "schemes": ["http-signature"],
-                    "roles": ["admin"]
-                }*/
             }
         },
         // identity store (to store user identities with their claims and credentials)
@@ -80,7 +71,7 @@
                         ],
                         "credentials": {
                             "password": {
-                                "hash": "AQAAAAIAAYagAAAAEMCW+438yvZdF8Op+qycugpRUpszVZV5IfoTxcckPtwVniUqd7Z4eWKGLwbwBS6ULA==" // 123456
+                                "hash": "AQAAAAIAAYagAAAAEMCW+438yvZdF8Op+qycugpRUpszVZV5IfoTxcckPtwVniUqd7Z4eWKGLwbwBS6ULA==" // "xshell hash-password 123456"
                             }
                         }
                     },
