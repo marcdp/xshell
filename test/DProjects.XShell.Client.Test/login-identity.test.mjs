@@ -8,6 +8,7 @@ const origin = "https://server.example.test";
 const options = {endpoint:origin + "/api/login", meEndpoint:origin + "/api/me", resource:origin + "/api"};
 const access = {value:"fixture-access", expiresAt:"2026-12-15T12:15:00Z"};
 const refresh = {value:"fixture-refresh", expiresAt:"2026-12-22T12:00:00Z"};
+const savedRefresh = {...refresh, endpoint:origin + "/api/login/refresh"};
 const original = {issuer:" https://Issuer.example ", subject:" Account-123 ", claims:[], expiresAt:null};
 const signal = () => new AbortController().signal;
 const success = tokens => ({providerId:"Local", response:{status:"success", tokens, data:{confidential:"never project"}}});
@@ -117,7 +118,7 @@ test("creation associates exact account identifiers and provisions only the requ
         const connection = managed.connections.get("login-bearer");
         assert.equal(connection.authType, "httpBearer");
         assert.equal(connection.realm, options.resource + "/");
-        assert.deepEqual(connection.authInfo, {token:access.value, expiresAt:access.expiresAt, ...(tokens.refresh && {refresh})});
+        assert.deepEqual(connection.authInfo, {token:access.value, expiresAt:access.expiresAt, ...(tokens.refresh && {refresh:savedRefresh})});
         assert.equal(connection.description, undefined);
         assert.deepEqual(managed.operations, ["create-connection"]);
     }
@@ -157,7 +158,7 @@ test("management verifies the original account before replacing the one Connecti
         state.account = {...original, ...invalid};
         await assert.rejects(provider.manage(identity, {signal:signal()}), /original account/u);
         assert.strictEqual(connections.get("login-bearer"), connection);
-        assert.deepEqual(connection.authInfo, {token:access.value, expiresAt:access.expiresAt, refresh});
+        assert.deepEqual(connection.authInfo, {token:access.value, expiresAt:access.expiresAt, refresh:savedRefresh});
         assert.deepEqual(operations, []);
     }
     state.account = {...original, claims:[{type:"name", value:"Updated Account"}]};
@@ -218,7 +219,7 @@ test("committed credentials remain successful when informational metadata cannot
     state.authentication = success({access:next, refresh});
 
     assert.equal(await provider.manage(identity, {signal:signal()}), true);
-    assert.deepEqual(connections.get("login-bearer").authInfo, {token:next.value, expiresAt:next.expiresAt, refresh});
+    assert.deepEqual(connections.get("login-bearer").authInfo, {token:next.value, expiresAt:next.expiresAt, refresh:savedRefresh});
     assert.equal((await identity.getInfo()).revision, 1);
     assert.deepEqual(operations, ["create-connection", "update-connection"]);
 });
@@ -239,6 +240,6 @@ test("reauthentication upgrades a legacy token-only Connection without following
     const current = connections.get("login-bearer");
     assert.equal(current.id, previous.id);
     assert.equal(current.description, description);
-    assert.deepEqual(current.authInfo, {token:access.value, expiresAt:access.expiresAt, refresh});
+    assert.deepEqual(current.authInfo, {token:access.value, expiresAt:access.expiresAt, refresh:savedRefresh});
     assert.strictEqual(secrets.get(legacy), oldDetails);
 });

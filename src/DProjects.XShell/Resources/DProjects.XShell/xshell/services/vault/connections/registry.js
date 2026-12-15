@@ -35,10 +35,10 @@ export function checkData(provider, data) {
     }
 }
 
-export async function validateData(provider, data, check) {
+export async function validateData(provider, data, check, realm) {
     checkData(provider, data);
     // A provider can prepare an operation-local credential, which must never be serialized.
     check();
-    try { return await provider.validate?.(data) ?? data; }
+    try { return await provider.validate?.(data, realm) ?? data; }
     finally { check(); }
 }

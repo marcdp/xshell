@@ -135,6 +135,7 @@ export default class LoginIdentityProvider {
     #credentials({access, refresh}) {
         // Project only issued credential fields into the Connection's confidential configuration.
         return {token:access.value, expiresAt:access.expiresAt,
-            ...(refresh && {refresh:{value:refresh.value, expiresAt:refresh.expiresAt}})};
+            ...(refresh && {refresh:{value:refresh.value, expiresAt:refresh.expiresAt,
+                endpoint:new URL("refresh", this.#endpoint.replace(/\/?$/u, "/")).href}})};
     }
 }

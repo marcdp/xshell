@@ -1250,12 +1250,14 @@ async function exerciseInterruptedReset(version, password) {
     return {beforeClose, status, persisted};
 }
 
-test("Chromium reset closes pending authenticated requests, active streams, and Connection tests",
+test("Chromium reset closes pending authenticated requests, active streams, Connection tests and Bearer renewal",
     {...chromiumOnly, timeout:30_000}, async () => {
-    const active = new Set(), closed = new Set();
+    const cert = await readFile(new URL("./fixtures/vault-loopback-cert.pem", import.meta.url));
+    const key = await readFile(new URL("./fixtures/vault-loopback-key.pem", import.meta.url));
+    const pin = createHash("sha256").update(new X509Certificate(cert).publicKey.export({type:"spki", format:"der"})).digest("base64");
+    const active = new Set(), closed = new Set(), bearerTraffic = [];
     await withVaultBrowserFixture(async ({origin, profile}) => withChromiumPage(profile, async a => {
-        const localhost = origin.replace("127.0.0.1", "localhost");
-        assert.equal(await setup(a, localhost), "uninitialized");
+        assert.equal(await setup(a, origin), "uninitialized");
         await a.evaluate(`(async () => {
             const {vault} = fixture;
             await vault.initialize({password:${literal(password)}});
@@ -1264,6 +1266,18 @@ test("Chromium reset closes pending authenticated requests, active streams, and 
             const authInfo = {username:"fixture", password:"sample"};
             const connection = await fixture.connections.create("endpoint", {authType:"httpBasic", realm, authInfo});
             const outcome = promise => promise.then(() => "unexpected completion", error => error.name);
+            const bearerRealm = location.origin + "/reset-renewal/resource";
+            const bearer = {authType:"httpBearer", realm:bearerRealm, authInfo:{
+                token:"expired", expiresAt:"2000-01-01T00:00:00Z", refresh:{
+                    value:"synthetic refresh", expiresAt:"2099-01-01T00:00:00Z", endpoint:location.origin + "/reset-renewal/redirect"
+                }
+            }};
+            await fixture.connections.create("renewal", bearer);
+            const redirect = await vault.connections.fetch(bearerRealm).then(() => null, error => error.code);
+            if (redirect !== "connection-refresh-unavailable") throw new Error("Vault followed a refresh redirect.");
+            bearer.authInfo.refresh.endpoint = location.origin + "/reset-renewal/refresh";
+            await fixture.connections.update("renewal", {authInfo:bearer.authInfo});
+            fixture.renewal = outcome(vault.connections.fetch(bearerRealm));
             fixture.pending = outcome(vault.connections.fetch(realm + "/fetch"));
             fixture.saved = outcome(fixture.connections.test({name:"endpoint", url:realm + "/saved",
                 expectedId:connection.id, expectedRevision:connection.revision}));
@@ -1274,15 +1288,33 @@ test("Chromium reset closes pending authenticated requests, active streams, and 
             fixture.stream = outcome(reader.read());
             return true;
         })()`);
-        await eventually(() => active.size === 4, "All native operations did not reach the server");
+        await eventually(() => active.size === 5 && bearerTraffic.length > 1, "All native operations did not reach the server");
         const b = await a.createPage();
-        assert.equal(await setup(b, localhost), "unlocked");
+        assert.equal(await setup(b, origin), "unlocked");
         await b.evaluate("fixture.vault.reset({confirm:true})");
-        const outcomes = await a.evaluate("Promise.all([fixture.pending, fixture.saved, fixture.draft, fixture.stream])");
+        const outcomes = await a.evaluate("Promise.all([fixture.pending, fixture.saved, fixture.draft, fixture.stream, fixture.renewal])");
         assert.ok(outcomes.every(outcome => outcome === "Error" || outcome === "AbortError"));
-        await eventually(() => closed.size === 4, "Reset did not close all authenticated network activity");
+        await eventually(() => closed.size === 5, "Reset did not close all authenticated network activity");
+        assert.deepEqual(bearerTraffic, ["/reset-renewal/redirect", "/reset-renewal/refresh"].map(path =>
+            [path, undefined, '{"refreshToken":"synthetic refresh"}']));
         assert.equal(await b.evaluate("fixture.vault.ready()"), "uninitialized");
-    }), {serve(request, response) {
+    }, ["--ignore-certificate-errors-spki-list=" + pin]), {tls:{cert, key}, serve(request, response) {
+        if (request.url.startsWith("/reset-renewal/")) {
+            if (request.url === "/reset-renewal/refresh") {
+                active.add(request.url);
+                response.on("close", () => { closed.add(request.url); });
+            }
+            let body = "";
+            request.setEncoding("utf8").on("data", chunk => { body += chunk; });
+            request.on("end", () => {
+                bearerTraffic.push([request.url, request.headers.authorization, body]);
+                if (request.url !== "/reset-renewal/refresh") {
+                    if (request.url === "/reset-renewal/redirect") response.writeHead(307, {Location:"/reset-renewal/forwarded"}).end();
+                    else response.writeHead(400).end();
+                }
+            });
+            return true;
+        }
         if (!request.url.startsWith("/reset-active/")) return false;
         const expected = "Basic " + Buffer.from("fixture:sample").toString("base64");
         if (request.headers.authorization !== expected) {

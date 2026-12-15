@@ -181,9 +181,10 @@ function connectionPurpose({id, version, identityId, authType, realm}, field) {
     return JSON.stringify(["connection", version, field, id, identityId, authType, realm]);
 }
 
-function assertExpectedRecord(current, expected) {
+function assertExpectedRecord(current, expected, renewing = false) {
     // An absent name is also a conflict when the caller supplied a snapshot.
     if (expected && (current?.id !== expected.expectedId || current.revision !== expected.expectedRevision)) {
+        if (renewing) throw routingError("vault-resource-conflict");
         throw new Error("This Connection changed. Reload it before continuing.");
     }
 }
@@ -1221,7 +1222,7 @@ export default class VaultCore {
         const realm = normalizeRealm(rawRealm);
         this.#checkConnectionTransport(realm, provider);
         const metadata = namedMetadata(options, "Connection", ["authType", "realm", "authInfo"]);
-        await validateData(provider, authInfo, () => this.assertSession(session));
+        await validateData(provider, authInfo, () => this.assertSession(session), realm);
         const record = {id:newRecordId(), version:CONNECTION_RECORD_VERSION, identityId, name, authType, realm,
             ...this.#newNamedRevision(), lastTestedAt:null, lastTestSucceeded:null};
         const fields = this.#metadataFields(metadata, true);
@@ -1271,7 +1272,7 @@ export default class VaultCore {
         const record = await this.#requiredConnection(identityId, name, session, expected);
         const replacing = Object.hasOwn(options, "authInfo");
         if (replacing) {
-            await validateData(getProvider(record.authType), options.authInfo, () => this.assertSession(session));
+            await validateData(getProvider(record.authType), options.authInfo, () => this.assertSession(session), record.realm);
             fields.authInfo = JSON.stringify(options.authInfo);
         }
         if (!Object.keys(fields).length) {
@@ -1279,18 +1280,27 @@ export default class VaultCore {
             return;
         }
 
-        // Replace the entire encrypted configuration, never merge it with existing credentials.
+        await this.#saveConnection(record, session, expected, fields);
+    }
+
+    async #saveConnection(record, session, expected, fields, assertRenewedAccess) {
+        // Use the same encrypted replacement and revision checks for editing and renewal.
+        const replacing = Object.hasOwn(fields, "authInfo");
+        const renewing = assertRenewedAccess !== undefined;
         const encrypted = await this.#encryptFields(session.key, record, connectionPurpose, fields);
-        let previousGeneration;
+        let previousGeneration, saved;
         await this.#writeConnection(record, session, expected, (store, current) => {
             this.#validateConnectionRecord(current);
+            assertRenewedAccess?.();
             if (replacing) previousGeneration = base64Encode(current.authInfo.iv);
-            const test = replacing ? {lastTestedAt:null, lastTestSucceeded:null} : {};
-            return store.put({...current, ...encrypted, ...test, ...this.#nextNamedRevision(current, "Connection")});
-        });
-        if (replacing) this.#invalidateConnection(record.id, previousGeneration);
+            const test = replacing && !renewing ? {lastTestedAt:null, lastTestSucceeded:null} : {};
+            saved = {...current, ...encrypted, ...test, ...this.#nextNamedRevision(current, "Connection")};
+            return store.put(saved);
+        }, renewing);
+        if (replacing) this.#invalidateConnection(record.id, previousGeneration, renewing);
         this.#notifyChanged("connection", "saved");
         this.assertSession(session);
+        return saved;
     }
 
     async #removeConnection(name, request) {
@@ -1313,19 +1323,21 @@ export default class VaultCore {
         this.assertSession(session);
     }
 
-    #writeConnection(record, session, expected, mutate) {
+    #writeConnection(record, session, expected, mutate, renewing = false) {
         // Check the caller's snapshot and authenticated identity in the write transaction.
         return this.#writeRecord(CONNECTION_STORE, session, store => store.index(NAME_INDEX).get([record.identityId, record.name]), (store, current) => {
-            assertExpectedRecord(current, expected);
+            assertExpectedRecord(current, expected, renewing);
             this.#assertNamedSnapshot(current, record, connectionNamePurpose, "Connection");
             return mutate?.(store, current);
         });
     }
 
-    #invalidateConnection(id, generation) {
+    #invalidateConnection(id, generation, renewing = false) {
         // In-flight operations using obsolete credentials must stop even after returning response headers.
-        this.#connectionRouting++;
+        if (!renewing) this.#connectionRouting++;
         for (const abort of this.#connectionOperations.get(id) ?? []) abort();
+        // A renewal retires old users of the credential but preserves the requests waiting for its replacement.
+        if (!renewing) for (const abort of this.#connectionOperations.get("renewal:" + id) ?? []) abort();
 
         // Replacement retires the previous configuration. Removal retires the entire identity.
         for (const [key, state] of this.#digestNonceCounts) {
@@ -1521,7 +1533,7 @@ export default class VaultCore {
             check();
             if (selected.routing !== this.#connectionRouting) throw new Error("Connection routing changed during admission.");
         };
-        const {record, provider} = await admit(async admitted => {
+        let {record, provider} = await admit(async admitted => {
             // A handle verifies its original UUID; only an unscoped reference resolves through the name index.
             if (identity !== undefined) {
                 const owner = identityId === null ? await this.#ownerRegistry.getByName(identity, admitted.signal)
@@ -1537,42 +1549,55 @@ export default class VaultCore {
             this.#checkConnectionTransport(record.realm, provider);
             provider.validateHeaders?.(new Headers(metadata.headers));
             provider.validateMethod?.(metadata.method);
-            this.#trackConnectionOperation(record.id, request);
+            this.#trackConnectionOperation(provider.renew ? "renewal:" + record.id : record.id, request);
             this.#trackConnectionOperation("identity:" + record.identityId, request);
             return {record, provider};
         });
-        const assertSelected = async admitted => {
-            // Preserve automatic route checks; an explicit selection rechecks only its admitted UUIDs and snapshot.
+        const selectCurrent = async (admitted, exact = true) => {
+            // Revalidate the route and owner, allowing a newer credential snapshot only at renewal admission.
             let selected;
             if (explicit) {
                 const routing = this.#connectionRouting;
                 if (!await this.#ownerRegistry.get(record.identityId, admitted.signal)) throw routingError("identity-not-found");
                 selected = {record:await this.#readConnectionById(record.identityId, record.id, admitted), routing};
             } else selected = await this.#selectConnection(target, identityId, admitted);
-            this.#assertConnectionSnapshot(selected.record, record);
+            assertRouting(selected);
+            if (exact) this.#assertConnectionSnapshot(selected.record, record);
+            else this.#assertNamedSnapshot(selected.record, record, connectionNamePurpose, "Connection");
             if (explicit) this.#validateConnectionRecord(selected.record);
             return selected;
         };
         const body = await request.body();
         try {
             // Revalidate after upload handoff and release admission before provider execution.
-            const saved = await admit(async admitted => {
-                const selected = await assertSelected(admitted);
+            const {current, saved} = await admit(async admitted => {
+                const selected = await selectCurrent(admitted, false);
+                const current = selected.record;
+                if (!provider.renew || current.revision <= record.revision || !provider.accessExpired(
+                    await this.#decryptConnectionConfiguration(record, admitted))) this.#assertConnectionSnapshot(current, record);
+                const saved = await this.#decryptConnectionConfiguration(current, admitted);
                 assertRouting(selected);
-                const serialized = await this.#decryptConnectionConfiguration(record, admitted);
-                assertRouting(selected);
-                return serialized;
+                return {current, saved};
             });
+            record = current;
             const native = makeRequest(metadata, body, session.signal);
-            const data = await this.#prepareConnectionConfiguration(provider, saved, check, true);
+            let data = await this.#prepareConnectionConfiguration(provider, saved, check, true, record.realm);
+            const renew = async () => {
+                ({record, data} = await this.#renewConnection(record, provider, session, selectCurrent));
+            };
+            const expired = provider.accessExpired?.(data);
+            if (expired) await renew();
+            let dispatched = false;
             let usedRecord, usedAt, outboundResponse;
-            const result = await provider.fetch(native, data, Object.freeze({realm:record.realm, signal:session.signal, check,
+            const execute = () => provider.fetch(native, data, Object.freeze({realm:record.realm, signal:session.signal, check,
                 allocateDigestNonceCount:(realm, nonce) => this.#allocateDigestNonceCount(record, session, realm, nonce),
                 fetch:async outbound => {
                     // Box the network Promise so the lock callback settles at dispatch, before response headers.
                     const {pending, current} = await admit(async admitted => {
-                        const selected = await assertSelected(admitted);
-                        assertRouting(selected);
+                        const selected = await selectCurrent(admitted);
+                        provider.assertAccess?.(data);
+                        if (provider.renew) this.#trackConnectionOperation(record.id, request);
+                        dispatched = true;
                         const pending = guardedFetch(outbound, record.realm, session.signal, check);
                         void pending.catch(() => {});
                         return {pending, current:selected.record};
@@ -1583,6 +1608,14 @@ export default class VaultCore {
                     outboundResponse = response;
                     return response;
                 }}));
+            let result;
+            try { result = await execute(); }
+            catch (error) {
+                // Expiration during preparation can still renew, provided Fetch has never taken ownership of the request.
+                if (expired || dispatched || error?.code !== "connection-authentication-required" || !provider.accessExpired?.(data)) throw error;
+                await renew();
+                result = await execute();
+            }
             if (usedRecord && result === outboundResponse && isHttpResponse(result)) {
                 await this.#recordConnectionUsage(usedRecord, usedAt, session);
             }
@@ -1593,6 +1626,49 @@ export default class VaultCore {
             // Release an upload stream if execution failed before Fetch took ownership.
             if (body instanceof ReadableStream && !body.locked) void body.cancel().catch(() => {});
         }
+    }
+
+    async #renewConnection(record, provider, session, selectCurrent) {
+        // Serialize renewal per Connection, without holding Identity admission across network I/O.
+        const check = () => this.assertSession(session);
+        const admit = operation => this.withResourceScope(undefined, session, operation);
+        const lock = "xshell:connection-renewal:" + this.#identityDatabase + ":" + record.id;
+        return navigator.locks.request(lock, {signal:session.signal}, async () => {
+            const {current, saved} = await admit(async admitted => {
+                const {record:current} = await selectCurrent(admitted, false);
+                return {current, saved:await this.#decryptConnectionConfiguration(current, admitted)};
+            });
+            const data = await this.#prepareConnectionConfiguration(provider, saved, check, true, current.realm);
+            if (!provider.accessExpired(data)) return {record:current, data};
+
+            // Dispatch only for the current route and revision; recheck both before committing the replacement.
+            const expected = {expectedId:current.id, expectedRevision:current.revision};
+            const {pending} = await admit(async admitted => {
+                const selected = await selectCurrent(admitted, false);
+                assertExpectedRecord(selected.record, expected, true);
+                this.#assertConnectionSnapshot(selected.record, current);
+                const pending = provider.renew(data,
+                    Object.freeze({realm:current.realm, signal:admitted.signal, check:() => this.assertSession(admitted)}));
+                void pending.catch(() => {});
+                return {pending};
+            });
+            const replacement = await pending;
+            const committed = await admit(async admitted => {
+                const selected = await selectCurrent(admitted, false);
+                assertExpectedRecord(selected.record, expected, true);
+                this.#assertConnectionSnapshot(selected.record, current);
+                provider.assertAccess(replacement);
+                try {
+                    return await this.#saveConnection(current, admitted, expected, {authInfo:JSON.stringify(replacement)},
+                        () => provider.assertAccess(replacement));
+                } catch (error) {
+                    this.assertSession(admitted);
+                    if (error?.code === "vault-resource-conflict" || error?.code === "connection-authentication-required") throw error;
+                    throw routingError("connection-refresh-unavailable");
+                }
+            });
+            return {record:committed, data:replacement};
+        });
     }
 
     async #testConnection(options, request) {
@@ -1614,7 +1690,9 @@ export default class VaultCore {
             const configuration = record ? await this.#decryptConnectionConfiguration(record, admitted) : options.authInfo;
             return {record, provider, realm, target, configuration};
         });
-        const data = await this.#prepareConnectionConfiguration(provider, configuration, check, !!record);
+        const data = await this.#prepareConnectionConfiguration(provider, configuration, check, !!record, realm);
+        // A diagnostic does not change saved credentials or send an expired token.
+        provider.assertAccess?.(data);
 
         // Recheck the admitted record at every dispatch without performing global routing.
         const native = makeRequest({url:target.href, method:"GET", mode:"cors"}, undefined, session.signal);
@@ -1637,6 +1715,7 @@ export default class VaultCore {
                             }
                             check();
                             if (outbound?.method !== "GET" || outbound.body !== null) throw new TypeError("Invalid Connection test request.");
+                            provider.assertAccess?.(data);
                             started ??= now();
                             const pending = guardedFetch(outbound, realm, session.signal, check);
                             dispatched = true;
@@ -1693,9 +1772,9 @@ export default class VaultCore {
         }
     }
 
-    async #prepareConnectionConfiguration(provider, configuration, check, saved) {
+    async #prepareConnectionConfiguration(provider, configuration, check, saved, realm) {
         // Provider validation may import signing keys. Run it outside lifecycle admission.
-        try { return await validateData(provider, configuration, check); }
+        try { return await validateData(provider, configuration, check, realm); }
         catch (error) {
             check();
             if (error instanceof MlDsaUnsupportedError) throw error;

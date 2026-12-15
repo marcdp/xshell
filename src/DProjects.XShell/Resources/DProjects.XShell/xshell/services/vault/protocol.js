@@ -44,7 +44,11 @@ const routingMessages = Object.freeze({
     "vault-orphan-conflict":"The selected Vault record changed. Refresh the orphan inventory and retry.",
     "connection-not-found":"No Vault Connection matches this request in the selected Identity scope.",
     "connection-realm-mismatch":"Request destination is outside the selected Vault Connection's realm.",
-    "connection-ambiguous":"Multiple Vault Connections match this destination equally."
+    "connection-ambiguous":"Multiple Vault Connections match this destination equally.",
+    "connection-authentication-required":"Valid Connection credentials are required. Reauthenticate the Identity or replace the saved credentials.",
+    "connection-refresh-unavailable":"Credential renewal is temporarily unavailable.",
+    "connection-refresh-timeout":"Credential renewal timed out.",
+    "connection-refresh-invalid":"The renewal endpoint did not return valid credentials."
 });
 
 const storageMessages = Object.freeze({

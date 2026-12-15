@@ -841,17 +841,19 @@ test("Bearer credential details stay encrypted, survive metadata edits, and are 
     const vault = make();
     await vault.initialize({password});
     const identity = await createOwner(vault, "fixture");
-    const expiresAt = "2024-02-29T12:15:00.1234567Z";
-    const refresh = {value:"opaque refresh with spaces", expiresAt:"2024-02-29T12:15:00.1234568Z"};
+    const expiresAt = "2096-02-29T12:15:00.1234567Z";
+    const refresh = {value:"opaque refresh with spaces", expiresAt:"2096-02-29T12:15:00.1234568Z"};
     const issued = {token:"issued-access", expiresAt, refresh};
     for (const invalid of [
         {token:issued.token, refresh},
-        {...issued, expiresAt:"2025-02-29T12:15:00Z"},
-        {...issued, expiresAt:"2024-02-29T12:15:00+00:00"},
+        {...issued, expiresAt:"2097-02-29T12:15:00Z"},
+        {...issued, expiresAt:"2096-02-29T12:15:00+00:00"},
         {...issued, refresh:{...refresh, value:" "}},
+        {...issued, refresh:{}},
         {...issued, refresh:{value:refresh.value}},
+        {...issued, refresh:{expiresAt:refresh.expiresAt}},
         {...issued, refresh:{...refresh, extra:true}},
-        {...issued, refresh:{...refresh, expiresAt:"2024-02-29T12:15:00.1234566Z"}}
+        {...issued, refresh:{...refresh, expiresAt:"2096-02-29T12:15:00.1234566Z"}}
     ]) await assert.rejects(identity.connections.create("invalid", {...bearer(), authInfo:invalid}), {name:"TypeError"});
 
     const created = await identity.connections.create("complete", {...bearer(), authInfo:issued});
@@ -884,6 +886,273 @@ test("Bearer credential details stay encrypted, survive metadata edits, and are 
     await identity.connections.update("complete", {authInfo:accessOnly}, expectRecord(await identity.connections.getInfo("complete")));
     assert.equal(await (await identity.connections.fetch(root)).text(), "Bearer access-only");
     assert.deepEqual(opened.at(-1), accessOnly);
+});
+
+const renewableRealm = root + "resource/";
+const refreshEndpoint = root + "login/refresh";
+const refreshDeadline = "2096-06-01T12:15:00Z";
+const accessDeadline = "2096-06-01T12:00:00Z";
+const nextDeadline = "2096-06-01T12:05:00Z";
+const authRequired = {code:"connection-authentication-required"};
+const renewalDraft = (authInfo = {}) => ({...bearer(renewableRealm), authInfo:{token:"fixture-old-access", expiresAt:accessDeadline,
+    refresh:{value:"fixture old refresh", expiresAt:refreshDeadline, endpoint:refreshEndpoint}, ...authInfo}});
+const renewedTokens = (refresh = {value:"fixture new refresh", expiresAt:refreshDeadline}) =>
+    ({access:{value:"fixture-new-access", expiresAt:nextDeadline}, ...(refresh && {refresh})});
+
+test("Bearer checks exact expiration without decoding credentials or guessing a renewal destination", async t => {
+    let now = Date.parse(accessDeadline);
+    t.mock.method(Date, "now", () => now);
+    const {make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const {connections} = await createOwner(vault, "expiry");
+    const outbound = t.mock.fn(async request => new Response(request.headers.get("authorization")));
+    setGlobal("fetch", outbound);
+
+    await connections.create("api", bearer(renewableRealm));
+    assert.equal(await (await connections.fetch(renewableRealm)).text(), "Bearer synthetic-token");
+    await connections.update("api", {authInfo:{token:"fractional", expiresAt:accessDeadline.replace("Z", ".0000001Z")}});
+    assert.equal(await (await connections.fetch(renewableRealm)).text(), "Bearer fractional");
+    now++;
+    await assert.rejects(connections.fetch(renewableRealm), authRequired);
+    now--;
+    for (const refresh of [undefined, {value:"fixture-refresh", expiresAt:refreshDeadline},
+        {value:"fixture-refresh", expiresAt:accessDeadline, endpoint:refreshEndpoint}]) {
+        const authInfo = {token:"at-boundary", expiresAt:accessDeadline, ...(refresh && {refresh})};
+        await connections.update("api", {authInfo});
+        await assert.rejects(connections.fetch(renewableRealm), authRequired);
+    }
+    await assert.rejects(connections.test({name:"api"}), authRequired);
+    assert.equal(outbound.mock.callCount(), 2);
+});
+
+test("Bearer renewal sends separate credentials to exact destinations and atomically saves a complete replacement", async t => {
+    let now = Date.parse(accessDeadline);
+    t.mock.method(Date, "now", () => now);
+    const {make, database, events} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const {connections} = await createOwner(vault, "renewal");
+    const draft = renewalDraft();
+    for (const endpoint of [root.replace("https:", "http:") + "login/refresh", "https://different.example/login/refresh",
+        refreshEndpoint + "?", refreshEndpoint + "#", root + "login//refresh", root + "login/../refresh",
+        root + "login/%2e%2e/refresh", root + "login%2Frefresh", "https://user@storage.example/login/refresh"]) {
+        await assert.rejects(connections.create("invalid", renewalDraft({refresh:{...draft.authInfo.refresh, endpoint}})), TypeError);
+    }
+    const schema = (await vault.connections.listProviders()).find(provider => provider.id === "httpBearer").optionsSchema;
+    assert.equal(schema.properties.refresh.properties.endpoint.type, "string");
+    assert.equal(schema.properties.refresh.properties.value.writeOnly, true);
+
+    const original = await connections.create("api", {...draft, label:"Stored label"});
+    now--;
+    setGlobal("fetch", async () => new Response(null, {status:204}));
+    await connections.test({name:"api"});
+    // Let the first access credential expire after request preparation starts.
+    const fetchBearer = HttpBearerProvider.fetch;
+    t.mock.method(HttpBearerProvider, "fetch", function (...args) {
+        now++;
+        return fetchBearer.apply(this, args);
+    }, {times:1});
+    let opened;
+    const decrypt = crypto.subtle.decrypt;
+    t.mock.method(crypto.subtle, "decrypt", async function (algorithm, ...args) {
+        const plaintext = await decrypt.call(this, algorithm, ...args);
+        if (new TextDecoder().decode(algorithm.additionalData).includes(',"authInfo",')) {
+            opened = JSON.parse(new TextDecoder().decode(plaintext));
+        }
+        return plaintext;
+    });
+    let responseRefresh, status, expectedRevision;
+    const outbound = t.mock.fn(async request => {
+        if (request.url === refreshEndpoint) {
+            assert.deepEqual([request.method, request.credentials, request.redirect, request.cache, request.referrerPolicy],
+                ["POST", "omit", "error", "no-store", "no-referrer"]);
+            assert.deepEqual([...request.headers], [["accept", "application/json"], ["content-type", "application/json"]]);
+            assert.deepEqual(await request.json(), {refreshToken:draft.authInfo.refresh.value});
+            return Response.json({tokens:renewedTokens(responseRefresh)});
+        }
+        assert.equal(database.records("connections")[0].revision, expectedRevision);
+        assert.equal(request.url, renewableRealm + "item?raw=1");
+        assert.equal(request.headers.get("authorization"), "Bearer fixture-new-access");
+        assert.equal(request.headers.get("x-example"), "permitted");
+        assert.equal(request.method, "POST");
+        assert.equal(await request.text(), "original body");
+        return new Response(null, {status});
+    });
+    setGlobal("fetch", outbound);
+    await assert.rejects(connections.fetch(root + "elsewhere", {connection:"renewal:api"}), {code:"connection-realm-mismatch"});
+    assert.equal(outbound.mock.callCount(), 0);
+
+    const fetchResource = () => connections.fetch(renewableRealm + "item?raw=1",
+        {method:"POST", headers:{"X-Example":"permitted"}, body:"original body"});
+    for (const replacement of [
+        {value:draft.authInfo.refresh.value, expiresAt:refreshDeadline},
+        {value:"fixture new refresh", expiresAt:refreshDeadline},
+        null
+    ]) {
+        const before = await connections.getInfo("api");
+        const encrypted = database.records("connections")[0].authInfo;
+        expectedRevision = before.revision + 1;
+        responseRefresh = replacement;
+        status = 401;
+        const count = outbound.mock.callCount();
+        assert.equal((await fetchResource()).status, 401);
+        assert.equal(outbound.mock.callCount(), count + 2);
+        status = 403;
+        assert.equal((await fetchResource()).status, 403);
+        assert.equal(outbound.mock.callCount(), count + 3);
+        assert.deepEqual(opened, {token:"fixture-new-access", expiresAt:nextDeadline, refresh:{endpoint:refreshEndpoint, ...replacement}});
+        const after = await connections.getInfo("api");
+        assert.deepEqual([after.id, after.revision, after.realm, after.label], [original.id, expectedRevision, original.realm, original.label]);
+        assert.deepEqual([after.lastTestedAt, after.lastTestSucceeded], [before.lastTestedAt, before.lastTestSucceeded]);
+        assert.notDeepEqual(database.records("connections")[0].authInfo, encrypted);
+        assert.equal(database.records("connections").length, 1);
+        if (replacement) await connections.update("api", {authInfo:draft.authInfo}, expectRecord(after));
+    }
+    now = Date.parse(nextDeadline);
+    await assert.rejects(fetchResource(), authRequired);
+    assert.equal(database.records("secrets").length, 0);
+    assert.doesNotMatch(JSON.stringify([events, await connections.list()]), /fixture[- ](?:old|new)|login\/refresh/u);
+});
+
+test("Bearer rejects invalid renewal results without modifying encrypted credentials or dispatching resources", async t => {
+    let now = Date.parse(accessDeadline);
+    t.mock.method(Date, "now", () => now);
+    const {make, database} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const {connections} = await createOwner(vault, "invalid");
+    await connections.create("api", renewalDraft());
+    const saved = database.records("connections")[0];
+    const tokens = renewedTokens();
+    const invalid = "connection-refresh-invalid";
+    const temporary = "connection-refresh-unavailable";
+    let result;
+    const outbound = t.mock.fn(async request => {
+        assert.equal(request.url, refreshEndpoint);
+        return result(request);
+    });
+    setGlobal("fetch", outbound);
+    for (const [response, code = invalid] of [
+        [() => new Response("{", {headers:{"Content-Type":"application/json"}})],
+        [() => new Response(new Uint8Array([0xff]), {headers:{"Content-Type":"application/json"}})],
+        [() => new Response(JSON.stringify({tokens}))],
+        [() => new Response(" ".repeat(1_048_577), {headers:{"Content-Type":"application/json"}})],
+        [() => Response.json({tokens:{...tokens, access:{...tokens.access, value:"unsafe access"}}})],
+        [() => Response.json({tokens:{...tokens, access:{...tokens.access, expiresAt:"2096-02-31T12:00:00Z"}}})],
+        [() => Response.json({tokens:{...tokens, access:{...tokens.access, expiresAt:accessDeadline}}})],
+        [() => Response.json({tokens:{...tokens, refresh:{...tokens.refresh, value:" "}}})],
+        [() => Response.json({tokens:{...tokens, refresh:{...tokens.refresh, value:"x".repeat(131_073)}}})],
+        [() => Response.json({tokens:{...tokens, refresh:{...tokens.refresh, expiresAt:accessDeadline}}})],
+        [() => Response.json({tokens:{...tokens, refresh:{...tokens.refresh, endpoint:"https://other.example/"}}})],
+        [() => Response.json({tokens, unexpected:true})],
+        [() => new Response("fixture raw response", {status:401}), authRequired.code],
+        [() => new Response("fixture raw response", {status:503}), temporary],
+        [() => { throw new Error("fixture raw network error"); }, temporary],
+        [() => new Response(new ReadableStream({start(controller) { controller.error(new Error("fixture raw stream error")); }}),
+            {headers:{"Content-Type":"application/json"}}), temporary],
+        [() => Response.redirect(root + "unexpected"), invalid]
+    ]) {
+        result = response;
+        await assert.rejects(connections.fetch(renewableRealm), error => error.code === code && !error.message.includes("fixture raw"));
+        assert.deepEqual(database.records("connections")[0], saved);
+    }
+    // Let the renewal deadline fire independently of the worker request deadline.
+    const timeout = AbortSignal.timeout;
+    t.mock.method(AbortSignal, "timeout", ms => timeout(ms === 15_000 ? 10 : ms));
+    result = request => new Promise((_, reject) => {
+        request.signal.addEventListener("abort", () => reject(request.signal.reason), {once:true});
+    });
+    await assert.rejects(connections.fetch(renewableRealm), {code:"connection-refresh-timeout"});
+    assert.deepEqual(database.records("connections")[0], saved);
+
+    result = () => Response.json({tokens});
+    database.failNextPut("connections");
+    const count = outbound.mock.callCount();
+    await assert.rejects(connections.fetch(renewableRealm), {code:temporary});
+    assert.equal(outbound.mock.callCount(), count + 1);
+    assert.deepEqual(database.records("connections")[0], saved);
+
+    // A replacement can expire while encryption is pending, before it reaches the guarded write.
+    const encrypt = crypto.subtle.encrypt;
+    t.mock.method(crypto.subtle, "encrypt", function (algorithm, ...args) {
+        if (new TextDecoder().decode(algorithm.additionalData).includes(',"authInfo",')) now = Date.parse(nextDeadline);
+        return encrypt.call(this, algorithm, ...args);
+    });
+    await assert.rejects(connections.fetch(renewableRealm), authRequired);
+    assert.equal(outbound.mock.callCount(), count + 2);
+    assert.deepEqual(database.records("connections")[0], saved);
+});
+
+test("Bearer serializes renewal for one Connection while independent Connections and waiting cancellation stay separate", {timeout:10_000}, async t => {
+    t.mock.method(Date, "now", () => Date.parse(accessDeadline));
+    const {make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const {connections} = await createOwner(vault, "parallel");
+    const one = await connections.create("one", renewalDraft());
+    const two = await connections.create("two", {...renewalDraft(), realm:root + "other/",
+        authInfo:renewalDraft({refresh:{...renewalDraft().authInfo.refresh, endpoint:root + "other-refresh"}}).authInfo});
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    const visits = [];
+    setGlobal("fetch", async request => {
+        visits.push(request.url);
+        if (request.url === refreshEndpoint) { entered.resolve(); await release.promise; }
+        if (request.method === "POST") return Response.json({tokens:renewedTokens()});
+        return new Response(request.headers.get("authorization"));
+    });
+    const controller = new AbortController();
+    const first = connections.fetch(renewableRealm);
+    await entered.promise;
+    const second = connections.fetch(renewableRealm);
+    const cancelled = assert.rejects(connections.fetch(renewableRealm, {signal:controller.signal}), {name:"AbortError"});
+    try {
+        assert.equal(await (await connections.fetch(two.realm)).text(), "Bearer fixture-new-access");
+        controller.abort();
+        await cancelled;
+    } finally { release.resolve(); }
+    for (const result of await Promise.all([first, second])) assert.equal(await result.text(), "Bearer fixture-new-access");
+    assert.equal(visits.filter(url => url === refreshEndpoint).length, 1);
+    assert.equal(visits.filter(url => url === renewableRealm).length, 2);
+    for (const original of [one, two]) assert.equal((await connections.getInfo(original.name)).revision, original.revision + 1);
+});
+
+test("Bearer renewal cannot save credentials or dispatch resources after its admission is retired", {timeout:30_000}, async t => {
+    for (const retirement of ["cancel", "replace", "delete", "edit", "lock"]) await t.test(retirement, async t => {
+        t.mock.method(Date, "now", () => Date.parse(accessDeadline));
+        const {make, database} = fixture();
+        const vault = make();
+        await vault.initialize({password});
+        const {connections} = await createOwner(vault, "retired");
+        const original = await connections.create("api", renewalDraft());
+        const entered = Promise.withResolvers(), release = Promise.withResolvers();
+        let signal;
+        const outbound = t.mock.fn(async request => {
+            assert.equal(request.url, refreshEndpoint);
+            signal = request.signal;
+            entered.resolve();
+            return release.promise;
+        });
+        setGlobal("fetch", outbound);
+        const controller = new AbortController();
+        const rejected = assert.rejects(connections.fetch(renewableRealm, {signal:controller.signal}),
+            retirement === "edit" ? {code:"vault-resource-conflict"} : {name:"AbortError"});
+        try {
+            await entered.promise;
+            if (retirement === "cancel") { controller.abort(); await flush(); }
+            if (retirement === "replace") await connections.update("api", {authInfo:{token:"interactive-replacement"}}, expectRecord(original));
+            if (retirement === "delete") await connections.remove("api", expectRecord(original));
+            if (retirement === "edit") await connections.update("api", {label:"New label"}, expectRecord(original));
+            if (retirement === "lock") await vault.lock();
+            if (retirement !== "edit") assert.equal(signal.aborted, true);
+            const records = database.records("connections");
+            release.resolve(Response.json({tokens:renewedTokens()}));
+            await rejected;
+            await flush();
+            assert.equal(outbound.mock.callCount(), 1);
+            assert.deepEqual(database.records("connections"), records);
+        } finally { release.resolve(Response.json({tokens:renewedTokens()})); }
+    });
 });
 
 test("Connection mutations preserve encrypted identity, enforce atomic uniqueness, and broadcast no confidential data", async () => {

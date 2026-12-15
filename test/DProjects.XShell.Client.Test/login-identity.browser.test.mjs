@@ -87,7 +87,7 @@ async function exercise({framework, login, password}) {
         throw new Error("Unexpected resource");
     }};
     const services = {resolve:name => ({config, loader, vault, login:loginService})[name]};
-    const options = {endpoint, meEndpoint:me, resource:location.origin + "/api/"};
+    const options = {endpoint, meEndpoint:me, resource:me};
     const identities = new Identities({config, bus, services, loader, jsonValidator:new JsonValidator()}, {providers:{
         login:{label:"Fixture Login", implementation:"esm:x-login:/providers/identity-login.js", options},
         denied:{label:"Fixture denied", implementation:"esm:x-login:/providers/identity-login.js",
@@ -128,14 +128,30 @@ async function exercise({framework, login, password}) {
         await reject(identity.connections.fetch(location.origin + "/fixture/", {connection:selection}),
             "The Connection fetched a destination outside its realm");
 
+        // Let the real issuer's deadlines drive renewal and the subsequent need for reauthentication.
+        const expire = timestamp => new Promise(resolve => setTimeout(resolve, Math.max(0, Date.parse(timestamp) - Date.now() + 25)));
+        await expire(firstTokens.access.expiresAt);
+        assert((await fetchIdentity()).subject === "test-user", "Renewal did not resume authenticated access");
+        const renewed = await identity.connections.getInfo("login-bearer");
+        assert(renewed.id === connection.id && renewed.revision === connection.revision + 1 &&
+            (await fetchIdentity()).subject === "test-user" &&
+            (await identity.connections.getInfo("login-bearer")).revision === renewed.revision,
+            "The subsequent request did not reuse the committed credential");
+        await expire(firstTokens.refresh.expiresAt);
+        try {
+            await fetchIdentity();
+            throw new Error("An expired refresh credential remained usable");
+        } catch (error) {
+            assert(error.code === "connection-authentication-required", "Refresh expiration did not require authentication");
+        }
+
         username = "other-user";
         await reject(identities.manage(info.id), "Management accepted the wrong account");
-        assert((await identity.connections.getInfo("login-bearer")).revision === connection.revision &&
-            (await fetchIdentity()).subject === "test-user", "Wrong-account sign-in replaced resources");
+        assert((await identity.connections.getInfo("login-bearer")).revision === renewed.revision, "Wrong-account sign-in replaced resources");
         username = "test-user";
         assert(await identities.manage(info.id) === true, "Reauthentication failed");
         const replacement = await identity.connections.getInfo("login-bearer");
-        assert(replacement.id === connection.id && replacement.revision > connection.revision &&
+        assert(replacement.id === connection.id && replacement.revision === renewed.revision + 1 &&
             (await identity.connections.list()).length === 1 && (await identity.secrets.list()).length === 0 &&
             (await fetchIdentity()).subject === "test-user", "Reauthentication did not switch the committed credentials");
         await reject(identities.createWithProvider("failed"), "A failed provisioning callback published an Identity");
@@ -147,7 +163,7 @@ async function exercise({framework, login, password}) {
     } finally { identities.dispose(); }
 }
 
-test("Chromium associates and reauthenticates a real LoginEndpoint account with an existing Vault Connection",
+test("Chromium signs in, renews and reauthenticates a real LoginEndpoint account through one Vault Connection",
     {...chromiumOnly, timeout:90_000}, async t => {
         const temp = await realpath(tmpdir()), workspace = await mkdtemp(join(temp, "xshell-native-login-"));
         let server;
@@ -170,6 +186,8 @@ test("Chromium associates and reauthenticates a real LoginEndpoint account with 
 
         // Serve fixture code and generation-addressed modules from the same real HTTPS server as LoginEndpoint and MeEndpoint.
         const config = JSON.parse((await readFile(new URL("config/server.auth.jsonc", repo), "utf8")).replace(/^\s*\/\/[^\r\n]*/gm, ""));
+        config.auth.login.tokenIssuer.options.accessTokenLifetime = "00:00:04";
+        config.auth.login.tokenIssuer.options.refresh.lifetime = "00:00:10";
         const folder = join(workspace, "public");
         await mkdir(folder);
         await writeFile(join(folder, "index.html"), '<!doctype html><meta charset="utf-8"><script type="module" src="./test.js"></script>');
@@ -213,7 +231,7 @@ test("Chromium associates and reauthenticates a real LoginEndpoint account with 
         })]);
         await withChromiumPage(join(workspace, "profile"), async page => {
             await page.send("Page.navigate", {url:origin + "/fixture/"});
-            for (let attempt = 0; attempt < 400; attempt++) {
+            for (let attempt = 0; attempt < 700; attempt++) {
                 const outcome = await page.evaluate("globalThis.outcome");
                 if (outcome) {
                     assert.equal(outcome, "passed");

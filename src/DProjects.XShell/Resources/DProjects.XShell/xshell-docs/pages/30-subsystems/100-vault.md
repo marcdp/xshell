@@ -547,12 +547,6 @@ object against that schema on creation, replacement, testing, and after decrypti
 worker's guarded Fetch helper. The schemas enforce required fields and reject additional properties. Passwords, bearer and custom Authorization tokens,
 API keys, and signing keys are marked `writeOnly: true` so `x-schema` renders them as confidential fields.
 
-The optional Bearer `refresh` object requires `value` and `expiresAt`, plus the access `expiresAt` on the enclosing configuration. Both timestamps
-are UTC, and the refresh expiration must be at or after the access expiration. Vault stores these fields only in encrypted `authInfo`.
-Fetch uses the access token with static Bearer behavior. Expiration enforcement and automatic renewal are deferred. The Connection
-editor's **Keep current configuration** option preserves the entire saved credential set. **Replace entire configuration** starts with blank
-fields and stores exactly the submitted configuration, including a token-only replacement when the optional fields are omitted.
-
 Connection creation, Fetch, and tests require HTTPS. HTTP Basic also accepts `http://localhost` and `http://127.0.0.1` on any port.
 The other five providers accept those exact loopback hosts over HTTP only when Vault loads from an XShell development generation
 (`<version>.dev`). HTTP sends provider credentials without transport encryption. Connections with disallowed realms can still be
@@ -601,6 +595,48 @@ const personalProfile = await vault.connections.fetch(realm + "profile", {connec
 Removing or replacing a Connection's credentials cancels affected requests, including active response streams. The worker cancels an owner's
 draft tests after committed Identity removal. Public Identity edits preserve eligibility. Lock, expiry, a new session, worker disconnection,
 and generation shutdown invalidate affected operations. Profile maintenance drains the worker before taking Identity locks.
+
+#### Bearer expiration and renewal
+
+Token-only configurations such as `{"token":"opaque-access-token"}` remain static. With an explicit `expiresAt`, Vault checks the access
+credential before dispatch. The expiration instant itself counts as expired. Both credentials are opaque, and UTC timestamps support
+up to seven fractional digits. If present, the refresh expiration must be at or after the access expiration.
+
+```json
+{
+    "authType": "httpBearer",
+    "realm": "https://server.example/api/resources/",
+    "authInfo": {
+        "token": "opaque-access-token",
+        "expiresAt": "2026-12-15T18:00:00Z",
+        "refresh": {
+            "endpoint": "https://server.example/api/login/refresh",
+            "value": "opaque-refresh-token",
+            "expiresAt": "2026-12-22T18:00:00Z"
+        }
+    }
+}
+```
+
+An eligible request to the resource realm can renew at access expiry if the refresh credential is still valid and has a configured endpoint.
+The endpoint must be an unambiguous HTTPS URL on the normalized resource origin. Embedded credentials, queries, fragments and unsafe paths
+are rejected. The separate endpoint may sit outside the resource path. The provider posts only the refresh value in the JSON body to that
+exact URL. Renewal omits cookies and referrers, disallows redirects and caching, and applies a 15-second deadline and a 1 MiB JSON body limit.
+
+The worker validates the complete response, then replaces encrypted `authInfo` in one revision-checked Connection update. A returned refresh value
+replaces the old one. If the response omits refresh credentials, only the configured `refresh.endpoint` is retained in the refresh object.
+Renewal requires both `refresh.value` and `refresh.expiresAt` in addition to the endpoint.
+Concurrent requests for that Connection queue behind a Web Lock and re-read the committed credentials. Independent Connections use separate locks.
+Cancelling the active request retires its renewal. Other callers can proceed with their own requests after the lock is released. Locking or
+resetting Vault retires admitted operations. Deleting the Connection or replacing its credentials prevents a pending renewal from overwriting them.
+
+The resource request runs once, after a successful commit and final admission check. HTTP 401 or 403 from the resource never triggers renewal
+or replay. Missing, expired or rejected refresh credentials require reauthentication or explicit credential replacement. Older configurations
+without a refresh endpoint also require one of those actions. Network and server failures, timeouts and invalid responses produce sanitized
+errors and leave the saved configuration intact. A Connection test checks access expiration without renewing saved or draft credentials.
+
+The Connection editor's **Keep current configuration** option preserves the entire encrypted configuration. **Replace entire configuration**
+stores the submitted configuration in full. A token-only replacement clears the previous expiration and refresh configuration.
 
 #### HTTP Authorization
 
@@ -773,7 +809,7 @@ kind `connection` and action `tested` after the pair commits.
 
 `lastUsedAt` is the approximate timestamp of operational use, which includes saved tests that return an HTTP result. A network failure
 can update `lastTestedAt` while leaving `lastUsedAt` unchanged. The test metadata write leaves `modifiedAt` and `revision` unchanged.
-Label and description edits preserve both test fields. Replacing credentials resets both to `null`. Preferences shows **Never** and
+Label and description edits and automatic Bearer renewal preserve both test fields. Manual credential replacement resets both to `null`. Preferences shows **Never** and
 **Not tested** for an untested configuration. **Successful** and **Failed** describe the historical result for the endpoint tested at
 that time. Current availability or authentication at other endpoints can differ.
 

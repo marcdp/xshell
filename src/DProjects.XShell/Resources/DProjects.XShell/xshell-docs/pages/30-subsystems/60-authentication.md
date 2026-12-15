@@ -68,7 +68,7 @@ Named Filesystems use this convention. See [Named Filesystem definitions](130-fi
 
 - HTTP Basic sends a UTF-8, NFC-normalized username and password as Base64 in the Authorization header. This encoding is not encryption.
   The Connection realm limits where XShell sends the credential and is not the server's advertised Basic realm.
-- HTTP Bearer sends the configured token in the Authorization header. HTTPS protects the credential in transit.
+- HTTP Bearer sends the access token in the Authorization header. Expiring credentials can renew on demand through a separately trusted HTTPS endpoint.
 - [HTTP Message Signature](100-vault.md#http-message-signature) signs the final request and its content digest using the configured signing key.
 - [HTTP Digest](100-vault.md#http-digest) answers a supported challenge for a bodyless GET or HEAD.
 - HTTP API Key and HTTP Authorization send a configured credential through the provider's allowed header or scheme.
@@ -322,7 +322,9 @@ metadata does not establish authorization at the remote service.
 
 Creation uses the [pending Identity provisioning lifecycle](70-identity.md#provisioning-and-recovery). The Identity owns a `login-bearer`
 Connection using the existing `httpBearer` provider. Its encrypted `authInfo` contains the access value and expiration and, when issued,
-the refresh value and expiration. Passwords, challenge inputs, and transaction references stay in memory during the login workflow.
+the refresh value, expiration, and trusted endpoint. The provider derives that endpoint by appending `/refresh` to its configured LoginEndpoint
+mount. It can sit outside the Connection resource path and must share the resource realm's HTTPS origin. Passwords, challenge inputs,
+and transaction references stay in memory during the login workflow.
 Vault provisioning starts after successful authentication and account verification. Vault prompts for local authentication when needed.
 Sign-in cancellation ends creation, and failed provisioning keeps the pending Identity hidden while the existing rollback or recovery removes its resources.
 
@@ -335,9 +337,14 @@ later sign-in. A metadata conflict leaves the committed credentials usable.
 Identities created with an earlier version can reauthenticate through their existing Connection. Any older details Secrets remain encrypted
 and Identity-owned until explicitly removed or included in Identity cascade deletion. The provider uses the Connection's confidential configuration.
 
-Use the existing [Identity-scoped Connection API](70-identity.md#scoped-vault-resources) for authenticated requests. The Connection uses the
-static Bearer value until the user reauthenticates. Automatic credential renewal is deferred. After access expiry, reauthenticate
-interactively if the server rejects the credential.
+Use the existing [Identity-scoped Connection API](70-identity.md#scoped-vault-resources) for authenticated requests. At the access expiration,
+the Vault worker can [renew the Bearer credentials](100-vault.md#bearer-expiration-and-renewal) before dispatching the requested operation.
+It commits the complete replacement in the same Connection without changing Identity metadata. Reauthenticate interactively when the refresh
+credential is missing, expired or rejected, or when an older Connection lacks a configured refresh endpoint. A temporary renewal failure
+can be retried by starting a new request. An HTTP 401 or 403 from the protected resource is returned to the caller without replay.
+
+The [server's stateless refresh limitations](65-server-authentication.md#stateless-refresh-credentials) still apply. The server provides no per-session revocation
+or refresh replay detection. A stolen refresh credential remains usable until expiration, subject to server eligibility and key checks.
 
 ### Form challenges
 
