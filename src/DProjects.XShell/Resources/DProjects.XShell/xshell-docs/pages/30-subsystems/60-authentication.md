@@ -127,6 +127,59 @@ revoked independently of the dialog. The worker checks the authoritative owner o
 state, while the supported proxy carries the arguments. User interaction and remote network I/O run outside Identity lifecycle admission.
 Disposal prevents resume. If a commit or dispatch outcome is uncertain, the proxy reports failure without replaying the operation.
 
+## LoginEndpoint form challenges
+
+The [server login endpoint](65-server-authentication.md#login-http-endpoint) passes through the Login Provider's challenge. The built-in
+Password Login Provider declares a required username and password with length limits of 1–256 and 1–512 respectively. XShell interprets
+`writeOnly: true` on a string as a password-style field. The JSON Schema annotation describes write access, and masking is an XShell
+presentation convention.
+
+The local browser fixture passes parsed challenge schemas through `admitAuthenticationChallengeSchema` before binding them to
+`x-schema.schema`. The existing `x-schema` generates an XTemplate, and `x-template` renders it with `x-datafields` and `x-datafield`.
+The fixture uses `x-form` to validate and signal submission, and reads the JSON input from the bound Page model. The real server password schema
+and a separate six-character verification fixture exercise this pipeline. Code values remain strings and preserve leading zeroes.
+
+### Schema admission
+
+The policy admits a single object with explicit `properties`, `additionalProperties: false`, and an optional `required` list of unique
+declared names. It accepts one to eight string fields with the following vocabulary.
+
+| Field keyword | Admission rule |
+| --- | --- |
+| `type` | `string` |
+| `maxLength` | Required integer from 1 to 512 |
+| `minLength` | Optional integer from zero through `maxLength` |
+| `title`, `description` | Optional display text of up to 80 and 240 UTF-16 code units respectively. Template and markup punctuation, control characters, and invisible formatting characters are rejected. |
+| `writeOnly` | Optional boolean. `true` selects the password control. |
+| `autocomplete` | `off` for any field, `username` for plain text, or `current-password`, `new-password`, and `one-time-code` for password controls. If omitted, the password control defaults to `off`. |
+
+Field names start with an ASCII letter and contain up to 48 ASCII letters, digits, or underscores. Prototype members are reserved.
+The admitted schema's JSON serialization is capped at 2,048 UTF-16 code units. Admission returns a detached copy and rejects any other
+keyword or field type. This excludes schema references, defaults, examples, patterns, enums, nested objects, arrays, numbers, booleans,
+format validation, and schema composition. The flat shape and field limit bound the generated markup. A separate transport limit is
+needed before parsing a server response. The verification fixture exercises exact length only. The server owns credential validation.
+
+### Confidential input and readiness
+
+The interaction owner supplies a fresh model for each challenge, reads values only from the current model, and releases its own references on
+completion, rejection, or cancellation. Keep model contents out of logs, URLs, and persistent storage. The browser fixture checks exact password
+and code submissions, uses existing disabled and loading bindings, and keeps only the current synthetic submission for assertions.
+
+| Foundation | Impact | Separate correction |
+| --- | --- | --- |
+| `x-schema.validate()` and `x-template` renderer replacement | **Release blocker.** The schema validator can approve a structurally valid model while the nested editor is still waiting for its dependencies. During replacement, `x-template` can also retain the previous preview until the new renderer is ready. Merely finding the `x-template` element does not establish that the current challenge has rendered. | Associate readiness with the current template and model revision, and make validation fail closed while that renderer is unavailable or has failed. Retire the old preview and disregard its events during replacement. |
+| `x-template` value snapshots and change events | **Medium.** The generic renderer clones complete form values and emits the prior snapshot in change events. Unmount and unload detach the renderer without explicitly clearing that snapshot. Application code can release its own model references, while the JavaScript runtime controls reclamation of strings. | Review whether a separate lifecycle correction can bound snapshot retention and release renderer-owned references on disposal. |
+| `x-schema.validate()` diagnostic forwarding | **Low for the admitted constraints.** The tested length errors omit the entered string while revealing its length. Unexpected exceptions pass through as raw messages. | Return stable field and constraint messages and omit input details and arbitrary exception text before displaying authentication errors. |
+| `x-schema` enum rendering and `x-datafield` resource domains | Enum text flows through a domain format whose prefixes can select a Query or DataSet. The admission policy excludes enums. | If enum challenges are needed, investigate passing literal option data to the existing selection control before expanding admission. |
+
+To reproduce the readiness blocker, set `XSHELL_TEST_BROWSER` to a Chromium executable and run the test named
+**authentication form validation refuses an unavailable editor** in `test/DProjects.XShell.Client.Test/authentication-challenge.browser.test.mjs`.
+It holds the local renderer's component dependency, waits for the editor placeholder, and requires validation to reject the unavailable renderer.
+The assertion currently fails.
+
+The UI remains blocked for interactive login until renderer readiness can be enforced. Work on the LoginEndpoint protocol client can proceed
+independently of rendering or submitting a challenge.
+
 ## Related documentation
 
 - [Server authentication and authorization](65-server-authentication.md)
