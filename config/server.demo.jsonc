@@ -95,6 +95,26 @@
         },
         // login
         "login": {
+            "tokenIssuer": {
+                "handler": "DProjects.XShell.Services.Auth.Tokens.JwtTokenIssuerRegistrar",
+                "options": {
+                    "issuer": "http://localhost:5000",
+                    "audience": "xshell-demo-api",
+                    "signing": {
+                        "algorithm": "ES256",
+                        "keyId": "demo-access",
+                        "privateKeyPem": "${env:XSHELL_AUTH_ACCESS_PRIVATE_KEY}"
+                    },
+                    "refresh": {
+                        "audience": "xshell-demo-refresh",
+                        "signing": {
+                            "algorithm": "ES256",
+                            "keyId": "demo-refresh",
+                            "privateKeyPem": "${env:XSHELL_AUTH_REFRESH_PRIVATE_KEY}"
+                        }
+                    }
+                }
+            },
             "providers": {
                 "local": {
                     "label": "Username and password",
