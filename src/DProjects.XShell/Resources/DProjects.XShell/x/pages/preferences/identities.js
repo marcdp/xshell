@@ -93,7 +93,6 @@ export default {
                     const providers = await identities.listProviders();
                     if (!providers.length) throw new Error("No Identity Providers are available.");
                     const domain = providers.map(({id, ...metadata}) => ({value:id, ...metadata}));
-                    debugger
                     const provider = await dialog.picker({title:"Add Identity", label:"Provider", message:"Select identity provider", inputType:"radios", domain, required:true});
                     return provider ? identities.createWithProvider(provider) : undefined;
                 });
