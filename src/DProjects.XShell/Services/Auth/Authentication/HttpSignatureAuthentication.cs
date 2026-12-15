@@ -21,7 +21,10 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         private sealed class Options {
             internal sealed class Definition {
                 public required string Algorithm { get; init; }
-                public required string Key { get; init; }
+                [DisallowNull]
+                public string? PublicKeyPem { get; init; }
+                [DisallowNull]
+                public string? SecretKey { get; init; }
                 public CredentialClaim[] Claims { get; init; } = [];
             }
 
@@ -72,7 +75,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
                 if (!HttpSignatureProfile.IsKeyId(id) || definition == null) {
                     throw new ServerConfigurationException($"{field}.credentials: Invalid signing key identifier or definition.");
                 }
-                result.Add(id, HttpSignatureCredential.Bind(definition.Algorithm, definition.Key, $"{field}.credentials", null,
+                result.Add(id, HttpSignatureCredential.Bind(definition.Algorithm, definition.PublicKeyPem, definition.SecretKey, $"{field}.credentials", null,
                     Credentials.BindClaims(definition.Claims, $"{field}.credentials.claims")));
             }
             return result;
@@ -114,8 +117,14 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         internal Claim[]? InlineClaims { get; }
 
         // methods
-        internal static HttpSignatureCredential Bind(string algorithm, string key, string field, string? subject, Claim[]? inlineClaims = null) {
+        internal static HttpSignatureCredential Bind(string algorithm, string? publicKeyPem, string? secretKey, string field, string? subject,
+            Claim[]? inlineClaims = null) {
             // Validate a configured signature credential before it enters the authentication handler.
+            var key = algorithm switch {
+                HttpSignatureProfile.Ecdsa when secretKey == null => publicKeyPem,
+                HttpSignatureProfile.Hmac when publicKeyPem == null => secretKey,
+                _ => null
+            };
             try {
                 return new HttpSignatureCredential(subject, algorithm, ReadKey(algorithm, key, field), inlineClaims);
             } catch (Exception exception) when (exception is CryptographicException or ArgumentException) {
@@ -135,27 +144,22 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         }
 
         // methods private
-        private static byte[] ReadKey(string algorithm, string key, string? field = null) {
+        private static byte[] ReadKey(string algorithm, string? key, string? field = null) {
             // Admit only the existing signature algorithms and their validated verification material.
             var bytes = Array.Empty<byte>();
             var error = algorithm switch {
-                HttpSignatureProfile.Ecdsa => Credentials.TryDecode(key, 1, 256, out bytes) && IsP256(bytes) ? null : "Invalid verification key for the selected algorithm.",
-                HttpSignatureProfile.Hmac => Credentials.TryDecode(key, 32, 3072, out bytes) ? null : "Invalid verification key for the selected algorithm.",
+                HttpSignatureProfile.Ecdsa => ReadPublicKey(key, out bytes) ? null : "Invalid verification key. Expected only publicKeyPem with one ECDSA P-256 public key.",
+                HttpSignatureProfile.Hmac => Credentials.TryDecode(key, 32, 3072, out bytes) ? null : "Invalid verification key. Expected only secretKey with 32 to 3072 bytes in canonical standard Base64.",
                 _ => "Unsupported HTTP Message Signature algorithm."
             };
             if (error == null) return bytes;
             if (field == null) throw new ArgumentException(error);
             throw new ServerConfigurationException($"{field}: {error}");
         }
-        private static bool IsP256(byte[] bytes) {
-            // Restrict signature credentials to the supported elliptic curve.
-            try {
-                using var ecdsa = ECDsa.Create();
-                ecdsa.ImportSubjectPublicKeyInfo(bytes, out var consumed);
-                return consumed == bytes.Length && ecdsa.ExportParameters(false).Curve.Oid.Value == "1.2.840.10045.3.1.7";
-            } catch (CryptographicException) {
-                return false;
-            }
+        private static bool ReadPublicKey(string? pem, out byte[] bytes) {
+            // Retain the validated SPKI bytes for the existing verifier.
+            using var key = Credentials.ImportP256PublicKey(pem, out bytes, maximumDerLength: 256);
+            return key != null;
         }
         private static string SignatureFingerprint(string algorithm, byte[] key) {
             // Normalize equivalent encodings of the public point and equivalent HMAC block keys for replay tracking.

@@ -9,7 +9,9 @@ Vault unlock, local Identity IDs, and local Identity claims have no role in the 
 
 Run the following PowerShell commands from the repository root. `server.demo.jsonc` contains the verifier for the fixed demo key.
 Use this key only for the localhost demo. At the hidden prompts, choose a password just for this demo. `XSHELL_DEMO_ORIGIN` sets the
-demo issuer and HTTPS address.
+demo issuer and HTTPS address. To try HTTP Message Signatures with freshly generated signing material, run through the key generation step
+and then copy `$demoSigningPublicKeyPem` to the demo ECDSA credential's `publicKeyPem` and `$env:XSHELL_DEMO_SIGNATURE_HMAC_KEY` to the HMAC
+credential's `secretKey` in your local configuration before starting the server.
 
 ```powershell
 dotnet dev-certs https --trust
@@ -22,7 +24,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Password provisioning failed.' }
 $env:XSHELL_DEMO_SIGNATURE_HMAC_KEY = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $demoSigningKey = [Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
 try {
-    $env:XSHELL_DEMO_SIGNATURE_P256_PUBLIC_KEY = [Convert]::ToBase64String($demoSigningKey.ExportSubjectPublicKeyInfo())
+    $demoSigningPublicKeyPem = $demoSigningKey.ExportSubjectPublicKeyInfoPem()
     $demoSigningPrivateKey = [Convert]::ToBase64String($demoSigningKey.ExportPkcs8PrivateKey())
 } finally {
     $demoSigningKey.Dispose()
@@ -59,6 +61,15 @@ Declare request schemes, policies, an Identity Store, and [Login Providers](#log
 and validates resolved settings and security references before listening. The CLI expands `${env:NAME}` inside string values.
 When using `AddXShell` with C# objects, construct the values from the embedding host’s private configuration.
 
+| Credential material | Server property | Representation |
+| --- | --- | --- |
+| HTTP Signature ECDSA public key | `publicKeyPem` | Complete P-256 SubjectPublicKeyInfo PEM |
+| HTTP Signature HMAC shared key | `secretKey` | Canonical standard Base64 of 32 to 3,072 key bytes |
+| JWT public key | `publicKeyPem` | Complete PEM |
+| JWT private key | `privateKeyPem` | Complete PEM |
+| API key verifier | `hash` | SHA-256 digest as 64 lowercase hexadecimal characters |
+| Password verifier | `hash` | ASP.NET Core Identity V3 password hash |
+
 ```jsonc
 {
     "auth": {
@@ -84,7 +95,7 @@ When using `AddXShell` with C# objects, construct the values from the embedding 
                         "credentials": {
                             "backup-p256": {
                                 "algorithm": "ecdsa-p256-sha256",
-                                "key": "${env:BACKUP_P256_PUBLIC_KEY}",
+                                "publicKeyPem": "${env:BACKUP_P256_PUBLIC_KEY_PEM}",
                                 "claims": [{ "type": "role", "value": "backup" }]
                             }
                         }
@@ -974,10 +985,15 @@ authorization evaluates it. Server code can also invoke the [password Login Prov
 `credentials` when provided and uses the Identity Store when omitted. Inline credentials can carry their own claims. Store enrollments take
 claims from the current identity and reject a missing, disabled, or unavailable identity.
 
-| Algorithm | Server `key` | Vault `key` |
+| Algorithm | Server enrollment | Vault Connection `key` |
 | --- | --- | --- |
-| `ecdsa-p256-sha256` | Standard Base64 of a P-256 SPKI DER public key | Standard Base64 of the matching PKCS#8 DER private key |
-| `hmac-sha256` | Standard Base64 of a randomly generated shared secret, 32 to 3,072 bytes | The same Base64-encoded shared secret |
+| `ecdsa-p256-sha256` | `publicKeyPem` with one complete P-256 `PUBLIC KEY` PEM block | Standard Base64 of the matching PKCS#8 DER private key |
+| `hmac-sha256` | `secretKey` with canonical standard Base64 of a 32- to 3,072-byte shared key | The same Base64-encoded shared key |
+
+Use the one server property required by the selected algorithm. For ECDSA, copy the complete JSON `publicKeyPem` from
+[`generate-key-pair`](90-commands.md#server-cli-key-generation) directly into the server credential. The public key can be shared openly.
+Keep the matching private key with the signing client. For HMAC, keep the same confidential, randomly generated key on the server and signing
+client. HMAC signs and verifies with the decoded key bytes directly. API key enrollment uses a separate SHA-256 verifier.
 
 Prefer ECDSA when the verifier only needs a public key. To rotate either type, enroll a new key ID, restart, change the Connection, then remove
 the retired key ID and restart. The server rejects the Vault client’s ML-DSA algorithms. Native .NET 10 ML-DSA support depends on the platform’s
@@ -985,7 +1001,7 @@ cryptographic library and is unavailable on some supported host platforms. [Plat
 
 To enroll keys in the Identity Store, put `httpSignatures` under an identity’s `credentials`. Each key specifies the exact named signature
 scheme that uses the store. Key IDs are unique per scheme and equivalent verification keys are rejected across the JSON store. The
-secured demo enrolls both algorithms on `test-user` alongside its API key and password. Its signature scheme configures `origin` and omits
+secured demo enrolls both algorithms on `admin-user` alongside its API key and password. Its signature scheme configures `origin` and omits
 inline `credentials`. Custom registrars can register a keyed `ICredentialSource<HttpSignatureCredential>` with
 `HttpSignatureAuthentication.IdentityStoreCredentialSource` and return subject-bound credentials for the requested scheme.
 

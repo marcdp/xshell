@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
 using DProjects.XShell.Configuration;
 using DProjects.XShell.Services.Auth.IdentityStore;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,7 +42,7 @@ namespace DProjects.XShell.Services.Auth.Authentication {
         }
     }
 
-    // Binds configured claims and creates principals for configured credentials and stored identities.
+    // Binds configured key material and claims and creates authenticated principals.
     internal static class Credentials {
 
         // fields
@@ -71,6 +72,29 @@ namespace DProjects.XShell.Services.Auth.Authentication {
                 throw new ServerConfigurationException($"{field}: Expected claims with a nonempty type and a string value.");
             }
             return claims.Select(claim => new Claim(claim.Type, claim.Value)).ToArray();
+        }
+        internal static ECDsa? ImportP256PublicKey(string? pem, out byte[] der, int maximumDerLength = int.MaxValue) {
+            // Require one SPKI block and consume its entire payload when importing the named P-256 key.
+            der = [];
+            var input = pem.AsSpan();
+            if (!PemEncoding.TryFind(input, out var fields) || fields.DecodedDataLength > maximumDerLength || input[fields.Label] is not "PUBLIC KEY" ||
+                !input[..fields.Location.Start].Trim().IsEmpty || !input[fields.Location.End..].Trim().IsEmpty) return null;
+            var bytes = new byte[fields.DecodedDataLength];
+            if (!Convert.TryFromBase64Chars(input[fields.Base64Data], bytes, out var written) || written != bytes.Length) return null;
+
+            var key = ECDsa.Create();
+            var valid = false;
+            try {
+                key.ImportSubjectPublicKeyInfo(bytes, out var consumed);
+                valid = consumed == bytes.Length && key.ExportParameters(false).Curve.Oid.Value == ECCurve.NamedCurves.nistP256.Oid.Value;
+                if (!valid) return null;
+                der = bytes;
+                return key;
+            } catch (Exception exception) when (exception is CryptographicException or ArgumentException or NotSupportedException) {
+                return null;
+            } finally {
+                if (!valid) key.Dispose();
+            }
         }
         internal static bool TryDecode(string? value, int minimum, int maximum, out byte[] bytes) {
             // Accept only canonical standard Base64 and bound allocations before decoding.

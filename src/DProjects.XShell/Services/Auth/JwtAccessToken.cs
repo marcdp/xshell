@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using DProjects.XShell.Configuration;
+using DProjects.XShell.Services.Auth.Authentication;
 using Microsoft.IdentityModel.Tokens;
 
 namespace DProjects.XShell.Services.Auth {
@@ -18,11 +19,14 @@ namespace DProjects.XShell.Services.Auth {
             if (!AuthRegistration.IsName(keyId)) throw new ServerConfigurationException($"{field}.keyId: Expected a valid key ID.");
         }
         internal static ECDsa ImportKey(string pem, bool privateKey, string field) {
-            // Require exactly one PEM block with the expected purpose before letting the platform import it.
+            // Share strict SPKI parsing with HTTP Signature verification.
+            if (!privateKey) return Credentials.ImportP256PublicKey(pem, out _) ?? throw InvalidKey(privateKey, field);
+
+            // Require exactly one private PEM block before letting the platform import it.
             var input = pem.AsSpan();
             if (!PemEncoding.TryFind(input, out var fields) || !input[..fields.Location.Start].Trim().IsEmpty ||
                 !input[fields.Location.End..].Trim().IsEmpty ||
-                !(privateKey ? input[fields.Label] is "PRIVATE KEY" or "EC PRIVATE KEY" : input[fields.Label] is "PUBLIC KEY")) {
+                input[fields.Label] is not ("PRIVATE KEY" or "EC PRIVATE KEY")) {
                 throw InvalidKey(privateKey, field);
             }
 

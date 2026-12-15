@@ -95,6 +95,8 @@ pipeline. External JWT Bearer schemes retain their own trust configuration.
 The signature registrar uses inline `credentials` when provided and the Identity Store when omitted. A local identity can own multiple keys,
 each enrolled with a case-sensitive key ID, a named scheme, an algorithm, and verification material. The JSON registrar rejects equivalent
 key reuse across enrollments and validates scheme references before listening. The specialized credential source resolves keys per scheme.
+Both server enrollment paths require `publicKeyPem` for ECDSA P-256 or `secretKey` for HMAC-SHA256. ECDSA accepts a complete SPKI PEM public key.
+HMAC uses the original shared key bytes encoded as canonical standard Base64.
 
 The handler uses the existing wire profile, cryptographic verification, and replay cache. It admits the nonce after signature and body
 verification, then reads the current identity and checks its status. API keys and HTTP Message Signatures use the same authoritative

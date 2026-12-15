@@ -286,7 +286,7 @@ namespace DProjects.XShell.Test {
         [InlineData("""{"endpoints":[{"handler":"DProjects.XShell.Endpoints.FilesystemEndpoint","authorization":"absent","options":{"filesystemUrl":"mem:"}}]}""", "Authorization policy 'absent' is not registered")]
         [InlineData("""{"cors":{"origins":["*"],"methods":["GET"]}}""", "explicit origins")]
         [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"handler":"DProjects.XShell.Services.Auth.Authentication.JwtBearerAuthentication","options":{"authority":"http://issuer.example","audience":"xshell"}}}}}}""", "HTTPS authority")]
-        [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"handler":"DProjects.XShell.Services.Auth.Authentication.HttpSignatureAuthentication","options":{"origin":"https://service.example","credentials":{"key":{"algorithm":"ml-dsa-65","key":"private-marker"}}}}}}}}""", "Unsupported HTTP Message Signature algorithm")]
+        [InlineData("""{"auth":{"authentication":{"schemes":{"example":{"handler":"DProjects.XShell.Services.Auth.Authentication.HttpSignatureAuthentication","options":{"origin":"https://service.example","credentials":{"key":{"algorithm":"ml-dsa-65","secretKey":"private-marker"}}}}}}}}""", "Unsupported HTTP Message Signature algorithm")]
         public void InvalidConfigurationFailsBeforeListening(string json, string expected) {
             // Verify that invalid configuration fails before listening.
             var error = Assert.Throws<ServerConfigurationException>(() => {
@@ -436,18 +436,22 @@ namespace DProjects.XShell.Test {
             var origin = $"https://127.0.0.1:{port}";
             using var certificate = CreateCertificate();
             using var rsa = RSA.Create(2048);
-            using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var generated = await GenerateKeyPairTests.RunAsync("--algorithm", "ES256", "--format", "json");
+            Assert.Equal(0, generated.ExitCode);
+            using var keyPair = JsonDocument.Parse(generated.Out);
+            var publicKeyPem = keyPair.RootElement.GetProperty("publicKeyPem").GetString()!;
+            using var ecdsa = ECDsa.Create();
+            ecdsa.ImportFromPem(keyPair.RootElement.GetProperty("privateKeyPem").GetString()!);
             var hmac = RandomNumberGenerator.GetBytes(32);
             var sharedKey = Convert.ToBase64String(hmac);
-            var publicKey = Convert.ToBase64String(ecdsa.ExportSubjectPublicKeyInfo());
             const string ecdsaId = "ECDSA \"\\";
             var signature = useIdentityStore
                 ? Scheme<HttpSignatureAuthentication>(new { origin, maxBodyBytes = 256, requiredHeaders = new[] { "x-test-content" } })
                 : Scheme<HttpSignatureAuthentication>(new {
                     origin, maxBodyBytes = 256, requiredHeaders = new[] { "x-test-content" },
                     credentials = new Dictionary<string, object> {
-                        ["hmac"] = new { algorithm = "hmac-sha256", key = sharedKey, claims = Claims("hmac", "writer", "write") },
-                        [ecdsaId] = new { algorithm = "ecdsa-p256-sha256", key = publicKey, claims = Claims("ecdsa", "writer", "write") }
+                        ["hmac"] = new { algorithm = "hmac-sha256", secretKey = sharedKey, claims = Claims("hmac", "writer", "write") },
+                        [ecdsaId] = new { algorithm = "ecdsa-p256-sha256", publicKeyPem, claims = Claims("ecdsa", "writer", "write") }
                     }
                 });
             var builder = WebApplication.CreateBuilder();
@@ -455,10 +459,10 @@ namespace DProjects.XShell.Test {
             builder.AddXShell(new ServerConfiguration {
                 Auth = new() {
                     IdentityStore = useIdentityStore ? JsonStore(new { issuer = LocalIssuer, identities = new {
-                        operator1 = new { enabled = true, claims = Claims("operator", "writer", "write"), credentials = new { httpSignatures = new[] {
-                            new { keyId = "hmac", scheme = "signature", algorithm = "hmac-sha256", key = sharedKey },
-                            new { keyId = ecdsaId, scheme = "signature", algorithm = "ecdsa-p256-sha256", key = publicKey },
-                            new { keyId = "hmac", scheme = "isolated", algorithm = "hmac-sha256", key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)) }
+                        operator1 = new { enabled = true, claims = Claims("operator", "writer", "write"), credentials = new { httpSignatures = new object[] {
+                            new { keyId = "hmac", scheme = "signature", algorithm = "hmac-sha256", secretKey = sharedKey },
+                            new { keyId = ecdsaId, scheme = "signature", algorithm = "ecdsa-p256-sha256", publicKeyPem },
+                            new { keyId = "hmac", scheme = "isolated", algorithm = "hmac-sha256", secretKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)) }
                         } } }
                     } }) : null!,
                     Authentication = new() { Schemes = new() {

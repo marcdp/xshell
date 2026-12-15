@@ -17,12 +17,12 @@ namespace DProjects.XShell.Test {
         // inner classes
         public sealed class SignatureStoreRegistrar : IIdentityStoreRegistrar {
             private sealed class Options {
-                public required string Key { get; init; }
+                public required string SecretKey { get; init; }
             }
 
             public void Register(IServiceCollection services, RegistrarOptions options) {
                 // Install the fixture service using the same registration surface as a configured application.
-                var credential = new HttpSignatureCredential("member", "hmac-sha256", options.Bind<Options>().Key);
+                var credential = new HttpSignatureCredential("member", "hmac-sha256", options.Bind<Options>().SecretKey);
                 services.AddSingleton<SignatureStoreState>();
                 services.AddScoped<IIdentityStore, SignatureStoreProvider>();
                 services.AddKeyedScoped<ICredentialSource<HttpSignatureCredential>>(HttpSignatureAuthentication.IdentityStoreCredentialSource,
@@ -68,7 +68,7 @@ namespace DProjects.XShell.Test {
             builder.AddXShell(new ServerConfiguration {
                 Auth = new() {
                     IdentityStore = new() { Handler = typeof(SignatureStoreRegistrar).AssemblyQualifiedName!,
-                        Options = JsonSerializer.SerializeToElement(new { key = Convert.ToBase64String(key) }) },
+                        Options = JsonSerializer.SerializeToElement(new { secretKey = Convert.ToBase64String(key) }) },
                     Authentication = new() { Schemes = new() { ["signed"] = SignatureScheme() } },
                     Authorization = new() { Policies = new() { ["signed"] = new() { Schemes = ["signed"], Roles = ["admin"] } } }
                 },
@@ -152,16 +152,53 @@ namespace DProjects.XShell.Test {
             Assert.Contains(dependency, Assert.Throws<ServerConfigurationException>(app.UseXShell).Message);
         }
         [Theory]
-        [InlineData("ml-dsa-65", "Unsupported HTTP Message Signature algorithm")]
-        [InlineData("ecdsa-p256-sha256", "Invalid verification key")]
-        [InlineData("hmac-sha256", "Invalid verification key")]
-        public void StoreSignaturesRedactMalformedMaterial(string algorithm, string expected) {
+        [InlineData("ml-dsa-65", "secretKey", "Unsupported HTTP Message Signature algorithm")]
+        [InlineData("ecdsa-p256-sha256", "publicKeyPem", "Invalid verification key")]
+        [InlineData("hmac-sha256", "secretKey", "Invalid verification key")]
+        public void StoreSignaturesRedactMalformedMaterial(string algorithm, string property, string expected) {
             // Verify that store signatures redact malformed material.
             var error = Assert.Throws<ServerConfigurationException>(() => CreateBuilder().AddXShell(new ServerConfiguration { Auth = new() {
-                IdentityStore = SignatureStore(new { keyId = "key", scheme = "signed", algorithm, key = "private-marker" })
+                IdentityStore = SignatureStore(new Dictionary<string, object> {
+                    ["keyId"] = "key", ["scheme"] = "signed", ["algorithm"] = algorithm, [property] = "private-marker"
+                })
             } }));
             Assert.Contains(expected, error.Message);
             Assert.DoesNotContain("private-marker", error.Message);
+        }
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SignatureCredentialsRequireCompleteP256PublicPem(bool stored) {
+            // Exercise cryptographic validation after configuration binding through both registrars.
+            using var p256 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var p384 = ECDsa.Create(ECCurve.NamedCurves.nistP384);
+            using var rsa = RSA.Create(2048);
+            var der = p256.ExportSubjectPublicKeyInfo();
+            var pem = p256.ExportSubjectPublicKeyInfoPem();
+            var malformed = new[] {
+                p256.ExportPkcs8PrivateKeyPem(), p256.ExportECPrivateKeyPem(), p384.ExportSubjectPublicKeyInfoPem(),
+                rsa.ExportSubjectPublicKeyInfoPem(), pem + "\n" + pem, "private-marker\n" + pem, pem + "\nprivate-marker",
+                Convert.ToBase64String(der), pem.Replace("END PUBLIC KEY", "END PRIVATE KEY", StringComparison.Ordinal),
+                PemEncoding.WriteString("PUBLIC KEY", der.AsSpan(0, der.Length - 1)), PemEncoding.WriteString("PUBLIC KEY", [.. der, 0])
+            };
+            foreach (var invalid in malformed) {
+                var error = Assert.Throws<ServerConfigurationException>(() => CreateBuilder().AddXShell(SignaturePublicKeyConfiguration(stored, invalid)));
+                Assert.Contains("Expected only publicKeyPem", error.Message);
+                Assert.DoesNotContain(invalid, error.Message);
+                Assert.DoesNotContain("private-marker", error.Message);
+            }
+            CreateBuilder().AddXShell(SignaturePublicKeyConfiguration(stored, "\t\n" + pem + "\r\n "));
+        }
+        [Fact]
+        public void StoreSignaturesRejectEquivalentPublicKeysAcrossSchemes() {
+            // PEM formatting does not change the stored public key fingerprint.
+            using var p256 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var pem = p256.ExportSubjectPublicKeyInfoPem();
+            var error = Assert.Throws<ServerConfigurationException>(() => CreateBuilder().AddXShell(new ServerConfiguration { Auth = new() {
+                IdentityStore = SignatureStore(new { keyId = "first", scheme = "signed", algorithm = "ecdsa-p256-sha256", publicKeyPem = pem },
+                    new { keyId = "second", scheme = "other", algorithm = "ecdsa-p256-sha256", publicKeyPem = "\n" + pem + "\n" })
+            } }));
+            Assert.Contains("distinct verification keys", error.Message);
         }
         [Fact]
         public void StoreSignaturesRejectEquivalentVerificationKeysAcrossSchemes() {
@@ -170,8 +207,8 @@ namespace DProjects.XShell.Test {
             var padded = new byte[64];
             key.CopyTo(padded, 0);
             var error = Assert.Throws<ServerConfigurationException>(() => CreateBuilder().AddXShell(new ServerConfiguration { Auth = new() {
-                IdentityStore = SignatureStore(new { keyId = "first", scheme = "signed", algorithm = "hmac-sha256", key = Convert.ToBase64String(key) },
-                    new { keyId = "second", scheme = "other", algorithm = "hmac-sha256", key = Convert.ToBase64String(padded) })
+                IdentityStore = SignatureStore(new { keyId = "first", scheme = "signed", algorithm = "hmac-sha256", secretKey = Convert.ToBase64String(key) },
+                    new { keyId = "second", scheme = "other", algorithm = "hmac-sha256", secretKey = Convert.ToBase64String(padded) })
             } }));
             Assert.Contains("distinct verification keys", error.Message);
         }
@@ -181,9 +218,9 @@ namespace DProjects.XShell.Test {
             var builder = CreateBuilder();
             var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
             builder.AddXShell(new ServerConfiguration { Auth = new() {
-                IdentityStore = SignatureStore(new { keyId = "key", scheme = "signed", algorithm = "hmac-sha256", key }),
+                IdentityStore = SignatureStore(new { keyId = "key", scheme = "signed", algorithm = "hmac-sha256", secretKey = key }),
                 Authentication = new() { Schemes = new() { ["signed"] = Scheme<HttpSignatureAuthentication>(new {
-                    origin = "https://localhost", credentials = new { key = new { algorithm = "hmac-sha256", key } }
+                    origin = "https://localhost", credentials = new { key = new { algorithm = "hmac-sha256", secretKey = key } }
                 }) } }
             } });
             await using var app = builder.Build();
@@ -191,6 +228,18 @@ namespace DProjects.XShell.Test {
         }
 
         // methods private
+        private static ServerConfiguration SignaturePublicKeyConfiguration(bool stored, string publicKeyPem) {
+            // Use identical public material in the inline and store enrollment shapes.
+            const string algorithm = "ecdsa-p256-sha256";
+            return new() { Auth = new() {
+                IdentityStore = stored ? SignatureStore(new { keyId = "key", scheme = "signed", algorithm, publicKeyPem }) : null!,
+                Authentication = new() { Schemes = new() {
+                    ["signed"] = stored ? SignatureScheme() : Scheme<HttpSignatureAuthentication>(new {
+                        origin = "https://localhost", credentials = new { key = new { algorithm, publicKeyPem } }
+                    })
+                } }
+            } };
+        }
         private static ServerConfiguration.AuthenticationScheme SignatureScheme() {
             // Configure message signatures for the test host's origin.
             return Scheme<HttpSignatureAuthentication>(new { origin = "https://localhost" });

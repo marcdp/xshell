@@ -143,10 +143,10 @@ namespace DProjects.XShell.Test {
             builder.AddXShell(new ServerConfiguration {
                 Auth = new() { Authentication = new() { Schemes = new() {
                     ["first"] = Scheme<HttpSignatureAuthentication>(new {
-                        origin = Origin, maxBodyBytes = 10, credentials = new { first = new { algorithm = "hmac-sha256", key } }
+                        origin = Origin, maxBodyBytes = 10, credentials = new { first = new { algorithm = "hmac-sha256", secretKey = key } }
                     }),
                     ["second"] = Scheme<HttpSignatureAuthentication>(new {
-                        origin = Origin, maxBodyBytes = 20, credentials = new { second = new { algorithm = "hmac-sha256", key } }
+                        origin = Origin, maxBodyBytes = 20, credentials = new { second = new { algorithm = "hmac-sha256", secretKey = key } }
                     })
                 } } }
             });

@@ -480,6 +480,69 @@ test("the server schema and host enforce canonical API key hashes for both crede
     assert.ok(!(badEnvironment.stdout + badEnvironment.stderr).includes(hash), "Startup output disclosed the resolved hash");
 });
 
+test("the server schema and host enforce algorithm-specific HTTP Signature credentials", async () => {
+    // Apply each declaration to both registration paths through the production schema and CLI.
+    const validator = new Validator(ServerSchema, "2020-12");
+    const ecdsa = "ecdsa-p256-sha256";
+    const hmac = "hmac-sha256";
+    const { publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1", publicKeyEncoding: { type: "spki", format: "pem" } });
+    const shared = Buffer.alloc(32, 255).toString("base64");
+    const ecdsaKey = { algorithm: ecdsa, publicKeyPem: publicKey };
+    const hmacKey = { algorithm: hmac, secretKey: shared };
+    const signatureScheme = options => ({ handler: httpSignatureHandler, options: { origin: "https://identity.test", ...options } });
+    const inline = credential => ({ auth: { authentication: { schemes: { signed: signatureScheme({ credentials: { client: credential } }) } } } });
+    const stored = credential => ({ auth: {
+        identityStore: { handler: identityStoreHandler, options: {
+            issuer: "signature-test", identities: { member: { enabled: true, credentials: {
+                httpSignatures: [{ keyId: "client", scheme: "signed", ...credential }]
+            } } }
+        } },
+        authentication: { schemes: { signed: signatureScheme({}) } }
+    } });
+    const invalid = [
+        { algorithm: "ml-dsa-65", publicKeyPem: publicKey }, { algorithm: ecdsa }, { algorithm: hmac },
+        { algorithm: ecdsa, publicKeyPem: null }, { algorithm: hmac, secretKey: null },
+        { algorithm: ecdsa, publicKeyPem: "" }, { algorithm: hmac, secretKey: "" },
+        { algorithm: ecdsa, secretKey: shared }, { algorithm: hmac, publicKeyPem: publicKey },
+        { ...ecdsaKey, secretKey: shared }, { ...hmacKey, publicKeyPem: publicKey },
+        { ...ecdsaKey, secretKey: null }, { ...hmacKey, publicKeyPem: null },
+        { ...hmacKey, key: "private-marker" }, { ...ecdsaKey, publicKeyPem: publicKey.replace(/-----[^\n]+-----|\s/g, "") },
+        { ...ecdsaKey, publicKeyPem: publicKey + publicKey },
+        ...[Buffer.alloc(31).toString("base64"), Buffer.alloc(3073).toString("base64"), shared + "\n",
+            shared.replaceAll("/", "_"), "A".repeat(42) + "B=", "A".repeat(45) + "B=="].map(secretKey => ({ ...hmacKey, secretKey }))
+    ];
+    for (const [configure, field] of [[inline, "auth.authentication.schemes.signed.options.credentials"],
+        [stored, "auth.identityStore.options"]]) {
+        for (const [index, credential] of invalid.entries()) {
+            const config = configure(credential);
+            assert.equal(validator.validate(config).valid, false, "Invalid declaration " + index);
+            const result = command(["--config", writeConfig("invalid-signature.jsonc", config)]);
+            assert.equal(result.status, 126, result.error ?? result.stderr);
+            assert.ok(result.stderr.includes(field), result.stderr);
+            for (const value of [credential.secretKey, credential.publicKeyPem, credential.key]) {
+                if (value) assert.ok(!(result.stdout + result.stderr).includes(value.trim()), "Startup output disclosed key material");
+            }
+        }
+        for (const length of [32, 33, 34, 3070, 3071, 3072]) {
+            assert.equal(validator.validate(configure({ ...hmacKey, secretKey: Buffer.alloc(length, 255).toString("base64") })).valid, true);
+        }
+        assert.equal(validator.validate(configure(ecdsaKey)).valid, true);
+    }
+
+    // Keep environment references usable with both key representations.
+    const config = stored({ ...hmacKey, secretKey: "${env:XSHELL_TEST_SIGNATURE_SECRET_KEY}" });
+    config.auth.identityStore.options.identities.member.credentials.httpSignatures.push({
+        keyId: "maximum", scheme: "signed", algorithm: hmac, secretKey: Buffer.alloc(3072, 255).toString("base64")
+    });
+    config.auth.authentication.schemes.inline = signatureScheme({
+        credentials: { client: { ...ecdsaKey, publicKeyPem: "${env:XSHELL_TEST_SIGNATURE_PUBLIC_KEY}" } }
+    });
+    assert.equal(validator.validate(config).valid, true);
+    const runtimeEnv = { ...env, XSHELL_TEST_SIGNATURE_SECRET_KEY: shared, XSHELL_TEST_SIGNATURE_PUBLIC_KEY: publicKey };
+    const { child } = await startServer(writeConfig("valid-signature.jsonc", config), runtimeEnv);
+    await stopServer(child);
+});
+
 test("password hash provisioning requires a terminal and emits no verifier on redirected input", () => {
     const result = spawnSync("dotnet", [assemblyPath, "hash-password"], { input: "private-marker\nprivate-marker\n", encoding: "utf8", timeout: 5000 });
     assert.equal(result.status, 126, result.error ?? result.stderr);
@@ -519,13 +582,10 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         .replace(/"\.\.\/src\/DProjects.XShell\/Resources\/DProjects.XShell"/, path =>
             JSON.stringify(fileURLToPath(new URL(JSON.parse(path), demo))));
     writeFileSync(config, demoConfiguration);
-    const { publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1", publicKeyEncoding: { type: "spki", format: "der" } });
     const { child, url } = await startServer(config, {
         ...env,
         XSHELL_DEMO_ORIGIN: "https://localhost:7443",
-        TEST_USER_PASSWORD_HASH: passwordVerifier,
-        XSHELL_DEMO_SIGNATURE_P256_PUBLIC_KEY: publicKey.toString("base64"),
-        XSHELL_DEMO_SIGNATURE_HMAC_KEY: randomBytes(32).toString("base64")
+        TEST_USER_PASSWORD_HASH: passwordVerifier
     });
     try {
         // Validate the catalog and follow the selected manifests for the demo and framework.
@@ -644,7 +704,7 @@ test("server hosts the demo catalog, temp storage, hosted filesystems and SPA fr
                         credentials: {
                             apiKeys: [{ id: "private-store-key-id", scheme: "local", hash: "${env:XSHELL_TEST_STORE_VERIFIER}" }],
                             httpSignatures: [{ keyId: "private-store-signature-id", scheme: "signed", algorithm: "hmac-sha256",
-                                key: "${env:XSHELL_TEST_SIGNATURE_VERIFIER}" }],
+                                secretKey: "${env:XSHELL_TEST_SIGNATURE_VERIFIER}" }],
                             password: { hash: "${env:XSHELL_TEST_PASSWORD_VERIFIER}" }
                         }
                     }

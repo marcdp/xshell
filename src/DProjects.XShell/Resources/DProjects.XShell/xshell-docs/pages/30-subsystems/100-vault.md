@@ -678,10 +678,10 @@ Select the algorithm explicitly. The key ID is a nonempty printable ASCII string
 standard Base64 for `key`, with at most 4,096 characters and no whitespace or PEM markers.
 
 - `ecdsa-p256-sha256` uses asymmetric authentication. Enter an externally generated ECDSA P-256 private key in PKCS#8 DER and register
-  the corresponding public key with the verifier. The signature is 64 bytes.
+  the corresponding public key with the verifier. The XShell server accepts the complete public PEM in `publicKeyPem`. The signature is 64 bytes.
 - `hmac-sha256` uses symmetric authentication: the client and verifier hold the same confidential key. XShell requires at least 32 decoded
   bytes. Use cryptographically random key material, not a password. The worker applies HMAC-SHA256 ([RFC 2104](https://www.rfc-editor.org/rfc/rfc2104.html))
-  directly to the signature base and sends the full 32-byte result.
+  directly to the signature base and sends the full 32-byte result. The XShell server takes the same Base64 value in `secretKey`.
 - `ml-dsa-44`, `ml-dsa-65`, and `ml-dsa-87` use the corresponding ML-DSA parameter set. Supply an externally provisioned private seed of
   exactly 32 decoded bytes, bound to the selected algorithm. The worker imports it with native Web Crypto's `raw-seed` format.
   The remote verifier enrolls the corresponding public key through its existing trust mechanism. The Connection owns its seed independently

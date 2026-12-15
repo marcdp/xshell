@@ -45,7 +45,10 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
             public required string KeyId { get; init; }
             public required string Scheme { get; init; }
             public required string Algorithm { get; init; }
-            public required string Key { get; init; }
+            [DisallowNull]
+            public string? PublicKeyPem { get; init; }
+            [DisallowNull]
+            public string? SecretKey { get; init; }
         }
 
         // methods
@@ -119,7 +122,7 @@ namespace DProjects.XShell.Services.Auth.IdentityStore {
             if (key == null || !HttpSignatureProfile.IsKeyId(key.KeyId) || !AuthRegistration.IsName(key.Scheme)) {
                 throw new ServerConfigurationException($"{field}: Expected valid signing key IDs and scheme names.");
             }
-            var credential = HttpSignatureCredential.Bind(key.Algorithm, key.Key, field, subject);
+            var credential = HttpSignatureCredential.Bind(key.Algorithm, key.PublicKeyPem, key.SecretKey, field, subject);
             if (!signatures.TryGetValue(key.Scheme, out var scheme)) signatures.Add(key.Scheme, scheme = new(StringComparer.Ordinal));
             if (!verifiers.Add(credential.Fingerprint) || !scheme.TryAdd(key.KeyId, credential)) {
                 throw new ServerConfigurationException($"{field}: Expected distinct verification keys and distinct key IDs per scheme.");

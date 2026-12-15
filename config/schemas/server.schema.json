@@ -315,12 +315,14 @@
                             "items": {
                                 "type": "object",
                                 "additionalProperties": false,
-                                "required": ["keyId", "scheme", "algorithm", "key"],
+                                "required": ["keyId", "scheme", "algorithm"],
+                                "$ref": "#/$defs/httpSignatureKeyMaterial",
                                 "properties": {
                                     "keyId": { "$ref": "#/$defs/httpSignatureKeyId" },
                                     "scheme": { "$ref": "#/$defs/name" },
                                     "algorithm": { "$ref": "#/$defs/httpSignatureAlgorithm" },
-                                    "key": { "$ref": "#/$defs/httpSignatureVerificationKey" }
+                                    "publicKeyPem": { "$ref": "#/$defs/httpSignaturePublicKeyPem" },
+                                    "secretKey": { "$ref": "#/$defs/httpSignatureSecretKey" }
                                 }
                             }
                         },
@@ -425,10 +427,12 @@
                     "additionalProperties": {
                         "type": "object",
                         "additionalProperties": false,
-                        "required": ["algorithm", "key"],
+                        "required": ["algorithm"],
+                        "$ref": "#/$defs/httpSignatureKeyMaterial",
                         "properties": {
                             "algorithm": { "$ref": "#/$defs/httpSignatureAlgorithm" },
-                            "key": { "$ref": "#/$defs/httpSignatureVerificationKey" },
+                            "publicKeyPem": { "$ref": "#/$defs/httpSignaturePublicKeyPem" },
+                            "secretKey": { "$ref": "#/$defs/httpSignatureSecretKey" },
                             "claims": { "$ref": "#/$defs/claims" }
                         }
                     }
@@ -437,9 +441,29 @@
         },
         "httpSignatureKeyId": { "type": "string", "pattern": "^[ -~]{1,256}$", "not": { "pattern": "[^ -~]" } },
         "httpSignatureAlgorithm": { "enum": ["ecdsa-p256-sha256", "hmac-sha256"] },
-        "httpSignatureVerificationKey": {
-            "$ref": "#/$defs/nonempty",
-            "description": "Canonical standard Base64 of the P-256 SPKI DER public key or HMAC shared secret.",
+        "httpSignatureKeyMaterial": {
+            "oneOf": [
+                {
+                    "properties": { "algorithm": { "const": "ecdsa-p256-sha256" } },
+                    "required": ["publicKeyPem"],
+                    "not": { "required": ["secretKey"] }
+                },
+                {
+                    "properties": { "algorithm": { "const": "hmac-sha256" } },
+                    "required": ["secretKey"],
+                    "not": { "required": ["publicKeyPem"] }
+                }
+            ]
+        },
+        "httpSignaturePublicKeyPem": {
+            "type": "string",
+            "pattern": "^(?:\\s*-----BEGIN PUBLIC KEY-----\\s*[A-Za-z0-9+/][A-Za-z0-9+/=\\s]*-----END PUBLIC KEY-----\\s*|\\$\\{env:[A-Za-z_][A-Za-z0-9_]*\\})$(?![\\s\\S])",
+            "description": "A single P-256 SubjectPublicKeyInfo public key in PEM format, or an environment reference."
+        },
+        "httpSignatureSecretKey": {
+            "type": "string",
+            "pattern": "^(?:(?:[A-Za-z0-9+/]{4}){11,1024}|(?:[A-Za-z0-9+/]{4}){10,1023}[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=|(?:[A-Za-z0-9+/]{4}){11,1023}[A-Za-z0-9+/][AQgw]==|\\$\\{env:[A-Za-z_][A-Za-z0-9_]*\\})$(?![\\s\\S])",
+            "description": "Canonical standard Base64 for 32 to 3072 bytes of HMAC key material, or an environment reference.",
             "writeOnly": true
         },
         "jwtBearer": {

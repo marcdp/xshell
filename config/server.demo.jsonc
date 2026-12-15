@@ -103,13 +103,13 @@
                                     "keyId": "demo-p256",
                                     "scheme": "http-signature",
                                     "algorithm": "ecdsa-p256-sha256",
-                                    "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEg3CE73JviIr6tl+leaIpZPEis2kF3fiAzCRIaBmlUFtzCXgRnXtDGjJH5hbtBUukcIXUiNjc6g/g2n043VobVQ==" //should be encripted with xvault
+                                    "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEg3CE73JviIr6tl+leaIpZPEis2kF\n3fiAzCRIaBmlUFtzCXgRnXtDGjJH5hbtBUukcIXUiNjc6g/g2n043VobVQ==\n-----END PUBLIC KEY-----" // "xshell generate-key-pair --algorithm ES256" (publicKeyPem)
                                 },
                                 {
                                     "keyId": "demo-hmac",
                                     "scheme": "http-signature",
                                     "algorithm": "hmac-sha256",
-                                    "key": "7f2c8a91e4d65b03c9a748f21d6e5b80a3f9c247e8d10b65c4a782fe931d6b50" //should be encripted with xvault
+                                    "secretKey": "7f2c8a91e4d65b03c9a748f21d6e5b80a3f9c247e8d10b65c4a782fe931d6b50" // Base64-encoded shared key; should be encrypted with XVault
                                 }
                             ]
                         }
