@@ -185,8 +185,8 @@ resource paths and global definitions support static items only. Area home, alia
 
 ## Keyboard shortcuts
 
-The `shortcuts` singleton resolves shortcuts in three scopes. Global menu shortcuts apply throughout the application. Area menu shortcuts apply to
-the current Area. [Page shortcuts](../20-components/index.md#page-keyboard-shortcuts) belong to individual mounted Pages.
+The `x` UI module registers the `shortcuts` singleton. It resolves shortcuts in three scopes. Global menu shortcuts apply throughout the application.
+Area menu shortcuts apply to the current Area. [Page shortcuts](../20-components/index.md#page-keyboard-shortcuts) belong to individual mounted Pages.
 
 Declare `shortcut` on a root or nested menu item as a string or a non-empty array of strings. Each entry is an independent combination, and the
 menu displays the first entry as its hint. For example, `"shortcut": ["Ctrl+K", "Meta+K"]` gives one item both combinations. Shortcut arrays concatenate under the ordinary manifest merge. An incoming string or array of a different type replaces the previous value.

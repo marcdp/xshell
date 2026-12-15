@@ -93,7 +93,11 @@
                         ],
                         "credentials": {
                             "apiKeys": [
-                                { "id": "admin-key-1", "scheme": "api-key", "hash": "cc94a28bda359926fbfa607c0aebbe9169e04eefefa05bb9c796ec0ea2c61a59" } // "xshell generate-api-key" (hash)
+                                { 
+                                    "id": "admin-key-1", 
+                                    "scheme": "api-key", 
+                                    "hash": "cc94a28bda359926fbfa607c0aebbe9169e04eefefa05bb9c796ec0ea2c61a59"  // "xshell generate-api-key" (hash)
+                                }
                             ],
                             "password": {
                                 "hash": "AQAAAAIAAYagAAAAEMCW+438yvZdF8Op+qycugpRUpszVZV5IfoTxcckPtwVniUqd7Z4eWKGLwbwBS6ULA==" // "xshell hash-password 123456"
@@ -109,7 +113,7 @@
                                     "keyId": "demo-hmac",
                                     "scheme": "http-signature",
                                     "algorithm": "hmac-sha256",
-                                    "secretKey": "7f2c8a91e4d65b03c9a748f21d6e5b80a3f9c247e8d10b65c4a782fe931d6b50" // Base64-encoded shared key; should be encrypted with XVault
+                                    "secretKey": "Q/PQ\u002Bp3wyLoVvqsRX54j98qVyMQ\u002BggC7jEyxUNgHcOw=" // "xshell generate-secret-key"
                                 }
                             ]
                         }

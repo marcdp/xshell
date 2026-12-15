@@ -24,6 +24,11 @@
             "commandName": "Project",
             "workingDirectory": "$(ProjectDir)",
             "commandLineArgs": "generate-api-key"
+        },
+        "DProjects.XShell generate-secret-key": {
+            "commandName": "Project",
+            "workingDirectory": "$(ProjectDir)",
+            "commandLineArgs": "generate-secret-key"
         }
     }
 }

@@ -915,7 +915,7 @@ function validateEffectiveConfig(config) {
     });
 }
 
-test("bootstrap hands off an application without x, Search, or Temp", async () => {
+test("bootstrap hands off an application without x, Search, Shortcuts, or Temp", async () => {
     // Load the authored framework index through startup without selecting the UI module.
     const docs = application(moduleMetadata);
     const { config, errors, imported } = await start(docs);
@@ -923,11 +923,12 @@ test("bootstrap hands off an application without x, Search, or Temp", async () =
     assert.deepEqual(errors, []);
     assert.ok(imported);
     assert.deepEqual(Object.keys(config.modules), ["app"]);
-    for (const service of ["search", "temp"]) {
+    for (const service of ["search", "shortcuts", "temp"]) {
         assert.equal(Object.hasOwn(config.xshell.services, service), false);
         assert.equal(Object.hasOwn(config.xshell.resolver.contract, service), false);
     }
-    for (const resource of ["contracts/search.json", "services/search.js", "contracts/temp.json", "services/temp.js", "providers/temp-http.js"]) {
+    for (const resource of ["contracts/search.json", "services/search.js", "contracts/shortcuts.json", "services/shortcuts",
+        "contracts/temp.json", "services/temp.js", "providers/temp-http.js"]) {
         assert.equal(existsSync(new URL("xshell/" + resource, resources)), false);
     }
     const validation = validateEffectiveConfig(plain(config));
@@ -959,6 +960,7 @@ test("the browser runtime initializes without optional services and diagnoses a 
         const shell = new XShell();
         await shell.init(config);
         if (shell._services.has("search") || shell._contracts.getContractById("search")) throw new Error("Search is available without x");
+        if (shell._services.has("shortcuts") || shell._contracts.getContractById("shortcuts")) throw new Error("Shortcuts is available without x");
         if (shell._services.has("temp") || shell._contracts.getContractById("temp")) throw new Error("Temp is available without x-temp");
 
         // A server can publish a provider fragment even when the browser app omitted x-temp.
@@ -1039,6 +1041,38 @@ test("the Cookbook selects x-temp and bootstrap resolves its service, contract, 
             assert.equal(resolved.url, origin + "/app" + modulePath + path);
             assert.ok(config.modules["x-temp"].files.some(file => file.path === resolved.path));
         }
+    }
+});
+
+test("bootstrap resolves Shortcuts from the selected x inventory in Development and Production", async t => {
+    const definition = {contract: "shortcuts", implementation: "/services/shortcuts.js", lifetime: "singleton"};
+    const contractPath = "/contracts/shortcuts.json";
+    assert.equal(Object.hasOwn(readModuleIndex("xshell").services, "shortcuts"), false);
+    for (const environment of ["Development", "Production"]) {
+        await t.test(environment, async () => {
+            // Select the authored x index with a generated inventory for this generation.
+            const moduleIndex = readModuleIndex("x");
+            assert.deepEqual(moduleIndex.xshell.services.shortcuts, definition);
+            const {version, dependencies} = moduleIndex;
+            const hash = environment === "Development" ? "dev" : generationHash("x", version);
+            moduleIndex.files = [contractPath, definition.implementation].map(path => inventoryFile("x", path));
+            const docs = application({...moduleMetadata, dependencies: {x: "module:x:latest"}}, {
+                x: {[version]: {moduleIndex, dependencies, hash}}
+            });
+            const {config, errors} = await start(docs, {environment});
+            assert.deepEqual(errors, []);
+
+            const modulePath = assetPath("x", version, hash);
+            const registration = config.xshell.services.shortcuts;
+            assert.deepEqual(plain(registration), {...definition, implementation: modulePath + definition.implementation});
+            const resolver = new Resolver({config});
+            for (const [resource, path] of [["contract:shortcuts", contractPath], ["esm:" + registration.implementation, definition.implementation]]) {
+                const resolved = resolver.resolve(resource);
+                assert.equal(resolved.definition.moduleId, "x");
+                assert.equal(resolved.url, origin + "/app" + modulePath + path);
+                assert.ok(config.modules.x.files.some(file => file.path === resolved.path));
+            }
+        });
     }
 });
 

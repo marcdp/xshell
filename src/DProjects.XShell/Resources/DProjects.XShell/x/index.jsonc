@@ -115,6 +115,11 @@
                     }
                 }
             },
+            "shortcuts": {
+                "contract": "shortcuts",
+                "implementation": "/services/shortcuts.js",
+                "lifetime": "singleton"
+            },
             "theme": {
                 "contract": "theme",
                 "implementation": "/services/theme.js",

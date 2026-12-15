@@ -91,6 +91,7 @@ namespace DProjects.XShell.Test {
         [Theory]
         [InlineData("generate-key-pair", "--algorithm", "ES256")]
         [InlineData("generate-api-key")]
+        [InlineData("generate-secret-key")]
         public async Task CallerCancellationStopsGeneration(params string[] args) {
             // Dispatch through the command manager with a canceled token before generating credentials.
             var registrations = new ServiceCollection();

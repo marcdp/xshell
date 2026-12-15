@@ -4,11 +4,10 @@ import test from "node:test";
 
 import Areas from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/areas.js";
 import Menus from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/menus.js";
-import Shortcuts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/shortcuts/shortcuts.js";
-import { getEventShortcut, parseShortcut } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/shortcuts/keyboard-shortcut.js";
+import Shortcuts from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/shortcuts.js";
 import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/contracts.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
-import shortcutsContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/shortcuts.json" with { type: "json" };
+import shortcutsContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/contracts/shortcuts.json" with { type: "json" };
 import serviceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/service.schema.json" with { type: "json" };
 import contractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with { type: "json" };
 
@@ -47,18 +46,34 @@ function createRuntime(t, definitions = {}, options = {}) {
     };
 }
 
-test("shortcut syntax normalizes modifier order and case and uses the logical event key", () => {
-    assert.deepEqual(["Ctrl+K", " shift + CTRL + p ", "Alt+F", "Meta+K", "Ctrl+,", "Ctrl+Plus", "ctrl+space", "Alt+F24"].map(parseShortcut),
-        ["Ctrl+K", "Ctrl+Shift+P", "Alt+F", "Meta+K", "Ctrl+,", "Ctrl+Plus", "Ctrl+Space", "Alt+F24"]);
+test("shortcut syntax normalizes modifier order and case and uses the logical event key", t => {
+    const {document, pageHost, shortcuts, init, press} = createRuntime(t);
+    const host = {isConnected: true, ownerDocument: document, pageHost};
+    const activate = t.mock.fn(() => true);
+
+    // Exercise syntax validation through the public registration API.
     for (const invalid of [null, 1, "", "K", "Ctrl", "Mod+K", "Control+K", "Ctrl+Meta", "Ctrl++", "Ctrl+K+P",
         "Ctrl+K Ctrl+P", "Ctrl+Ctrl+K", "Ctrl+Unidentified", "Ctrl+Dead", "Ctrl+F25", "Ctrl+Arrow Up"]) {
-        assert.equal(parseShortcut(invalid), null, String(invalid));
+        assert.deepEqual(shortcuts.register({shortcut: invalid, host, activate}).keys, [], String(invalid));
     }
-    assert.equal(getEventShortcut({key: "k", code: "KeyX", ctrlKey: true}), "Ctrl+K");
-    assert.equal(getEventShortcut({key: "K", ctrlKey: true, shiftKey: true}), "Ctrl+Shift+K");
-    assert.equal(getEventShortcut({key: "k", metaKey: true}), "Meta+K");
-    assert.equal(getEventShortcut({key: "Control", ctrlKey: true}), null);
-    assert.equal(getEventShortcut({key: "k", ctrlKey: true, altKey: true, getModifierState: key => key === "AltGraph"}), null);
+    const shortcut = ["Ctrl+K", " shift + CTRL + p ", "Alt+F", "Meta+K", "Ctrl+,", "Ctrl+Plus", "ctrl+space", "Alt+F24", "Ctrl+Alt+K"];
+    assert.deepEqual(shortcuts.register({shortcut, host, activate}).keys,
+        ["Ctrl+K", "Ctrl+Shift+P", "Alt+F", "Meta+K", "Ctrl+,", "Ctrl+Plus", "Ctrl+Space", "Alt+F24", "Ctrl+Alt+K"]);
+
+    // Dispatch keys through the service listener, including events that must be ignored.
+    init();
+    assert.equal(press("k", {code: "KeyX", ctrlKey: true}), true);
+    assert.equal(press("P", {ctrlKey: true, shiftKey: true}), true);
+    assert.equal(press("f", {altKey: true}), true);
+    assert.equal(press("k", {metaKey: true}), true);
+    assert.equal(press(","), true);
+    assert.equal(press("+"), true);
+    assert.equal(press(" "), true);
+    assert.equal(press("F24", {altKey: true}), true);
+    assert.equal(press("k", {ctrlKey: true, altKey: true}), true);
+    assert.equal(press("Control"), false);
+    assert.equal(press("k", {ctrlKey: true, altKey: true, getModifierState: key => key === "AltGraph"}), false);
+    assert.equal(activate.mock.callCount(), 9);
 });
 
 test("nested shortcuts activate only in their selected Area or in global scope", t => {
@@ -403,14 +418,16 @@ test("Page snapshots use actual Page instances and live eligibility without inte
 test("the runtime validates the Shortcuts contract and its diagnostic return schema describes actual rows", async t => {
     const {shortcuts, init} = createRuntime(t, {actions: {scope: "global", items: [{label: "Save", command: "save", shortcut: "Ctrl+S"}]}});
     init();
-    const path = "/_assets/xshell/current";
+    const path = "/_assets/x/0.9.0.dev";
     const schemaBundle = {...serviceSchema, $defs: {...serviceSchema.$defs, [contractSchema.$id]: contractSchema}};
     const contracts = new Contracts({
-        config: {app: {baseUrl: "https://example.test/"}, modules: {}},
+        config: {app: {baseUrl: "https://example.test/"}, modules: {
+            x: {assets: {path}, files: [{path: path + "/contracts/shortcuts.json"}]}
+        }},
         loader: {async load(resource) { return resource === "schema:service" ? schemaBundle : shortcutsContract; }}
-    }, {xshellAssetsPath: path, xshellFiles: [{path: path + "/contracts/shortcuts.json"}]});
+    }, {});
     await contracts.init();
-    assert.equal(contracts.registry[0].id, "shortcuts");
+    assert.deepEqual(contracts.registry.map(({id, moduleId}) => [id, moduleId]), [["shortcuts", "x"]]);
     const {type, schema} = shortcutsContract.methods.list.returns;
     const validator = new JsonValidator();
     const snapshot = shortcuts.list();

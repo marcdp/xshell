@@ -442,8 +442,8 @@ namespace DProjects.XShell.Test {
             var publicKeyPem = keyPair.RootElement.GetProperty("publicKeyPem").GetString()!;
             using var ecdsa = ECDsa.Create();
             ecdsa.ImportFromPem(keyPair.RootElement.GetProperty("privateKeyPem").GetString()!);
-            var hmac = RandomNumberGenerator.GetBytes(32);
-            var sharedKey = Convert.ToBase64String(hmac);
+            // Enroll the CLI-generated value directly and use it to sign requests from Vault.
+            var sharedKey = await GenerateSecretKeyTests.GenerateAsync(32);
             const string ecdsaId = "ECDSA \"\\";
             var signature = useIdentityStore
                 ? Scheme<HttpSignatureAuthentication>(new { origin, maxBodyBytes = 256, requiredHeaders = new[] { "x-test-content" } })

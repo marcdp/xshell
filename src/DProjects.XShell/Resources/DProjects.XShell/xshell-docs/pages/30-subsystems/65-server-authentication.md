@@ -992,8 +992,20 @@ claims from the current identity and reject a missing, disabled, or unavailable 
 
 Use the one server property required by the selected algorithm. For ECDSA, copy the complete JSON `publicKeyPem` from
 [`generate-key-pair`](90-commands.md#server-cli-key-generation) directly into the server credential. The public key can be shared openly.
-Keep the matching private key with the signing client. For HMAC, keep the same confidential, randomly generated key on the server and signing
-client. HMAC signs and verifies with the decoded key bytes directly. API key enrollment uses a separate SHA-256 verifier.
+Keep the matching private key with the signing client. For HMAC, run
+[`xshell generate-secret-key`](90-commands.md#server-cli-secret-key-generation) and copy the JSON `secretKey` directly into the server
+credential and the signing client's key configuration. The command defaults to 32 random bytes, which meets XShell's minimum of 32 decoded
+bytes for HMAC-SHA256. Lengths of 16 to 31 bytes are available for other cryptographic uses. Keep the shared key confidential on both sides.
+HMAC signs and verifies with the decoded key bytes directly. API key enrollment uses a separate SHA-256 verifier.
+
+```jsonc
+{
+    "keyId": "demo-hmac",
+    "scheme": "http-signature",
+    "algorithm": "hmac-sha256",
+    "secretKey": "<generated-base64-key>"
+}
+```
 
 Prefer ECDSA when the verifier only needs a public key. To rotate either type, enroll a new key ID, restart, change the Connection, then remove
 the retired key ID and restart. The server rejects the Vault client’s ML-DSA algorithms. Native .NET 10 ML-DSA support depends on the platform’s

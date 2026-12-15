@@ -25,7 +25,8 @@ See [Component Architecture](../10-architecture/60-components.md), [Pages](../10
 
 ## Page keyboard shortcuts
 
-A standalone `x-button` can declare a keyboard shortcut in its owning Page, including when a layout renders the button through a slot.
+The `x` UI module provides the `shortcuts` service and `x-button`. A standalone button can declare a keyboard shortcut in its owning Page,
+including when a layout renders the button through a slot.
 
 ```html
 <x-button label="Save" command="save" shortcut="Ctrl+S"></x-button>

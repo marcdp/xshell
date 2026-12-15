@@ -180,11 +180,6 @@
             "implementation": "/services/authenticated-fetch.js",
             "lifetime": "singleton"
         },
-        "shortcuts": {
-            "contract": "shortcuts",
-            "implementation": "/services/shortcuts/shortcuts.js",
-            "lifetime": "singleton"
-        },
         "tasks":{
             "contract": "tasks",
             "implementation": "/services/tasks.js",

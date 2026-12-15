@@ -108,6 +108,15 @@ are canceled when that Page unloads; background Tasks continue. Ordinary Service
 Like other registered services, `commands` is available through `services.resolve("commands")` and controller injection as
 `controller({ commands })`. Controller `postRender()` scheduling is a distinct injected function and does not conflict with this service.
 
+## Server CLI cryptographic provisioning
+
+| Command | Responsibility |
+| --- | --- |
+| `hash-password` | Generate a password verifier. |
+| `generate-api-key` | Generate an API key secret and its SHA-256 verifier. |
+| `generate-key-pair` | Generate an asymmetric key pair. |
+| `generate-secret-key` | Generate a symmetric key. |
+
 ## Server CLI key generation
 
 Use `generate-key-pair` to provision a fresh key pair for signing and verification. Each invocation generates an independent pair.
@@ -159,3 +168,24 @@ The command writes JSON to stdout. Keep the secret out of logs, terminal recordi
 
 Copy `hash` to the server's [Identity Store or inline API key configuration](65-server-authentication.md#api-keys). Give the client `secret` to
 send as the entire value of the configured API key header, which defaults to `X-API-Key`. Apply server configuration changes separately.
+
+## Server CLI secret key generation
+
+```bash
+xshell generate-secret-key [--length <bytes>]
+xshell generate-secret-key --length 64
+```
+
+`--length` (`-l`) accepts any integer from 16 to 64 and defaults to 32. It counts bytes before encoding. Each invocation generates fresh bytes
+using .NET's cryptographically secure random number generator and encodes them as canonical standard Base64 with padding where required.
+Stdout contains only a JSON object with one property.
+
+```json
+{
+    "secretKey": "<generated-base64-key>"
+}
+```
+
+The confidentiality warning goes to stderr. Keep the key out of source control, logs, and terminal recordings. The consuming algorithm determines
+which key lengths are valid. XShell [HMAC-SHA256 HTTP Message Signatures](65-server-authentication.md#http-message-signatures) require at least
+32 decoded bytes. Use the default or a length of 32 to 64 bytes when provisioning those credentials and copy the returned `secretKey` directly.

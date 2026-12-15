@@ -1806,9 +1806,33 @@ async function runHostedCookbook({packed = false} = {}) {
             dependencies: {xshell: "module:xshell:latest", x: "module:x:latest"},
             xshell: {services: {
                 areas: {options: {definitions: {main: {menus: {navigation: "home"}}}}},
-                menus: {options: {definitions: {home: {scope: "area", items: [{label: "Home", href: "/pages/home.js"}]}}}}
+                menus: {options: {definitions: {home: {scope: "area", items: [
+                    {label: "Home", href: "/pages/home.js"},
+                    {label: "Shortcut destination", href: "/pages/shortcut.js", shortcut: "Alt+Shift+Y"}
+                ]}}}}
             }}
         }));
+        await writeFile(join(fixture, "module.js"), `export default class {
+            constructor({areas, menus, navigation, shortcuts}) {
+                // Observe the real startup hooks before XShell initializes them.
+                let navigationReady = false;
+                const initNavigation = navigation.init.bind(navigation);
+                navigation.init = async () => {
+                    await initNavigation();
+                    navigationReady = true;
+                };
+                const initShortcuts = shortcuts.init.bind(shortcuts);
+                shortcuts.init = () => {
+                    if (!navigationReady || !areas.getCurrentArea()?.home || !menus.getMenu("navigation")) {
+                        throw new Error("Shortcuts initialized before Navigation, Areas, and Menus were ready");
+                    }
+                    initShortcuts();
+                    document.documentElement.dataset.shortcutsReady = "true";
+                };
+            }
+        };`);
+        await writeFile(join(fixture, "pages/shortcut.js"),
+            'export default {meta: {title: "Shortcut destination"}, template: "<p>Area shortcut activated</p>"};');
         await writeFile(join(fixture, "pages/home.js"), `export default {
             meta: {title: "Home"},
             state: {tempAbsent: false, clicked: false},
@@ -1886,11 +1910,22 @@ async function runHostedCookbook({packed = false} = {}) {
             assertPhysicalBootstrap(page, config);
             if (withoutTemp) {
                 assert.deepEqual(Object.keys(config.modules), ["x", "app"]);
+                const xAssets = config.modules.x.assets.path;
+                assert.match(xAssets, /\.dev$/);
+                assert.equal(config.xshell.services.shortcuts.implementation, xAssets + "/services/shortcuts.js");
+                assert.equal(config.xshell.resolver.contract.shortcuts.moduleId, "x");
                 await waitFor(page, `(${domMatches})("p", "Temp is absent")`, "The runtime registered Temp or discovered its contract");
                 const button = `(${phase6Element})('x-button[label="Continue"]')?.shadowRoot?.querySelector("button")`;
                 await waitFor(page, `Boolean(${button})`, "The button did not render");
                 await page.evaluate(`(${button}).click(); true`);
                 await waitFor(page, `(${domMatches})("p", "Button activated")`, "The button click did not update the Page");
+                assert.equal(await page.evaluate("document.documentElement.dataset.shortcutsReady"), "true");
+                // Use the document's default focus to exercise the active Area's menu binding.
+                await page.evaluate("document.activeElement?.blur(); true");
+                for (const type of ["keyDown", "keyUp"]) {
+                    await page.send("Input.dispatchKeyEvent", {type, key: "Y", code: "KeyY", modifiers: 9, windowsVirtualKeyCode: 89});
+                }
+                await waitForPage(page, "Area shortcut activated");
                 assertBrowserHealthy(page);
                 console.log("Verified the x module starts and renders an interactive button without Temp");
                 return;
@@ -3322,6 +3357,14 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
         assert.ok(virtualRequests().some(response => response.url.includes("/state-engines/")));
         assert.ok(virtualRequests().some(response => response.url.includes("/render-engines/")));
         assert.ok(virtualRequests().some(response => response.url.includes("/services/navigation.js")));
+        const xPath = config.modules.x.assets.path;
+        const shortcuts = config.xshell.services.shortcuts;
+        assert.deepEqual(shortcuts, {contract: "shortcuts", implementation: xPath + "/services/shortcuts.js", lifetime: "singleton"});
+        assert.equal(config.xshell.resolver.contract.shortcuts.moduleId, "x");
+        for (const path of ["/contracts/shortcuts.json", "/services/shortcuts.js"]) {
+            assert.ok(config.modules.x.files.some(file => file.path === xPath + path), path);
+            assert.ok(virtualRequests().some(response => response.url === base + xPath + path && response.fromServiceWorker), path);
+        }
         assert.equal(virtualRequests().some(response => response.url.includes(".dev/")), false);
         const xshellAssets = assets("xshell", packages.get("xshell"));
         assert.ok(config.xshell.files.some(file => file.path === config.xshell.assets.path + "/utils/storage-names.js"));

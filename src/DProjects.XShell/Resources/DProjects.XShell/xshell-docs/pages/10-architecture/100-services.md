@@ -35,6 +35,9 @@ It resolves Areas and Menus to prepare routing and expose global menus, then ini
 Menus contextualizes the registered definitions and `areas.init({ menus })` derives Area homes. XShell registers the XPage element, initializes
 Navigation, then initializes Shortcuts if registered. This sequence is explicit; Services does not initialize every registered service.
 
+[Shortcuts](../30-subsystems/10-areas.md#keyboard-shortcuts) is a singleton registered by the `x` UI module. Its contract is discovered from
+the module inventory.
+
 [Search](../30-subsystems/140-search.md) is a singleton registered by the `x` UI module. Its contract is discovered from the module inventory,
 and modules can contribute providers through `xshell.services.search.options.providers`. Framework startup is independent of Search.
 
