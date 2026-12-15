@@ -177,8 +177,58 @@ how to recover, with no automatic replay by the client.
 `LoginClientError.code` distinguishes `invalid-endpoint`, `invalid-options`, `invalid-request`, `request-too-large`,
 `invalid-response`, `response-too-large`, `unsupported-challenge`, `http`, `network`, `timeout`, and `cancelled`.
 An `http` error adds the numeric `status`. Client diagnostics use fixed messages. Request and response data stays in memory for the
-operation and returned result. The generic login Page, Login Identity Provider, MeEndpoint integration, Vault credential provisioning,
+operation and returned result. The Login Identity Provider, MeEndpoint integration, Vault credential provisioning,
 and credential renewal belong to later phases. The server's renewal response uses the same opaque credential set shape as a successful exchange.
+
+### Generic login Page
+
+A trusted caller opens `page:x-login:/pages/login.js` as a stacked workflow and supplies the configured HTTPS `endpoint` and an
+`onAuthenticated` callback in navigation context. `signal` and a plain-text presentation `label` are optional. An invocation without
+that trusted context shows a local error. The endpoint comes exclusively from context. Query parameters and restored history carry
+navigation state only.
+
+```js
+const controller = new AbortController();
+let authentication;
+const completed = await navigation.navigate({
+    href: "page:x-login:/pages/login.js",
+    open: "stack",
+    waitForClose: true,
+    context: {
+        endpoint: "https://server.example/api/login",
+        label: "Example service",
+        signal: controller.signal,
+        onAuthenticated(result) { authentication = result; }
+    }
+});
+```
+
+The callback receives `{providerId, response}` once, where `response` is the validated terminal success returned by LoginClient.
+It can contain opaque credentials, or represent a success without credentials. The caller owns that object and its lifetime.
+The Page closes with the boolean `true` after the callback completes. Cancellation and an unsuccessful callback produce no success
+indicator. The normal Page result setter publishes a global Page-change event, so the stack close result carries only the boolean.
+The callback receives the confidential data directly in memory. Credentials never enter Page result, presentation state or history.
+
+The Page discovers the catalog and preselects a sole provider. Multiple providers require a selection, and every initial exchange
+requires an explicit sign-in action. Provider labels and descriptions are plain text. The catalog order is preserved and IDs are matched
+case-sensitively. A failed discovery can be retried explicitly.
+
+Each admitted form challenge gets a keyed editor and a fresh model, even when two consecutive schemas are identical. Continue and
+Enter use the same Page handler. Enter commits the current native input through its change binding before validation. The handler
+requires the current editor's public readiness and matching model, calls `x-form.validate()`, and clears the form's raw diagnostic
+state before the next render. The Page displays a fixed local message for invalid input. Submitted JSON follows the model's normal
+serialization semantics, which omit undefined placeholders and preserve empty strings.
+
+An in-flight exchange retires the editable form and shows the form's loading state. Cancellation remains available. The attempt owns
+its selected provider and opaque continuation outside reactive state. Each challenge replaces that continuation, and omission clears
+it. Failure, an unsupported challenge, or a transport error ends the attempt. Starting over sends an empty request, with no replay of
+submitted input. Changing providers discards the current attempt and returns to the cached catalog. Local error messages distinguish
+ordinary authentication failure, timeout, network or protocol errors, and HTTP admission limits.
+
+Cancellation from the Page or caller aborts pending work and closes the Page without credentials. The Page also invalidates work on
+host closure, unmount and unload, and checks stack ownership before accepting an asynchronous result. It releases its draft and
+continuation when the attempt ends. Login Identity Provider registration, Identity creation and Vault credential storage belong to
+later integration phases.
 
 ### Form challenges
 
@@ -219,7 +269,7 @@ The interaction owner supplies a fresh model for each challenge, reads values on
 completion, rejection, or cancellation. Keep model contents out of logs, URLs, and persistent storage. The browser fixture checks exact password
 and code submissions, uses existing disabled and loading bindings, and keeps only the current synthetic submission for assertions.
 
-The future login Page can read `x-schema.ready` and listen for `readychange` to enable submission when the current challenge editor is
+The login Page reads `x-schema.ready` and listens for `readychange` to enable submission when the current challenge editor is
 operational. `x-schema.ready` follows the current schema editor. Its nested `x-template` exposes the same event and readiness for the
 current renderer after its first successful render. Validation rejects unavailable editors, and replacement immediately retires the
 previous controls and their event handlers. These public contracts cover readiness without requiring access to the editor's Shadow DOM.

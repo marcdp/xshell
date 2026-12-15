@@ -28,7 +28,7 @@ test("the optional x-login module uses the ordinary module graph and ESM resolve
     assert.ok(![framework, core, oidc].some(module => Object.hasOwn(module.dependencies, "x-login")));
     assert.ok(![framework, core, login].some(module => Object.hasOwn(module.dependencies, "x-login-oidc")));
     // Populate the fixture with the module inventory that Development serves.
-    login.manifest.files = await Promise.all(["/utils/login-client.js", "/utils/authentication-challenge-schema.js"].map(async path => {
+    login.manifest.files = await Promise.all(["/pages/login.js", "/utils/login-client.js", "/utils/authentication-challenge-schema.js"].map(async path => {
         const content = await readFile(new URL("x-login" + path, root));
         return {path, size:content.length, hash:createHash("sha256").update(content).digest("hex")};
     }));
@@ -51,6 +51,7 @@ test("the optional x-login module uses the ordinary module graph and ESM resolve
     const result = validator.validate(withLogin.modules["x-login"], ModuleSchema, {[ContractSchema.$id]:ContractSchema});
     assert.equal(result.valid, true, JSON.stringify(result.errors));
     const resolver = new Resolver({config:withLogin});
+    assert.equal(resolver.resolve("page:x-login:/pages/login.js").url, "https://app.example.test/mount/_assets/x-login/0.9.0.dev/pages/login.js");
     const resolved = resolver.resolve(reference);
     assert.equal(resolved.url, "https://app.example.test/mount/_assets/x-login/0.9.0.dev/utils/login-client.js");
     assert.equal(resolved.definition.loader, "esm-js");

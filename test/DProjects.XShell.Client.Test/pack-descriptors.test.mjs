@@ -359,13 +359,14 @@ test("the optional OIDC package preserves its native callback and pinned local b
     }
 });
 
-test("the optional Login package includes the client and admission utility as module resources", t => {
+test("the optional Login package includes the Page, client and admission utility", t => {
     const root = fixture(t), output = join(root, "repository");
     const source = fileURLToPath(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-login/", import.meta.url));
     const [path] = successfulPack(source, output);
     assertCatalog(output, ["x-login"]);
     const {published, archive} = assertPackage(path, "x-login", "0.9.0");
     assert.deepEqual(published.dependencies, {x:"module:x:latest"});
+    assert.ok(archive.has("pages/login.js"));
     for (const resource of ["utils/login-client.js", "utils/authentication-challenge-schema.js"]) {
         assert.deepEqual(archive.get(resource), readFileSync(join(source, resource)));
     }
