@@ -194,15 +194,6 @@
             "contract": "timer",
             "implementation": "/services/timer.js",
             "lifetime": "transient"
-        },
-        "temp": {
-            "contract": "temp",
-            "implementation": "/services/temp.js",
-            "lifetime": "singleton",
-            "options": {
-                "default": "default",
-                "providers": {}
-            }
         }
     },
 

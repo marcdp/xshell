@@ -1,27 +1,20 @@
 # Temporary Files
 
-The `temp` service uploads files through named storage providers and returns logical temporary references. The built-in HTTP provider uses
-the ASP.NET Core Temp endpoint.
+The optional `x-temp` module supplies the `temp` service, which uploads files through named storage providers and returns logical temporary
+references. Its HTTP provider uses the independently configured ASP.NET Core [Temp endpoint](../10-architecture/40-hosting.md#temporary-storage).
 
-`temp` is framework-owned XShell infrastructure. The framework default configuration registers it through the standard service architecture:
+Select `x-temp` in the application's module graph to use the service. For example, add this dependency to the root module index.
 
 ```jsonc
-"services": {
-    "temp": {
-        "contract": "temp",
-        "implementation": "/services/temp.js",
-        "lifetime": "singleton",
-        "options": {
-            "default": "default",
-            "providers": {}
-        }
-    }
+"dependencies": {
+    "x-temp": "module:x-temp:latest"
 }
 ```
 
-Bootstrap resolves the implementation path relative to the XShell framework assets, so the default implementation remains
-`xshell/services/temp.js`; it does not belong to the `x` UI module. Its public contract is `xshell/contracts/temp.json`, discovered from the framework file
-inventory as `contract:temp`.
+`x-temp` registers its singleton under `xshell.services.temp`. Bootstrap resolves the implementation in the selected module's
+`/services/temp.js` and discovers its public contract in the module's `/contracts/temp.json` inventory as `contract:temp`.
+The `x` UI module has no Temp dependency. Its `x-datafield` file controls require an available Temp service to upload files and resolve download
+links. Saved references can still display their filename and size without the service.
 
 The implementation class and contract are loaded and options are validated during service registration. On first resolution, the singleton receives
 its constructor dependencies through the normal service proxy and is validated against the `temp` contract. Consumers use standard controller injection:
@@ -33,8 +26,7 @@ controller({ temp }) {
 ```
 
 Applications can replace the service implementation through `xshell.services.temp.implementation` using ordinary service configuration.
-With the framework service, an empty provider registry permits startup without temporary storage. Uploads then return an error for each file,
-and URL resolution rejects.
+Selecting `x-temp` with an empty provider registry permits startup. Uploads then return an error for each file, and URL resolution rejects.
 
 ## Providers
 
@@ -46,9 +38,9 @@ service options can contain these registrations.
 {
     "default": "default",
     "providers": {
-        "default": { "implementation": "/providers/temp-http.js", "options": { "url": "/api/temp" } },
+        "default": { "implementation": "esm:x-temp:/providers/temp-http.js", "options": { "url": "/api/temp" } },
         "large": {
-            "implementation": "/providers/temp-http.js",
+            "implementation": "esm:x-temp:/providers/temp-http.js",
             "options": { "url": "/api/temp-large", "preferredPartSize": 8388608 }
         }
     }
@@ -59,11 +51,10 @@ Provider names are case-sensitive and use 1–128 ASCII letters, digits, undersc
 are reserved. A nonempty registry must contain the configured default. Choose a provider per upload with the optional `provider` argument.
 An unknown provider produces an error for each requested file.
 
-Temp resolves implementations through the ESM Resolver and Loader. The built-in reference resolves against the selected framework assets.
-When writing that registration in a manifest, use `"literal:/providers/temp-http.js"` for the built-in reference and
-`"literal:/api/temp"` for an origin-relative endpoint URL. Use the values shown above in the application's structured
-`xshell` contribution. Each configured Temp endpoint publishes the implementation and mount for its provider in that same structure. The application
-can add provider options through normal configuration composition.
+Temp resolves implementations through the ESM Resolver and Loader. The module-qualified HTTP provider reference resolves against the selected
+`x-temp` assets. Use `"literal:/api/temp"` for an origin-relative endpoint URL in an authored module index. Use the values shown above in the
+application's structured `xshell` contribution. Each configured Temp endpoint publishes the implementation and mount for its provider in that same
+structure. The application selects `x-temp` separately and can add provider options through normal configuration composition.
 Custom implementations can use module-relative asset references in an authored manifest or an `esm:` locator registered with the Resolver.
 They default-export a class with a static `optionsSchema`, a constructor receiving the service dependencies and validated options,
 and asynchronous `upload(file, onProgress)` and `getAbsoluteUrl(reference)` methods. The provider returns an unqualified logical reference.
@@ -104,7 +95,7 @@ and the rest of the query. A legacy unqualified reference always routes to the p
 Renaming or removing a provider can invalidate its previously issued references.
 
 When migrating from the single `services.temp.options.url` option, place the URL in `services.temp.options.providers.default.options.url` and set
-that registration's implementation to `/providers/temp-http.js`. An unnamed server Temp endpoint publishes the `default` registration automatically.
+that registration's implementation to `esm:x-temp:/providers/temp-http.js`. An unnamed server Temp endpoint publishes the `default` provider automatically.
 Keep existing two-argument uploads and update callers and replacement implementations to use asynchronous URL resolution.
 HTTP providers require a server version that offers `GET /capabilities`.
 

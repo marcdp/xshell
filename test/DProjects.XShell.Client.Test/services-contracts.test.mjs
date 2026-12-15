@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import TempContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/temp.json" with { type: "json" };
+import TempContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-temp/contracts/temp.json" with { type: "json" };
 import AuthenticatedFetchContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/authenticated-fetch.json" with { type: "json" };
 import AuthenticatedFetch from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/authenticated-fetch.js";
 import ToastContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/contracts/toast.json" with { type: "json" };
 import ConfigSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with { type: "json" };
-import Temp from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/temp.js";
+import Temp from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-temp/services/temp.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import Toast from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/toast.js";
 import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/contracts.js";
@@ -49,7 +49,7 @@ function createServices(definitions, implementations, contractItems, { moduleId 
     const config = {
         app: { basePath: "/app", baseUrl: "https://example.test/app/" },
         modules: {
-            test: {
+            [moduleId]: {
                 files: moduleFiles ?? Object.values(definitions).map((service, index) => ({ path: service.implementation, size: index + 1 }))
             }
         },
@@ -799,19 +799,16 @@ test("service registration is rejected after initialization finalizes the regist
     assert.equal(services.has("late"), false);
 });
 
-test("the framework Temp service loads lazily, validates its contract, and remains a singleton", async () => {
-    const implementation = "/_assets/xshell/0.9.0.dev/temp.js";
-    const contractItem = { ...createContractItem("temp"), moduleId: "xshell", contract: TempContract };
-    const { config, loads, services } = createServices(
-        { temp: { contract: "temp", implementation, options: { default: "default", providers: {
-            default: {implementation: "/providers/temp-http.js", options: {url: "https://example.test/temp"}}
-        } } } },
+test("the x-temp singleton registers and reports its owning inventory with no providers configured", async () => {
+    const implementation = "/_assets/x-temp/0.9.0.dev/services/temp.js";
+    const contractItem = { ...createContractItem("temp"), moduleId: "x-temp", contract: TempContract };
+    const { loads, services } = createServices(
+        { temp: { contract: "temp", implementation, options: { default: "default", providers: {} } } },
         { [`esm:${implementation}`]: Temp },
         { temp: contractItem },
-        { moduleId: "xshell", frameworkFiles: [{ path: implementation, size: 321 }] }
+        { moduleId: "x-temp", moduleFiles: [{ path: implementation, size: 321 }] }
     );
 
-    services.register("config", config);
     services.register("jsonValidator", new JsonValidator());
     await services.init();
     assert.deepEqual(loads, [`esm:${implementation}`]);
@@ -822,6 +819,9 @@ test("the framework Temp service loads lazily, validates its contract, and remai
 
     assert.strictEqual(services.resolve("temp"), temp);
     assert.ok(temp instanceof Temp);
+    assert.deepEqual(await temp.upload(new File([], "example.txt")), ["error: Temporary storage has no configured provider."]);
+    await assert.rejects(temp.getAbsoluteUrl("temp:/id/example.txt"), /Temporary storage has no configured provider/);
+    assert.deepEqual(loads, [`esm:${implementation}`]);
     assert.deepEqual(services.getServiceInfo("temp"), {
         id: "temp",
         lifetime: "singleton",
@@ -833,15 +833,15 @@ test("the framework Temp service loads lazily, validates its contract, and remai
         tags: TempContract.tags ?? [],
         description: TempContract.description,
         icon: null,
-        moduleId: "xshell",
+        moduleId: "x-temp",
         implementationName: "Temp",
-        url: "https://example.test/app/_assets/xshell/0.9.0.dev/temp.js",
+        url: "https://example.test/app" + implementation,
         size: 321,
         time: services.getServiceInfo("temp").time
     });
 });
 
-test("an alternative configured Temp implementation replaces the framework default", async () => {
+test("Temp can use an alternative implementation of its public contract", async () => {
     class AlternativeTemp {
         static optionsSchema = {
             type: "object",
@@ -861,22 +861,6 @@ test("an alternative configured Temp implementation replaces the framework defau
 
     assert.ok(services.resolve("temp") instanceof AlternativeTemp);
     assert.equal(await services.resolve("temp").getAbsoluteUrl("temp:/file.txt"), "alternative:temp:/file.txt");
-});
-
-test("the framework manifest registers Temp as a configured singleton", () => {
-    const source = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/index.jsonc", import.meta.url), "utf8");
-    const { services } = JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, "").replace(/,(?=\s*[}\]])/g, ""));
-    assert.deepEqual(services.temp, {
-        contract: "temp", implementation: "/services/temp.js", lifetime: "singleton", options: { default: "default", providers: {} }
-    });
-});
-
-test("x-datafield continues to request Temp through controller injection", () => {
-    const source = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x/components/x-datafield.js", import.meta.url), "utf8");
-
-    assert.match(source, /controller\(\{[^}]*\btemp\b[^}]*\}\)/s);
-    assert.match(source, /temp\.upload\(/);
-    assert.match(source, /temp\.getAbsoluteUrl\(/);
 });
 
 test("direct built-in registration rejects a missing contracted method", () => {
@@ -1172,12 +1156,12 @@ test("Contracts.init ignores lookalike directories and non-JSON files", async ()
     assert.equal(contracts.getContractById("toast").label, "toast");
 });
 
-test("Contracts.init discovers the framework Temp contract", async () => {
+test("Contracts.init discovers the Temp contract from the x-temp inventory", async () => {
     const loads = [];
     const contracts = new Contracts({
         config: {
             app: { basePath: "/app", baseUrl: "https://example.test/app/" },
-            modules: {}
+            modules: {"x-temp": { assets: { path: "/_assets/x-temp" }, files: [{ path: "/_assets/x-temp/contracts/temp.json", size: 123 }] }}
         },
         loader: {
             async load(resource) {
@@ -1186,14 +1170,14 @@ test("Contracts.init discovers the framework Temp contract", async () => {
                 return TempContract;
             }
         }
-    }, { xshellAssetsPath: "/_assets/xshell", xshellFiles: [{ path: "/_assets/xshell/contracts/temp.json", size: 123 }] });
+    }, { xshellAssetsPath: "/_assets/xshell", xshellFiles: [] });
 
     await contracts.init();
 
     assert.deepEqual(loads, ["contract:temp"]);
     assert.strictEqual(contracts.getContractById("temp"), TempContract);
-    assert.equal(contracts.getContractItemById("temp").moduleId, "xshell");
-    assert.equal(contracts.getContractItemById("temp").url, "https://example.test/app/_assets/xshell/contracts/temp.json");
+    assert.equal(contracts.getContractItemById("temp").moduleId, "x-temp");
+    assert.equal(contracts.getContractItemById("temp").url, "https://example.test/app/_assets/x-temp/contracts/temp.json");
 });
 
 test("Contracts.init deeply freezes validated contract documents", async () => {

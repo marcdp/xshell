@@ -141,7 +141,7 @@ namespace DProjects.XShell.Test {
                         };
                         var services = new JsonObject {
                             ["temp"] = JsonSerializer.SerializeToNode(new { options = new { providers = new { @default = new {
-                                implementation = "/providers/temp-http.js", options = new { url = basePath + "/temp" }
+                                implementation = "esm:x-temp:/providers/temp-http.js", options = new { url = basePath + "/temp" }
                             } } } })
                         };
                         if (scenario == "filesystem-authentication") {

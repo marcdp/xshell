@@ -477,7 +477,7 @@ namespace DProjects.XShell.Test {
             Assert.Equal("true", values[1].GetString());
             Assert.Equal(1, values[2].GetInt32());
             var provider = services.GetProperty("temp").GetProperty("options").GetProperty("providers").GetProperty("default");
-            Assert.Equal("/providers/temp-http.js", provider.GetProperty("implementation").GetString());
+            Assert.Equal("esm:x-temp:/providers/temp-http.js", provider.GetProperty("implementation").GetString());
             Assert.Equal("/temp", provider.GetProperty("options").GetProperty("url").GetString());
             Assert.True(provider.GetProperty("options").GetProperty("customOption").GetBoolean());
 

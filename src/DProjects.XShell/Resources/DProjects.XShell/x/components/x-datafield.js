@@ -972,7 +972,7 @@ export default {
         dateRangeInputs: {from:"", to:""},
         inputId: null
     },
-    controller({ state, events, timer, loader, queries, i18n, host, temp, dialog, postRender }) {
+    controller({ state, events, timer, loader, queries, i18n, host, services, dialog, postRender }) {
         let defaultInitialized = false;
         let applyingDefault = false;
         let implicitNullDefault = false;
@@ -1154,9 +1154,9 @@ export default {
                     }
                 }
                 state.files = files;
-                if (!files.length) return;
+                if (!files.length || !services.has("temp")) return;
                 const resolved = await Promise.all(files.map(async file => {
-                    try { return {...file, url: await temp.getAbsoluteUrl(file.id)}; }
+                    try { return {...file, url: await services.resolve("temp").getAbsoluteUrl(file.id)}; }
                     catch { return file; }
                 }));
                 if (revision === filesRevision && state.type === type && state.value === value) state.files = resolved;
@@ -1350,15 +1350,22 @@ export default {
             },
 
             async uploadFiles(files) {
-                // Keep one active batch and give each file its own progress callback, including matching filenames.
+                // Report unavailable upload support before creating pending rows.
                 if (!files.length || !this.canSelectFiles()) return;
+                if (!services.has("temp")) {
+                    const message = "File uploads are unavailable. Enable the x-temp module to upload files.";
+                    state.fileRejection = state.fileRejection ? state.fileRejection + " " + message : message;
+                    return;
+                }
+
+                // Keep one active batch and give each file its own progress callback, including matching filenames.
                 state.fileUploading = true;
                 const filesTemp = files.map(file => ({id: getFreeId(), name: file.name, size: file.size, sizeFormatted: formatFileSize(file.size), percent: 0}));
                 state.filesTemp = filesTemp;
                 try {
                     const results = await Promise.all(files.map(async (file, index) => {
                         try {
-                            const [result] = await temp.upload([file], ({percent}) => {
+                            const [result] = await services.resolve("temp").upload([file], ({percent}) => {
                                 filesTemp[index].percent = Math.min(Math.max(percent, 0), 99);
                                 host.invalidate();
                             });

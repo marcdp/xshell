@@ -308,7 +308,7 @@ test("named Temp endpoints publish independent providers, capabilities, and Open
         for (const [name, path, fileSizeLimit, partSizeLimit, expirationTime] of [
             ["default", "/small", 12, 3, 3600], ["large", "/large", 60, 8, 120]
         ]) {
-            assert.equal(startup.xshell.services.temp.options.providers[name].implementation, "/providers/temp-http.js");
+            assert.equal(startup.xshell.services.temp.options.providers[name].implementation, "esm:x-temp:/providers/temp-http.js");
             assert.equal(startup.xshell.services.temp.options.providers[name].options.url, path);
             const response = await fetch(url + path + "/capabilities");
             assert.equal(response.status, 200);
@@ -493,7 +493,7 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         const catalogResult = repositoryValidator.validate(catalog);
         assert.equal(catalogResult.valid, true, JSON.stringify(catalogResult.errors));
         const { modules, ...metadata } = catalog;
-        for (const id of ["x-demo", "xshell"]) {
+        for (const id of ["x-demo", "xshell", "x-temp"]) {
             const entry = modules[id].versions["0.9.0"];
             assert.equal(entry.baseUrl, id + "/0.9.0.dev/");
             assert.deepEqual(entry.files.find(file => file.path === "/index.json"), { path: "/index.json", size: null, hash: null });
@@ -506,8 +506,15 @@ test("the checked-in demo starts with its repository and API mounts", async () =
                 assert.equal(Object.hasOwn(definition, "xshell"), false);
                 assert.equal(Object.hasOwn(definition, "assets"), false);
                 assert.equal(definition.resolver.esm.xshell.src, "/xshell.js");
-                assert.equal(definition.services.temp.implementation, "/services/temp.js");
-            } else assert.ok(definition.xshell.services);
+                assert.equal(definition.services.temp, undefined);
+            } else if (id === "x-temp") {
+                assert.equal(definition.xshell.services.temp.implementation, "/services/temp.js");
+                for (const path of ["/contracts/temp.json", "/services/temp.js", "/providers/temp-http.js"])
+                    assert.ok(definition.files.some(file => file.path === path), path);
+            } else {
+                assert.ok(definition.xshell.services);
+                assert.equal(definition.dependencies["x-temp"], "module:x-temp:latest");
+            }
             assert.deepEqual(Object.entries(entry.dependencies), Object.entries(definition.dependencies ?? {}));
             assert.equal((await fetch(new URL(entry.baseUrl + "manifest.json", catalogUrl))).status, 404);
         }

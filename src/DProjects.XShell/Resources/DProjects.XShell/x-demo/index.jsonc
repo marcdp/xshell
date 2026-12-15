@@ -19,6 +19,7 @@
         "x-filesystem":         "module:x-filesystem:latest",
         "x-logs":               "module:x-logs:latest",
         "x-store":              "module:x-store:latest",
+        "x-temp":               "module:x-temp:latest",
         "x-vault":              "module:x-vault:latest",
         "xshell":               "module:xshell:latest",
         "xshell-diagnostics":   "module:xshell-diagnostics:latest",

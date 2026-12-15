@@ -220,7 +220,8 @@ async function verifyRepository() {
         if (id === "xshell") {
             assert.equal(Object.hasOwn(owner, "xshell"), false);
             assert.equal(owner.resolver.esm.xshell.src, "/xshell.js");
-            assert.equal(owner.services.temp.implementation, "/services/temp.js");
+            assert.equal(owner.services.temp, undefined);
+            assert.ok(!owner.files.some(file => ["/contracts/temp.json", "/services/temp.js", "/providers/temp-http.js"].includes(file.path)));
             assert.ok(owner.ui.components);
             assert.ok(owner.builtAt);
         } else assert.equal(owner.assets, undefined);
@@ -228,6 +229,13 @@ async function verifyRepository() {
         assert.deepEqual(Object.entries(owner.dependencies ?? {}), dependencies);
         const worker = createZipWorker({archive});
         assert.equal((await worker.register()).type, "registered");
+        if (id === "x-temp") {
+            assert.equal(owner.xshell.services.temp.implementation, "/services/temp.js");
+            for (const path of ["/contracts/temp.json", "/services/temp.js", "/providers/temp-http.js"]) {
+                assert.ok(owner.files.some(file => file.path === path), path);
+                assert.equal((await worker.request(path.slice(1))).status, 200);
+            }
+        }
         if (id === "xshell") {
             const response = await worker.request("index.json");
             assert.equal(response.status, 200);
@@ -1667,7 +1675,7 @@ async function verifyConnectionPreferences(page) {
     await waitFor(page, `!${password} && !${mode}`, "Cancel did not close the editor");
 }
 
-async function verifyTempProviders(page, xshellUrl, mounts) {
+async function verifyTempProviders(page, xshellUrl, tempAssets, mounts) {
     // Track HTTP discovery separately from the provider module load.
     const requestPaths = () => page.events.filter(event => event.method === "Network.requestWillBeSent")
         .map(event => ({path: new URL(event.params.request.url).pathname, method: event.params.request.method}));
@@ -1694,7 +1702,7 @@ async function verifyTempProviders(page, xshellUrl, mounts) {
             temp.getAbsoluteUrl(reference).then(url => new URL(url).pathname)));
     }`);
     assert.deepEqual(links, [mounts.default + "/legacy/file.txt", mounts.large + "/other/file.txt"]);
-    assert.equal(providerImports().length, 1);
+    assert.deepEqual(providerImports(), [{path: tempAssets + "/providers/temp-http.js", method: "GET"}]);
     assert.deepEqual(discoveries(), []);
 
     const downloads = await call(`async function () {
@@ -1840,7 +1848,10 @@ async function runHostedCookbook({packed = false} = {}) {
             if (tempScenario) {
                 if (packed) assert.ok((await activeModuleAssets(page, config)).xshell.hash);
                 else assert.match(config.xshell.assets.path, /\.dev$/);
-                await verifyTempProviders(page, address + config.xshell.assets.path + "/xshell.js", tempMounts);
+                const tempAssets = config.modules["x-temp"].assets.path;
+                assert.equal(config.xshell.services.temp.implementation, tempAssets + "/services/temp.js");
+                assert.equal(config.xshell.resolver.contract.temp.moduleId, "x-temp");
+                await verifyTempProviders(page, address + config.xshell.assets.path + "/xshell.js", tempAssets, tempMounts);
                 assertBrowserHealthy(page);
                 console.log(packed ? "Verified named Temp providers in the packed Cookbook" : "Verified named Temp providers in the development Cookbook");
                 return;
@@ -3476,7 +3487,7 @@ async function prepareBootstrapSource() {
         ["cross", "", repositoryOrigin + "/repository/index.json"]
     ]) {
         const config = {basePath, repositories: [url], params: {integration: "packed + static"}, xshell: {
-            services: {temp: {options: {providers: {default: {implementation: "/providers/temp-http.js", options: {url: basePath + "/temp"}}}}}}
+            services: {temp: {options: {providers: {default: {implementation: "esm:x-temp:/providers/temp-http.js", options: {url: basePath + "/temp"}}}}}}
         }};
         if (name === "cross") config.contentSecurityPolicy = `default-src 'self'; script-src 'self' ${repositoryOrigin}; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' ${repositoryOrigin}; object-src 'none'; base-uri 'self'; frame-src 'self' blob:`;
         if (name === "prefix") config.manifest = {name: "Cookbook", icons: [{src: "icons/x-demo.svg", type: "image/svg+xml"}]};

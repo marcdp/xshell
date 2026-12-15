@@ -184,7 +184,7 @@ namespace DProjects.XShell.Endpoints {
             // Publish only the named HTTP provider registration and its mount.
             ValidateName(options.Name);
             var providers = new Dictionary<string, object> {
-                [options.Name] = new { implementation = "/providers/temp-http.js", options = new { url = string.IsNullOrEmpty(path) ? "/" : path } }
+                [options.Name] = new { implementation = "esm:x-temp:/providers/temp-http.js", options = new { url = string.IsNullOrEmpty(path) ? "/" : path } }
             };
             return new() { ["services"] = new { temp = new { options = new { providers } } } };
         }

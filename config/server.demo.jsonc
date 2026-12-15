@@ -26,6 +26,18 @@
                     "options": {
                         "origin": "https://localhost:5000"
                     }
+                },
+                "jwt-bearer": {
+                    "handler": "DProjects.XShell.Services.Auth.Authentication.JwtBearerAuthentication",
+                    "options": {
+                        "issuer": "xshell-dev-server",
+                        "audience": "xshell-demo-api",
+                        "verification": {
+                            "algorithm": "ES256",
+                            "keyId": "demo-access",
+                            "publicKeyPem": "${env:XSHELL_AUTH_ACCESS_PUBLIC_KEY}"
+                        }
+                    }
                 }
             }
         },
@@ -34,13 +46,15 @@
             "policies": {
                 "authenticated": {
                     "schemes": ["api-key"],
-                    "requireAuthenticatedUser": true
-                },
+                    "requireAuthenticatedUser": true,
+                    "roles": []
+                }, 
                 "admin-only": {
                     "schemes": ["api-key"],
                     "requireAuthenticatedUser": true,
                     "roles": ["admin"]
-                },
+                }
+                /*,
                 "basic-admin-only": {
                     "schemes": ["http-basic"],
                     "roles": ["admin"]
@@ -48,28 +62,37 @@
                 "signature-admin-only": {
                     "schemes": ["http-signature"],
                     "roles": ["admin"]
-                }
+                }*/
             }
         },
-        // identity store
+        // identity store (to store user identities with their claims and credentials)
         "identityStore": {
             "handler": "DProjects.XShell.Services.Auth.IdentityStore.JsonIdentityStoreRegistrar",
             "options": {
                 "issuer": "xshell-dev-server",
                 "identities": {
-                    "test-user": {
+                    "demo-member": {
                         "enabled": true,
                         "claims": [
-                            {"type": "name", "value": "Test User"},
+                            {"type": "name", "value": "Demo Member"},
+                            {"type": "role", "value": "member"},
+                            {"type": "scope", "value": "read"}
+                        ],
+                        "credentials": {
+                            "password": {
+                                "hash": "AQAAAAIAAYagAAAAEMCW+438yvZdF8Op+qycugpRUpszVZV5IfoTxcckPtwVniUqd7Z4eWKGLwbwBS6ULA==" // 123456
+                            }
+                        }
+                    },
+                    "admin-user": {
+                        "enabled": true,
+                        "claims": [
+                            {"type": "name", "value": "Admin User"},
                             {"type": "role", "value": "admin"}
                         ],
                         "credentials": {
                             "apiKeys": [
-                                {
-                                    "id": "test-key",
-                                    "scheme": "api-key",
-                                    "secretHash": "zJSii9o1mSb7+mB8Cuu+kWngTu/voFu5x5bsDqLGGlk=" // SHA-256 of the fixed localhost demo key
-                                }
+                                { "id": "admin-key-1", "scheme": "api-key", "secretHash": "zJSii9o1mSb7+mB8Cuu+kWngTu/voFu5x5bsDqLGGlk=" } // SHA-256 of the fixed localhost demo key
                             ],
                             "password": {
                                 "hash": "AQAAAAIAAYagAAAAEMCW+438yvZdF8Op+qycugpRUpszVZV5IfoTxcckPtwVniUqd7Z4eWKGLwbwBS6ULA==" // 123456
@@ -79,13 +102,13 @@
                                     "keyId": "demo-p256",
                                     "scheme": "http-signature",
                                     "algorithm": "ecdsa-p256-sha256",
-                                    "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEg3CE73JviIr6tl+leaIpZPEis2kF3fiAzCRIaBmlUFtzCXgRnXtDGjJH5hbtBUukcIXUiNjc6g/g2n043VobVQ=="
+                                    "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEg3CE73JviIr6tl+leaIpZPEis2kF3fiAzCRIaBmlUFtzCXgRnXtDGjJH5hbtBUukcIXUiNjc6g/g2n043VobVQ==" //should be encripted with xvault
                                 },
                                 {
                                     "keyId": "demo-hmac",
                                     "scheme": "http-signature",
                                     "algorithm": "hmac-sha256",
-                                    "key": "7f2c8a91e4d65b03c9a748f21d6e5b80a3f9c247e8d10b65c4a782fe931d6b50"
+                                    "key": "7f2c8a91e4d65b03c9a748f21d6e5b80a3f9c247e8d10b65c4a782fe931d6b50" //should be encripted with xvault
                                 }
                             ]
                         }
@@ -93,13 +116,15 @@
                 }
             }
         },
-        // login
+        // login (to configure login providers and token issuance)
         "login": {
+            // token issuer (to issue access and refresh tokens)
             "tokenIssuer": {
                 "handler": "DProjects.XShell.Services.Auth.Tokens.JwtTokenIssuerRegistrar",
                 "options": {
-                    "issuer": "http://localhost:5000",
+                    "issuer": "xshell-dev-server",
                     "audience": "xshell-demo-api",
+                    "accessTokenLifetime": "00:00:30",
                     "signing": {
                         "algorithm": "ES256",
                         "keyId": "demo-access",
@@ -107,6 +132,7 @@
                     },
                     "refresh": {
                         "audience": "xshell-demo-refresh",
+                        "lifetime": "00:05:00",
                         "signing": {
                             "algorithm": "ES256",
                             "keyId": "demo-refresh",
@@ -115,7 +141,9 @@
                     }
                 }
             },
+            // login providers (to configure different ways users can log in)
             "providers": {
+                // local login provider (username and password)
                 "local": {
                     "label": "Username and password",
                     "description": "Sign in using the local demo account",
@@ -132,7 +160,7 @@
             "path": "/api/login", 
             "handler": "DProjects.XShell.Endpoints.LoginEndpoint", 
             "openApi": true, 
-            "authorization": "authenticated" 
+            "authorization": null
         },
         {
             "path": "/api/me",
@@ -147,7 +175,7 @@
             "path": "/api/filesystems/documents",
             "handler": "DProjects.XShell.Endpoints.FilesystemEndpoint",
             "openApi": true,
-            "authorization": "authenticated",
+            "authorization": "admin-only",
             "options": {
                 "filesystemUrl": "file:///D/Reps/zzzz",
                 "mode": "readWrite"
@@ -179,7 +207,28 @@
             "handler": "DProjects.XShell.Middlewares.AppMiddleware",
             "options": {
                 "root": "module:x-demo:0.9.0",
-                "repositories": ["/_repositories/xshell-dev/index.json"]
+                "repositories": ["/_repositories/xshell-dev/index.json"],
+                "xshell": {
+                    "services": {
+                        "identities": {
+                            "options": {
+                                "providers": {
+                                    "local-login": {
+                                        "label": "Local demo account",
+                                        "description": "Sign in to the local XShell demo server.",
+                                        "icon": "x-login",
+                                        "implementation": "esm:x-login:/providers/identity-login.js",
+                                        "options": {
+                                            "endpoint": "https://localhost:5000/api/login",
+                                            "meEndpoint": "https://localhost:5000/api/me",
+                                            "resource": "https://localhost:5000/api/"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     ]

@@ -19,6 +19,8 @@ async function verifyDatafield() {
     };
 
     // Mount the actual definitions with the normal Component renderer and state engine.
+    const fileScenario = location.search === "?files";
+    const withoutTemp = location.search === "?without-temp";
     const uploads = [];
     const services = {
         config: {app: {basePath: "", baseUrl: location.origin + "/"}, xshell: {}, modules: {x: {defaults: {
@@ -44,18 +46,50 @@ async function verifyDatafield() {
             throw new Error("Unexpected resource " + resource);
         }}
     };
+    if (!fileScenario) delete services.temp;
     services.services = {beginScope({context}) {
         const events = new Events({scopeContext: context});
-        return {resolve: name => name === "events" ? events : services[name], async dispose() { events.dispose(); }};
+        return {
+            has: name => Object.hasOwn(services, name),
+            resolve(name) {
+                if (name === "temp" && !fileScenario) throw new Error("Temp is not registered");
+                return name === "events" ? events : services[name];
+            },
+            async dispose() { events.dispose(); }
+        };
     }};
-    const fileScenario = location.search === "?files";
-    for (const name of fileScenario ? ["x-button", "x-datafield"] : ["x-datafield", "x-datafields", "x-details"]) {
+    for (const name of fileScenario || withoutTemp ? ["x-button", "x-datafield"] : ["x-datafield", "x-datafields", "x-details"]) {
         const file = "/components/" + name + ".js";
         const modulePath = "/_assets/x/current";
         const path = modulePath + file;
         const {default: definition} = await import("/resources/x" + file);
         const context = {resourceName: name, resourcePath: path, resourceDefinition: {moduleId: "x", modulePath}, appBasePath: "", services};
         await createComponentClassFromJsDefinition(path, context, {...definition, meta: {id: name}});
+    }
+
+    if (withoutTemp) {
+        // Use the ordinary and file controls in the same scope without a registered Temp service.
+        const fixture = document.createElement("section");
+        fixture.innerHTML = '<x-datafield type="text"></x-datafield><x-datafield type="file" multiple></x-datafield>';
+        document.body.append(fixture);
+        const [text, file] = fixture.children;
+        const reference = "temp:/id/saved%20file.txt?size=7&provider=large";
+        text.value = "Ada";
+        file.value = [reference];
+        await until(() => text.shadowRoot.querySelector("input")?.value === "Ada", "Text field failed to render");
+        await until(() => file.shadowRoot.querySelector("li")?.textContent.includes("saved file.txt"), "File metadata was hidden");
+        check(!file.shadowRoot.querySelector("li x-anchor"), "Saved metadata had a download link without Temp");
+
+        const input = file.shadowRoot.querySelector('input[type="file"]');
+        const data = new DataTransfer();
+        data.items.add(new File(["example"], "new.txt"));
+        input.files = data.files;
+        input.dispatchEvent(new Event("change", {bubbles: true}));
+        await until(() => file.shadowRoot.querySelector(".file-rejection").textContent.includes("Enable the x-temp module"),
+            "The unavailable upload did not show an actionable message");
+        check(file.value.length === 1 && file.value[0] === reference && !input.hasAttribute("aria-disabled"),
+            "The unavailable upload changed the selection or left it busy");
+        return;
     }
 
     if (fileScenario) {
@@ -318,4 +352,8 @@ test("x-datafield preserves grid and menu layout, and x-datafield and x-details 
 
 test("x-datafield browses and drops files with native controls, restrictions, and consistent upload state", chromiumOnly, async () => {
     await runInChromium(verifyDatafield, ["files"], {realTime: true});
+});
+
+test("x-datafield remains usable without Temp and explains why file uploads are unavailable", chromiumOnly, async () => {
+    await runInChromium(verifyDatafield, ["without-temp"], {realTime: true});
 });

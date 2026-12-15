@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
-import Temp from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/temp.js";
+import Temp from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-temp/services/temp.js";
 
-const implementation = "/providers/temp-http.js";
-const assets = "/_assets/xshell/generation";
+const assets = "/_assets/x-temp/0.9.0.dev";
+const implementation = assets + "/providers/temp-http.js";
 const reference = "temp:/guid/literal%2520name.txt?size=3&type=text/plain&name=a+b&name=%20#fragment";
 const qualified = provider => reference.replace("#", "&provider=" + provider + "#");
 const settings = {default: "large", providers: {
@@ -13,7 +13,7 @@ const settings = {default: "large", providers: {
 }};
 
 function dependencies(load) {
-    return {jsonValidator: new JsonValidator(), config: {xshell: {assets: {path: assets}}}, loader: {load}, extra: "injected"};
+    return {jsonValidator: new JsonValidator(), loader: {load}, extra: "injected"};
 }
 
 function providerFixture(constructed, uploads) {
@@ -54,7 +54,7 @@ test("Temp lazily shares resolution per registration and routes qualified refere
     const legacy = temp.getAbsoluteUrl(reference);
     const sameProvider = temp.getAbsoluteUrl(qualified("default"));
     await Promise.resolve();
-    assert.deepEqual(loads, ["esm:" + assets + implementation]);
+    assert.deepEqual(loads, ["esm:" + implementation]);
     release();
     assert.deepEqual(await Promise.all([legacy, sameProvider]), ["default:" + reference, "default:" + reference]);
     assert.deepEqual(constructed.map(provider => provider.name), ["default"]);
@@ -66,7 +66,7 @@ test("Temp lazily shares resolution per registration and routes qualified refere
     assert.deepEqual(await temp.upload(new File([], "explicit"), undefined, {provider: "default"}), [qualified("default")]);
     assert.deepEqual(uploads.map(([name]) => name), ["large", "large", "large", "large", "default"]);
     assert.deepEqual(constructed.map(provider => provider.name), ["default", "large"]);
-    assert.deepEqual(loads, ["esm:" + assets + implementation, "esm:" + assets + implementation]);
+    assert.deepEqual(loads, ["esm:" + implementation, "esm:" + implementation]);
     assert.equal(await temp.getAbsoluteUrl(qualified("large").replace("provider=", "%70rovider=")), "large:" + reference);
     assert.equal(await temp.getAbsoluteUrl("temp:/x?provider=default"), "default:temp:/x");
     assert.equal(await temp.getAbsoluteUrl("temp:/x?raw%=a+b&provider=default"), "default:temp:/x?raw%=a+b");

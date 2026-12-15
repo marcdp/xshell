@@ -440,8 +440,8 @@ are followed during file operations.
 
 ## Temporary storage
 
-Temporary storage is optional. Declare Temp under `endpoints` with its mount and authorization policy. For an application hosted at `/demo`,
-configure the full HTTP endpoint. Each endpoint publishes its own named HTTP provider registration.
+Temporary storage is optional. Configure the .NET Temp endpoint independently under `endpoints` with its mount and authorization policy.
+For an application hosted at `/demo`, configure the full HTTP endpoint. Each endpoint publishes its own named HTTP provider registration.
 
 ```jsonc
 "endpoints": [
@@ -478,8 +478,10 @@ Serve production Temp traffic over HTTPS. For cross-origin use, configure CORS t
 responses from HTTP and proxy logs.
 
 An empty or root mount publishes `/`, relative to the origin. A root-mounted Temp can take precedence over XShell's bootstrap and SPA fallback.
-`options.name` defaults to `default`. Distinct provider names compose within `services.temp.options.providers`. Each endpoint contributes the HTTP provider implementation and the
-mount URL for its own name. An application can add provider options or set `services.temp.options.default` to select the default provider.
+`options.name` defaults to `default`. Distinct provider names compose within `services.temp.options.providers`. Each endpoint contributes
+`esm:x-temp:/providers/temp-http.js` and the mount URL for its own name. Browser applications receiving this contribution must also select
+`x-temp` to supply the complete service registration. The module graph is selected independently of the endpoint configuration.
+An application can add provider options or set `services.temp.options.default` to select the default provider.
 
 Temp endpoints require separate, non-overlapping physical roots, including aliases through symbolic links. Keep each root separate from the
 private server configuration and keep its `.uploads` directory outside published filesystem and static resource trees, including storage

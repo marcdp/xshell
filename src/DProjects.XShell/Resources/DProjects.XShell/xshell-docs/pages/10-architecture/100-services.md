@@ -427,11 +427,10 @@ A module prefix is not required unless it is part of the chosen id. Registration
 For example, `x/contracts/toast.json` defines id `toast` and registration `xshell.services.toast.contract = "toast"`.
 The implementation URL is imported through `esm:` and must default-export a constructible implementation.
 
-Framework contracts use the same JSON format and validation. For example, `xshell/contracts/temp.json` defines `temp`; XShell associates it with
-the framework-owned service declared as `xshell.services.temp`, whose implementation is selected by that registration. Bootstrap
-normalizes framework implementation paths into the framework asset namespace and generates an `esm:` resolver rule with `moduleId: "xshell"`,
-so framework services use the same loading and inspection pipeline as module-provided services. Applications may replace the Temp implementation
-through normal configuration merging. The framework Temp service resolves its named storage providers lazily through the same Resolver and Loader.
+Framework contracts use the same JSON format and validation. Bootstrap normalizes framework implementation paths into the framework asset namespace
+and generates an `esm:` resolver rule with `moduleId: "xshell"`. Module-provided services use the same loading and inspection pipeline. For example,
+`x-temp/contracts/temp.json` defines `contract:temp` and the optional `x-temp` module contributes the service registration. Temp lazily loads its
+named providers through the Resolver and Loader. [Temporary Files](../30-subsystems/50-temp.md)
 
 ## Service contract schema
 

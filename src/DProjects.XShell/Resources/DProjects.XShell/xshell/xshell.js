@@ -134,7 +134,9 @@ export default class XShell {
         const result = new JsonValidator().validate(config, configSchema);
         if (!result.valid) {
             console.error(`Invalid config:`, result.errors);
-            const detail = result.errors.find(error => error.instanceLocation && error.error) ?? result.errors[0];
+            // Report the missing field and its location before generic schema wrapper errors.
+            const detail = result.errors.find(error => error.keyword === "required" && error.instanceLocation && error.error)
+                ?? result.errors.find(error => error.instanceLocation && error.error) ?? result.errors[0];
             const location = detail?.instanceLocation ?? "#";
             const message = detail?.error ?? "Schema validation failed.";
             throw new Error(`Invalid config at '${location}': ${message}`, { cause: result.errors });

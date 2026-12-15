@@ -104,9 +104,7 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
     workerResponse, existingRegistration, updateFailure, registrationFailure, separateController = false,
     params = { mode: "host", theme: "dark" }, application, applicationJson } = {}) {
     const calls = [], requests = [], errors = [], warnings = [], worker = { reloads: 0 };
-    const xshell = applicationXShell ?? { services: { temp: { options: { providers: {
-        default: { implementation: "/providers/temp-http.js", options: { url: basePath + "/api/temp" } }
-    } } } } };
+    const xshell = applicationXShell ?? {};
     const embedded = applicationJson ?? JSON.stringify(application === undefined ? { root, environment, repositories, params, xshell } : application);
     let config, imported, delegated, errorPage, notice, moduleSelection, handoff;
     const phases = [], frameworkResolutions = [];
@@ -458,7 +456,8 @@ test("repository indexes select the root and dependencies before bootstrapping e
     rootManifest.xshell = { services: { reports: { options: {
         root: { path: "literal:/reports/queue", src: "/pages/report.js" }
     } } } };
-    const { config, errors, calls, imported, handoff, frameworkResolutions } = await start(docs);
+    const applicationXShell = { services: { reports: { options: { host: { path: "/app/api/reports" } } } } };
+    const { config, errors, calls, imported, handoff, frameworkResolutions } = await start(docs, { applicationXShell });
     assert.deepEqual(errors, []);
     assert.deepEqual(Object.keys(handoff), ["appBaseUrl", "environment", "params", "applicationXShell", "repositories", "rootOrder", "resolveVersion", "timings"]);
     assert.deepEqual(plain(handoff.rootOrder.map(generation => generation.name)), ["xshell", "shared", "left", "right", "app"]);
@@ -485,10 +484,10 @@ test("repository indexes select the root and dependencies before bootstrapping e
     assert.equal(config.xshell.assets.basePath, "/_assets");
     assert.equal(config.xshell.assets.path, assetPath("xshell", "0.9.0"));
     assert.equal(config.xshell.services.navigation.options.globalPrefix, "/global");
-    assert.equal(config.xshell.services.temp.options.providers.default.options.url, "/app/api/temp");
     assert.deepEqual(plain(config.xshell.services.reports.options), {
         left: { path: "/reports/queue", src: assetPath("left", "1.2.0") + "/pages/report.js" },
-        root: { path: "/reports/queue", src: assetPath("app", "1.0.0") + "/pages/report.js" }
+        root: { path: "/reports/queue", src: assetPath("app", "1.0.0") + "/pages/report.js" },
+        host: { path: "/app/api/reports" }
     });
     assert.deepEqual(plain(config.modules.app.files), [
         { path: assetPath("app", "1.0.0") + "/pages/index.js", size: 12, hash: "a".repeat(64), resource: { type: "page", title: "/literal" } }
@@ -916,7 +915,7 @@ function validateEffectiveConfig(config) {
     });
 }
 
-test("bootstrap hands off an application without x or Search", async () => {
+test("bootstrap hands off an application without x, Search, or Temp", async () => {
     // Load the authored framework index through startup without selecting the UI module.
     const docs = application(moduleMetadata);
     const { config, errors, imported } = await start(docs);
@@ -924,16 +923,18 @@ test("bootstrap hands off an application without x or Search", async () => {
     assert.deepEqual(errors, []);
     assert.ok(imported);
     assert.deepEqual(Object.keys(config.modules), ["app"]);
-    assert.equal(Object.hasOwn(config.xshell.services, "search"), false);
-    assert.equal(Object.hasOwn(config.xshell.resolver.contract, "search"), false);
-    for (const resource of ["contracts/search.json", "services/search.js"]) {
+    for (const service of ["search", "temp"]) {
+        assert.equal(Object.hasOwn(config.xshell.services, service), false);
+        assert.equal(Object.hasOwn(config.xshell.resolver.contract, service), false);
+    }
+    for (const resource of ["contracts/search.json", "services/search.js", "contracts/temp.json", "services/temp.js", "providers/temp-http.js"]) {
         assert.equal(existsSync(new URL("xshell/" + resource, resources)), false);
     }
     const validation = validateEffectiveConfig(plain(config));
     assert.equal(validation.valid, true, JSON.stringify(validation.errors));
 });
 
-test("the browser runtime initializes an application without x or Search", chromiumOnly, async () => {
+test("the browser runtime initializes without optional services and diagnoses a Temp provider contribution without its registration", chromiumOnly, async () => {
     // Give the minimal application its own home Page and layout.
     const docs = application({ ...moduleMetadata, xshell: {
         services: {
@@ -958,6 +959,19 @@ test("the browser runtime initializes an application without x or Search", chrom
         const shell = new XShell();
         await shell.init(config);
         if (shell._services.has("search") || shell._contracts.getContractById("search")) throw new Error("Search is available without x");
+        if (shell._services.has("temp") || shell._contracts.getContractById("temp")) throw new Error("Temp is available without x-temp");
+
+        // A server can publish a provider fragment even when the browser app omitted x-temp.
+        config.xshell.services.temp = { options: { providers: {
+            default: { implementation: "esm:x-temp:/providers/temp-http.js", options: { url: "/api/temp" } }
+        } } };
+        try {
+            await new XShell().init(config);
+        } catch (error) {
+            if (/Invalid config at '#\/xshell\/services\/temp':.*(?:contract|implementation|lifetime)/i.test(error.message)) return;
+            throw error;
+        }
+        throw new Error("The runtime accepted a provider fragment without its owning service registration");
     }, [""], { realTime: true, handleRequest(request, response) {
         const path = new URL(request.url, origin).pathname;
         if (path === "/app/fixture.json") {
@@ -979,6 +993,53 @@ test("the browser runtime initializes an application without x or Search", chrom
         response.writeHead(200, { "Content-Type": "text/javascript" }).end(files[path]);
         return true;
     } });
+});
+
+test("the Cookbook selects x-temp and bootstrap resolves its service, contract, and providers in both generation types", async () => {
+    const dependency = readModuleIndex("x-demo").dependencies["x-temp"];
+    assert.equal(dependency, "module:x-temp:latest");
+    assert.equal(Object.hasOwn(readModuleIndex("x").dependencies ?? {}, "x-temp"), false);
+    const providerPath = "/providers/temp-http.js";
+    const implementation = "esm:x-temp:" + providerPath;
+    for (const environment of ["Development", "Production"]) {
+        const moduleIndex = readModuleIndex("x-temp");
+        const { version, dependencies } = moduleIndex;
+        const hash = environment === "Development" ? "dev" : generationHash("x-temp", version);
+        moduleIndex.files = ["/contracts/temp.json", "/services/temp.js", providerPath].map(path => inventoryFile("x-temp", path));
+        moduleIndex.xshell.services.temp.options.providers.relative = {
+            implementation: providerPath, options: { url: "literal:/api/temp-relative" }
+        };
+        const docs = application({...moduleMetadata, dependencies: {"x-temp": dependency}}, {
+            "x-temp": {[version]: {moduleIndex, dependencies, hash}}
+        });
+        const deploymentProvider = {implementation, options: {url: "/api/temp"}};
+        const {config, errors} = await start(docs, {environment, applicationXShell: {
+            services: {temp: {options: {providers: {default: deploymentProvider}}}}
+        }});
+        assert.deepEqual(errors, []);
+        const validation = validateEffectiveConfig(config);
+        assert.equal(validation.valid, true, JSON.stringify(validation.errors));
+
+        const modulePath = assetPath("x-temp", version, hash);
+        const registration = config.xshell.services.temp;
+        assert.deepEqual(plain(registration), {
+            contract: "temp", implementation: modulePath + "/services/temp.js", lifetime: "singleton",
+            options: {default: "default", providers: {
+                relative: {implementation: modulePath + providerPath, options: {url: "/api/temp-relative"}},
+                default: deploymentProvider
+            }}
+        });
+        const resolver = new Resolver({config});
+        for (const [resource, path] of [
+            ["contract:temp", "/contracts/temp.json"], ["esm:" + registration.implementation, "/services/temp.js"],
+            [implementation, providerPath], ["esm:" + registration.options.providers.relative.implementation, providerPath]
+        ]) {
+            const resolved = resolver.resolve(resource);
+            assert.equal(resolved.definition.moduleId, "x-temp");
+            assert.equal(resolved.url, origin + "/app" + modulePath + path);
+            assert.ok(config.modules["x-temp"].files.some(file => file.path === resolved.path));
+        }
+    }
 });
 
 test("bootstrap composes the x Search registration and discovers its contract and providers", async () => {
@@ -1053,7 +1114,7 @@ test("bootstrap skips package metadata before normalization and composition", as
     const moduleIndex = docs.get(moduleIndexHref("xshell", "0.9.0"));
 
     const root = docs.get(moduleIndexHref("app", "1.0.0"));
-    root.xshell = {services: {temp: {options: {package: "literal:/ordinary-service-option"}}}};
+    root.xshell = {services: {logger: {options: {package: "literal:/ordinary-service-option"}}}};
     const before = structuredClone(docs);
 
     for (const environment of ["Development", "Production"]) {
@@ -1062,7 +1123,7 @@ test("bootstrap skips package metadata before normalization and composition", as
         assert.equal(config.xshell.package, undefined);
         assert.equal(config.modules.app.package, undefined);
         assert.equal(config.modules.addon.package, undefined);
-        assert.equal(config.xshell.services.temp.options.package, "/ordinary-service-option");
+        assert.equal(config.xshell.services.logger.options.package, "/ordinary-service-option");
         const result = validateEffectiveConfig(config);
         assert.equal(result.valid, true, JSON.stringify(result.errors));
     }
@@ -1305,7 +1366,10 @@ test("bootstrap composes user entries in selection order with exact versions and
     for (const [url, document] of repository({ beta: { "1.0.0": entry("beta", "1.0.0", { label: "Mirror" }) } }, fallbackUrl)) docs.set(url, document);
     const pending = ["module:beta:1.0.0", "module:alpha:1.0.0", "module:common:1.0.0"];
     const storage = storeSelection({ modules: [], pending });
-    const { config, calls, requests, errors, worker } = await start(docs, { storage, repositories: [repositoryUrl, fallbackUrl],
+    const applicationXShell = { services: { temp: { options: { providers: {
+        default: {implementation: "esm:x-temp:/providers/temp-http.js", options: {url: "/app/api/temp"}}
+    } } } } };
+    const { config, calls, requests, errors, worker } = await start(docs, { storage, repositories: [repositoryUrl, fallbackUrl], applicationXShell,
         async initialize(_, { moduleSelection }) {
             assert.deepEqual(selectionAt(storage), { modules: [], pending });
             assert.deepEqual(plain(await moduleSelection.getInstalledModules()), pending);
@@ -1320,7 +1384,7 @@ test("bootstrap composes user entries in selection order with exact versions and
     assert.deepEqual(Object.keys(config.modules), ["common", "required", "beta", "indirect", "alpha", "app"]);
     assert.deepEqual(plain(config.xshell.services.temp.options), {
         providers: {
-            default: {implementation: "/providers/temp-http.js", options: {url: "/app/api/temp"}},
+            default: {implementation: "esm:x-temp:/providers/temp-http.js", options: {url: "/app/api/temp"}},
             custom: {implementation: "esm:custom-temp-provider", options: {
                 order: ["xshell", "common", "required", "beta", "indirect", "alpha", "app"], owner: "app"
             }}
@@ -1632,7 +1696,7 @@ test("application contributions extend root and Profile-selected configuration u
         resolver: { esm: { "host-temp": { src: "/host/temp.js", loader: "esm-js" } } },
         services: { temp: { options: { providers: {
             extra: { options: { order: ["application"], label: "true", cleared: null, "literal.key": 50, type: "custom" } },
-            published: { implementation: "/providers/temp-http.js", options: { url: "/api/temp" } }
+            published: { implementation: "esm:x-temp:/providers/temp-http.js", options: { url: "/api/temp" } }
         } } } }
     };
 
@@ -1643,7 +1707,7 @@ test("application contributions extend root and Profile-selected configuration u
     assert.deepEqual(plain(providers.extra.options), {
         order: ["optional", "root", "application"], keep: true, label: "true", cleared: null, "literal.key": 50, type: "custom"
     });
-    assert.deepEqual(plain(providers.published), { implementation: "/providers/temp-http.js", options: { url: "/api/temp" } });
+    assert.deepEqual(plain(providers.published), { implementation: "esm:x-temp:/providers/temp-http.js", options: { url: "/api/temp" } });
     for (const record of [config.app, ...config.app.repositories, config.xshell, ...Object.values(config.modules)]) {
         assert.equal(Object.hasOwn(record, "type"), false);
     }
@@ -1721,27 +1785,27 @@ test("the selected framework index rejects obsolete layout, mismatched identitie
 });
 
 test("flattened framework settings retain normalized URLs, literal values, and the selected runtime", async () => {
-    const rootConfiguration = { resolver: { esm: { xshell: { src: "/unselected.js" } } }, services: { temp: { options: { enabled: false } } } };
+    const rootConfiguration = { resolver: { esm: { xshell: { src: "/unselected.js" } } }, services: { logger: { options: { enabled: false } } } };
     const docs = application({ xshell: rootConfiguration });
     const frameworkUrl = moduleIndexHref("xshell", "0.9.0");
     const descriptor = docs.get(frameworkUrl);
     const frameworkAssets = assetPath("xshell", "0.9.0");
     descriptor.label = "/Framework title";
-    descriptor.services.temp.options.fixture = {
-        moduleRoot: "/providers/temp-http.js", declaringFolder: "./plugins/entry.js",
+    descriptor.services.logger.options.fixture = {
+        moduleRoot: "/providers/example.js", declaringFolder: "./plugins/entry.js",
         application: "app:/api/temp", physical: "url:./info.json", literal: "literal:app:/leave-this"
     };
     descriptor.resolver.esm["test:{name}"] = { src: "/handlers/{name}.js?example=%7Btext%7D", loader: "esm-js" };
-    const { config, errors, imported } = await start(docs, { applicationXShell: { services: { temp: { options: { enabled: true, host: "./host.js" } } } } });
+    const { config, errors, imported } = await start(docs, { applicationXShell: { services: { logger: { options: { enabled: true, host: "./host.js" } } } } });
 
     assert.deepEqual(errors, []);
     assert.equal(config.xshell.label, "/Framework title");
-    assert.deepEqual(plain(config.xshell.services.temp.options.fixture), {
-        moduleRoot: frameworkAssets + "/providers/temp-http.js", declaringFolder: frameworkAssets + "/plugins/entry.js",
+    assert.deepEqual(plain(config.xshell.services.logger.options.fixture), {
+        moduleRoot: frameworkAssets + "/providers/example.js", declaringFolder: frameworkAssets + "/plugins/entry.js",
         application: origin + "/app/api/temp", physical: new URL("info.json", frameworkUrl).href, literal: "app:/leave-this"
     });
-    assert.equal(config.xshell.services.temp.options.enabled, true);
-    assert.equal(config.xshell.services.temp.options.host, "./host.js");
+    assert.equal(config.xshell.services.logger.options.enabled, true);
+    assert.equal(config.xshell.services.logger.options.host, "./host.js");
     assert.equal(config.xshell.resolver.esm["test:{name}"].src, frameworkAssets + "/handlers/{name}.js?example=%7Btext%7D");
     assert.equal(config.xshell.resolver.esm.xshell.src, frameworkAssets + "/xshell.js");
     assert.equal(imported, origin + "/app" + frameworkAssets + "/xshell.js");
@@ -2336,7 +2400,7 @@ test("fillResolverRules discovers framework contracts from the XShell inventory"
         xshell: {
             assets: { path: "/_assets/xshell" },
             files: [
-                { path: "/_assets/xshell/contracts/temp.json" },
+                { path: "/_assets/xshell/contracts/logger.json" },
                 { path: "/_assets/xshell/contracts/readme.txt" }
             ],
             resolver: {}
@@ -2346,8 +2410,8 @@ test("fillResolverRules discovers framework contracts from the XShell inventory"
     fillResolverRules(config);
 
     assert.deepEqual(plain(config.xshell.resolver.contract), {
-        temp: {
-            src: "/_assets/xshell/contracts/temp.json",
+        logger: {
+            src: "/_assets/xshell/contracts/logger.json",
             loader: "object-json",
             cache: true,
             moduleId: "xshell",

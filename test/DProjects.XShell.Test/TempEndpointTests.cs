@@ -152,7 +152,7 @@ namespace DProjects.XShell.Test {
             var actual = JsonSerializer.SerializeToElement(TempEndpoint.GetXShellConfiguration(path, options));
             var provider = actual.GetProperty("services").GetProperty("temp").GetProperty("options").GetProperty("providers").GetProperty("documents");
             Assert.Equal(["implementation", "options"], provider.EnumerateObject().Select(property => property.Name));
-            Assert.Equal("/providers/temp-http.js", provider.GetProperty("implementation").GetString());
+            Assert.Equal("esm:x-temp:/providers/temp-http.js", provider.GetProperty("implementation").GetString());
             var url = Assert.Single(provider.GetProperty("options").EnumerateObject());
             Assert.Equal("url", url.Name);
             Assert.Equal(expected, url.Value.GetString());

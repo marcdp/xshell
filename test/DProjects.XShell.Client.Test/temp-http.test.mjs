@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import TempHttp from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/providers/temp-http.js";
+import TempHttp from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-temp/providers/temp-http.js";
 
 const mount = "https://example.test/host/temp";
 const endpoint = mount + "/uploads";

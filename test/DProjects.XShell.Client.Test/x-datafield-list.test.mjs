@@ -92,7 +92,7 @@ function createLifecycleController({ value, defaultValue, type = "", domain, loa
             formatText(text) { return text; },
             getMainLangs() { return []; }
         },
-        temp,
+        services: {has: name => name === "temp" && Boolean(temp), resolve: () => temp},
         dialog: {}
     });
 
@@ -117,6 +117,20 @@ test("A file datafield discards stale asynchronous Temp links", async () => {
     assert.equal(state.files[0].id, replacement);
     assert.equal(state.files[0].size, 7);
     assert.equal(state.files[0].url, "https://example.test/large/id/new.txt?size=7");
+});
+
+test("A file datafield keeps saved metadata and reports unavailable uploads without Temp", async () => {
+    const value = "temp:/id/saved%20file.txt?size=7&provider=large";
+    const {controller, state} = createLifecycleController({type: "file", value, temp: null});
+    await controller.load();
+    assert.deepEqual(state.files.map(({id, name, size, url}) => ({id, name, size, url})),
+        [{id: value, name: "saved file.txt", size: 7, url: undefined}]);
+
+    state.multiple = true;
+    await controller.uploadFiles([new File([], "new.txt")]);
+    assert.match(state.fileRejection, /Enable the x-temp module/);
+    assert.equal(state.value, value);
+    assert.notEqual(state.fileUploading, true);
 });
 
 test("A replaced picker domain ignores the earlier lookup and keeps the selected item", async () => {

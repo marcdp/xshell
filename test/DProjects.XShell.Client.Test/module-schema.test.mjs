@@ -211,20 +211,23 @@ test("effective schema accepts optional UTC package build times for modules and 
     assert.equal(validator.validate(config).valid, false);
 });
 
-test("effective schema rejects obsolete Temp configuration and accepts service options", () => {
+test("effective schema requires a service registration when Temp provider options are contributed", () => {
     const config = configuration(moduleDefinition());
     config.xshell.temp = { url: "https://example.test/temp" };
     assert.equal(validator.validate(config).valid, false);
 
     delete config.xshell.temp;
-    config.xshell.services = {
-        temp: {
-            contract: "temp",
-            implementation: "/_assets/xshell/services/temp.js",
-            lifetime: "singleton",
-            options: { url: "https://example.test/temp" }
-        }
-    };
+    config.xshell.services = {};
+    assert.equal(validator.validate(config).valid, true);
+    const options = { default: "default", providers: {
+        default: { implementation: "esm:x-temp:/providers/temp-http.js", options: { url: "/api/temp" } }
+    } };
+    config.xshell.services.temp = { options };
+    assert.equal(validator.validate(config).valid, false);
+
+    Object.assign(config.xshell.services.temp, {
+        contract: "temp", implementation: "/_assets/x-temp/0.9.0.dev/services/temp.js", lifetime: "singleton"
+    });
     assert.equal(validator.validate(config).valid, true, JSON.stringify(validator.validate(config).errors));
 });
 

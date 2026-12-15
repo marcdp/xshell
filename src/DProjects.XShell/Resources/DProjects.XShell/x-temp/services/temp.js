@@ -1,7 +1,6 @@
 const providerName = "^(?!(?:__proto__|prototype|constructor)$)[A-Za-z0-9_-]{1,128}$(?![\\s\\S])";
 const validName = new RegExp(providerName);
 const referencePattern = /^(temp:\/(?!\/)[^\\?#]+)(?:\?([^#]*))?(#.*)?$/u;
-const builtinImplementation = "/providers/temp-http.js";
 
 // class
 export default class Temp {
@@ -88,8 +87,7 @@ export default class Temp {
         if (!pending) {
             pending = Promise.resolve().then(async () => {
                 const {loader, jsonValidator} = this.#dependencies;
-                const implementation = registration.implementation === builtinImplementation
-                    ? this.#dependencies.config.xshell.assets.path + builtinImplementation : registration.implementation;
+                const {implementation} = registration;
                 const resource = implementation.startsWith("esm:") ? implementation : "esm:" + implementation;
                 const Implementation = await loader.load(resource);
                 const schema = Implementation?.optionsSchema;
