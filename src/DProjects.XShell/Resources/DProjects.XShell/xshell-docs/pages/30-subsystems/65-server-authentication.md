@@ -467,7 +467,7 @@ deadline. Clients should use the returned set, since a different issuer can retu
 
 ### Complete local HTTP configuration
 
-Provision two independent ES256 key pairs with [`generate-key`](90-commands.md#server-cli-key-generation) and a password verifier with
+Provision two independent ES256 key pairs with [`generate-key-pair`](90-commands.md#server-cli-key-generation) and a password verifier with
 [`hash-password`](#username-and-password). Set the environment values referenced below from those outputs. Only the access public key is
 needed at a separate verifying host. This example hosts both sides and protects the `MeEndpoint` with the named JWT Bearer scheme.
 
@@ -567,9 +567,9 @@ $assembly = './src/DProjects.XShell/bin/Release/net10.0/DProjects.XShell.dll'
 $env:XSHELL_AUTH_PASSWORD_HASH = dotnet $assembly hash-password
 if ($LASTEXITCODE -ne 0) { throw 'Password provisioning failed.' }
 
-$accessJson = dotnet $assembly generate-key --algorithm ES256 --format json --include-private
+$accessJson = dotnet $assembly generate-key-pair --algorithm ES256 --format json
 if ($LASTEXITCODE -ne 0) { throw 'Access key provisioning failed.' }
-$refreshJson = dotnet $assembly generate-key --algorithm ES256 --format json --include-private
+$refreshJson = dotnet $assembly generate-key-pair --algorithm ES256 --format json
 if ($LASTEXITCODE -ne 0) { throw 'Refresh key provisioning failed.' }
 
 $accessKey = $accessJson | ConvertFrom-Json
@@ -611,7 +611,7 @@ Invoke-RestMethod "$origin/api/me" -Headers $headers
 Invoke-RestMethod "$origin/protected/status.json" -Headers $headers
 ```
 
-For inline configuration, use the complete unencrypted PEM strings from `generate-key` in the same `privateKeyPem` and `publicKeyPem` fields.
+For inline configuration, use the complete unencrypted PEM strings from `generate-key-pair` in the same `privateKeyPem` and `publicKeyPem` fields.
 Keep private configuration out of source control. Environment variables and managed strings are readable by processes or diagnostics
 with sufficient access. Removing a variable releases the reference and gives no guarantee of memory erasure.
 [Signing and verification key provisioning](#provision-signing-and-verification-keys)
@@ -717,10 +717,10 @@ OAuth 2.0 and OpenID Connect authorization-server functions are outside this iss
 
 ### Provision signing and verification keys
 
-Generate the access signing key pair and its ID with the [`generate-key` CLI command](90-commands.md#server-cli-key-generation).
+Generate the access signing key pair and its ID with the [`generate-key-pair` CLI command](90-commands.md#server-cli-key-generation).
 
 ```bash
-xshell generate-key --algorithm ES256 --format json --include-private
+xshell generate-key-pair --algorithm ES256 --format json
 ```
 
 Copy the generated `algorithm`, `keyId`, and `privateKeyPem` into `auth.login.tokenIssuer.options.signing` on the issuing host. On the verifying
@@ -790,7 +790,7 @@ Startup requires different audiences, key IDs, and P-256 key pairs for access an
 does not create a different key pair. Both private keys accept inline unencrypted PEM or an environment-variable reference in private
 server configuration. Install only the access public key on an independent JWT Bearer verifier.
 
-Run `xshell generate-key --algorithm ES256 --format json --include-private` again for a second independent pair.
+Run `xshell generate-key-pair --algorithm ES256 --format json` again for a second independent pair.
 Use its `algorithm`, `keyId`, and `privateKeyPem` in `options.refresh.signing`.
 
 When enabled, `IssueAsync` returns both credentials. The XShell-specific refresh JWT has type `xshell-refresh+jwt`, a dedicated signing

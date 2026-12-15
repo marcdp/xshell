@@ -10,7 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace DProjects.XShell.Test {
 
     // Checks key provisioning through the installed command entry point and the caller cancellation contract.
-    public sealed class GenerateKeyTests {
+    public sealed class GenerateKeyPairTests {
 
         // inner classes
         internal sealed record CommandResult(int ExitCode, string Out, string Err);
@@ -18,21 +18,28 @@ namespace DProjects.XShell.Test {
         // methods
         [Fact]
         public async Task DiscoveryExposesSynopsisAndOptions() {
-            // Ask the real command manager for help without supplying the required algorithm.
+            // Inspect the options exposed by the discovered command.
             var result = await RunAsync("--help");
             Assert.Equal(0, result.ExitCode);
             Assert.Empty(result.Err);
-            Assert.Contains("generate-key --algorithm ES256", result.Out);
-            foreach (var option in new[] { "--algorithm", "--format", "--include-private" }) {
+            Assert.Contains("generate-key-pair [--algorithm ES256] [--format json|pem]", result.Out);
+            foreach (var option in new[] { "--algorithm", "--format" }) {
                 Assert.Contains(option, result.Out);
             }
             Assert.DoesNotContain("--output", result.Out);
             Assert.DoesNotContain("BEGIN", result.Out);
         }
+        [Fact]
+        public async Task FormerCommandNameIsRejected() {
+            // Verify that command discovery registers only the renamed entry point.
+            var result = await RunCommandAsync("generate-key", "--help");
+            Assert.Equal(Errors.ERROR_COMMAND_NOT_FOUND, result.ExitCode);
+            Assert.DoesNotContain("BEGIN", result.Out);
+        }
         [Theory]
-        [InlineData("required", "--format", "json")]
         [InlineData("Unsupported algorithm", "--algorithm", "RS256")]
         [InlineData("Unsupported output format", "--algorithm", "ES256", "--format", "der")]
+        [InlineData("invalid", "--include-private")]
         [InlineData("invalid", "--algorithm", "ES256", "--output", "key.json")]
         [InlineData("invalid", "--algorithm", "ES256", "-o", "key.json")]
         [InlineData("invalid", "--algorithm", "ES256", "--unknown")]
@@ -45,31 +52,24 @@ namespace DProjects.XShell.Test {
             Assert.DoesNotContain("BEGIN", result.Err);
         }
         [Fact]
-        public async Task PemOutputsPublicKeyByDefaultAndPrivateKeyFirstWhenRequested() {
-            // Confirm the default emits one SPKI block and explicit export adds one PKCS#8 block before it.
-            var publicOnly = await RunAsync("--algorithm", "ES256");
-            Assert.Equal(0, publicOnly.ExitCode);
-            Assert.Empty(publicOnly.Err);
-            using var publicKey = ImportPublicKey(publicOnly.Out);
-
-            var pair = await RunAsync("--algorithm", "ES256", "--format", "pem", "--include-private");
+        public async Task PemOutputsPrivateKeyBeforePublicKey() {
+            // Verify that PEM emits the PKCS#8 block followed by its matching SPKI block.
+            var pair = await RunAsync("--algorithm", "ES256", "--format", "pem");
             Assert.Equal(0, pair.ExitCode);
-            Assert.Contains("unencrypted private key to standard output", pair.Err);
-            Assert.DoesNotContain("BEGIN", pair.Err);
+            Assert.Empty(pair.Err);
             var first = PemEncoding.Find(pair.Out);
             Assert.Equal(0, first.Location.Start.Value);
             Assert.Equal("PRIVATE KEY", pair.Out[first.Label]);
             using var exportedPublicKey = ImportPublicKey(pair.Out[first.Location.End..].Trim());
             using var exportedPrivateKey = ImportPrivateKey(pair.Out[first.Location]);
             AssertMatchingKeys(exportedPrivateKey, exportedPublicKey);
-            Assert.False(publicKey.ExportSubjectPublicKeyInfo().SequenceEqual(exportedPublicKey.ExportSubjectPublicKeyInfo()));
         }
         [Fact]
         public async Task JsonUsesConfigurationNamesAndFingerprintsThePublicDer() {
             // Inspect the exact JSON contract and verify each identifier against its own public key.
-            var pair = await RunAsync("--algorithm", "ES256", "--format", "json", "--include-private");
+            var pair = await RunAsync();
             Assert.Equal(0, pair.ExitCode);
-            Assert.Contains("Warning", pair.Err);
+            Assert.Empty(pair.Err);
             Assert.True(pair.Out.Contains("-----BEGIN PRIVATE KEY-----\\n", StringComparison.Ordinal), "The private PEM newline should be JSON-escaped.");
             using var pairDocument = JsonDocument.Parse(pair.Out);
             var root = pairDocument.RootElement;
@@ -79,23 +79,23 @@ namespace DProjects.XShell.Test {
             AssertMatchingKeys(privateKey, publicKey);
             var keyId = AssertFingerprint(root, publicKey);
 
-            var publicOnly = await RunAsync("--algorithm", "ES256", "--format", "json");
-            Assert.Equal(0, publicOnly.ExitCode);
-            Assert.Empty(publicOnly.Err);
-            using var publicDocument = JsonDocument.Parse(publicOnly.Out);
+            var secondPair = await RunAsync("--algorithm", "ES256", "--format", "json");
+            Assert.Equal(0, secondPair.ExitCode);
+            Assert.Empty(secondPair.Err);
+            using var publicDocument = JsonDocument.Parse(secondPair.Out);
             root = publicDocument.RootElement;
-            Assert.Equal(new[] { "algorithm", "keyId", "publicKeyPem" }, root.EnumerateObject().Select(property => property.Name));
+            Assert.Equal(new[] { "algorithm", "keyId", "privateKeyPem", "publicKeyPem" }, root.EnumerateObject().Select(property => property.Name));
             using var otherKey = ImportPublicKey(root.GetProperty("publicKeyPem").GetString()!);
             Assert.NotEqual(keyId, AssertFingerprint(root, otherKey));
         }
         [Theory]
-        [InlineData("generate-key", "--algorithm", "ES256", "--include-private")]
+        [InlineData("generate-key-pair", "--algorithm", "ES256")]
         [InlineData("generate-api-key")]
         public async Task CallerCancellationStopsGeneration(params string[] args) {
             // Dispatch through the command manager with a canceled token before generating credentials.
             var registrations = new ServiceCollection();
             registrations.AddLogging();
-            registrations.AddCommandsManager(configuration => configuration.AddCommandsFromAssembly(typeof(GenerateKey).Assembly));
+            registrations.AddCommandsManager(configuration => configuration.AddCommandsFromAssembly(typeof(GenerateKeyPair).Assembly));
             using var provider = registrations.BuildServiceProvider();
             using var cancellation = new CancellationTokenSource();
             cancellation.Cancel();
@@ -104,7 +104,7 @@ namespace DProjects.XShell.Test {
         }
         internal static Task<CommandResult> RunAsync(params string[] args) {
             // Run the signing-key command through the executable entry point.
-            return RunCommandAsync("generate-key", args);
+            return RunCommandAsync("generate-key-pair", args);
         }
         internal static async Task<CommandResult> RunCommandAsync(string command, params string[] args) {
             // Start the executable entry point and capture its two streams independently.
@@ -112,7 +112,7 @@ namespace DProjects.XShell.Test {
             var startInfo = new ProcessStartInfo(System.Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet") {
                 RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false
             };
-            startInfo.ArgumentList.Add(typeof(GenerateKey).Assembly.Location);
+            startInfo.ArgumentList.Add(typeof(GenerateKeyPair).Assembly.Location);
             startInfo.ArgumentList.Add(command);
             foreach (var arg in args) startInfo.ArgumentList.Add(arg);
             using var process = Process.Start(startInfo)!;

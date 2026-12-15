@@ -73,11 +73,11 @@ The standalone [authentication lifecycle example](config/server.auth.jsonc) exer
 ### Provision JWT signing keys
 
 ```bash
-xshell generate-key --algorithm ES256 --format json --include-private
+xshell generate-key-pair --algorithm ES256 --format json
 ```
 
 Use the generated P-256 private key to sign access tokens and distribute the matching public key and key ID to verifiers. Run the command again
-to provision a separate refresh signing key when refresh is enabled. The command writes to stdout and defaults to public-only PEM. Keep the
+to provision a separate refresh signing key when refresh is enabled. The command writes both keys to stdout as JSON by default. Keep the
 unencrypted private key out of source control and logs.
 [Command options](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/30-subsystems/90-commands.md#server-cli-key-generation) ·
 [JWT configuration](src/DProjects.XShell/Resources/DProjects.XShell/xshell-docs/pages/30-subsystems/65-server-authentication.md#provision-signing-and-verification-keys)

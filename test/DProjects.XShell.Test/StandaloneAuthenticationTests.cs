@@ -17,9 +17,9 @@ namespace DProjects.XShell.Test {
             // Provision separate signing keys with the CLI and trust only the fixture TLS certificate in this client.
             var directory = Directory.CreateTempSubdirectory("xshell-auth-example-");
             try {
-                var accessOutput = await GenerateKeyTests.RunAsync("--algorithm", "ES256", "--format", "json", "--include-private");
+                var accessOutput = await GenerateKeyPairTests.RunAsync("--algorithm", "ES256", "--format", "json");
                 Assert.True(accessOutput.ExitCode == 0, accessOutput.Err);
-                var refreshOutput = await GenerateKeyTests.RunAsync("--algorithm", "ES256", "--format", "json", "--include-private");
+                var refreshOutput = await GenerateKeyPairTests.RunAsync("--algorithm", "ES256", "--format", "json");
                 Assert.True(refreshOutput.ExitCode == 0, refreshOutput.Err);
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
                 deadline.CancelAfter(TimeSpan.FromSeconds(30));

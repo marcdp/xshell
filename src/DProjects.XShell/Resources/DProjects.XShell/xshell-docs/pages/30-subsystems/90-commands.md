@@ -110,28 +110,27 @@ Like other registered services, `commands` is available through `services.resolv
 
 ## Server CLI key generation
 
-Use `generate-key` to provision a fresh key pair for signing and verification. Each invocation generates an independent pair.
+Use `generate-key-pair` to provision a fresh key pair for signing and verification. Each invocation generates an independent pair.
 
 ```bash
-xshell generate-key --algorithm ES256 [--format pem|json] [--include-private]
+xshell generate-key-pair [--algorithm ES256] [--format json|pem]
 ```
 
 | Option | Behavior |
 | --- | --- |
-| `--algorithm` | Required. `ES256` generates an ECDSA key pair on NIST P-256. |
-| `--format` | `pem` (default) or `json`. |
-| `--include-private` | Include the unencrypted PKCS#8 private key. The default exports only public material. |
+| `--algorithm` | `ES256` (default) generates an ECDSA key pair on NIST P-256. |
+| `--format` | `json` (default) or `pem`. |
 
-PEM output contains a SubjectPublicKeyInfo `PUBLIC KEY` block. With `--include-private`, the PKCS#8 `PRIVATE KEY` block comes first.
-JSON output contains `algorithm`, `keyId`, and `publicKeyPem`, plus `privateKeyPem` only when requested. PEM newlines are escaped in the JSON string.
+PEM output contains a PKCS#8 `PRIVATE KEY` block followed by a SubjectPublicKeyInfo `PUBLIC KEY` block.
+JSON output contains `algorithm`, `keyId`, `privateKeyPem`, and `publicKeyPem`. PEM newlines are escaped in the JSON string.
 The nonsecret `keyId` is `p256-` followed by the lowercase hexadecimal SHA-256 digest of the DER-encoded SubjectPublicKeyInfo.
 Use JSON to obtain the key ID for [JWT configuration](65-server-authentication.md#provision-signing-and-verification-keys).
 
 ```bash
-xshell generate-key --algorithm ES256 --format json --include-private
+xshell generate-key-pair --algorithm ES256 --format json
 ```
 
-The command writes keys to stdout and warns on stderr when it emits a private key. The development launch profile emits public JSON only.
+The command writes both keys to stdout. The development launch profile uses JSON output.
 The [localhost lifecycle example](65-server-authentication.md#run-the-authentication-lifecycle-example) captures access and refresh keys in
 separate PowerShell variables.
 
@@ -156,7 +155,7 @@ The command emits only these two JSON properties.
 }
 ```
 
-The command writes JSON to stdout and a confidentiality warning to stderr. Keep the secret out of logs, terminal recordings, and source control.
+The command writes JSON to stdout. Keep the secret out of logs, terminal recordings, and source control.
 
 Copy `hash` to the server's [Identity Store or inline API key configuration](65-server-authentication.md#api-keys). Give the client `secret` to
 send as the entire value of the configured API key header, which defaults to `X-API-Key`. Apply server configuration changes separately.

@@ -50,7 +50,7 @@ namespace DProjects.XShell.Test {
         [Fact]
         public async Task PasswordLoginCanIssueAccessTokensForAnIndependentPublicKeyHost() {
             // Provision the issuer and independent verifier with the command's generated configuration values.
-            var generated = await GenerateKeyTests.RunAsync("--algorithm", "ES256", "--format", "json", "--include-private");
+            var generated = await GenerateKeyPairTests.RunAsync("--algorithm", "ES256", "--format", "json");
             Assert.Equal(0, generated.ExitCode);
             using var keys = JsonDocument.Parse(generated.Out);
             var keyId = keys.RootElement.GetProperty("keyId").GetString()!;

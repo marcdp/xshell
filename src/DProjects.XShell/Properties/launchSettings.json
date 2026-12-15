@@ -15,10 +15,10 @@
             "workingDirectory": "$(ProjectDir)",
             "commandLineArgs": "hash-password"
         },
-        "DProjects.XShell generate-key": {
+        "DProjects.XShell generate-key-pair": {
             "commandName": "Project",
             "workingDirectory": "$(ProjectDir)",
-            "commandLineArgs": "generate-key --algorithm ES256 --format json"
+            "commandLineArgs": "generate-key-pair --algorithm ES256 --format json"
         },
         "DProjects.XShell generate-api-key": {
             "commandName": "Project",

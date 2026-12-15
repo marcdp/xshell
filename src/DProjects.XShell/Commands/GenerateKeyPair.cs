@@ -8,10 +8,10 @@ using DProjects.Commands.Attributes;
 namespace DProjects.XShell.Commands {
 
     // Provisions independent signing and verification keys for administrators.
-    [Description("Generate a cryptographic key pair and export the public key by default")]
-    [Synopsis("xshell generate-key --algorithm ES256 [--format pem|json] [--include-private]", "Generate a new P-256 key pair")]
-    [Example("xshell generate-key --algorithm ES256 --format json --include-private", "Emit both keys and their key ID as JSON")]
-    public sealed class GenerateKey(IEnvironment environment) : ICommand {
+    [Description("Generate and export a cryptographic key pair")]
+    [Synopsis("xshell generate-key-pair [--algorithm ES256] [--format json|pem]", "Generate a new P-256 key pair")]
+    [Example("xshell generate-key-pair --algorithm ES256 --format json", "Emit both keys and their key ID as JSON")]
+    public sealed class GenerateKeyPair(IEnvironment environment) : ICommand {
 
         // fields
         private static readonly JsonSerializerOptions JsonOptions = new() {
@@ -20,12 +20,10 @@ namespace DProjects.XShell.Commands {
         };
 
         // props
-        [Flag('a', "Cryptographic algorithm (ES256)", null)]
-        public string Algorithm { get; init; } = "";
-        [Flag('f', "Output format (pem or json)", "pem")]
-        public string Format { get; init; } = "pem";
-        [Flag('p', "Include the unencrypted private key", false)]
-        public bool IncludePrivate { get; init; }
+        [Flag('a', "Cryptographic algorithm (ES256)", "ES256")]
+        public string Algorithm { get; init; } = default!;
+        [Flag('f', "Output format (pem or json)", "json")]
+        public string Format { get; init; } = default!;
 
         // methods
         public async Task<int> ExecuteAsync(CancellationToken cancellationToken) {
@@ -39,11 +37,8 @@ namespace DProjects.XShell.Commands {
                 return Errors.ERROR_INVALID_ARGUMENTS;
             }
 
-            // Export private material only when explicitly selected and keep diagnostics off stdout.
+            // Write the key pair to stdout and keep diagnostics separate.
             try {
-                if (IncludePrivate) {
-                    await environment.Err.WriteLineAsync("Warning: Writing an unencrypted private key to standard output.");
-                }
                 cancellationToken.ThrowIfCancellationRequested();
                 var representation = GenerateRepresentation();
                 await environment.Out.CreateTextWriter().WriteLineAsync(representation.AsMemory(), cancellationToken);
@@ -63,7 +58,7 @@ namespace DProjects.XShell.Commands {
             using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var publicKeyDer = key.ExportSubjectPublicKeyInfo();
             var publicKeyPem = PemEncoding.WriteString("PUBLIC KEY", publicKeyDer);
-            var privateKeyPem = IncludePrivate ? key.ExportPkcs8PrivateKeyPem() : null;
+            var privateKeyPem = key.ExportPkcs8PrivateKeyPem() ;
             if (Format == "pem") return privateKeyPem == null ? publicKeyPem : privateKeyPem + "\n" + publicKeyPem;
             var keyId = "p256-" + Convert.ToHexStringLower(SHA256.HashData(publicKeyDer));
             return JsonSerializer.Serialize(new { algorithm = Algorithm, keyId, privateKeyPem, publicKeyPem }, JsonOptions);

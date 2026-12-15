@@ -16,7 +16,7 @@ namespace DProjects.XShell.Test {
         [Fact]
         public async Task DiscoveryExposesSynopsisAndOptions() {
             // Ask the command manager for help without provisioning a credential.
-            var result = await GenerateKeyTests.RunCommandAsync("generate-api-key", "--help");
+            var result = await GenerateKeyPairTests.RunCommandAsync("generate-api-key", "--help");
             Assert.Equal(0, result.ExitCode);
             Assert.Empty(result.Err);
             Assert.Contains("generate-api-key [--length <bytes>]", result.Out);
@@ -61,17 +61,17 @@ namespace DProjects.XShell.Test {
         [InlineData("--unknown")]
         public async Task InvalidArgumentsProduceOnlyDiagnostics(params string[] args) {
             // Reject invalid arguments without generating credentials or printing a confidentiality warning.
-            var result = await GenerateKeyTests.RunCommandAsync("generate-api-key", args);
+            var result = await GenerateKeyPairTests.RunCommandAsync("generate-api-key", args);
             Assert.Equal(Errors.ERROR_INVALID_ARGUMENTS, result.ExitCode);
             Assert.Empty(result.Out);
             Assert.NotEmpty(result.Err);
             Assert.DoesNotContain("Warning", result.Err);
         }
         internal static async Task<(string Secret, string Hash)> GenerateAsync(int length, params string[] args) {
-            // Read only JSON from stdout and keep the warning separate from credential material.
-            var result = await GenerateKeyTests.RunCommandAsync("generate-api-key", args);
+            // Read the credential as JSON and verify that successful output has no diagnostics.
+            var result = await GenerateKeyPairTests.RunCommandAsync("generate-api-key", args);
             Assert.Equal(0, result.ExitCode);
-            Assert.Contains("Warning", result.Err);
+            Assert.Empty(result.Err);
             var credential = ReadCredential(result.Out, length);
             Assert.DoesNotContain(credential.Secret, result.Err);
             Assert.DoesNotContain(credential.Hash, result.Err);

@@ -51,7 +51,7 @@ jobs:
           --filter-class '*.LoginProtocolTests'
           --filter-class '*.EndpointRegistrationTests'
           --filter-class '*.ServerConfigurationTests'
-          --filter-class '*.GenerateKeyTests'
+          --filter-class '*.GenerateKeyPairTests'
           --filter-class '*.PublicApiTests'
       - name: Run server configuration schema and host tests
         if: runner.os == 'Linux'
