@@ -161,14 +161,18 @@ test("The Manual Connection editor declines Identities owned by another provider
 });
 test("x-schema renders a required Basic password field and rejects an empty string", async () => {
     const schema = available.find(provider => provider.id === "httpBasic").optionsSchema;
-    const state = {...structuredClone(SchemaComponent.state), schema, value:{username:"test", password:""}};
+    const state = {...structuredClone(SchemaComponent.state), schema, value:{username:"test", password:""}, ready: false};
+    let editor;
     const component = SchemaComponent.controller({state, jsonValidator:new JsonValidator(), postRender() {},
-        host:{shadowRoot:{querySelector:() => ({})}}});
-    await component.refresh();
-    const password = state.generated.match(/<x-datafield[^>]*label="Password"[^>]*>/)?.[0];
+        host:{shadowRoot:{querySelector:() => editor}, dispatchEvent() {}}});
+    await component.mount();
+    const {template, revision} = state.editors[0];
+    const password = template.match(/<x-datafield[^>]*label="Password"[^>]*>/)?.[0];
     assert.match(password, /type="password"/);
     assert.match(password, /\brequired\b/);
-    assert.ok(component.validate(true).length > 0);
+    editor = {dataset: {revision: String(revision)}, template, value: state.value, ready: true};
+    component.editorReadyChanged({event: {currentTarget: editor}});
+    assert.ok(component.validate(true).some(error => error.path.endsWith("/password")));
     state.value.password = "synthetic password";
     assert.deepEqual(component.validate(true), []);
 });

@@ -169,6 +169,16 @@ function applyDefaults(schema, value) {
     return result;
 }
 
+function schemaUnavailable() {
+    // Keep availability errors consistent during schema resolution and after disposal.
+    return [{type: "error", label: "Schema", message: "Schema not ready."}];
+}
+
+function editorUnavailable() {
+    // Report schema editor availability without adding field constraints.
+    return [{type: "error", label: "Schema", message: "Editor not ready."}];
+}
+
 export default {
     contract: {
         description: "Edits an object using JSON Schema, x-datafield and x-datafields.",
@@ -177,17 +187,22 @@ export default {
             schema: { type: "object", default: null, attribute: true, attributeParser: "json", state: true, description: "Inline JSON Schema; takes precedence over src." },
             src: { type: "string", default: "", attribute: true, state: true, description: "JSON Schema URL or schema: reference." },
             value: { type: "object", default: {}, attribute: true, attributeParser: "json", state: true, description: "Object being edited." },
-            disabled: {type: "boolean",default: false,attribute: true,state: true,description: "Disables editing of all generated fields."}
+            disabled: {type: "boolean",default: false,attribute: true,state: true,description: "Disables editing of all generated fields."},
+            ready: {type: "boolean", default: false, state: true, readonly: true, description: "Whether the current schema editor is operational."}
         },
         events: {
             change: {
                 description: "Raised when edited values change.",
                 detail: { oldValue: { type: "object" }, newValue: { type: "object" } }
+            },
+            readychange: {
+                description: "Raised when readiness of the current schema editor changes.",
+                detail: {oldValue: {type: "boolean"}, newValue: {type: "boolean"}}
             }
         },
         methods: {
             validate: {
-                description: "Validates the edited object against its schema.",
+                description: "Validates the edited object against its schema, or returns an error while the editor is unavailable.",
                 parameters: [{ name: "detail", type: "boolean" }],
                 returns: { type: "array" }
             }
@@ -196,7 +211,7 @@ export default {
         examples: [
             {
                 name: "basic",
-                description: "Generate fields from a JSON Schema and bind the edited object.",
+                description: "Generate fields from a JSON Schema and bind the edited object. Readiness follows the generated renderer.",
                 state: {
                     schema: {type: "object", required: ["name"], properties: {
                         name: {type: "string", title: "Name", minLength: 1},
@@ -208,7 +223,7 @@ export default {
             },
             {
                 name: "form-validation",
-                description: "Have a form validate a generated required field on submission.",
+                description: "Have a form validate the model after its generated editor is ready.",
                 state: {schema: {type: "object", required: ["name"], properties: {name: {type: "string", minLength: 1}}}, profile: {name: ""}},
                 template: `
                     <x-form>
@@ -222,114 +237,226 @@ export default {
 
     template: `
         <x-notice x-if="state.error" type="error" x-prop:message="state.error"></x-notice>
-        <x-template x-if="state.generated" x-prop:template="state.generated" x-prop:value="state.value" x-on:change="changed"></x-template>
+        <x-template x-for="editor in state.editors" x-key="revision" x-attr:data-revision="editor.revision"
+            x-prop:template="editor.template" x-prop:value="state.value" x-on:readychange="editorReadyChanged" x-on:change="changed"></x-template>
     `,
 
-    state: { 
-        generated: "", 
-        error: "" 
+    state: {
+        editors: [],
+        error: ""
     },
 
     controller({ state, events, host, loader, jsonValidator, postRender }) {
         let activeSchema = null, revision = 0, abortController = null;
+        let mounted = false, unloaded = false, preparingValue = false;
+        let defaultChange = null, defaultedFrom = null;
+
+        // The Component loader treats readonly as metadata. Enforce it on this host.
+        Object.defineProperty(host, "ready", {get: () => state.ready === true, enumerable: true});
 
         return {
             load() {
-                // load
+                // Resolve new schemas and rebuild the editor for model or disabled-state replacements.
                 events.on(state, ["change:schema", "change:src"], "refresh");
-                events.on(state, "change:disabled", "updateDisabled");
-                events.on(state, "change:value", ({ newValue }) => {
-                    if (!activeSchema || !isObject(newValue)) return;
-                    const updated = applyDefaults(activeSchema, newValue);
-                    if (updated !== newValue) state.value = updated;
-                });                
+                events.on(state, "change:disabled", "rebuild");
+                events.on(state, "change:value", ({oldValue, newValue}) => {
+                    if (preparingValue || oldValue === newValue) return;
+
+                    // A parent render can bind the same input again after schema defaults prepared a new object.
+                    if (defaultedFrom && newValue === defaultedFrom) {
+                        this.setPreparedValue(oldValue);
+                        return;
+                    }
+                    defaultedFrom = null;
+                    this.rebuild();
+                });
             },
+
             mount() {
-                this.refresh();
-            },  
-            unload() {
-                // unload
-                revision++;
-                abortController?.abort();
+                // Resolve the current inputs on every connection.
+                if (unloaded) return;
+                mounted = true;
+                return this.refresh();
             },
-            updateDisabled() {
-                // Rebuild the editor using the already resolved schema.
-                if (activeSchema) {
-                    state.generated = makeTemplate(activeSchema, state.disabled, jsonValidator);
-                }
-            },
-            async refresh() {
-                // refresh
-                const current = ++revision;
-                abortController?.abort();
+
+            unmount() {
+                // Invalidate schema work and retire the nested editor before the host removes its output.
+                mounted = false;
+                ++revision;
+                const pending = abortController;
                 abortController = null;
                 activeSchema = null;
-                state.generated = "";
+                defaultedFrom = null;
                 state.error = "";
-                try {
-                    let schema = state.schema;
+                this.retireEditor();
+                pending?.abort();
+            },
 
-                    if (schema === null || schema === undefined) {
-                        if (!state.src) return;
-                        if (state.src.startsWith("schema:")) schema = await loader.load(state.src);
+            unload() {
+                // Prevent a queued callback from starting work after disposal.
+                unloaded = true;
+                try {
+                    this.unmount();
+                } finally {
+                    // The loader releases controller-backed methods after disposal.
+                    Object.defineProperty(host, "validate", {value: schemaUnavailable, enumerable: true});
+                }
+            },
+
+            retireEditor() {
+                // Invalidate the editor immediately, including while its keyed DOM removal is pending.
+                const previous = host.shadowRoot?.querySelector("x-template");
+                const wasReady = state.ready;
+                state.ready = false;
+                defaultChange = null;
+                if (state.editors.length) state.editors = [];
+                if (previous) previous.template = "";
+                if (wasReady) this.notifyReady(false);
+            },
+
+            notifyReady(newValue) {
+                // Expose state transitions to DOM listeners and XTemplate bindings.
+                host.dispatchEvent(new CustomEvent("readychange", {detail: {oldValue: !newValue, newValue}}));
+            },
+
+            ownsEditor(editor) {
+                // Accept events only from the nested editor for this revision and model.
+                const current = state.editors[0];
+                return mounted && current?.revision === revision && editor?.dataset.revision === String(revision) &&
+                    editor.template === current.template && editor.value === state.value;
+            },
+
+            editorReadyChanged({event}) {
+                // Derive readiness from the actual nested component and ignore retired notifications.
+                const editor = event.currentTarget;
+                if (!this.ownsEditor(editor) || state.ready === editor.ready) return;
+                state.ready = editor.ready;
+                this.notifyReady(editor.ready);
+            },
+
+            rebuild() {
+                // Reuse a resolved schema for model and disabled changes. Pending loads use the latest inputs.
+                if (!mounted || !activeSchema) return;
+                const current = ++revision;
+                this.retireEditor();
+                this.prepareEditor(current);
+            },
+
+            async refresh() {
+                // Cancel the previous load and retire the editor before resolving the next schema.
+                if (!mounted) return;
+                const current = ++revision;
+                const pending = abortController;
+                abortController = null;
+                activeSchema = null;
+                this.retireEditor();
+                pending?.abort();
+                if (current !== revision) return;
+                state.error = "";
+
+                try {
+                    const {src} = state;
+                    let schema = state.schema;
+                    if (schema == null) {
+                        if (!src) return;
+                        if (src.startsWith("schema:")) schema = await loader.load(src);
                         else {
                             abortController = new AbortController();
-                            const response = await fetch(state.src, { signal: abortController.signal });
-                            if (!response.ok) throw new Error(`Cannot load schema '${state.src}' (${response.status}).`);
+                            const response = await fetch(src, {signal: abortController.signal});
+                            if (current !== revision) return;
+                            if (!response.ok) throw new Error(`Cannot load schema '${src}' (${response.status}).`);
                             schema = await response.json();
                         }
                     }
 
+                    // Install only the schema that still owns the current selection.
                     if (current !== revision) return;
-
-                    const generated = makeTemplate(schema, state.disabled, jsonValidator);
-                    if (!isObject(state.value)) throw new Error("x-schema value must be an object.");
-
                     activeSchema = schema;
-                    const oldValue = state.value;
-                    const updated = applyDefaults(schema, oldValue);
-
-                    if (updated !== oldValue) {
-                        state.value = updated;
-                        postRender("defaultChanged", { event: { detail: { oldValue, newValue: updated } } });
-                    }
-                    state.generated = generated;
+                    this.prepareEditor(current, true);
                 } catch (error) {
-                    if (current !== revision || error.name === "AbortError") return;
-                    state.error = error.message || String(error);
+                    if (current === revision) state.error = error?.message || String(error);
+                } finally {
+                    if (current === revision) abortController = null;
                 }
             },
 
-            defaultChanged({ event }) {
-                const { oldValue, newValue } = event.detail;
-                host.dispatchEvent(new CustomEvent("change", {
-                    detail: { oldValue, newValue: state.value },
-                    bubbles: true,
-                    composed: false
-                }));
+            prepareEditor(current, notifyDefaults = false) {
+                // Generate markup and prepare the model before allowing the nested renderer to mount.
+                if (current !== revision) return;
+                state.error = "";
+                try {
+                    const schema = activeSchema;
+                    const oldValue = state.value;
+                    const template = makeTemplate(schema, state.disabled, jsonValidator);
+                    if (current !== revision) return;
+                    if (!isObject(oldValue)) throw new Error("x-schema value must be an object.");
+                    const newValue = applyDefaults(schema, oldValue);
+                    if (current !== revision) return;
+
+                    if (newValue !== oldValue) {
+                        defaultedFrom ??= oldValue;
+                        this.setPreparedValue(newValue);
+                        if (current !== revision) return;
+                        if (notifyDefaults) {
+                            defaultChange = {oldValue, newValue};
+                            postRender("defaultChanged", current);
+                        }
+                    }
+                    // Key the child by revision even when two schemas generate the same markup.
+                    state.editors = [{revision: current, template}];
+                } catch (error) {
+                    if (current === revision) state.error = error?.message || String(error);
+                }
             },
 
-            changed({ event }) {
-                const { oldValue, newValue } = event.detail;
-                state.value = newValue;
+            setPreparedValue(value) {
+                // Install the prepared object without treating that internal assignment as another replacement.
+                preparingValue = true;
+                try {
+                    state.value = value;
+                } finally {
+                    preparingValue = false;
+                }
+            },
+
+            defaultChanged(current) {
+                // Discard notifications from superseded schema work without retaining their models in the queue.
+                if (current !== revision || !defaultChange || defaultChange.newValue !== state.value) return;
+                const detail = defaultChange;
+                defaultChange = null;
+                this.notifyChange(detail);
+            },
+
+            changed({event}) {
+                // The live nested renderer already mutated the shared model in place.
+                if (!this.ownsEditor(event.currentTarget) || event.detail?.newValue !== state.value) return;
                 host.invalidate();
+                this.notifyChange(event.detail);
+            },
+
+            notifyChange({oldValue, newValue}) {
+                // Forward the existing model-change payload to the parent binding.
                 host.dispatchEvent(new CustomEvent("change", {
-                    detail: { oldValue, newValue },
+                    detail: {oldValue, newValue},
                     bubbles: true,
                     composed: false
                 }));
             },
 
             validate(detail = false) {
+                // Require a resolved schema and an operational renderer for this exact editor.
                 if (state.error) return [{ type: "error", label: "Schema", message: state.error }];
-                if (!activeSchema || !state.generated) return [{ type: "error", label: "Schema", message: "Schema not ready." }];
+                if (!activeSchema || !state.editors.length) return schemaUnavailable();
+                const editor = host.shadowRoot?.querySelector("x-template");
+                if (!state.ready || !this.ownsEditor(editor) || !editor.ready) return editorUnavailable();
 
-                const template = host.shadowRoot.querySelector("x-template");
-                if (!template) return [{ type: "error", label: "Schema", message: "Editor not ready." }];
-
+                // JSON Schema remains authoritative for validating the edited object.
+                const schema = activeSchema;
+                const current = revision;
                 try {
                     const data = JSON.parse(JSON.stringify(state.value));
-                    const result = jsonValidator.validate(data, activeSchema);
+                    const result = jsonValidator.validate(data, schema);
+                    if (current !== revision || !state.ready) return editorUnavailable();
                     return result.valid ? [] : (result.errors || []).map(error => ({
                         type: "error",
                         label: "Schema",
@@ -337,6 +464,7 @@ export default {
                         message: error.message || error.error || JSON.stringify(error)
                     }));
                 } catch (error) {
+                    if (current !== revision || !state.ready) return editorUnavailable();
                     return [{ type: "error", label: "Schema", message: error.message || String(error) }];
                 }
             }

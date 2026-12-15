@@ -1,3 +1,8 @@
+function editorUnavailable() {
+    // Keep availability errors consistent during rendering and after disposal.
+    return [{type: "error", label: "", message: "Editor not ready."}];
+}
+
 // component
 export default {
     contract: {
@@ -11,6 +16,10 @@ export default {
                     newValue: {type: "any"}
                 }
             },
+            readychange: {
+                description: "Raised when readiness of the current renderer changes.",
+                detail: {oldValue: {type: "boolean"}, newValue: {type: "boolean"}}
+            },
             command: {
                 description: "Raised when the dynamic XTemplate invokes a command.",
                 detail: {
@@ -21,11 +30,12 @@ export default {
         },    
         properties: {
             template: {type: "string", default: "", state: true, attribute: true, description: "The raw XTemplate string."},
-            value: {type: "object", default: null, state: true, attribute:true, attributeParser: "json", description: "The object used as the XTemplate state."}
+            value: {type: "object", default: null, state: true, attribute:true, attributeParser: "json", description: "The object used as the XTemplate state."},
+            ready: {type: "boolean", default: false, state: true, readonly: true, description: "Whether the current renderer has completed its initial render."}
         },
         methods: {
             validate: {
-                description: "Validates fields and assertions rendered by the dynamic XTemplate.",
+                description: "Validates rendered fields and assertions, or returns an error while the renderer is unavailable.",
                 parameters: [
                     {name: "detail", type: "boolean", description: "Whether to include validation paths."}
                 ],
@@ -39,13 +49,13 @@ export default {
         examples: [
             {
                 name: "basic",
-                description: "Render an XTemplate string using the supplied object as its state.",
+                description: "Render an XTemplate string using the supplied object as its state. The preview is ready after its first successful render.",
                 state: {summaryTemplate: "<p>Project: {{ state.name }}</p>",project: {name: "Launch"}},
                 template: `<x-template x-prop:template="state.summaryTemplate" x-prop:value="state.project"></x-template>`
             },
             {
                 name: "edit-value",
-                description: "Bind an editable dynamic XTemplate to the containing Page's state.",
+                description: "Bind an editable dynamic XTemplate to the containing Page's state and retain the renderer during in-place edits.",
                 state: {fieldTemplate: "<x-datafield type=\"text\" label=\"Project\" x-model=\"state.name\"></x-datafield>",project: {name: "Launch"}},
                 template: `<x-template x-prop:template="state.fieldTemplate" x-model="state.project"></x-template>`
             }
@@ -65,6 +75,9 @@ export default {
             display: block;
             flex:1;
         }
+        .preview {
+            display: contents;
+        }
     `,
 
     template: `
@@ -77,19 +90,16 @@ export default {
     },
 
     controller({events, state, dependencies, loader, host, getPage, postRender, i18n, navigation}) {
-        let renderEngine = null;
+        let renderer = null;
         let revision = 0;
-        let renderPending = false;
         let mounted = false;
         let unloaded = false;
         let valueSnapshot = null;
 
-        return {
-            cloneValue(value) {
-                // Clone values so change events retain the state before an in-place mutation.
-                return value === null ? null : structuredClone(value);
-            },
+        // The Component loader treats readonly as metadata. Enforce it on this host.
+        Object.defineProperty(host, "ready", {get: () => state.ready === true, enumerable: true});
 
+        return {
             getContext() {
                 // Build the resource context expected by the dynamic XTemplate render engine.
                 getPage();
@@ -104,51 +114,45 @@ export default {
                 };
             },
 
-            getEditor() {
-                // Resolve the preview host after the component template has rendered.
-                return host.shadowRoot?.querySelector(".editor") ?? null;
+            notifyReady(newValue) {
+                // Expose state transitions to DOM listeners and XTemplate bindings.
+                host.dispatchEvent(new CustomEvent("readychange", {detail: {oldValue: !newValue, newValue}}));
             },
 
-            unmountRenderer() {
-                // Detach the active renderer or clear any remaining preview content.
-                const current = renderEngine;
-                renderEngine = null;
-                renderPending = false;
-
-                if (current) {
-                    current.unmount();
-                } else {
-                    this.getEditor()?.replaceChildren();
+            retireRenderer() {
+                // Revoke callback ownership and release the snapshot before unmounting.
+                const previous = renderer;
+                const wasReady = state.ready;
+                renderer = null;
+                state.ready = false;
+                valueSnapshot = null;
+                try {
+                    previous?.engine?.unmount();
+                } finally {
+                    previous?.surface.remove();
+                    if (wasReady) this.notifyReady(false);
                 }
             },
 
-            reportError(error) {
-                // Normalize thrown values into the rendering error shown by the component.
-                state.renderingError = error instanceof Error ? error.message : String(error);
+            fail(error, currentRevision) {
+                // Preserve the rendering failure if its renderer also fails during cleanup.
+                try {
+                    this.retireRenderer();
+                } catch { /* The failed renderer has already lost ownership. */ }
+                if (currentRevision === revision) state.renderingError = (error instanceof Error ? error.message : String(error)) || "Rendering failed.";
             },
 
-            fail(error) {
-                // Remove the failed renderer before exposing its error.
-                this.unmountRenderer();
-                this.reportError(error);
-            },
-
-            invalidateRenderer() {
-                // Coalesce in-place state changes into one render per animation frame.
-                if (!renderEngine || renderPending) return;
-
-                const current = renderEngine;
-                renderPending = true;
-
+            invalidateRenderer(current) {
+                // Coalesce in-place changes into one render per frame for the owning renderer.
+                if (current.pending) return;
+                current.pending = true;
                 requestAnimationFrame(() => {
-                    // Ignore scheduled work when the renderer has already been replaced.
-                    renderPending = false;
-                    if (renderEngine !== current) return;
-
+                    if (renderer !== current) return;
+                    current.pending = false;
                     try {
-                        current.render();
+                        current.engine.render();
                     } catch (error) {
-                        this.fail(error);
+                        if (renderer === current) this.fail(error, current.revision);
                     }
                 });
             },
@@ -162,13 +166,11 @@ export default {
                 }));
             },
 
-            notifyChange() {
+            notifyChange(current, newValue) {
                 // Snapshot the mutated value, refresh the preview, and notify the parent binding.
                 const oldValue = valueSnapshot;
-                const newValue = state.value;
-                valueSnapshot = this.cloneValue(newValue);
-                this.invalidateRenderer();
-
+                valueSnapshot = structuredClone(newValue);
+                this.invalidateRenderer(current);
                 host.dispatchEvent(new CustomEvent("change", {
                     detail: {oldValue, newValue},
                     bubbles: true,
@@ -177,144 +179,118 @@ export default {
             },
 
             load() {
-                // React to value changes with either an in-place render or a complete refresh.
-                events.on(state, "change:value", (event) => {
-                    valueSnapshot = this.cloneValue(event.newValue);
-                    if (!mounted || unloaded) return;
-
-                    if (event.oldValue === event.newValue) {
-                        this.invalidateRenderer();
-                    } else {
-                        this.refresh();
-                    }
+                // React to in-place changes without replacing the renderer or moving focus.
+                events.on(state, "change:value", ({oldValue, newValue}) => {
+                    if (oldValue !== newValue) return this.refresh();
+                    if (!renderer) return;
+                    valueSnapshot = structuredClone(newValue);
+                    this.invalidateRenderer(renderer);
                 });
-
-                // Rebuild the renderer whenever the dynamic template source changes.
-                events.on(state, "change:template", () => {
-                    if (!mounted || unloaded) return;
-                    this.refresh();
-                });
+                events.on(state, "change:template", () => this.refresh());
             },
 
             mount() {
-                // Queue the first refresh after the component's own XTemplate creates the editor.
+                // Wait for the component's own template to create the preview host.
+                if (unloaded) return;
                 mounted = true;
-                postRender("refresh");
+                postRender("start", ++revision);
+            },
+
+            start(currentRevision) {
+                // Ignore a queued mount refresh superseded by input changes or disconnection.
+                if (currentRevision === revision) return this.refresh();
             },
 
             unmount() {
-                // Cancel pending refreshes and detach the renderer while the component is unmounted.
+                // Cancel pending refreshes and release the renderer while disconnected.
                 mounted = false;
                 ++revision;
-                this.unmountRenderer();
+                state.renderingError = "";
+                this.retireRenderer();
             },
 
             unload() {
-                // Permanently stop refreshes and release the renderer during component disposal.
-                mounted = false;
+                // Permanently stop refreshes during component disposal.
                 unloaded = true;
-                ++revision;
-                this.unmountRenderer();
+                try {
+                    this.unmount();
+                } finally {
+                    // The loader releases controller-backed methods after disposal.
+                    Object.defineProperty(host, "validate", {value: editorUnavailable, enumerable: true});
+                }
             },
 
             async refresh() {
-                // Ignore work requested after the controller has been unloaded.
-                if (unloaded) return;
-
-                const currentRevision = ++revision;
-
-                // Clear the active preview immediately when either required input is empty.
-                if (!state.template || state.value === null) {
-                    this.unmountRenderer();
-                    state.renderingError = "";
-                    return;
-                }
-
-                const editor = this.getEditor();
-
-                // Let the queued post-render refresh handle an editor that is not ready yet.
+                // Work only while mounted and after the component's preview host exists.
+                if (!mounted) return;
+                const editor = host.shadowRoot?.querySelector(".editor");
                 if (!editor) return;
 
-                let replacementStarted = false;
-
+                const {template, value} = state;
+                const currentRevision = ++revision;
+                const isCurrent = () => currentRevision === revision && state.template === template && state.value === value;
                 try {
-                    // Compile the dynamic template with the same context as a regular XTemplate.
-                    const factory = dependencies.renderEngineXClient(state.template, this.getContext(), null);
-
-                    // Load component dependencies discovered in the dynamic template.
-                    if (factory.dependencies.length) {
-                        await loader.load(factory.dependencies);
-                    }
-
-                    // Stop when a newer refresh supersedes dependency loading.
-                    if (currentRevision !== revision) {
-                        return;
-                    }
-
-                    await factory.init();
-
-                    // Stop when a newer refresh supersedes factory initialization.
-                    if (currentRevision !== revision) {
-                        return;
-                    }
-
-                    // Create a renderer that forwards commands and model changes through the component.
-                    const current = factory.create({
-                        host: editor,
-                        state: state.value,
-                        handler: (command, params) => this.dispatchCommand(command, params),
-                        invalidate: () => this.notifyChange()
-                    });
-
-                    // Discard stale renderers without letting them clear the shared preview host.
-                    if (currentRevision !== revision) {
-                        return;
-                    }
-
-                    // Replace the old preview only after its successor is ready to mount.
-                    const previous = renderEngine;
-                    renderEngine = current;
-                    renderPending = false;
-                    replacementStarted = true;
-
-                    if (previous) previous.unmount();
-                    renderEngine.mount();
-                    renderEngine.render();
+                    // Retire the previous renderer immediately, even if the new inputs cannot render.
+                    this.retireRenderer();
+                    if (!isCurrent()) return;
                     state.renderingError = "";
+                    if (!template || value == null) return;
 
-                } catch (error) {
-                    // Preserve the current preview unless its replacement had already started.
-                    if (currentRevision === revision) {
-                        if (replacementStarted) {
-                            this.fail(error);
-                        } else {
-                            this.reportError(error);
+                    // Wait for dependencies and initialization without giving obsolete work access to the editor.
+                    const factory = dependencies.renderEngineXClient(template, this.getContext(), null);
+                    if (factory.dependencies.length) await loader.load(factory.dependencies);
+                    if (!isCurrent()) return;
+                    await factory.init();
+                    if (!isCurrent()) return;
+
+                    // Isolate each renderer's DOM and accept callbacks only from its owning attempt.
+                    const surface = document.createElement("div");
+                    surface.className = "preview";
+                    valueSnapshot = structuredClone(value);
+                    const current = {surface, revision: currentRevision, engine: null, pending: false};
+                    const ownsRenderer = () => renderer === current && isCurrent();
+                    renderer = current;
+                    current.engine = factory.create({
+                        host: surface,
+                        state: value,
+                        handler: (command, params) => {
+                            if (ownsRenderer()) this.dispatchCommand(command, params);
+                        },
+                        invalidate: () => {
+                            if (ownsRenderer()) this.notifyChange(current, value);
                         }
+                    });
+                    if (!ownsRenderer()) {
+                        current.engine.unmount();
+                        return;
                     }
+
+                    // Publish readiness only after the current renderer has mounted and rendered successfully.
+                    editor.appendChild(surface);
+                    current.engine.mount();
+                    if (!ownsRenderer()) return;
+                    current.engine.render();
+                    if (!ownsRenderer()) return;
+                    state.ready = true;
+                    this.notifyReady(true);
+                } catch (error) {
+                    if (isCurrent()) this.fail(error, currentRevision);
                 }
             },
 
             validate(detail = false) {
-                // Report rendering failures before inspecting validation-capable descendants.
-                if (state.renderingError) {
-                    return [{type: "error", label: "", message: state.renderingError}];
-                }
+                // Reject unavailable renderers before inspecting validation-capable descendants.
+                if (state.renderingError) return [{type: "error", label: "", message: state.renderingError}];
+                const current = renderer;
+                if (!state.ready || !current) return editorUnavailable();
 
-                const editor = this.getEditor();
-                if (!editor) return [];
-
+                // Stop if validation itself causes the renderer to be replaced.
                 const errors = [];
-
-                // Aggregate validation errors from all supported fields and assertions.
-                editor.querySelectorAll("x-datafield, x-form-assert, x-schema").forEach(element => {
-                    if (typeof element.validate !== "function") return;
-
-                    for (const error of element.validate(detail)) {
-                        errors.push(error);
-                    }
-                });
-
-                return errors;
+                for (const element of current.surface.querySelectorAll("x-datafield, x-form-assert, x-schema")) {
+                    if (renderer !== current) return editorUnavailable();
+                    if (typeof element.validate === "function") errors.push(...element.validate(detail));
+                }
+                return renderer === current ? errors : editorUnavailable();
             }
         };
     }

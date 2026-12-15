@@ -122,6 +122,56 @@ Browsers without those features may clip options inside a confined container.
 
 See the [picker Page API](../10-architecture/70-pages.md#domain-picker-page) for embedding the option list or presenting it on its own.
 
+## Dynamic template and schema editors
+
+`x-template` renders authored XTemplate markup with the object in `value` as its state. `x-schema` prepares an object and generates an
+`x-template` from its inline `schema` or from a JSON Schema loaded through `src`. An inline schema takes precedence over `src`.
+
+Both components declare `ready` as `{type: "boolean", default: false, state: true, readonly: true}`. The component owns the property and
+exposes it through a read-only getter. `x-template.ready` becomes true after the current renderer completes its first render. A successful
+render can produce no visible content. `x-schema.ready` additionally requires successful schema resolution, markup generation, and model
+preparation, and follows the readiness of the nested editor for that revision.
+
+Readiness is false before mount, while required inputs are missing, during dependency loading and renderer initialization, and after a
+rendering failure or disconnection. Replacing the template or model reference immediately retires the previous renderer and clears its
+preview while the replacement initializes. Schema and source changes, as well as toggling `disabled`, retire the generated schema editor.
+A disabled schema editor can become ready once its replacement has rendered.
+
+Each asynchronous attempt owns a revision. Superseded attempts cannot publish output, readiness, or errors. Retired controls stop
+handling model writes and commands. Unmount cancels pending work, including HTTP schema requests where possible. Remount recreates the
+editor using the current inputs, while unload disposes it permanently.
+
+In-place edits retain the existing renderer and its controls. Rendering updates are coalesced by animation frame, so ordinary editing
+preserves focus. A failed incremental render clears readiness. The `change` event still carries `{oldValue, newValue}`. `x-template`
+captures the current model before the renderer can edit it, keeps a detached previous-value snapshot during editing, and releases it on
+replacement, failure, unmount, or unload. Remount starts with a fresh snapshot of the current model. `x-schema` forwards changes from the
+current editor and reports schema defaults only for the current model and revision. If a parent render binds the same input object again
+after defaults were applied, the schema editor keeps its prepared model and renderer.
+
+Both components emit a direct `readychange` DOM event with `detail: {oldValue, newValue}` when the boolean changes. Both values are
+booleans. The event neither bubbles nor crosses a shadow boundary. XShell's state engine emits `change:<property>` to internal state
+listeners, so the DOM event makes readiness observable from a containing component or Page. For example, a consumer can disable a
+separate action until its schema editor is ready:
+
+```html
+<x-schema x-prop:schema="state.schema" x-model="state.profile" x-on:readychange="editorReadyChanged"></x-schema>
+<x-button label="Save" command="save" x-prop:disabled="!state.editorReady"></x-button>
+```
+
+Initialize `state.editorReady` to `false` and add this handler to the consumer's controller:
+
+```js
+editorReadyChanged({event}) {
+    state.editorReady = event.currentTarget.ready;
+}
+```
+
+`validate(detail = false)` returns an error array. An unavailable `x-template` reports its current rendering error or `Editor not ready.`
+An operational template validates its rendered data fields, assertions, and schema editors, forwarding `detail` to each. It returns an
+empty array when there are no validation errors. An unavailable `x-schema` reports a schema processing error, `Schema not ready.`, or
+`Editor not ready.`. Once ready, it validates the model against JSON Schema and preserves the validator's error paths. A form containing
+an `x-schema` or an `x-datafield` of type `x-template` therefore rejects submission while that editor is unavailable.
+
 ## Form assertions
 
 `x-form-assert` receives a boolean result through its `test` property. Expression evaluation and reactive property binding belong to

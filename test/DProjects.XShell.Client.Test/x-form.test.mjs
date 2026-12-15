@@ -158,7 +158,7 @@ test("x-datafield delegates only the exact x-template type", () => {
 test("x-schema renders write-only strings as password fields", async () => {
     const state = {
         schema: { type: "object", properties: { secret: { type: "string", writeOnly: true } }, required: [] },
-        src: "", value: {}, generated: "", error: ""
+        ...structuredClone(schemaDefinition.state), src: "", value: {}, ready: false
     };
     const controller = schemaDefinition.controller({
         state,
@@ -168,9 +168,9 @@ test("x-schema renders write-only strings as password fields", async () => {
         postRender() {}
     });
 
-    await controller.refresh();
+    await controller.mount();
 
-    assert.match(state.generated, /type="password"/);
+    assert.match(state.editors[0].template, /type="password"/);
 });
 
 function createInvoke(contract, initialArgs = {}, options = {}) {
