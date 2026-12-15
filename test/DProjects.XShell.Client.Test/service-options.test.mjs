@@ -48,7 +48,7 @@ const timeoutSchema = {
     additionalProperties: false
 };
 
-test("the Cookbook composition validates every repository-authored configured service implementation", async () => {
+test("the Cookbook with optional Login validates every repository-authored configured service implementation", async () => {
     const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
     const moduleIds = readdirSync(resources, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name);
     const appBaseUrl = "https://example.test/";
@@ -66,7 +66,10 @@ test("the Cookbook composition validates every repository-authored configured se
             if (service.implementation) authored.add(module.assetsPath + service.implementation);
         }
     }
-    const config = composeModuleIndexes(modules, modules.find(module => module.name === "x-demo"));
+    // Include the optional service in the audit without adding it to the shipped Cookbook.
+    const cookbook = modules.find(module => module.name === "x-demo");
+    const auditRoot = {...cookbook, dependencies:{...cookbook.dependencies, "x-login":"module:x-login:latest"}};
+    const config = composeModuleIndexes(modules, auditRoot);
     config.app = { baseUrl: appBaseUrl };
     config.xshell.assets.basePath = "/_assets";
     fillResolverRules(config);

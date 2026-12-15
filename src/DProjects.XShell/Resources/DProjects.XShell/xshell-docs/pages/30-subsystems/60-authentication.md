@@ -180,7 +180,47 @@ An `http` error adds the numeric `status`. Client diagnostics use fixed messages
 operation and returned result. The Login Identity Provider, MeEndpoint integration, Vault credential provisioning,
 and credential renewal belong to later phases. The server's renewal response uses the same opaque credential set shape as a successful exchange.
 
+### Interactive login service
+
+The optional `x-login` module registers the `login` singleton. Use [ordinary service injection](../10-architecture/100-services.md)
+to call `authenticate({endpoint, label, signal})` from trusted application code. The required `endpoint` is the application's
+configured HTTPS LoginEndpoint mount. `label` is optional plain text, and `signal` is an optional live `AbortSignal` owned by the caller.
+
+```js
+const result = await login.authenticate({
+    endpoint: "https://server.example/api/login",
+    label: "Example service",
+    signal
+});
+
+if (result !== undefined) {
+    // The trusted caller owns the authentication result.
+}
+```
+
+The service opens the generic login Page as a stacked workflow. The Page handles interactive challenges and uses LoginClient for HTTP
+transport and protocol validation. On acknowledgment, the service returns `{providerId, response}` directly to the trusted caller.
+`response` is the validated terminal success and can include opaque access and refresh credentials, optional protocol data, or a
+success without credentials. Navigation carries only the boolean success indicator.
+
+Each call owns its own cancellation and result references. An already-aborted caller signal prevents the Page from opening.
+User cancellation, caller cancellation, and closure without acknowledgment resolve to `undefined`. A malformed argument rejects with a
+`TypeError` before navigation. A Navigation rejection while the caller remains active or a success acknowledgment without a captured
+result rejects with the fixed error message `The sign-in workflow could not be completed.` The Page handles ordinary server
+authentication failures interactively and lets the user restart or cancel.
+
+The service accepts the first callback delivery while the caller and Page delivery signals are active. Page disposal ends the delivery
+signal during normal completion too. The caller signal remains authoritative until the service returns. Unacknowledged, cancelled,
+and failed calls release their captured result. Navigation governs presentation when calls overlap.
+
+Use the programmatic API so the endpoint and confidential result stay in the trusted workflow. The generic Invoke Page can read URL
+arguments and hold returned values in Tasks and its result view. Login's option-name schema is outside that Page's supported form
+schema and blocks invocation there. The trusted caller owns the returned credentials. Identity creation, MeEndpoint integration,
+and Vault credential management belong to later phases.
+
 ### Generic login Page
+
+The Page's in-memory context is the lower-level workflow contract used by the login service.
 
 A trusted caller opens `page:x-login:/pages/login.js` as a stacked workflow and supplies the configured HTTPS `endpoint` and an
 `onAuthenticated` callback in navigation context. `signal` and a plain-text presentation `label` are optional. An invocation without

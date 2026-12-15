@@ -9,5 +9,14 @@
     "icon": "x-login",
     "dependencies": {
         "x": "module:x:latest"
+    },
+    "xshell": {
+        "services": {
+            "login": {
+                "contract": "login",
+                "implementation": "/services/login.js",
+                "lifetime": "singleton"
+            }
+        }
     }
 }

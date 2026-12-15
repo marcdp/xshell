@@ -13,10 +13,11 @@ async function verifyLoginPage() {
     const load = path => import("/resources/" + path);
     const [{default: Areas}, {default: Menus}, {default: Navigation}, {default: Events}, {createXPageClass},
         {createPageClassFromJsDefinition}, {createComponentClassFromJsDefinition}, {default: renderer}, {default: proxy},
-        {default: JsonValidator}, {default: SchemaLoader}, {default: login}] = await Promise.all([
+        {default: JsonValidator}, {default: SchemaLoader}, {default: login}, {default: Login}] = await Promise.all([
         "xshell/services/areas.js", "xshell/services/menus.js", "xshell/services/navigation.js", "xshell/services/events.js",
         "xshell/x-page.js", "xshell/loaders/page-js.js", "xshell/loaders/component-js.js", "xshell/render-engines/x-client.js",
-        "xshell/state-engines/proxy.js", "xshell/services/json-validator.js", "xshell/loaders/schema-json.js", "x-login/pages/login.js"
+        "xshell/state-engines/proxy.js", "xshell/services/json-validator.js", "xshell/loaders/schema-json.js", "x-login/pages/login.js",
+        "x-login/services/login.js"
     ].map(load));
     const check = (condition, message) => { if (!condition) throw new Error(message); };
     const until = async (condition, message) => {
@@ -302,9 +303,70 @@ async function verifyLoginPage() {
         "Confidential completion data escaped the workflow");
     check(delivered.length === 1 && wire.length === 16 && replies.length === 0, "Cancellation or failure replayed authentication");
     check(localStorage.length === 0 && sessionStorage.length === 0, "Completion persisted credentials");
+
+    // Use the public service with the same Navigation, renderer and Page used above.
+    const loginService = new Login({navigation});
+    const startService = async (reply, options = {}) => {
+        replies.push(catalog, reply);
+        const before = wire.length;
+        const result = loginService.authenticate({endpoint, ...options});
+        await until(() => nativeButton("Sign in") && !nativeButton("Sign in").disabled, "Service sign-in did not discover providers");
+        nativeButton("Sign in").click();
+        await until(() => wire.length === before + 2, "Service sign-in did not dispatch an exchange");
+        return {result, signal:wire.at(-1).signal};
+    };
+    const serviceTransaction = "sample-service-continuation";
+    const servicePassword = "  Sêrvïce example  ";
+    const serviceToken = {...token, value:"sample-service-opaque-token"};
+    const serviceResponse = {status:"success", tokens:{access:serviceToken}, data:{account:"sample account"}};
+    const serviceCaller = new AbortController();
+    const success = await startService(formResponse(passwordSchema, serviceTransaction), {label:"Trusted service label", signal:serviceCaller.signal});
+    replies.push(serviceResponse);
+    await until(() => editor()?.ready && inputs().length === 2 && inputs().every(Boolean), "Service challenge did not render");
+    check(host().textContent.includes("Trusted service label") && inputs()[1].type === "password", "Service label or password field was not rendered");
+    commit(inputs()[0], "Sample.Service");
+    inputs()[1].value = servicePassword;
+    enter(inputs()[1]);
+    const authenticated = await success.result;
+    check(authenticated?.providerId === "Local" && JSON.stringify(authenticated.response) === JSON.stringify(serviceResponse),
+        "Service did not return the exact acknowledged result after Page disposal");
+    check(!host() && success.signal.aborted && !serviceCaller.signal.aborted, "Successful service sign-in did not retire only its Page");
+    check(wire.at(-1).body.data.password === servicePassword && wire.at(-1).body.transaction === serviceTransaction,
+        "Service sign-in changed the submitted password or lost the continuation");
+    const noCredentials = await startService({status:"success", data:{account:"sample credential-free account"}});
+    const credentialFree = await noCredentials.result;
+    check(credentialFree?.providerId === "Local" && credentialFree.response.data.account === "sample credential-free account" &&
+        !Object.hasOwn(credentialFree.response, "tokens"), "Service discarded a credential-free success");
+
+    // Navigation must retire the real Page before the service returns from any cancellation path.
+    const retiredReplies = [];
+    for (const mode of ["user", "caller", "Back"]) {
+        const caller = new AbortController();
+        const lateReply = Promise.withResolvers();
+        retiredReplies.push(lateReply);
+        const pending = await startService(lateReply.promise, {signal:caller.signal});
+        if (mode === "user") nativeButton("Cancel").click();
+        else if (mode === "caller") caller.abort();
+        else history.back();
+        check(await pending.result === undefined && !host() && pending.signal.aborted, mode + " did not retire service sign-in");
+    }
+
+    // Retire a caller that cancels immediately, then release all obsolete responses.
+    const earlyCaller = new AbortController();
+    const early = loginService.authenticate({endpoint, signal:earlyCaller.signal});
+    earlyCaller.abort();
+    check(await early === undefined && !host(), "Caller cancellation before mount left a login Page open");
+    for (const reply of retiredReplies) reply.resolve(serviceResponse);
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    check(!host() && wire.length === 27 && replies.length === 0, "Service cancellation allowed an obsolete exchange or reopened the Page");
+    const serviceExposure = JSON.stringify(activity) + location.href + JSON.stringify(history.state) + errors.join(" ");
+    check(![servicePassword, serviceToken.value, serviceTransaction].some(value => serviceExposure.includes(value)),
+        "Confidential service data escaped into Navigation or diagnostics");
+    check(localStorage.length === 0 && sessionStorage.length === 0 && document.cookie === "" && (await indexedDB.databases()).length === 0,
+        "Service sign-in wrote to persistent browser storage");
 }
 
-test("the generic login Page drives the real stack, schema editors and trusted result callback", chromiumOnly, async () => {
+test("the generic login Page and Login service drive the real stack and schema editors", chromiumOnly, async () => {
     const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
     const script = "globalThis.loginFixtures = " + JSON.stringify({passwordSchema, verificationSchema}) +
         "; await (" + verifyLoginPage + ")().then(() => { globalThis.loginResult = 'passed'; }, " +

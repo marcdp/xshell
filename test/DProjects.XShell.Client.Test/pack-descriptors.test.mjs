@@ -345,6 +345,7 @@ test("the optional OIDC package preserves its native callback and pinned local b
     assert.deepEqual(published.dependencies, {x:"module:x:latest"});
     assert.equal(published.xshell.resolver.esm["x-login-oidc:identity-provider"].src, "/providers/identity-oidc.js");
     assert.equal(published.xshell.services?.identities, undefined);
+    assert.equal(published.xshell.services?.login, undefined);
     assert.ok(archive.has("pages/identity-oidc.js"));
     assert.match(archive.get("callback/return.htm").toString(), /script-src 'self'.*\n(?:.*\n)*.*src="\.\/return\.js"/u);
     assert.ok(archive.has("callback/return.js"));
@@ -359,16 +360,24 @@ test("the optional OIDC package preserves its native callback and pinned local b
     }
 });
 
-test("the optional Login package includes the Page, client and admission utility", t => {
+test("the optional Login package includes its service, contract, Page and utilities", t => {
     const root = fixture(t), output = join(root, "repository");
     const source = fileURLToPath(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-login/", import.meta.url));
     const [path] = successfulPack(source, output);
     assertCatalog(output, ["x-login"]);
     const {published, archive} = assertPackage(path, "x-login", "0.9.0");
     assert.deepEqual(published.dependencies, {x:"module:x:latest"});
-    assert.ok(archive.has("pages/login.js"));
-    for (const resource of ["utils/login-client.js", "utils/authentication-challenge-schema.js"]) {
-        assert.deepEqual(archive.get(resource), readFileSync(join(source, resource)));
+    assert.deepEqual(published.xshell.services, {
+        login:{contract:"login", implementation:"/services/login.js", lifetime:"singleton"}
+    });
+    // Pack precompiles Page templates. Service and utility resources keep their authored bytes.
+    const page = archive.get("pages/login.js");
+    assert.match(page.toString(), /templateRenderer:/u);
+    for (const resource of ["contracts/login.json", "services/login.js", "utils/login-client.js", "utils/authentication-challenge-schema.js"]) {
+        assert.ok(archive.get(resource).equals(readFileSync(join(source, resource))), resource);
+    }
+    for (const resource of ["contracts/login.json", "services/login.js", "pages/login.js", "utils/login-client.js", "utils/authentication-challenge-schema.js"]) {
+        assert.ok(published.files.some(file => file.path === "/" + resource), resource);
     }
 });
 
