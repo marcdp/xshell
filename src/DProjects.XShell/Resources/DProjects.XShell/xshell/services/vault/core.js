@@ -1285,19 +1285,20 @@ export default class VaultCore {
 
     async #saveConnection(record, session, expected, fields, assertRenewedAccess) {
         // Use the same encrypted replacement and revision checks for editing and renewal.
-        const replacing = Object.hasOwn(fields, "authInfo");
         const renewing = assertRenewedAccess !== undefined;
+        const explicitReplacement = !renewing && Object.hasOwn(fields, "authInfo");
         const encrypted = await this.#encryptFields(session.key, record, connectionPurpose, fields);
         let previousGeneration, saved;
         await this.#writeConnection(record, session, expected, (store, current) => {
             this.#validateConnectionRecord(current);
             assertRenewedAccess?.();
-            if (replacing) previousGeneration = base64Encode(current.authInfo.iv);
-            const test = replacing && !renewing ? {lastTestedAt:null, lastTestSucceeded:null} : {};
+            if (explicitReplacement) previousGeneration = base64Encode(current.authInfo.iv);
+            const test = explicitReplacement ? {lastTestedAt:null, lastTestSucceeded:null} : {};
             saved = {...current, ...encrypted, ...test, ...this.#nextNamedRevision(current, "Connection")};
             return store.put(saved);
         }, renewing);
-        if (replacing) this.#invalidateConnection(record.id, previousGeneration, renewing);
+        // Renewal leaves active requests alone. Final admission checks the saved snapshot before any new dispatch.
+        if (explicitReplacement) this.#invalidateConnection(record.id, previousGeneration);
         this.#notifyChanged("connection", "saved");
         this.assertSession(session);
         return saved;
@@ -1332,12 +1333,10 @@ export default class VaultCore {
         });
     }
 
-    #invalidateConnection(id, generation, renewing = false) {
-        // In-flight operations using obsolete credentials must stop even after returning response headers.
-        if (!renewing) this.#connectionRouting++;
+    #invalidateConnection(id, generation) {
+        // Explicit replacement and deletion retire admitted operations, including active response streams.
+        this.#connectionRouting++;
         for (const abort of this.#connectionOperations.get(id) ?? []) abort();
-        // A renewal retires old users of the credential but preserves the requests waiting for its replacement.
-        if (!renewing) for (const abort of this.#connectionOperations.get("renewal:" + id) ?? []) abort();
 
         // Replacement retires the previous configuration. Removal retires the entire identity.
         for (const [key, state] of this.#digestNonceCounts) {
@@ -1549,7 +1548,7 @@ export default class VaultCore {
             this.#checkConnectionTransport(record.realm, provider);
             provider.validateHeaders?.(new Headers(metadata.headers));
             provider.validateMethod?.(metadata.method);
-            this.#trackConnectionOperation(provider.renew ? "renewal:" + record.id : record.id, request);
+            this.#trackConnectionOperation(record.id, request);
             this.#trackConnectionOperation("identity:" + record.identityId, request);
             return {record, provider};
         });
@@ -1596,7 +1595,6 @@ export default class VaultCore {
                     const {pending, current} = await admit(async admitted => {
                         const selected = await selectCurrent(admitted);
                         provider.assertAccess?.(data);
-                        if (provider.renew) this.#trackConnectionOperation(record.id, request);
                         dispatched = true;
                         const pending = guardedFetch(outbound, record.realm, session.signal, check);
                         void pending.catch(() => {});

@@ -1015,6 +1015,113 @@ test("Bearer renewal sends separate credentials to exact destinations and atomic
     assert.doesNotMatch(JSON.stringify([events, await connections.list()]), /fixture[- ](?:old|new)|login\/refresh/u);
 });
 
+for (const stage of ["awaiting headers", "streaming a response", "until explicit replacement"]) {
+    test(`Bearer renewal preserves a dispatched request ${stage}`, {timeout:10_000}, async t => {
+        let now = Date.parse(accessDeadline) - 1;
+        t.mock.method(Date, "now", () => now);
+        const {make} = fixture();
+        const vault = make();
+        await vault.initialize({password});
+        const {connections} = await createOwner(vault, "active");
+        const original = await connections.create("api", renewalDraft());
+        const entered = Promise.withResolvers(), headers = Promise.withResolvers(), cancelled = Promise.withResolvers();
+        const encoder = new TextEncoder(), decoder = new TextDecoder();
+        let source;
+        const oldResponse = new Response(new ReadableStream({
+            start(controller) { source = controller; controller.enqueue(encoder.encode("first")); },
+            cancel() { source = undefined; cancelled.resolve(); }
+        }));
+        const sent = [];
+        setGlobal("fetch", async request => {
+            const authorization = request.headers.get("authorization");
+            sent.push([request.url, authorization]);
+            if (request.url === refreshEndpoint) return Response.json({tokens:renewedTokens()});
+            if (request.url === renewableRealm + "active") {
+                entered.resolve(request.signal);
+                return headers.promise;
+            }
+            return new Response(authorization);
+        });
+
+        // Hold the original request on either side of header delivery while another request renews.
+        const first = connections.fetch(renewableRealm + "active");
+        void first.catch(() => {});
+        let reader;
+        try {
+            const signal = await entered.promise;
+            if (stage !== "awaiting headers") {
+                headers.resolve(oldResponse);
+                reader = (await first).body.getReader();
+                assert.equal(decoder.decode((await reader.read()).value), "first");
+            }
+            now++;
+            assert.equal(await (await connections.fetch(renewableRealm + "renewed")).text(), "Bearer fixture-new-access");
+            const renewed = await connections.getInfo("api");
+            assert.equal(renewed.revision, original.revision + 1);
+            assert.equal(signal.aborted, false);
+            if (stage === "until explicit replacement") {
+                // An older request remains owned by the Connection after routine renewal.
+                await connections.update("api", {authInfo:{token:"fixture-reauthenticated"}}, expectRecord(renewed));
+                await assert.rejects(reader.read(), {name:"AbortError"});
+                await cancelled.promise;
+                assert.deepEqual(sent, [[renewableRealm + "active", "Bearer fixture-old-access"], [refreshEndpoint, null],
+                    [renewableRealm + "renewed", "Bearer fixture-new-access"]]);
+                return;
+            }
+            headers.resolve(oldResponse);
+            source?.enqueue(encoder.encode("last"));
+            source?.close();
+            source = undefined;
+            if (reader) {
+                assert.equal(decoder.decode((await reader.read()).value), "last");
+                assert.equal((await reader.read()).done, true);
+            } else assert.equal(await (await first).text(), "firstlast");
+            assert.equal(signal.aborted, false);
+            assert.equal(await (await connections.fetch(renewableRealm + "subsequent")).text(), "Bearer fixture-new-access");
+            assert.deepEqual(sent, [[renewableRealm + "active", "Bearer fixture-old-access"], [refreshEndpoint, null],
+                [renewableRealm + "renewed", "Bearer fixture-new-access"], [renewableRealm + "subsequent", "Bearer fixture-new-access"]]);
+        } finally {
+            headers.resolve(oldResponse);
+            source?.close();
+        }
+    });
+}
+
+test("Bearer renewal prevents a prepared request from dispatching its obsolete credential", {timeout:10_000}, async t => {
+    let now = Date.parse(accessDeadline) - 1;
+    t.mock.method(Date, "now", () => now);
+    const {make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const {connections} = await createOwner(vault, "prepared");
+    await connections.create("api", renewalDraft());
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    const fetchBearer = HttpBearerProvider.fetch;
+    t.mock.method(HttpBearerProvider, "fetch", function (request, data, context) {
+        // Pause after the provider has applied the old header, before the final worker admission.
+        return fetchBearer.call(this, request, data, {...context, async fetch(outbound) {
+            entered.resolve(outbound.headers.get("authorization"));
+            await release.promise;
+            return context.fetch(outbound);
+        }});
+    }, {times:1});
+    const sent = [];
+    setGlobal("fetch", async request => {
+        sent.push(request.url);
+        if (request.url === refreshEndpoint) return Response.json({tokens:renewedTokens()});
+        return new Response(request.headers.get("authorization"));
+    });
+
+    const obsolete = assert.rejects(connections.fetch(renewableRealm + "prepared"), /Connection configuration changed during admission/);
+    try {
+        assert.equal(await entered.promise, "Bearer fixture-old-access");
+        now++;
+        assert.equal(await (await connections.fetch(renewableRealm + "renewed")).text(), "Bearer fixture-new-access");
+    } finally { release.resolve(); }
+    await obsolete;
+    assert.deepEqual(sent, [refreshEndpoint, renewableRealm + "renewed"]);
+});
+
 test("Bearer rejects invalid renewal results without modifying encrypted credentials or dispatching resources", async t => {
     let now = Date.parse(accessDeadline);
     t.mock.method(Date, "now", () => now);
@@ -1115,6 +1222,41 @@ test("Bearer serializes renewal for one Connection while independent Connections
     assert.equal(visits.filter(url => url === refreshEndpoint).length, 1);
     assert.equal(visits.filter(url => url === renewableRealm).length, 2);
     for (const original of [one, two]) assert.equal((await connections.getInfo(original.name)).revision, original.revision + 1);
+});
+
+test("A waiting Bearer request can renew after the preceding renewal fails", {timeout:10_000}, async t => {
+    t.mock.method(Date, "now", () => Date.parse(accessDeadline));
+    const {make} = fixture();
+    const vault = make();
+    await vault.initialize({password});
+    const {connections} = await createOwner(vault, "retry");
+    const original = await connections.create("api", renewalDraft());
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    const sent = [];
+    setGlobal("fetch", async request => {
+        sent.push(request.url);
+        if (request.url !== refreshEndpoint) return new Response(request.headers.get("authorization"));
+        if (sent.length !== 1) return Response.json({tokens:renewedTokens()});
+        entered.resolve();
+        await release.promise;
+        return new Response(null, {status:503});
+    });
+
+    const failed = assert.rejects(connections.fetch(renewableRealm + "first"), {code:"connection-refresh-unavailable"});
+    await entered.promise;
+    const waiting = connections.fetch(renewableRealm + "waiting");
+    void waiting.catch(() => {});
+    try {
+        // Confirm that both callers contend for the same lock before letting the first fail.
+        while (!(await navigator.locks.query()).pending.some(lock => lock.name.endsWith(":" + original.id))) {
+            t.signal.throwIfAborted();
+            await flush();
+        }
+    } finally { release.resolve(); }
+    await failed;
+    assert.equal(await (await waiting).text(), "Bearer fixture-new-access");
+    assert.equal((await connections.getInfo("api")).revision, original.revision + 1);
+    assert.deepEqual(sent, [refreshEndpoint, refreshEndpoint, renewableRealm + "waiting"]);
 });
 
 test("Bearer renewal cannot save credentials or dispatch resources after its admission is retired", {timeout:30_000}, async t => {

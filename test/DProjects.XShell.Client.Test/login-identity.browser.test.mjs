@@ -160,10 +160,18 @@ async function exercise({framework, login, password}) {
         const exposed = JSON.stringify([await identities.list(), activity, history.state, location.href]);
         assert(![issued.access.value, issued.refresh.value, firstTokens.access.value, firstTokens.refresh.value].some(value => exposed.includes(value)) &&
             localStorage.length === 0 && sessionStorage.length === 0, "Credentials escaped the trusted workflow");
+
+        // Keep the ownership check in force after renewal and reauthentication, then remove the Identity and its Connection.
+        const restricted = await identities.remove(info.id).then(() => null, error => error.code);
+        assert(restricted === "identity-owned-resources", "Deletion did not protect the owned Connection");
+        await identities.remove(info.id, {cascade:true});
+        assert((await identities.list()).length === 0 && (await vault.orphans.list()).length === 0,
+            "Cascade deletion left the Identity or its Connection in Vault");
+        await reject(vault.connections.fetch(me, {connection:selection, interactive:false}), "Deleted credentials still authorized a request");
     } finally { identities.dispose(); }
 }
 
-test("Chromium signs in, renews and reauthenticates a real LoginEndpoint account through one Vault Connection",
+test("Chromium completes the LoginEndpoint Identity lifecycle through renewal, reauthentication and deletion",
     {...chromiumOnly, timeout:90_000}, async t => {
         const temp = await realpath(tmpdir()), workspace = await mkdtemp(join(temp, "xshell-native-login-"));
         let server;

@@ -339,9 +339,12 @@ and Identity-owned until explicitly removed or included in Identity cascade dele
 
 Use the existing [Identity-scoped Connection API](70-identity.md#scoped-vault-resources) for authenticated requests. At the access expiration,
 the Vault worker can [renew the Bearer credentials](100-vault.md#bearer-expiration-and-renewal) before dispatching the requested operation.
-It commits the complete replacement in the same Connection without changing Identity metadata. Reauthenticate interactively when the refresh
-credential is missing, expired or rejected, or when an older Connection lacks a configured refresh endpoint. A temporary renewal failure
-can be retried by starting a new request. An HTTP 401 or 403 from the protected resource is returned to the caller without replay.
+It commits the complete replacement in the same Connection without changing Identity metadata. Dispatched requests can finish after routine
+renewal. Interactive reauthentication still replaces the credentials explicitly and cancels admitted Connection operations.
+Reauthenticate when the refresh credential is missing, expired or rejected, or when an older Connection lacks a configured refresh endpoint.
+After a temporary renewal failure, a different request may attempt renewal. If a server invalidates the old refresh credential when rotating it
+and Vault cannot commit the replacement, interactive reauthentication may be required. An HTTP 401 or 403 from the protected resource is returned
+to the caller without replay. Connection tests check the saved or draft access credential without attempting renewal.
 
 The [server's stateless refresh limitations](65-server-authentication.md#stateless-refresh-credentials) still apply. The server provides no per-session revocation
 or refresh replay detection. A stolen refresh credential remains usable until expiration, subject to server eligibility and key checks.

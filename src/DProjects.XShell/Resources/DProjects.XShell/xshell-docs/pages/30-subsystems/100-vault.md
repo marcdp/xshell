@@ -627,13 +627,20 @@ The worker validates the complete response, then replaces encrypted `authInfo` i
 replaces the old one. If the response omits refresh credentials, only the configured `refresh.endpoint` is retained in the refresh object.
 Renewal requires both `refresh.value` and `refresh.expiresAt` in addition to the endpoint.
 Concurrent requests for that Connection queue behind a Web Lock and re-read the committed credentials. Independent Connections use separate locks.
-Cancelling the active request retires its renewal. Other callers can proceed with their own requests after the lock is released. Locking or
-resetting Vault retires admitted operations. Deleting the Connection or replacing its credentials prevents a pending renewal from overwriting them.
+Cancelling the active request retires its renewal. After a failed renewal, another waiting request may make its own attempt once it acquires
+the lock. Each request attempts renewal at most once.
 
-The resource request runs once, after a successful commit and final admission check. HTTP 401 or 403 from the resource never triggers renewal
-or replay. Missing, expired or rejected refresh credentials require reauthentication or explicit credential replacement. Older configurations
-without a refresh endpoint also require one of those actions. Network and server failures, timeouts and invalid responses produce sanitized
-errors and leave the saved configuration intact. A Connection test checks access expiration without renewing saved or draft credentials.
+Routine renewal lets previously dispatched requests finish, including requests waiting for headers and requests with open response streams.
+Before a new dispatch, the worker checks the saved credential snapshot and access deadline. A request still in preparation uses valid committed
+credentials or fails before dispatch. Manual replacement, including interactive reauthentication, still cancels admitted Connection operations.
+Connection or Identity deletion, Vault locking, reset or generation changes, and caller cancellation keep their existing cancellation scope.
+
+A request that needs renewal runs only after a successful commit and final admission check. HTTP 401 or 403 from the resource never triggers
+renewal or replay. Missing, expired or rejected refresh credentials and older configurations without a refresh endpoint require reauthentication
+or explicit credential replacement. Network and server failures, timeouts and invalid responses produce sanitized errors and leave the saved
+configuration intact. If a server immediately invalidates a rotated refresh credential's predecessor and the local update fails, the saved
+credential may require interactive reauthentication. A Connection test uses the current valid access credential and rejects expired credentials
+without renewing or replacing saved or draft credentials.
 
 The Connection editor's **Keep current configuration** option preserves the entire encrypted configuration. **Replace entire configuration**
 stores the submitted configuration in full. A token-only replacement clears the previous expiration and refresh configuration.
@@ -776,9 +783,10 @@ are returned as responses. The proxy also exposes `url`, `type`, and `redirected
 their native internal slots, so native methods such as `clone()` do not preserve those extra properties.
 
 AbortSignal cancellation affects only that operation, including while waiting for authentication or consuming a response. Explicit lock,
-expiration, and session replacement cancel operations across tabs. Tab disconnection cancels that tab's operations. Replacing credentials or
-removing a Connection cancels its operations; descriptive edits and next-session settings changes do not. Control messages and body handoff
-are bounded, but admitted uploads and downloads do not use the generic RPC timeout. Cancellation cannot recall data already sent, undo a
+Vault session expiration, and session replacement cancel operations across tabs. Tab disconnection cancels that tab's operations. Explicit
+credential replacement, Connection removal, and deletion of the owning Identity cancel the affected operations. Descriptive edits and next-session
+settings changes leave active operations alone. [Automatic Bearer renewal](#bearer-expiration-and-renewal) lets dispatched requests finish.
+Control messages and body handoff are bounded, but admitted uploads and downloads do not use the generic RPC timeout. Cancellation cannot recall data already sent, undo a
 remote mutation, or erase response bytes already delivered. Digest explicitly performs one authenticated follow-up after a valid challenge.
 Other providers send a single request. Connection Fetch never retries failed requests.
 
