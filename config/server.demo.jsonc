@@ -93,7 +93,7 @@
                         ],
                         "credentials": {
                             "apiKeys": [
-                                { "id": "admin-key-1", "scheme": "api-key", "hash": "cc94a28bda359926fbfa607c0aebbe9169e04eefefa05bb9c796ec0ea2c61a59" } // SHA-256 of the fixed localhost demo key
+                                { "id": "admin-key-1", "scheme": "api-key", "hash": "cc94a28bda359926fbfa607c0aebbe9169e04eefefa05bb9c796ec0ea2c61a59" } // "xshell generate-api-key" (hash)
                             ],
                             "password": {
                                 "hash": "AQAAAAIAAYagAAAAEMCW+438yvZdF8Op+qycugpRUpszVZV5IfoTxcckPtwVniUqd7Z4eWKGLwbwBS6ULA==" // "xshell hash-password 123456"
