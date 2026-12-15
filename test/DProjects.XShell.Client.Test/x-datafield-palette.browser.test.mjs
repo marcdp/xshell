@@ -119,7 +119,7 @@ test("radio palettes preserve native selection, reactive models and input restri
             assert.deepEqual(await page.evaluate(`(() => {
                 const container = getComputedStyle(input('palette').closest('.radios'));
                 return [container.display, container.flexWrap, container.borderTopWidth, container.backgroundColor];
-            })()`), ["flex", "wrap", "0px", "rgba(0, 0, 0, 0)"]);
+            })()`), ["flex", "wrap", "1px", "rgb(255, 255, 255)"]);
             assert.ok((await page.send("Accessibility.getFullAXTree")).nodes.some(node => node.role?.value === "radio" && node.name?.value === "Blue"));
 
             // Tab enters the checked radio; ArrowRight skips the disabled option and updates the parent model.

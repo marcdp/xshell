@@ -138,7 +138,7 @@ function makeTemplate(schema, disabled, jsonValidator) {
     return fields(schema, "state", 0);
 }
 
-function applyDefaults(schema, value) {
+function applyDefaults(schema, value, preparation) {
     if (!isObject(value)) return value;
     let result = value;
 
@@ -147,16 +147,21 @@ function applyDefaults(schema, value) {
 
         if (!Object.hasOwn(result, name)) {
             if (result === value) result = { ...value };
-            result[name] = Object.hasOwn(definition, "default") ? structuredClone(definition.default) : undefined;
+            if (Object.hasOwn(definition, "default")) {
+                result[name] = structuredClone(definition.default);
+                preparation.appliedDefault ||= result[name] !== undefined;
+            } else {
+                result[name] = undefined;
+            }
         }
 
         const type = schemaType(definition);
         const current = result[name];
         let updated = current;
 
-        if (type === "object" && isObject(current)) updated = applyDefaults(definition, current);
+        if (type === "object" && isObject(current)) updated = applyDefaults(definition, current, preparation);
         if (type === "array" && Array.isArray(current) && isObject(definition.items)) {
-            const items = current.map(item => schemaType(definition.items) === "object" ? applyDefaults(definition.items, item) : item);
+            const items = current.map(item => schemaType(definition.items) === "object" ? applyDefaults(definition.items, item, preparation) : item);
             if (items.some((item, index) => item !== current[index])) updated = items;
         }
 
@@ -249,7 +254,7 @@ export default {
     controller({ state, events, host, loader, jsonValidator, postRender }) {
         let activeSchema = null, revision = 0, abortController = null;
         let mounted = false, unloaded = false, preparingValue = false;
-        let defaultChange = null, defaultedFrom = null;
+        let defaultChange = null, placeholderInput = null;
 
         // The Component loader treats readonly as metadata. Enforce it on this host.
         Object.defineProperty(host, "ready", {get: () => state.ready === true, enumerable: true});
@@ -262,12 +267,11 @@ export default {
                 events.on(state, "change:value", ({oldValue, newValue}) => {
                     if (preparingValue || oldValue === newValue) return;
 
-                    // A parent render can bind the same input again after schema defaults prepared a new object.
-                    if (defaultedFrom && newValue === defaultedFrom) {
+                    // A parent can repeat its input while the prepared value is being handed back.
+                    if (isObject(newValue) && (newValue === defaultChange?.oldValue || newValue === placeholderInput?.deref())) {
                         this.setPreparedValue(oldValue);
                         return;
                     }
-                    defaultedFrom = null;
                     this.rebuild();
                 });
             },
@@ -286,7 +290,6 @@ export default {
                 const pending = abortController;
                 abortController = null;
                 activeSchema = null;
-                defaultedFrom = null;
                 state.error = "";
                 this.retireEditor();
                 pending?.abort();
@@ -309,6 +312,7 @@ export default {
                 const wasReady = state.ready;
                 state.ready = false;
                 defaultChange = null;
+                placeholderInput = null;
                 if (state.editors.length) state.editors = [];
                 if (previous) previous.template = "";
                 if (wasReady) this.notifyReady(false);
@@ -390,16 +394,19 @@ export default {
                     const template = makeTemplate(schema, state.disabled, jsonValidator);
                     if (current !== revision) return;
                     if (!isObject(oldValue)) throw new Error("x-schema value must be an object.");
-                    const newValue = applyDefaults(schema, oldValue);
+                    const preparation = {appliedDefault: false};
+                    const newValue = applyDefaults(schema, oldValue, preparation);
                     if (current !== revision) return;
 
                     if (newValue !== oldValue) {
-                        defaultedFrom ??= oldValue;
                         this.setPreparedValue(newValue);
                         if (current !== revision) return;
-                        if (notifyDefaults) {
+                        if (notifyDefaults || preparation.appliedDefault) {
                             defaultChange = {oldValue, newValue};
                             postRender("defaultChanged", current);
+                        } else {
+                            // JSON round trips omit undefined binding placeholders. Remember their input without owning it.
+                            placeholderInput = new WeakRef(oldValue);
                         }
                     }
                     // Key the child by revision even when two schemas generate the same markup.
@@ -421,15 +428,16 @@ export default {
 
             defaultChanged(current) {
                 // Discard notifications from superseded schema work without retaining their models in the queue.
-                if (current !== revision || !defaultChange || defaultChange.newValue !== state.value) return;
+                if (current !== revision) return;
                 const detail = defaultChange;
                 defaultChange = null;
-                this.notifyChange(detail);
+                if (detail && detail.newValue === state.value) this.notifyChange(detail);
             },
 
             changed({event}) {
                 // The live nested renderer already mutated the shared model in place.
                 if (!this.ownsEditor(event.currentTarget) || event.detail?.newValue !== state.value) return;
+                placeholderInput = null;
                 host.invalidate();
                 this.notifyChange(event.detail);
             },

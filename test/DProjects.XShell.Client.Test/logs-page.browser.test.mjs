@@ -263,8 +263,9 @@ async function verifyLogsPage() {
             const level = item.querySelector(".level");
             const timestamp = item.shadowRoot.querySelector(".label");
             const columns = [...item.querySelectorAll("x-truncate")].map(cell => cell.shadowRoot.querySelector(".truncate"));
-            check([timestamp, level, ...columns].every(cell => getComputedStyle(cell).color === rowColors[level.textContent][1]),
-                "Row color does not match " + level.textContent);
+            const severityColor = rowColors[level.textContent][1];
+            check([item, timestamp].every(cell => getComputedStyle(cell).color === severityColor), "Severity color does not match " + level.textContent);
+            check([level, ...columns].every(cell => getComputedStyle(cell).color === rowColors.trace[1]), "Slotted details should use muted text");
         }
         check(items()[0].icon === "x-warning" && items()[1].label === "Invalid timestamp"
             && items()[1].querySelector("x-truncate").text === "Uncategorized (named category)", "Row formatting is incorrect");

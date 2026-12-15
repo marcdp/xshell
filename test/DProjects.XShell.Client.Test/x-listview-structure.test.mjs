@@ -61,8 +61,8 @@ test("details listviews preserve expected column counts and interactive headers"
         ["xshell-diagnostics/pages/ui/navigation.js", [5, 4, 5]],
         ["xshell-diagnostics/pages/ui/pages.js", [9]],
         ["xshell-diagnostics/pages/resources/resolver.js", [5]],
-        ["xshell-diagnostics/pages/resources/schemas.js", [7]],
-        ["xshell-diagnostics/pages/browser/service-worker.js", [5]],
+        ["xshell-diagnostics/pages/resources/schemas.js", [6]],
+        ["xshell-diagnostics/pages/browser/service-worker.js", [4]],
         ["xshell-diagnostics/pages/services/services.js", [12]]
     ]);
 

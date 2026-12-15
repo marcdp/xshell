@@ -38,6 +38,11 @@ For Pages, reflection requires `query: true` as well. No HTML property/attribute
 
 `required`, `readonly`, and `enum` are metadata, not runtime value/presence/mutability checks.
 
+The Component loader installs a setter even when a property declares `readonly: true`. The two dynamic editors, `x-template` and
+`x-schema`, install their own getter-only `ready` properties so assignments cannot override renderer readiness. Other components
+that require runtime enforcement need their own property handling. Applying `readonly` in the generic loader would require a separate
+compatibility decision for existing properties and consumers. See [Dynamic template and schema editors](80-forms.md#dynamic-template-and-schema-editors).
+
 ## Property-to-state synchronization
 
 A contract may mark a property with `state: true`, expressing an intended explicit relationship with internal state. This must not be interpreted

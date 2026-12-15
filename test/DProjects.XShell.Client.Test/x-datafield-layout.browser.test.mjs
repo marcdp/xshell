@@ -238,18 +238,19 @@ async function verifyDatafield() {
     // Verify the collapse toggle, indicator and transition on the slotted input.
     await until(() => find("collapsible", ".input.slot"), "Collapsible field did not render");
     const collapsibleInput = find("collapsible", ".input.slot");
+    const collapsibleBody = collapsibleInput.closest(".input-body");
     const caption = find("collapsible", ".caption");
     const fieldChevron = find("collapsible", ".icon-collapsible");
     check(fieldChevron.getAttribute("icon") === "x-keyboard-arrow-down" && pointsRight(fieldChevron),
         "The collapsed field chevron does not point right");
-    check(getComputedStyle(fieldChevron).transitionProperty === "transform" && getComputedStyle(fieldChevron).transitionDuration === "0.25s"
-        && getComputedStyle(collapsibleInput).transitionProperty.includes("grid-template-rows"), "The field disclosure lost its transitions");
-    check(getComputedStyle(collapsibleInput).visibility === "hidden", "Initially collapsed field is visible");
+    check(getComputedStyle(fieldChevron).transitionProperty === "transform" && getComputedStyle(fieldChevron).transitionDuration === "0.15s"
+        && getComputedStyle(collapsibleBody).transitionProperty.includes("grid-template-rows"), "The field disclosure lost its transitions");
+    check(collapsibleBody.offsetHeight === 0 && getComputedStyle(collapsibleBody).overflow === "hidden", "Initially collapsed field is visible");
     caption.click();
-    await until(() => getComputedStyle(collapsibleInput).visibility === "visible" && pointsDown(fieldChevron),
+    await until(() => collapsibleBody.offsetHeight > 0 && pointsDown(fieldChevron),
         "Clicking the label did not expand the field and turn its chevron down");
     caption.click();
-    await until(() => getComputedStyle(collapsibleInput).visibility === "hidden" && pointsRight(fieldChevron),
+    await until(() => collapsibleBody.offsetHeight === 0 && pointsRight(fieldChevron),
         "Clicking the label again did not collapse the field and turn its chevron right");
 
     // Verify disclosure styling, the slotted body, and the disabled toggle in real layout.
@@ -264,7 +265,7 @@ async function verifyDatafield() {
         && getComputedStyle(body).transitionProperty === "grid-template-rows", "The details disclosure lost its transitions");
     check(chevron.getAttribute("icon") === "x-keyboard-arrow-down" && pointsRight(chevron) && body.offsetHeight === 0,
         "Details did not start collapsed with its chevron pointing right");
-    const toggle = () => header.dispatchEvent(new MouseEvent("mousedown", {bubbles:true, cancelable:true}));
+    const toggle = () => header.dispatchEvent(new MouseEvent("click", {bubbles:true, cancelable:true}));
     toggle();
     await until(() => body.hasAttribute("open") && body.offsetHeight > 0 && pointsDown(chevron),
         "Details did not reveal its body and turn its chevron down");

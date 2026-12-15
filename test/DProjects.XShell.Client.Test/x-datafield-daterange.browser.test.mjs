@@ -86,10 +86,12 @@ async function verifyDateRange() {
     check(field.shadowRoot.activeElement === to, "The second date did not receive focus");
     field.focus();
     check(field.shadowRoot.activeElement === from, "The field's public focus method did not focus the start date");
+    const inputBody = from.closest(".input-body");
+    check(inputBody === to.closest(".input-body"), "The range endpoints do not share a disclosure body");
     field.collapsed = true;
-    await until(() => getComputedStyle(from.parentElement).display === "none", "The range did not collapse as a unit");
+    await until(() => inputBody.offsetHeight === 0 && getComputedStyle(inputBody).overflow === "hidden", "The range did not collapse as a unit");
     field.collapsed = false;
-    await until(() => getComputedStyle(from.parentElement).display !== "none", "The range did not expand");
+    await until(() => inputBody.offsetHeight > 0, "The range did not expand");
     field.style.width = "260px";
     check(Math.abs(from.offsetWidth - to.offsetWidth) <= 1 && to.offsetLeft > from.offsetLeft
         && from.parentElement.scrollWidth <= from.parentElement.clientWidth, "The narrow range did not fit two equal columns");

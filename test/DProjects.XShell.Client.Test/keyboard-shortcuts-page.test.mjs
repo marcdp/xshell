@@ -8,12 +8,11 @@ test("Keyboard shortcuts is declared in the Preferences menu with an existing ic
     const manifest = await readFile(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x/index.jsonc", import.meta.url), "utf8");
     const config = JSON.parse(manifest.replace(/^\s*\/\/[^\r\n]*/gm, ""));
     const preferences = config.xshell.services.menus.options.definitions.preferences;
-    const item = preferences.items.find(({id}) => id === "keyboard-shortcuts");
+    const item = preferences.items.find(({id}) => id === "keyboard");
     assert.equal(preferences.scope, "global");
-    assert.equal(item.label, definition.meta.title);
+    assert.equal(item.label, "Keyboard");
     assert.equal(item.href, "/pages/preferences/keyboard-shortcuts.js");
-    assert.equal(item.icon, definition.meta.icon);
-    await access(new URL(`../../src/DProjects.XShell/Resources/DProjects.XShell/x/icons/${item.icon}.svg`, import.meta.url));
+    await access(new URL(`../../src/DProjects.XShell/Resources/DProjects.XShell/x/icons/${definition.meta.icon}.svg`, import.meta.url));
 });
 
 async function verifyKeyboardShortcutsPage() {

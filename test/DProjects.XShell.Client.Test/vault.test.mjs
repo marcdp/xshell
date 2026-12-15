@@ -310,7 +310,7 @@ test("Detached Passkey methods stay bound to the Vault and follow its current se
 test("framework registration and Core defaults point to the Vault resources", () => {
     const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
     const readManifest = id => JSON.parse(readFileSync(new URL(id + "/index.jsonc", resources), "utf8").replace(/^\s*\/\/[^\r\n]*/gm, ""));
-    const framework = readManifest("xshell").xshell.services;
+    const framework = readManifest("xshell").services;
     const core = readManifest("x").xshell.services;
     assert.equal(Object.hasOwn(framework, "secrets"), false);
     assert.equal(Object.hasOwn(core, "secrets"), false);

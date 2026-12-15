@@ -5,7 +5,7 @@ import ThemeContract from "../../src/DProjects.XShell/Resources/DProjects.XShell
 import XModule from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/module.js";
 import appearanceDefinition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/appearance.js";
 import languageDefinition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/i18n.js";
-import Theme from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/theme-default.js";
+import Theme from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/theme.js";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import ServiceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/service.schema.json" with { type: "json" };
@@ -503,7 +503,7 @@ test("the x module registers and resolves theme through controller injection", (
     const moduleConfig = readFileSync(new URL("index.jsonc", xDirectory), "utf8");
     let resolutions = 0;
 
-    assert.match(moduleConfig, /"theme"\s*:\s*\{\s*"contract"\s*:\s*"theme"\s*,\s*"implementation"\s*:\s*"\/services\/theme-default\.js"/);
+    assert.match(moduleConfig, /"theme"\s*:\s*\{\s*"contract"\s*:\s*"theme"\s*,\s*"implementation"\s*:\s*"\/services\/theme\.js"/);
     assert.equal(existsSync(new URL("module.js", xDirectory)), true);
     new XModule({ get theme() { resolutions++; return {}; } });
     assert.equal(resolutions, 1);
@@ -521,9 +521,9 @@ test("Appearance follows service changes and forwards only new selections", () =
         animations: "reduced",
         getModes() { return ["system", "light", "dark"]; },
         getAccents() { return [{id: "blue", label: "Blue", color: "#2563eb"}, {id: "purple", label: "Purple", color: "#9333ea"}]; },
-        setMode(mode) { selected.push(["mode", mode]); },
-        setAccent(accent) { selected.push(["accent", accent]); },
-        setAnimations(animations) { selected.push(["animations", animations]); }
+        setMode(mode) { this.mode = mode; selected.push(["mode", mode]); },
+        setAccent(accent) { this.accent = accent; selected.push(["accent", accent]); },
+        setAnimations(animations) { this.animations = animations; selected.push(["animations", animations]); }
     };
     const controller = appearanceDefinition.controller({
         state, theme, bus: {}, page: {host: null}, events: { on(target, name, handler) { listeners.set(name, handler); } }
@@ -554,7 +554,8 @@ test("Appearance follows service changes and forwards only new selections", () =
     listeners.get("change:theme")();
     listeners.get("change:accent")();
     listeners.get("change:animations")();
-    controller.restoreAccent();
+    state.accent = "#2563eb";
+    listeners.get("change:accent")();
     assert.deepEqual(selected, [["mode", "dark"], ["accent", "purple"], ["animations", "reduced"], ["accent", "blue"]]);
 });
 
@@ -564,7 +565,7 @@ test("Chromium renders and applies the Appearance palette and animations prefere
     const [{createPageClassFromJsDefinition}, {createComponentClassFromJsDefinition}, {default: renderer}, {default: proxy},
         {default: Events}, {default: Theme}, {default: appearance}, {default: Bus}] = await Promise.all([
         "xshell/loaders/page-js.js", "xshell/loaders/component-js.js", "xshell/render-engines/x-client.js", "xshell/state-engines/proxy.js",
-        "xshell/services/events.js", "x/services/theme-default.js", "x/pages/preferences/appearance.js", "xshell/services/bus.js"
+        "xshell/services/events.js", "x/services/theme.js", "x/pages/preferences/appearance.js", "xshell/services/bus.js"
     ].map(load));
     const assetPath = "/resources/x";
     const style = document.head.appendChild(document.createElement("link"));
@@ -655,10 +656,9 @@ test("Chromium renders and applies the Appearance palette and animations prefere
     swatches()[7].click();
     await until(() => theme.accent === "yellow" && modes()[2].checked && swatches()[7].checked && color() === "rgb(250, 204, 21)",
         "Selecting Yellow did not update the dark theme");
-    const reset = () => host.querySelector('x-button[command="restoreAccent"]')?.shadowRoot?.querySelector("button");
-    await until(reset, "Reset button did not render");
-    reset().click();
-    await until(() => theme.accent === "blue" && swatches()[0].checked && color() === "rgb(74, 158, 255)", "Reset did not restore dark Blue");
+    swatches()[0].click();
+    await until(() => theme.accent === "blue" && swatches()[0].checked && color() === "rgb(74, 158, 255)" && writes.length >= 3,
+        "Selecting Blue did not restore and persist dark Blue");
     if (JSON.stringify(writes) !== JSON.stringify([["xshell.theme", "dark"], ["xshell.theme.accent", "yellow"], ["xshell.theme.accent", "blue"]])) {
         throw new Error("Appearance wrote unexpected preferences: " + JSON.stringify(writes));
     }
@@ -666,7 +666,7 @@ test("Chromium renders and applies the Appearance palette and animations prefere
     animations()[0].click();
     if (theme.animations !== "default" || duration() !== "250ms") throw new Error("Selecting Default did not immediately restore 250ms");
     theme.setAnimations("reduced");
-    await until(() => animations()[1].checked && duration() === "0ms", "The Page did not follow the service's animation change");
+    await until(() => animations()[1].checked && duration() === "0ms" && writes.length >= 5, "The Page did not follow and persist the service's animation change");
     const expectedAnimationsWrites = [["xshell.theme.animations", "default"], ["xshell.theme.animations", "reduced"]];
     if (JSON.stringify(writes.slice(3)) !== JSON.stringify(expectedAnimationsWrites)) {
         throw new Error("Appearance wrote unexpected animations preferences: " + JSON.stringify(writes.slice(3)));

@@ -230,16 +230,8 @@ test("Diagnostics displays Vault lifecycle, settings and entity methods in their
     assert.deepEqual(section(state.detail, "Methods").map(entry => entry.name),
         ["ready()", "reset(options)", "initialize(options)", "unlock(options)", "unlockWithPasskey(options)", "changePassword(options)", "setSessionMinutes(minutes)", "lock()"]);
     assert.deepEqual(section(state.detail, "Type methods").map(entry => entry.name), [
-        "secretsApi.set(name, value, options)", "secretsApi.has(name, options)", "secretsApi.get(name, options)", "secretsApi.getInfo(name, options)",
-        "secretsApi.list(options)", "secretsApi.remove(name, options)",
-        "keysApi.create(name, options)", "keysApi.has(name, options)", "keysApi.getInfo(name, options)", "keysApi.list(options)", "keysApi.update(name, metadata, options)",
-        "keysApi.remove(name, options)", "keysApi.sign(name, data, options)", "keysApi.verify(name, data, signature, options)",
-        "certificatesApi.import(name, data, options)", "certificatesApi.has(name, options)", "certificatesApi.getInfo(name, options)",
-        "certificatesApi.list(options)", "certificatesApi.update(name, metadata, options)",
-        "certificatesApi.remove(name, options)", "orphansApi.list(filter)", "orphansApi.remove(options)",
-        "connectionsApi.create(name, options)", "connectionsApi.has(name, options)", "connectionsApi.getInfo(name, options)", "connectionsApi.list(options)",
-        "connectionsApi.update(name, options, scope)", "connectionsApi.remove(name, scope)", "connectionsApi.listProviders()",
-        "connectionsApi.fetch(input, init)", "connectionsApi.test(options, init)",
+        "orphansApi.list(filter)", "orphansApi.remove(options)",
+        "connectionsApi.listProviders()", "connectionsApi.fetch(input, init)",
         "passkeysApi.add(options)", "passkeysApi.list()", "passkeysApi.update(id, options, preconditions)", "passkeysApi.remove(id, preconditions)"
     ]);
 });

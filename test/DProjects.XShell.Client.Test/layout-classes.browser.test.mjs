@@ -47,7 +47,7 @@ test("bundled layout classes preserve sizing, fill, and precedence in the browse
                     const layouts = ${JSON.stringify(layouts)};
                     const cases = ${JSON.stringify(cases)};
                     const results = {};
-                    for (const viewport of [1200, 700]) {
+                    for (const viewport of [1200, 3400, 700]) {
                         // Isolate viewport media queries and use the layout styles in Shadow DOM.
                         const frame = document.body.appendChild(document.createElement("iframe"));
                         frame.setAttribute("width", viewport);
@@ -59,6 +59,7 @@ test("bundled layout classes preserve sizing, fill, and precedence in the browse
                         const style = frame.contentWindow.getComputedStyle;
                         results[viewport] = {};
                         for (const [name, [css, markup]] of Object.entries(layouts)) {
+                            if (viewport === 3400 && name !== "dialog") continue;
                             const host = doc.body.appendChild(doc.createElement("section"));
                             const root = host.attachShadow({ mode: "open" });
                             root.innerHTML = "<style>" + (css ?? "") + "</style>" + markup;
@@ -108,7 +109,7 @@ test("bundled layout classes preserve sizing, fill, and precedence in the browse
             assert.equal(status, "passed", output || "Browser did not complete the layout checks");
             const results = JSON.parse(output);
             for (const [viewport, layouts] of Object.entries(results)) {
-                const desktop = viewport === "1200";
+                const desktop = Number(viewport) > 768;
                 for (const [name, snapshots] of Object.entries(layouts)) {
                     const label = `${name} at ${viewport}px`;
                     const baseline = snapshots[""];
@@ -118,7 +119,12 @@ test("bundled layout classes preserve sizing, fill, and precedence in the browse
                         for (const [index, size] of sizes.entries()) {
                             const common = snapshots["size-" + size];
                             const prefixed = name + "-size-" + size;
-                            if (desktop) assert.equal(common[0], expectedWidths[name][index], `${label}, ${size} width`);
+                            if (desktop) {
+                                const width = name === "dialog"
+                                    ? (size === "full" ? Number(viewport) - 32 : Math.min(parseFloat(expectedWidths.dialog[index]), Number(viewport) * .33)) + "px"
+                                    : expectedWidths[name][index];
+                                assert.equal(common[0], width, `${label}, ${size} width`);
+                            }
                             else assert.deepEqual(common, baseline, `${label}, ${size} mobile sizing`);
                             assert.deepEqual(snapshots[prefixed], common, `${label}, ${prefixed}`);
                             for (const other of sizes) {

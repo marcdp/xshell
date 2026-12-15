@@ -78,7 +78,7 @@ test("Dialog standard helpers use their configured page references", async () =>
         confirm: { title: "Confirm", message: "Continue?", variant: "yesno" },
         message: { type: "info", title: "Message", message: "Done" },
         prompt: { title: "Prompt", message: "Name", value: "A", inputType: "text", placeholder: "Name", required: true },
-        picker: { title: "Picker", message: "Choose", value: "a", inputType: "select", placeholder: "One", domain: ["a"], multiple: false, required: true }
+        picker: { title: "Picker", label: "Option", message: "Choose", value: "a", inputType: "select", placeholder: "One", domain: ["a"], multiple: false, required: true }
     };
     const classes = Object.freeze(["size-compact", "custom-style"]);
     for (const [method, options] of Object.entries(cases)) {
@@ -102,7 +102,7 @@ test("Dialog language passes classes and selection options to the radios picker"
     assert.deepEqual(navigation.calls[0], {
         href: "/picker.js", open: "dialog",
         context: {
-            title: "Select language", message: "Language", value: "es", inputType: "radios", placeholder: undefined, multiple: undefined,
+            title: "Select language", label: undefined, message: "Language", value: "es", inputType: "radios", placeholder: undefined, multiple: undefined,
             required: true, domain: [{ value: "es", label: "Spanish (es)" }], classes
         }
     });

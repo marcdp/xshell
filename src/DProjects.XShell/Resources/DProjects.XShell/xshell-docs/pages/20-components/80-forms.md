@@ -145,8 +145,14 @@ In-place edits retain the existing renderer and its controls. Rendering updates 
 preserves focus. A failed incremental render clears readiness. The `change` event still carries `{oldValue, newValue}`. `x-template`
 captures the current model before the renderer can edit it, keeps a detached previous-value snapshot during editing, and releases it on
 replacement, failure, unmount, or unload. Remount starts with a fresh snapshot of the current model. `x-schema` forwards changes from the
-current editor and reports schema defaults only for the current model and revision. If a parent render binds the same input object again
-after defaults were applied, the schema editor keeps its prepared model and renderer.
+current editor and reports applied defaults only for the current model and revision. While that notification is pending, the editor
+accepts a repeat of the parent input without rebuilding. `x-model` adopts the prepared value through the `change` event. With
+`x-prop:value`, a parent can adopt `event.detail.newValue` in its change handler.
+
+Replacing just the input object can add `undefined` properties for field bindings without publishing a new `change` event.
+The editor weakly remembers that input for the current revision, so a parent that writes the same object back can continue using the
+prepared model. Property assignments carry no information about their source. While that association is active, pass a distinct object
+to request replacement. Editing the model, replacing the editor, and disconnecting all end the association.
 
 Both components emit a direct `readychange` DOM event with `detail: {oldValue, newValue}` when the boolean changes. Both values are
 booleans. The event neither bubbles nor crosses a shadow boundary. XShell's state engine emits `change:<property>` to internal state

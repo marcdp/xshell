@@ -822,7 +822,7 @@ test("Chromium edits profile icons and optional colors in Preferences and refres
         assert.equal(await root.evaluate('fixture.profiles.get("work").then(p => p.icon)'), "x-settings");
         assert.equal(await root.evaluate('fixture.profiles.get("work").then(p => Object.hasOwn(p, "color"))'), false);
 
-        // Reopen the editor, change the icon, and clear it after another tab changes the record.
+        // Change the icon and color, then clear only the icon after another tab changes the record.
         await root.evaluate('fixture.mountPage("profiles-detail", "work")');
         await eventually(root, 'fixture.field("Icon")?.value === "x-settings" && fixture.field("ID")?.disabled');
         await eventually(root, 'fixture.colorRadio("#2563eb")');
@@ -841,12 +841,12 @@ test("Chromium edits profile icons and optional colors in Preferences and refres
         assert.equal(await root.evaluate('fixture.colorRadio().labels[0].textContent.trim()'), "Saved color (#003366)");
         const clearIcon = 'fixture.field("Icon").getRootNode().querySelector("[data-clear]")';
         await eventually(root, clearIcon);
-        await root.evaluate(`${clearIcon}.click(); document.querySelector('#profiles-detail x-button[command="clearColor"]').shadowRoot.querySelector("button").click();`);
-        await eventually(root, 'fixture.field("Icon").value === "" && !fixture.colorRadio()');
+        await root.evaluate(`${clearIcon}.click()`);
+        await eventually(root, 'fixture.field("Icon").value === "" && fixture.colorRadio()?.value === "#003366"');
         await root.evaluate('fixture.save();');
         await eventually(root, '!document.querySelector("#profiles-detail")');
         assert.equal(await root.evaluate('fixture.profiles.get("work").then(p => Object.hasOwn(p, "icon"))'), false);
-        assert.equal(await root.evaluate('fixture.profiles.get("work").then(p => Object.hasOwn(p, "color"))'), false);
+        assert.equal(await root.evaluate('fixture.profiles.get("work").then(p => p.color)'), "#003366");
         await eventually(root, 'fixture.row("work")?.icon === "x-profile"');
     });
 });

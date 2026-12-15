@@ -374,23 +374,17 @@ test("Modules Preferences confirms installation once, stages the selected versio
     assert.equal(globalThis.location.reload.mock.callCount(), 1);
 });
 
-test("Modules Preferences follows active profile metadata without changing the module capability", () => {
+test("Modules Preferences uses the mounted profile's module composition from Bootstrap", () => {
     const state = structuredClone(ModulesPage.state);
-    const profiles = {current:{id:"development", label:"Development"}};
-    const modules = {getActiveModuleAssets: noActiveAssets, registry:[], async getAvailableModules() { return {modules:[], loadedRepositories:0, failedRepositories:0}; }};
-    const bus = {};
-    let change;
-    const events = {on(emitter, type, method) {
-        assert.equal(emitter, bus);
-        assert.equal(type, "profiles:changed");
-        change = () => controller[method]();
-    }};
-    const controller = ModulesPage.controller({state, config:{app:{}, xshell:{}}, modules, profiles, bus, events});
+    const modules = {getActiveModuleAssets: noActiveAssets, registry: [{id: "addon", version: "1.0.0"}],
+        async getAvailableModules() { return {modules: [], loadedRepositories: 0, failedRepositories: 0}; }};
+    const config = {app: {installedModules: ["module:addon:1.0.0"]}, xshell: {}};
+    const controller = ModulesPage.controller({state, config, modules});
     controller.load();
-    assert.equal(state.profileLabel, "Development");
-    profiles.current = {...profiles.current, label:"Dev"};
-    change();
-    assert.equal(state.profileLabel, "Dev");
+    const addon = state.modules.find(({id}) => id === "addon");
+    assert.equal(addon.selectedVersion, "1.0.0");
+    assert.equal(addon.removable, true);
+    assert.equal(addon.size, null);
     controller.unload();
 });
 

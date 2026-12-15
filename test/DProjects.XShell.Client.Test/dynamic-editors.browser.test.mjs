@@ -291,10 +291,10 @@ async function verifyEditors() {
     // A parent observing readiness rebinds its model on render, including a model that needed defaults.
     let parentState;
     await register("x-schema-ready-demo", {
-        state: {schema: simple, value: {name: "Before"}, ready: false},
+        state: {schema: simple, value: {name: "Before"}, ready: false, renders: 0},
         template: `
             <x-schema x-prop:schema="state.schema" x-model="state.value" x-on:readychange="editorReady"></x-schema>
-            <button x-prop:disabled="!state.ready">Apply</button>`,
+            <button x-prop:disabled="!state.ready" x-attr:data-renders="state.renders">Apply</button>`,
         controller({state}) {
             return {
                 load() { parentState = state; },
@@ -306,14 +306,73 @@ async function verifyEditors() {
     const schemaEditor = () => parent.shadowRoot.querySelector("x-schema");
     const apply = () => parent.shadowRoot.querySelector("button");
     await until(() => schemaEditor()?.ready && !apply().disabled, "The parent did not observe initial schema readiness");
-    parentState.value = {};
+    const original = {};
+    const parentChanges = [];
+    schemaEditor().addEventListener("change", event => parentChanges.push(event.detail));
+    parentState.value = original;
     await until(() => schemaEditor().ready && schemaEditor().value.name === "Current" && !apply().disabled,
         "Rebinding a model with defaults kept the parent action disabled");
+    check(parentChanges.length === 1 && parentChanges[0].oldValue === original && parentChanges[0].newValue === parentState.value,
+        "Defaults were not handed back to the current parent binding exactly once");
     const rebound = schemaEditor().shadowRoot.querySelector("x-template");
-    await nextFrame();
-    await nextFrame();
+    for (let render = 1; render <= 3; render++) {
+        parentState.renders = render;
+        await until(() => apply().dataset.renders === String(render), "The parent did not render again");
+    }
     check(schemaEditor().ready && schemaEditor().shadowRoot.querySelector("x-template") === rebound,
         "The readiness observer kept replacing the same prepared model");
+    const nameInput = () => schemaEditor().shadowRoot.querySelector("x-template").shadowRoot.querySelector("x-datafield").shadowRoot.querySelector("input");
+    commit(nameInput(), "Edited");
+    check(parentState.value.name === "Edited" && parentChanges.at(-1).oldValue.name === "Current", "Editing the prepared model lost its change payload");
+    parentState.value = original;
+    await until(() => !schemaEditor().ready, "Restoring the original input was mistaken for a pending rebind");
+    await until(() => schemaEditor().ready && nameInput()?.value === "Current", "Restoring the original input kept the edited value");
+    check(parentChanges.length === 3 && parentState.value.name === "Current", "Restoring the original input did not publish its defaults");
+    parentState.value = {name: "Replacement"};
+    await until(() => schemaEditor().ready && nameInput()?.value === "Replacement", "An intentional replacement was lost");
+    parentState.value = {};
+    await until(() => schemaEditor().ready && nameInput()?.value === "Current", "A second replacement was not prepared");
+    check(parentChanges.length === 4, "Replacing a model published unexpected changes");
+
+    // Missing binding targets alone should survive an unchanged parent rebind without emitting a new model.
+    parentState.schema = {type: "object", properties: {name: {type: "string"}}};
+    parentState.value = {name: "Complete"};
+    await until(() => schemaEditor().ready && nameInput()?.value === "Complete", "The placeholder schema did not render");
+    const incomplete = {};
+    parentState.value = incomplete;
+    await until(() => schemaEditor().ready && nameInput()?.value === "", "The missing field was not prepared for binding");
+    const placeholderRenderer = nameInput();
+    parentState.renders++;
+    await until(() => apply().dataset.renders === String(parentState.renders), "The parent did not rebind the incomplete model");
+    check(schemaEditor().ready && nameInput() === placeholderRenderer && parentState.value === incomplete && parentChanges.length === 4,
+        "Preparing a binding placeholder changed the parent model or rebuilt its renderer");
+
+    // Keep an already prepared model across disconnection, without reporting the same defaults twice.
+    const remounting = document.createElement("x-schema");
+    const remountChanges = [];
+    remounting.addEventListener("change", event => remountChanges.push(event.detail));
+    remounting.schema = simple;
+    remounting.value = {};
+    document.body.append(remounting);
+    await until(() => remounting.ready, "The standalone schema did not prepare its initial model");
+    const prepared = remounting.value;
+    remounting.remove();
+    check(!remounting.ready, "The detached standalone schema retained readiness");
+    document.body.append(remounting);
+    await until(() => remounting.ready, "The prepared schema did not remount");
+    check(remounting.value === prepared && remountChanges.length === 1, "Remount replaced a prepared model or notified its defaults again");
+
+    // Disposing before the pending defaults render must not publish that stale model.
+    const abandoned = document.createElement("x-schema");
+    let abandonedChanges = 0;
+    abandoned.addEventListener("change", () => abandonedChanges++);
+    abandoned.schema = simple;
+    abandoned.value = {};
+    document.body.append(abandoned);
+    check(abandoned.value.name === "Current", "The model was not prepared before disposal");
+    await abandoned.unload();
+    await nextFrame();
+    check(abandonedChanges === 0 && !abandoned.ready, "A pending default notification escaped disposal");
 }
 
 const browserOptions = {realTime: true, csp: "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'"};

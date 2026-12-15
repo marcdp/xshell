@@ -406,8 +406,8 @@ test("Commands diagnostics opens invoke.js in stack mode on keyboard and double-
     const commands = {getInfo: value => value === id ? {id} : null};
     const navigation = {navigate: t.mock.fn()};
     const controller = CommandsPage.controller({commands, navigation, page});
-    const row = Object.assign(new EventTarget(), {value: id, selected: true, closest() { return this; }});
-    const listView = ListView.controller({host: {querySelectorAll: () => [row]}});
+    const row = Object.assign(new EventTarget(), {value: id, selected: true, getAttribute: () => null, closest() { return this; }});
+    const listView = ListView.controller({state: {activateOnClick: false}, host: {querySelectorAll: () => [row]}});
     row.addEventListener("activate", event => controller.invokeCommand({event}));
 
     assert.match(CommandsPage.template, /x-on:activate="invokeCommand"/);
@@ -504,9 +504,9 @@ test("Double-clicking a service opens and closes a stacked Inspector with the ex
     assert.equal(navigate.mock.callCount(), 0);
 
     // Use the list view's double-click handler to produce the row activation.
-    const row = Object.assign(new EventTarget(), { value: serviceId, closest() { return this; } });
+    const row = Object.assign(new EventTarget(), {value: serviceId, getAttribute: () => null, closest() { return this; }});
     row.addEventListener("activate", event => controller.inspectService({ event }));
-    await ListView.controller({}).dblClick({ event: { target: row } });
+    await ListView.controller({state: {activateOnClick: false}}).dblClick({ event: { target: row } });
     assert.equal(navigate.mock.callCount(), 1);
     await navigate.mock.calls[0].result;
     assert.deepEqual(navigate.mock.calls[0].arguments, [{ href, page, open: "stack", params: { service: serviceId } }]);
@@ -572,9 +572,9 @@ for (const [listing, kind, item, id] of [
         const page = { src: `/_assets/xshell-diagnostics/pages/${group}/${kind}s.js` };
         const navigation = { navigate: t.mock.fn() };
         const controller = listing.controller({ page, navigation });
-        const row = Object.assign(new EventTarget(), { value: id, selected: true, closest() { return this; } });
+        const row = Object.assign(new EventTarget(), {value: id, selected: true, getAttribute: () => null, closest() { return this; }});
         const host = { querySelectorAll: () => [row] };
-        const listView = ListView.controller({ host });
+        const listView = ListView.controller({state: {activateOnClick: false}, host});
         row.addEventListener("activate", event => controller.inspectContract({ event }));
         assert.match(listing.template, /x-on:activate="inspectContract"/);
         assert.ok(listing.template.includes(`x-prop:value="${item}.id"`));

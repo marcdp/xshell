@@ -102,9 +102,9 @@ test("Tasks activates the selected row in the stack and retains its live filtere
     await list.onCommand("activateTask", { event: { detail: { path: "unknown" } } });
     assert.equal(navigate.mock.callCount(), 0);
 
-    const row = Object.assign(new EventTarget(), { path: target.id, closest() { return this; } });
+    const row = Object.assign(new EventTarget(), {path: target.id, getAttribute: () => null, closest() { return this; }});
     row.addEventListener("activate", event => list.onCommand("activateTask", { event }));
-    await ListView.controller({}).dblClick({ event: { target: row } });
+    await ListView.controller({state: {activateOnClick: false}}).dblClick({ event: { target: row } });
     assert.equal(navigate.mock.callCount(), 1);
     assert.deepEqual(navigate.mock.calls[0].arguments, [{ href: detailHref, page: list, open: "stack", params: { id: target.id } }]);
     await navigate.mock.calls[0].result;

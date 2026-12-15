@@ -64,7 +64,7 @@ test("the optional OIDC module contributes a local implementation for explicit, 
 
 async function installBrowserWorkflow() {
     // Install the real worker and register the same generation mapping as Development bootstrap.
-    const mount = location.pathname.slice(0, -1), assetRoot = mount + "/_assets/x-login-oidc/0.9.0.dev";
+    const mount = location.pathname.slice(0, -1), assetRoot = location.origin + mount + "/_assets/x-login-oidc/0.9.0.dev";
     const controlled = new Promise(resolve => navigator.serviceWorker.addEventListener("controllerchange", resolve, {once:true}));
     await navigator.serviceWorker.register("./sw.js");
     await navigator.serviceWorker.ready;
@@ -74,10 +74,10 @@ async function installBrowserWorkflow() {
         worker.port1.onmessage = ({data}) => {
             worker.port1.close();
             if (data.type === "registered") resolve();
-            else reject(new Error("OIDC fixture asset mapping failed."));
+            else reject(new Error("OIDC fixture asset mapping failed: " + data.message));
         };
     });
-    navigator.serviceWorker.controller.postMessage({type:"registerMappings", payload:{rules:[
+    navigator.serviceWorker.controller.postMessage({type:"registerMappings", mappingVersion:2, payload:{rules:[
         {src:assetRoot, dst:location.origin + "/resources/x-login-oidc/"}
     ]}}, [worker.port2]);
     await mapped;

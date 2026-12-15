@@ -304,7 +304,7 @@ for (const mode of ["path", "hash"]) {
         const filesystems = new Filesystems({ logger: new Logger({}), config: { app: {} }, jsonValidator: new JsonValidator(), bus: { emit() {} }, preferences: {
             async get(key, fallback) { return preferences.get(key) ?? fallback; },
             async set(key, value) { preferences.set(key, value); },
-            async list(prefix) { return [...preferences].filter(([key]) => key.startsWith(prefix)).map(([, value]) => ({ value })); }
+            async list(prefix) { return [...preferences].filter(([key]) => key.startsWith(prefix)).map(([name, value]) => ({ name, value })); }
         } }, { providers: { mem: { implementation: new URL("x-filesystem/providers/filesystem-mem.js", resources).href } } });
         for (const name of ["filesystem1", "filesystem2"]) {
             await filesystems.saveDefinition({ name, label: name, provider: "mem", options: {} });
@@ -312,6 +312,7 @@ for (const mode of ["path", "hash"]) {
         }
         const popup = { items: [] };
         await GlobalFilesystems.controller({ state: popup, events: { on() {} }, bus: {}, filesystems }).load();
+        assert.deepEqual(popup.items.map(item => item.name), ["filesystem1", "filesystem2"]);
         const runtime = createNavigationRuntime(t, mode);
         const { navigation } = runtime;
         await runtime.register("/_assets/x-filesystem/pages/explorer.js", Explorer);

@@ -171,14 +171,17 @@ test("Picker Page debounces searches, suppresses stale work and delegates select
     t.mock.timers.tick(200);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(responses.has("queued"), false);
+    controller.mount();
+    const displayed = state.items;
     const pending = controller.search({keyword:"closing", immediate:true});
     await new Promise(resolve => setImmediate(resolve));
     controller.unload();
     responses.get("closing").resolve([{value:5, label:"Obsolete"}]);
     await pending;
-    assert.deepEqual(state.items, []);
+    assert.equal(state.items, displayed);
     assert.equal(state.loading, false);
 
+    controller.mount();
     const failed = controller.search({keyword:"failure", immediate:true});
     await new Promise(resolve => setImmediate(resolve));
     responses.get("failure").reject(new Error("Domain unavailable"));

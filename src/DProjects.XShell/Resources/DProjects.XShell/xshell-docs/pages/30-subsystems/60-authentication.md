@@ -219,19 +219,25 @@ The interaction owner supplies a fresh model for each challenge, reads values on
 completion, rejection, or cancellation. Keep model contents out of logs, URLs, and persistent storage. The browser fixture checks exact password
 and code submissions, uses existing disabled and loading bindings, and keeps only the current synthetic submission for assertions.
 
+The future login Page can read `x-schema.ready` and listen for `readychange` to enable submission when the current challenge editor is
+operational. `x-schema.ready` follows the current schema editor. Its nested `x-template` exposes the same event and readiness for the
+current renderer after its first successful render. Validation rejects unavailable editors, and replacement immediately retires the
+previous controls and their event handlers. These public contracts cover readiness without requiring access to the editor's Shadow DOM.
+See [Dynamic template and schema editors](../20-components/80-forms.md#dynamic-template-and-schema-editors).
+
+`x-template` keeps a prior-model snapshot for change events while the renderer is active. It releases that snapshot when the renderer is
+replaced, fails, unmounts, or unloads. Application code can release its own model references. Reclamation of JavaScript strings remains
+under the runtime's control, and releasing references gives no guarantee of memory erasure.
+
 | Foundation | Impact | Separate correction |
 | --- | --- | --- |
-| `x-schema.validate()` and `x-template` renderer replacement | **Release blocker.** The schema validator can approve a structurally valid model while the nested editor is still waiting for its dependencies. During replacement, `x-template` can also retain the previous preview until the new renderer is ready. Merely finding the `x-template` element does not establish that the current challenge has rendered. | Associate readiness with the current template and model revision, and make validation fail closed while that renderer is unavailable or has failed. Retire the old preview and disregard its events during replacement. |
-| `x-template` value snapshots and change events | **Medium.** The generic renderer clones complete form values and emits the prior snapshot in change events. Unmount and unload detach the renderer without explicitly clearing that snapshot. Application code can release its own model references, while the JavaScript runtime controls reclamation of strings. | Review whether a separate lifecycle correction can bound snapshot retention and release renderer-owned references on disposal. |
 | `x-schema.validate()` diagnostic forwarding | **Low for the admitted constraints.** The tested length errors omit the entered string while revealing its length. Unexpected exceptions pass through as raw messages. | Return stable field and constraint messages and omit input details and arbitrary exception text before displaying authentication errors. |
 | `x-schema` enum rendering and `x-datafield` resource domains | Enum text flows through a domain format whose prefixes can select a Query or DataSet. The admission policy excludes enums. | If enum challenges are needed, investigate passing literal option data to the existing selection control before expanding admission. |
 
-To reproduce the readiness blocker, set `XSHELL_TEST_BROWSER` to a Chromium executable and run the test named
+To verify renderer readiness, set `XSHELL_TEST_BROWSER` to a Chromium executable and run the test named
 **authentication form validation refuses an unavailable editor** in `test/DProjects.XShell.Client.Test/authentication-challenge.browser.test.mjs`.
 It holds the local renderer's component dependency, waits for the editor placeholder, and requires validation to reject the unavailable renderer.
-The assertion currently fails.
-
-The production login UI remains blocked until renderer readiness can be enforced. The LoginEndpoint protocol client is independent of the renderer.
+The Chromium regression passes with the current lifecycle implementation.
 
 ## Related documentation
 
