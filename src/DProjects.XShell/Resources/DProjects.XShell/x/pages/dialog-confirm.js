@@ -33,10 +33,10 @@ export default {
     template: `
         <x-form>
             <p>{{state.message}}</p>
-            <x-button slot="footer" x-if="state.variant == 'yesno' || state.variant == 'yesnocancel'" command="yes" label="Yes" class="submit" autofocus></x-button>
-            <x-button slot="footer" x-if="state.variant == 'yesno' || state.variant == 'yesnocancel'" command="no" label="No" ></x-button>
-            <x-button slot="footer" x-if="state.variant == 'okcancel' || state.variant == 'ok'" command="ok" label="OK" class="submit" autofocus></x-button>
-            <x-button slot="footer" x-if="state.variant == 'yesnocancel' || state.variant == 'okcancel'" command="cancel" label="Cancel"></x-button>
+            <x-button slot="footer" x-if="state.variant == 'yesno' || state.variant == 'yesnocancel'" command="no" label="No" x-attr:autofocus="state.variant == 'yesno'"></x-button>
+            <x-button slot="footer" x-if="state.variant == 'yesnocancel' || state.variant == 'okcancel'" command="cancel" label="Cancel" autofocus></x-button>
+            <x-button slot="footer" x-if="state.variant == 'yesno' || state.variant == 'yesnocancel'" command="yes" label="Yes" class="submit"></x-button>
+            <x-button slot="footer" x-if="state.variant == 'okcancel' || state.variant == 'ok'" command="ok" label="OK" class="submit" x-attr:autofocus="state.variant == 'ok'"></x-button>
         </x-form>
     `,    
     state: {

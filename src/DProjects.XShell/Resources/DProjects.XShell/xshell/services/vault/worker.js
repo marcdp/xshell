@@ -221,21 +221,23 @@ export class VaultWorkerHost {
         // Validate the worker identity before starting the database and discovering Vault metadata.
         client.opening = true;
         try {
-            if (!record(message, ["type", "version", "url", "basePath", "profileId"]) || message.version !== VERSION ||
+            if (!record(message, ["type", "version", "url", "basePath", "profileId"], ["profileIncarnation"]) || message.version !== VERSION ||
                 message.url !== this.#url || typeof message.basePath !== "string" || !validProfileId(message.profileId) ||
                 (message.basePath !== "" && (!/^\/(?!\/)[^?#\\\s]*$/u.test(message.basePath) ||
                     normalizeUrlPrefix(message.basePath).slice(0, -1) !== message.basePath.replace(/\/+$/, "")))) {
                 throw storageError("vault-worker-incompatible");
             }
-            const {basePath, profileId} = message;
+            const {basePath, profileId, profileIncarnation} = message;
             const database = indexedDBName("vault", basePath, profileId);
             if (database !== this.#name) throw storageError("vault-worker-incompatible");
             if (!this.#startup) {
                 this.#startup = this.#claimDatabase(database, async () => {
-                    // A late worker startup cannot reopen deleted storage. Check under the same generation lock as maintenance.
+                    // Reject stale first handshakes under the generation lock, before opening any Profile-owned storage.
                     if (profileId !== DEFAULT_PROFILE) {
                         const profile = await new ProfilesRegistry(basePath).get(profileId, {existingOnly:true});
-                        if (!profile || profile.status) throw storageError("vault-context-invalid");
+                        if (!profile || profile.status || profile.incarnation !== profileIncarnation) throw storageError("vault-context-invalid");
+                    } else if (profileIncarnation !== undefined) {
+                        throw storageError("vault-context-invalid");
                     }
                     // Derive the localhost exception from the worker's own framework generation, never from a port message.
                     const allowHttpLocalhost = /\/_assets\/xshell\/[^/]+\.dev\/services\/vault\/worker\.js$/u.test(new URL(this.#url).pathname);
@@ -256,12 +258,14 @@ export class VaultWorkerHost {
                         this.#core.dispose();
                         throw error;
                     }
+                    return profileIncarnation;
                 }, () => this.#stop());
             }
             // Share only the current startup attempt. A later handshake can reopen storage after a failed attempt.
             const startup = this.#startup;
+            let incarnation;
             try {
-                await startup;
+                incarnation = await startup;
             } catch (error) {
                 if (this.#startup === startup) {
                     this.#startup = null;
@@ -269,6 +273,8 @@ export class VaultWorkerHost {
                 }
                 throw error;
             }
+            // A live replacement worker must also reject late ports before advertising its session.
+            if (incarnation !== profileIncarnation) throw storageError("vault-context-invalid");
             await this.#core.ready();
             if (!this.#clients.has(client)) return;
             clearTimeout(client.timer);

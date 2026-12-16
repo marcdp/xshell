@@ -192,7 +192,10 @@ x-page[layout='stack'] + x-page[layout='stack'] + x-page[layout='stack'] + x-pag
     --x-avatar-text-color: light-dark(#616161, #DADCE0);
 
     /* x-button */
-    --x-button-border: .1em var(--x-color-primary) solid;
+    /* Keep dark-mode button outlines and labels more saturated than the shared accent. */
+    --x-profile-button-color: light-dark(var(--x-profile-primary), oklch(from var(--x-profile-color) .735 min(calc(c * 1.15), .235) h));
+    --x-button-color: var(--x-profile-button-color, var(--x-color-primary));
+    --x-button-border: .1em var(--x-button-color) solid;
     --x-button-border-light: var(--x-datafield-border);
     --x-button-padding: .35em 1.5em .4em 1.5em;
     --x-button-line-height: 1.5em;

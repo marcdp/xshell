@@ -16,7 +16,9 @@ export default {
         <h2>Select and upload</h2>
         <input ref="files" class="picker" type="file" multiple x-on:change="selectFiles">
         <p>Selected: {{ state.selection }}</p>
-        <p><x-button label="Upload selected files" command="upload"></x-button></p>
+        <x-form>
+            <x-button slot="footer" label="Upload selected files" command="upload"></x-button>
+        </x-form>
         <x-notice x-if="state.error" type="error" label="Upload error" x-attr:message="state.error"></x-notice>
         <x-code language="javascript" x-pre>const results = await temp.upload(files, progress =&gt; {
     // progress: {name, loaded, total, percent}

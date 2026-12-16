@@ -5,7 +5,7 @@ import {parseConnectionReference} from "../../utils/connection.js";
 import {identityRemovalOptions, validIdentityId, validRevision} from "../identities/metadata.js";
 
 // Operational records require an Identity and provider management for mutations.
-export const VERSION = 32;
+export const VERSION = 33;
 export const STARTUP_TIMEOUT = 15_000;
 export const REQUEST_TIMEOUT = 150_000;
 export const INTERACTION_TIMEOUT = 65_000;

@@ -414,6 +414,7 @@ function checkProfileId(id) {
 }
 
 const profileColor = /^#[0-9a-f]{6}$/i;
+const incarnationPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
 function validProfileColor(value) {
     // Accept exactly six RGB digits, including no trailing line break.
@@ -483,6 +484,8 @@ function validateProfileRecord(value) {
             (Object.hasOwn(value, "icon") && (typeof value.icon !== "string" || !value.icon.trim())) ||
             (Object.hasOwn(value, "color") && (!validProfileColor(value.color) || value.color !== value.color.toLowerCase())) ||
             !validTimestamp(value.createdAt) || !validTimestamp(value.modifiedAt) || !validTimestamp(value.lastUsedAt))) ||
+        (value.incarnation !== undefined && (value.id === DEFAULT_PROFILE || retired || typeof value.incarnation !== "string" ||
+            value.incarnation.length !== 36 || !incarnationPattern.test(value.incarnation))) ||
         (value.logNames !== undefined && (value.id === DEFAULT_PROFILE || !Array.isArray(value.logNames) ||
             value.logNames.some(name => typeof name !== "string" || !name.trim())))) {
         throw new Error("The Profiles registry contains an invalid record. Restore access to a valid registry before continuing.");

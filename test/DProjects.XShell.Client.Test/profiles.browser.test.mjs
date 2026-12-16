@@ -440,6 +440,23 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.equal(await root.evaluate('fixture.readSecret("default-identity", "token")'), "default secret");
         const replacement = await root.evaluate('fixture.profiles.create({id:"work",label:"Another"})');
         assert.equal(replacement.id, "work");
+        const fresh = await tab(mount + "&session-selection=work");
+        assert.equal(await fresh.evaluate("fixture.vault.ready()"), "uninitialized");
+        assert.deepEqual(await fresh.evaluate("fixture.identities.list()"), []);
+        assert.equal(await fresh.evaluate(`fixture.identities.has(${JSON.stringify(workIdentity)})`), false);
+        await fresh.evaluate(`fixture.vault.initialize(${JSON.stringify(workPassword)})`);
+        assert.equal(await root.evaluate(`(async () => {
+            // Replaying on the retained port or with the former worker instance cannot reach the replacement.
+            const oldRequest = {type:"request", instance:retainedSession.instance, id:2, method:"lock", args:[]};
+            retained.port.postMessage(oldRequest);
+            const {port} = new SharedWorker(lateVaultUrl(), {type:"module", name:${JSON.stringify(workVault)}, extendedLifetime:true});
+            return new Promise(resolve => {
+                port.onmessage = ({data}) => { port.close(); resolve(data.error?.code); };
+                port.postMessage({type:"hello", version:fixture.VERSION, url:lateVaultUrl(), basePath:"/apps/demo", profileId:"work"});
+            });
+            function lateVaultUrl() { return new URL("/resources/xshell/services/vault/worker.js", location.href).href; }
+        })()`), "vault-context-invalid");
+        assert.equal(await fresh.evaluate("fixture.vault.ready()"), "unlocked");
     });
 });
 
@@ -1175,6 +1192,14 @@ test("Chromium reuses a cleaned Profile ID and admits it from a saved tab select
         await root.evaluate('fixture.profiles.create({id:"work", label:"Original"})');
         const original = await tab(mount + "&session-selection=work");
         await original.evaluate('fixture.preferences.set("theme", "original data")');
+        await original.evaluate(`(async () => {
+            const origin = await navigator.storage.getDirectory();
+            const directory = await origin.getDirectoryHandle(fixture.storageNames.opfsDirectoryName(fixture.config.app.basePath, "work"), {create:true});
+            const file = await directory.getFileHandle("original.txt", {create:true});
+            const writer = await file.createWritable();
+            await writer.write("old Profile data");
+            await writer.close();
+        })()`);
         await close(original);
         await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.storageNames.profileLifecycleName(fixture.config.app.basePath, "work")))');
 
@@ -1187,6 +1212,56 @@ test("Chromium reuses a cleaned Profile ID and admits it from a saved tab select
         assert.equal(await restored.evaluate("fixture.profiles.current.label"), "Replacement");
         assert.equal(await restored.evaluate('fixture.preferences.get("theme", null)'), null);
         assert.equal(await restored.evaluate("fixture.vault.ready()"), "uninitialized");
+        assert.equal(await restored.evaluate(`navigator.storage.getDirectory().then(origin => origin.getDirectoryHandle(
+            fixture.storageNames.opfsDirectoryName(fixture.config.app.basePath, "work"))).then(() => "inherited", error => error.name)`), "NotFoundError");
+    });
+});
+
+test("Chromium rejects a Vault handshake captured before Profile removal and delivered after ID reuse", chromiumOnly, async () => {
+    await withFixture(async ({root, open, tab, close}) => {
+        await open(root, "?session-selection=default");
+        await root.evaluate('fixture.profiles.create({id:"work", label:"Original"})');
+        const owner = await tab("?session-selection=work");
+        await owner.evaluate(`(async () => {
+            // Hold the real Vault proxy's initial handshake while the original document still has authority.
+            const create = window.SharedWorker;
+            window.SharedWorker = class extends create {
+                constructor(...args) {
+                    super(...args);
+                    this.port.postMessage = message => {
+                        if (message.type === "hello") window.heldHello = message;
+                    };
+                }
+            };
+            try { void fixture.vault; } finally { window.SharedWorker = create; }
+        })()`);
+        const hello = await eventually(owner, "window.heldHello");
+        await root.evaluate(`(async () => {
+            const worker = new SharedWorker(${JSON.stringify(hello.url)}, {type:"module", name:"xshell-vault@work", extendedLifetime:true});
+            window.latePort = worker.port;
+            window.lateHello = ${JSON.stringify(hello)};
+            window.lateResult = new Promise(resolve => { latePort.onmessage = ({data}) => resolve(data); });
+        })()`);
+        assert.match(await root.evaluate('fixture.capture(fixture.profiles.remove("work"))'), /another XShell tab/);
+        await close(owner);
+        await eventually(root, `navigator.locks.query().then(({held}) => !held.some(lock =>
+            lock.name === fixture.storageNames.profileLifecycleName("", "work")))`);
+        await root.evaluate('fixture.profiles.remove("work")');
+        await root.evaluate('fixture.profiles.create({id:"work", label:"Replacement"})');
+        const result = await root.evaluate("latePort.postMessage(lateHello); lateResult");
+        assert.equal(result.error?.code ?? result.type, "vault-context-invalid");
+        assert.ok(!(await root.evaluate(databaseNames)).includes("xshell-vault@work"));
+
+        const fresh = await tab("?session-selection=work");
+        assert.equal(await fresh.evaluate("fixture.vault.ready()"), "uninitialized");
+        await fresh.evaluate('fixture.vault.initialize({password:"recreated Profile passphrase"})');
+        assert.equal(await fresh.evaluate("fixture.vault.ready()"), "unlocked");
+        // The same old hello must fail even when there is already an unlocked replacement worker.
+        assert.equal(await root.evaluate(`new Promise(resolve => {
+            const {port} = new SharedWorker(lateHello.url, {type:"module", name:"xshell-vault@work", extendedLifetime:true});
+            port.onmessage = ({data}) => { port.close(); resolve(data.error?.code ?? data.type); };
+            port.postMessage(lateHello);
+        })`), "vault-context-invalid");
     });
 });
 

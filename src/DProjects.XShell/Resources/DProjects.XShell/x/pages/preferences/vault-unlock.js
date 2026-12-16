@@ -10,7 +10,9 @@ export default {
     template: `
         <x-notice x-if="state.busy || (!state.ready && !state.error)" type="working" x-attr:label="state.message"></x-notice>
         <x-notice x-if="state.error" type="error" x-attr:label="state.setupPasskey ? 'Passkey setup' : 'Vault authentication'" x-attr:message="state.error"></x-notice>
-        <x-button x-if="!state.ready && state.error" slot="cancel" class="cancel" label="Cancel" command="cancel"></x-button>
+        <x-form x-if="!state.ready && state.error">
+            <x-button slot="footer" class="cancel" label="Cancel" command="cancel"></x-button>
+        </x-form>
 
         <x-form x-if="state.ready && !state.setupPasskey && state.status == 'uninitialized' && !state.busy" command="initialize">
             <p x-text="state.passwordPolicy"></p>

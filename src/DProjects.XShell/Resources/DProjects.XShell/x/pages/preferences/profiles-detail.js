@@ -29,7 +29,6 @@ export default {
             <x-button slot="footer" class="submit" label="Save" command="submit" x-attr:disabled="state.busy"></x-button>
             <x-button slot="cancel" class="cancel" label="Cancel" command="cancel"></x-button>
         </x-form>
-        <x-button x-if="!state.ready && state.error" label="Close" command="cancel"></x-button>
     `,
     state: {
         ready:false, editing:false, id:"", label:"", description:"", icon:"", color:"", busy:false, error:"",

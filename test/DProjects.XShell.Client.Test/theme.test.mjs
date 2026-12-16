@@ -631,6 +631,9 @@ test("Chromium renders and applies the Appearance preferences and Profile palett
         modes()[index + 1].click();
         await until(() => theme.mode === mode && modes()[index + 1].checked, "Mode did not apply");
         if (palette() !== blue[mode]) throw new Error("Default Blue changed in " + mode);
+        if (rgbValue(getComputedStyle(buttonControl()).color).join() !== rgb("color-primary").join()) {
+            throw new Error("Default button Blue changed in " + mode);
+        }
         const statusColors = JSON.stringify(semantic.map(name => rgb(name)));
         for (const color of ["#000000", "#FFFFFF", "#FFFF00", "#000080", "#DC2626", "#16A34A", "#9333EA", "#2563EB", "#0891B2", "#00FF00", "#00FFFF", "#FF00FF"]) {
             profiles.current = {color};
@@ -649,8 +652,18 @@ test("Chromium renders and applies the Appearance preferences and Profile palett
             }
             const buttonStyle = getComputedStyle(buttonControl());
             const anchorStyle = getComputedStyle(anchorControl());
-            for (const computed of [buttonStyle.color, buttonStyle.borderTopColor, anchorStyle.color]) {
-                if (rgbValue(computed).join() !== accent.join()) throw new Error("Button and plain selected link must use the Profile accent");
+            const buttonColor = rgbValue(buttonStyle.color);
+            if (rgbValue(buttonStyle.borderTopColor).join() !== buttonColor.join()) throw new Error("Button border and label colors differ");
+            if (rgbValue(anchorStyle.color).join() !== accent.join()) throw new Error("Plain selected link lost the Profile accent");
+            if (mode === "light" && buttonColor.join() !== accent.join()) throw new Error("Light-mode button color changed");
+            if (mode === "dark" && color === "#2563EB") {
+                const [r, g, b] = buttonColor;
+                if (r > 100 || g > 170 || b < 240) throw new Error("Dark-mode button blue became washed out: " + buttonColor);
+            }
+            for (const surface of ["color-background-page", "datafield-background"]) {
+                const background = rgb(surface, "backgroundColor");
+                checkContrast(buttonColor, background, 4.5, mode + " " + color + " button label on " + surface);
+                checkContrast(rgbValue(buttonStyle.borderTopColor), background, 3, mode + " " + color + " button border on " + surface);
             }
             checkContrast(rgb("color-on-primary"), rgb("color-primary", "backgroundColor"), 4.5, "Filled primary text");
             checkContrast(rgb("color-primary", "outlineColor"), rgb("datafield-background", "backgroundColor"), 3, "Focus indicator");

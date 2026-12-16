@@ -12,21 +12,27 @@ import {managedFixtureHandle, managedVaultFixture, withTestIdentityProvider} fro
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
 const fixture = `<!doctype html><script type="module">
     import Identities from "/services/identities/identities.js";
+    import Profiles from "/services/profiles/profiles.js";
     import Vault, {accessIdentityResource} from "/services/vault/vault.js";
     import {isResourceMutation, resourceOptionSpecs} from "/services/vault/protocol.js";
     import {indexedDBName} from "/utils/storage-names.js";
     const withTestIdentityProvider = (${withTestIdentityProvider});
     const managedVaultFixture = (${managedVaultFixture});
     const managedFixtureHandle = (${managedFixtureHandle});
-    window.fixture = (mount, initialProfile = "default", authenticate) => {
+    window.openProfiles = async mount => {
+        const profiles = new Profiles({config:{app:{basePath:mount}}});
+        await profiles.init();
+        return profiles;
+    };
+    window.fixture = (mount, initialProfile = "default", authenticate, admitted) => {
         let scope = initialProfile, vault, resolutions = 0;
         const events = [];
-        const profiles = {get current() { return {id:scope}; }};
+        const profiles = admitted ?? {get current() { return {id:scope}; }};
         const config = {app:{basePath:mount}};
         const getVault = () => vault ??= new Vault({config, services:{
             has:name => name === "profiles" || (name === "dialog" && Boolean(authenticate)),
             resolve(name) {
-                if (name === "profiles") return {current:{id:initialProfile}};
+                if (name === "profiles") return admitted ?? {current:{id:initialProfile}};
                 if (name === "dialog" && authenticate) return {open:authenticate};
                 throw Error("Service not found: " + name);
             }
@@ -1070,17 +1076,17 @@ function gateIdentityUsageTransaction() {
     // Keep an actual IndexedDB usage transaction active until the test releases its requested abort.
     const channel = new BroadcastChannel("identity-usage-fixture");
     const put = IDBObjectStore.prototype.put;
-    let armed = false;
+    let target;
     channel.onmessage = ({data}) => {
-        if (data !== "arm") return;
-        armed = true;
+        if (!data?.database) return;
+        target = data.database;
         channel.postMessage("armed");
     };
     IDBObjectStore.prototype.put = function (record, ...args) {
         const request = put.call(this, record, ...args);
         const transaction = this.transaction;
-        if (!armed || transaction.db.name !== "/phase-8-usage:xshell-identities" || !record.lastUsedAt) return request;
-        armed = false;
+        if (transaction.db.name !== target || !record.lastUsedAt) return request;
+        target = undefined;
         const abort = transaction.abort.bind(transaction);
         let hold = true, abortRequested = false;
         transaction.abort = () => {
@@ -1120,7 +1126,7 @@ async function exerciseIdentityUsageReplacement() {
         const metadata = await owner.getInfo();
         const snapshot = {...metadata, label:"Replacement"};
         await owner.secrets.set("token", "synthetic");
-        channel.postMessage("arm");
+        channel.postMessage({database:old.name});
         await armed.promise;
         const using = owner.secrets.get("token").then(value => ({value}), error => ({error}));
         await write.promise;
@@ -1159,6 +1165,112 @@ async function exerciseIdentityUsageReplacement() {
             "Fresh usage did not advance independently of the descriptive revision.");
         return "passed";
     } finally { channel.close(); old.dispose(); fresh.dispose(); }
+}
+
+async function exerciseProfileRemoval() {
+    const [{VERSION}, {profileLifecycleName}] = await Promise.all([
+        import("/services/vault/protocol.js"), import("/utils/storage-names.js")
+    ]);
+    const mount = "/phase-profile-removal", vaultName = mount + ":xshell-vault@work";
+    const url = new URL("/services/vault/worker.js", location.href).href;
+    const password = "Identity Profile removal fixture passphrase";
+    const profiles = await openProfiles(mount);
+    const channel = new BroadcastChannel("identity-usage-fixture");
+    const armed = Promise.withResolvers(), write = Promise.withResolvers(), draining = Promise.withResolvers();
+    channel.onmessage = ({data}) => {
+        if (data === "armed") armed.resolve();
+        if (data === "write-pending") write.resolve();
+        if (data === "abort-requested") draining.resolve();
+    };
+    const outcome = promise => promise.then(() => "success", error => error.code ?? error.message);
+    const check = (condition, message) => { if (!condition) throw new Error(message); };
+    async function openWork() {
+        // Give the iframe a real Profile lease and create objects in its own document realm.
+        const frame = document.createElement("iframe");
+        const loaded = new Promise(resolve => { frame.onload = resolve; });
+        frame.src = "/";
+        document.body.append(frame);
+        await loaded;
+        const child = frame.contentWindow;
+        child.sessionStorage.setItem(mount + ":xshell-profile", "work");
+        const admitted = await child.openProfiles(mount);
+        check(admitted.current.id === "work", "Work Profile was not admitted.");
+        return {frame, child, runtime:child.fixture(mount, "work", undefined, admitted)};
+    }
+    let old, fresh, retained;
+    try {
+        await profiles.create({id:"work", label:"Original"});
+        old = await openWork();
+        const {child, runtime} = old;
+        await runtime.getVault().initialize(child.JSON.parse(JSON.stringify({password})));
+        const owner = await runtime.service.create(child.JSON.parse('{"name":"original"}'));
+        await owner.secrets.set("token", "synthetic");
+        const manager = await runtime.hold(owner.id);
+        check(/another XShell tab/.test(await outcome(profiles.remove("work"))), "Removal ignored the document's Profile lease.");
+
+        // Hold a real worker port in the parent and block its native Identity usage write before destroying the owning document.
+        retained = new SharedWorker(url, {type:"module", name:vaultName, extendedLifetime:true}).port;
+        const welcome = await new Promise(resolve => {
+            retained.onmessage = ({data}) => resolve(data);
+            retained.postMessage({type:"hello", version:VERSION, url, basePath:mount, profileId:"work"});
+        });
+        check(welcome.type === "welcome" && welcome.state.status === "unlocked", "Retained port did not join the original Vault.");
+        channel.postMessage({database:runtime.name});
+        await armed.promise;
+        const closed = new Promise(resolve => { retained.onmessage = ({data}) => resolve(data.type); });
+        retained.postMessage({type:"request", instance:welcome.instance, revision:welcome.state.revision,
+            id:1, method:"secrets.get", args:["token", {identityId:owner.id}]});
+        await write.promise;
+
+        const reading = outcome(owner.getInfo());
+        const editing = outcome(manager.update(child.JSON.parse('{"description":"obsolete"}')));
+        const creating = outcome(runtime.service.create(child.JSON.parse('{"name":"obsolete"}')));
+        const removing = outcome(runtime.service.remove(owner.id));
+        old.frame.remove();
+        // DOM removal may precede the browser's release of the document's shared lock.
+        for (let attempt = 0; ; attempt++) {
+            const {held} = await navigator.locks.query();
+            if (!held.some(lock => lock.name === profileLifecycleName(mount, "work"))) break;
+            check(attempt < 100, "The old document retained Profile admission.");
+            await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        const removal = outcome(profiles.remove("work"));
+        try {
+            await draining.promise;
+            check(await closed === "closed", "The surviving worker served a result during removal.");
+            const {pending} = await navigator.locks.query();
+            check(pending.some(lock => lock.name === vaultName && lock.mode === "exclusive"), "Removal passed the unsettled worker write.");
+            check(/cannot be reused/.test(await outcome(profiles.create({id:"work", label:"Too soon"}))), "Creation raced with cleanup.");
+        } finally { channel.postMessage("release"); }
+        check(await removal === "success", "Profile removal did not finish after the usage write aborted.");
+        check(!(await indexedDB.databases()).some(db => db.name === runtime.name || db.name === vaultName), "Old databases survived removal.");
+
+        await profiles.create({id:"work", label:"Replacement"});
+        fresh = await openWork();
+        const service = fresh.runtime.service;
+        check((await service.list()).length === 0, "The recreated Profile inherited Identity data.");
+        const replacement = await service.create(fresh.child.JSON.parse('{"name":"original"}'));
+        check(replacement.id !== owner.id, "The recreated Profile reused an Identity handle.");
+        check(await fresh.runtime.getVault().ready() === "uninitialized", "An old Vault session survived cleanup.");
+        await fresh.runtime.getVault().initialize(fresh.child.JSON.parse(JSON.stringify({password})));
+        check(await outcome(owner.getInfo()) === "identity-context-invalid", "An old handle accessed the recreated Profile.");
+        check(await outcome(owner.secrets.get("token")) === "identity-context-invalid", "Old protected access reached the new worker.");
+        check(await outcome(manager.update({})) === "identity-context-invalid", "An old provider permit survived recreation.");
+        const retired = await Promise.all([reading, editing, creating, removing]);
+        check(retired.every(result => result === "identity-context-invalid" || /abort|connection was lost/i.test(result)),
+            "An old pending Identity operation survived removal: " + retired.join(", "));
+        const records = await service.list();
+        check(records.length === 1 && records[0].id === replacement.id && records[0].lastUsedAt === null && !records[0].description,
+            "An old operation wrote into the recreated Profile.");
+        return "passed";
+    } finally {
+        channel.postMessage("release");
+        channel.close();
+        retained?.close();
+        old?.frame.remove();
+        fresh?.frame.remove();
+        profiles.dispose();
+    }
 }
 
 async function exerciseHistoryRestore(page) {
@@ -1252,7 +1364,7 @@ for (const [name, options] of [["Chromium", chromiumOnly], ["Firefox", firefoxOn
                 assert.equal(await page.evaluate(`(${exercisePhaseFour})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
                 assert.equal(await page.evaluate(`(${exerciseIdentityReplacement})().catch(error => String(error) + "\\n" + error.stack)`), "passed");
                 // Long sequences can span multiple native maintenance waits. Use short browser commands while waiting for the result.
-                for (const exercise of [exerciseReplacementOwnership, exerciseIdentityUsageReplacement]) {
+                for (const exercise of [exerciseReplacementOwnership, exerciseIdentityUsageReplacement, exerciseProfileRemoval]) {
                     await page.evaluate(`(globalThis.replacementOutcome = null, void (${exercise})().then(
                         result => replacementOutcome = result, error => replacementOutcome = String(error) + "\\n" + error.stack), true)`);
                     let result;

@@ -131,8 +131,8 @@ export default class Profiles {
         const profile = await this.#registry.edit(id, (existing, store) => {
             if (existing?.status === "deleting") throw new Error("This profile ID cannot be reused while removal is in progress.");
             if (existing && existing.status !== "retired") throw new Error("This profile ID already exists.");
-            // Replace the retirement marker only after removal has completed.
-            const record = newProfileRecord({id, ...fields});
+            // Only a reused ID needs to distinguish itself from an earlier admission.
+            const record = newProfileRecord({id, ...fields, ...(existing && {incarnation:crypto.randomUUID()})});
             if (existing) store.put(record);
             else store.add(record);
             return profileDefinition(record);

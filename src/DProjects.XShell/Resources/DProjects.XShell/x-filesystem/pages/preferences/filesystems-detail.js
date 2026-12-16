@@ -63,8 +63,8 @@ export default {
             <x-notice x-if="state.testResult" label="Connection test" x-attr:type="state.testResult.success ? 'success' : 'error'" x-attr:message="state.testResult.success ? 'Connection successful. Filesystem root is accessible.' : state.testResult.error"></x-notice>
 
             <x-button slot="footer" label="Test" x-on:click="testConnection" x-attr:disabled="state.busy || state.testing"></x-button>
+            <x-button slot="footer" class="cancel" x-attr:label="state.configured ? 'Close' : 'Cancel'" x-on:click="cancel" x-attr:disabled="state.busy"></x-button>
             <x-button x-if="!state.configured" slot="footer" class="submit" label="Save" x-on:click="save" x-attr:disabled="state.busy || state.testing"></x-button>
-            <x-button slot="cancel" class="cancel" x-attr:label="state.configured ? 'Close' : 'Cancel'" x-on:click="cancel" x-attr:disabled="state.busy"></x-button>
         </x-form>
     `,
 

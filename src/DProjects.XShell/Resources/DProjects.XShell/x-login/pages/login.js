@@ -27,20 +27,25 @@ export default {
             <div x-for="provider in state.providers" x-key="value">
                 <p x-if="provider.value == state.selected" x-text="provider.description"></p>
             </div>
+            <x-button slot="footer" class="cancel" label="Cancel" x-on:click="cancel"></x-button>
             <x-button slot="footer" label="Sign in" x-attr:disabled="!state.selected" x-on:click="start"></x-button>
         </x-form>
 
         <x-form x-for="challenge in state.challenges" x-key="revision" ref="challengeForm" x-on:command="submitCommand">
             <x-schema ref="editor" x-attr:data-revision="challenge.revision" x-prop:schema="challenge.schema" x-model="challenge.data"
                 x-on:readychange="editorReadyChanged" x-on:keydown="editorKeyDown" x-on:keypress.stop="editorKeyDown"></x-schema>
+            <x-button slot="footer" x-if="state.providers.length > 1 && state.phase == 'challenge'" label="Change provider" x-on:click="chooseProvider"></x-button>
+            <x-button slot="footer" class="cancel" label="Cancel" x-on:click="cancel"></x-button>
             <x-button slot="footer" label="Continue" command="continue" x-attr:disabled="!state.editorReady"></x-button>
         </x-form>
 
-        <x-button x-if="state.phase == 'discovery-error'" label="Retry discovery" x-on:click="discover"></x-button>
-        <x-button x-if="state.phase == 'failure' || state.phase == 'error'" label="Start over" x-on:click="start"></x-button>
-        <x-button x-if="state.providers.length > 1 && (state.phase == 'challenge' || state.phase == 'failure' || state.phase == 'error')"
-            label="Change provider" x-on:click="chooseProvider"></x-button>
-        <x-button x-if="state.phase != 'closed'" class="cancel" label="Cancel" x-on:click="cancel"></x-button>
+        <x-form x-if="state.phase != 'closed' && state.phase != 'select' && state.challenges.length == 0">
+            <x-button slot="footer" x-if="state.providers.length > 1 && (state.phase == 'failure' || state.phase == 'error')"
+                label="Change provider" x-on:click="chooseProvider"></x-button>
+            <x-button slot="footer" class="cancel" label="Cancel" x-on:click="cancel"></x-button>
+            <x-button slot="footer" x-if="state.phase == 'discovery-error'" label="Retry discovery" x-on:click="discover"></x-button>
+            <x-button slot="footer" x-if="state.phase == 'failure' || state.phase == 'error'" label="Start over" x-on:click="start"></x-button>
+        </x-form>
     `,
     state: {
         phase: "initial",

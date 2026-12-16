@@ -25,7 +25,6 @@ export default {
             <x-button slot="footer" class="submit" label="Change password" command="submit" x-attr:disabled="state.busy"></x-button>
             <x-button slot="cancel" class="cancel" label="Cancel" command="cancel" x-attr:disabled="state.busy"></x-button>
         </x-form>
-        <x-button x-if="!state.ready" class="cancel" label="Cancel" command="cancel" x-attr:disabled="state.busy"></x-button>
     `,
 
     state: {ready:false, busy:false, error:"", passwordPolicy:`Use at least ${MIN_PASSWORD_LENGTH} Unicode code points for the new password.`},

@@ -6,6 +6,8 @@ const STORE = "profiles";
 const VERSION = 3;
 const OPEN_TIMEOUT = 8000;
 const DEFAULT = Object.freeze({id:DEFAULT_PROFILE, label:"Default", description:""});
+const incarnations = new WeakMap();
+const incarnationPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const registryError = "Unable to access the Profiles registry. Check that this site can use IndexedDB, close older XShell tabs, and reload.";
 
 export function newProfileRecord({icon, color, ...fields}) {
@@ -15,10 +17,17 @@ export function newProfileRecord({icon, color, ...fields}) {
         createdAt:now, modifiedAt:now, lastUsedAt:null};
 }
 
-export function profileDefinition({id, label, description, icon, color, createdAt, modifiedAt, lastUsedAt}) {
+export function profileDefinition({id, label, description, icon, color, createdAt, modifiedAt, lastUsedAt, incarnation}) {
     // Project display metadata without exposing registry bookkeeping or adding presentation fallbacks.
-    return Object.freeze({id, label, description, ...(icon === undefined ? {} : {icon}), ...(color === undefined ? {} : {color}),
+    const profile = Object.freeze({id, label, description, ...(icon === undefined ? {} : {icon}), ...(color === undefined ? {} : {color}),
         createdAt, modifiedAt, lastUsedAt});
+    if (incarnation !== undefined) incarnations.set(profile, incarnation);
+    return profile;
+}
+
+export function profileIncarnation(profile) {
+    // Read the lifetime captured in this snapshot without consulting a newer registry record.
+    return incarnations.get(profile);
 }
 
 function validTimestamp(value) {
@@ -39,6 +48,8 @@ function validateProfileRecord(value) {
             (Object.hasOwn(value, "icon") && (typeof value.icon !== "string" || !value.icon.trim())) ||
             (Object.hasOwn(value, "color") && (!validProfileColor(value.color) || value.color !== value.color.toLowerCase())) ||
             !validTimestamp(value.createdAt) || !validTimestamp(value.modifiedAt) || !validTimestamp(value.lastUsedAt))) ||
+        (value.incarnation !== undefined && (value.id === DEFAULT_PROFILE || retired || typeof value.incarnation !== "string" ||
+            value.incarnation.length !== 36 || !incarnationPattern.test(value.incarnation))) ||
         (value.logNames !== undefined && (value.id === DEFAULT_PROFILE || !Array.isArray(value.logNames) ||
             value.logNames.some(name => typeof name !== "string" || !name.trim())))) {
         throw new Error("The Profiles registry contains an invalid record. Restore access to a valid registry before continuing.");

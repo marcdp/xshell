@@ -307,6 +307,10 @@ When generating or modifying XShell Pages, prioritize reusing existing XShell UI
 4. **Semantic HTML:** Use standard HTML elements for simple structure and content. Do not replace semantic HTML with Components unnecessarily.
 5. **Layout ownership:** Respect the responsibilities of XShell layouts (`main`, `stack`, `dialog`, etc.). Do not duplicate their width, scrolling, headers, or positioning behavior inside Pages.
 6. **Simplicity:** Prefer declarative Component composition over custom CSS and JavaScript. Keep Page templates concise, maintainable, and visually consistent with the rest of XShell.
+7. **Page actions:** Right-align Page and dialog actions in left-to-right interfaces. Place the primary action last, with Cancel immediately before it
+   and other secondary actions earlier. Right-align a lone Close action. Use the `x-form` footer slot to author grouped actions in keyboard order.
+   Use the form's cancel slot in wizards to separate cancellation on the left from Previous and Next or Finish on the right. Keep independent
+   destructive editor actions on the left. When confirming a destructive action, place it on the right and keep initial focus on a safe control.
 
 **Principle:** XShell Pages should primarily compose existing UI Components, not implement their own visual design systems. Custom CSS should be the exception, not the default.
 

@@ -2,7 +2,9 @@
 
 import {normalizeUrlPrefix} from "../../utils/urls.js";
 import {indexedDBName} from "../../utils/storage-names.js";
-import {activeProfileId} from "../profiles/startup.js";
+import {DEFAULT_PROFILE} from "../profiles/id.js";
+import {profileIncarnation} from "../profiles/registry.js";
+import {activeProfile} from "../profiles/startup.js";
 import {identityManagementScope} from "../identities/identities.js";
 import {vaultAuthentication} from "./authentication.js";
 import {checkConnectionArguments} from "./connections/options.js";
@@ -104,6 +106,7 @@ export default class Vault {
     #options;
     #basePath;
     #profileId;
+    #profileIncarnation;
     #databaseName;
     #entities;
     #connection = null;
@@ -131,7 +134,9 @@ export default class Vault {
         this.#services = services;
         this.#options = effectiveOptions(options);
         this.#basePath = normalizeUrlPrefix(config?.app?.basePath ?? "").slice(0, -1);
-        this.#profileId = activeProfileId(services);
+        const profile = activeProfile(services);
+        this.#profileId = profile?.id ?? DEFAULT_PROFILE;
+        this.#profileIncarnation = profileIncarnation(profile);
         this.#databaseName = indexedDBName("vault", this.#basePath, this.#profileId);
         // Reset progress is local to the same storage scope. The locks remain authoritative.
         if (globalThis.window === globalThis && typeof globalThis.BroadcastChannel === "function") try {
@@ -302,7 +307,8 @@ export default class Vault {
             connection.port.addEventListener("close", onError);
             connection.port.start();
             try {
-                connection.port.postMessage({type:"hello", version:VERSION, url:workerUrl.href, basePath:this.#basePath, profileId:this.#profileId});
+                connection.port.postMessage({type:"hello", version:VERSION, url:workerUrl.href, basePath:this.#basePath, profileId:this.#profileId,
+                    ...(this.#profileIncarnation !== undefined && {profileIncarnation:this.#profileIncarnation})});
             } catch { onError(); }
             return connection.startup.promise;
         } catch (error) {

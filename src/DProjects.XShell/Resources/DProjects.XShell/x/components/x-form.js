@@ -63,7 +63,7 @@ export default {
                 description: "The slot for the form header content."
             },
             "cancel":{
-                description: "The slot for the form cancel button content."
+                description: "The form cancellation action, separated from step navigation in a wizard."
             },
             "footer": {
                 description: "The slot for the form footer content."
@@ -156,6 +156,7 @@ export default {
         .footer x-button {min-width: var(--x-button-width-wide); }
         .footer > div.footer-cancel {flex:1; }
         .footer > div {display:flex; justify-content:flex-end; gap:.25em; margin-left:.25em; padding-top:1em; }
+        :host([wizard]) .footer > div.footer-cancel {justify-content:flex-start; margin-left:0;}
         .footer ::slotted(x-button) {min-width: var(--x-button-width-wide);}
 
         @media only screen and (max-width: 768px) {

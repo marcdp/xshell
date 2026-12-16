@@ -40,7 +40,6 @@ export default {
             <x-button slot="footer" class="submit" x-attr:label="state.editing ? 'Save' : 'Add passkey'" command="submit" x-attr:disabled="state.busy"></x-button>
             <x-button slot="cancel" class="cancel" label="Cancel" command="cancel"></x-button>
         </x-form>
-        <x-button x-if="!state.ready" class="cancel" label="Cancel" command="cancel"></x-button>
     `,
 
     state: {

@@ -6,7 +6,12 @@ const tabError = "Unable to remember the profile for this tab. Allow this site t
 
 export function activeProfileId(services) {
     // Services without the Profiles registration use Default storage.
-    return services?.has?.("profiles") ? services.resolve("profiles").current.id : DEFAULT_PROFILE;
+    return activeProfile(services)?.id ?? DEFAULT_PROFILE;
+}
+
+export function activeProfile(services) {
+    // Return the admitted snapshot in one read for consumers that also need its private lifetime.
+    if (services?.has?.("profiles")) return services.resolve("profiles").current;
 }
 
 export function requireUsableProfile(value) {

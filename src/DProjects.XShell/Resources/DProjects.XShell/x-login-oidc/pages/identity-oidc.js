@@ -10,9 +10,11 @@ export default {
             <x-datafield x-if="state.provider" label="Identity Provider" type="text" readonly x-prop:value="state.provider"></x-datafield>
             <x-datafield x-if="state.provider" label="Identity" type="text" readonly x-prop:value="state.label"></x-datafield>
         </x-datafields>
-        <x-button x-if="state.provider" label="Identity details" command="details" x-attr:disabled="state.busy"></x-button>
-        <x-button x-attr:label="state.provider ? 'Reauthenticate' : 'Sign in'" command="signIn" x-attr:disabled="!state.ready || state.busy"></x-button>
-        <x-button class="cancel" label="Close" command="cancel"></x-button>
+        <x-form>
+            <x-button slot="footer" x-if="state.provider" label="Identity details" command="details" x-attr:disabled="state.busy"></x-button>
+            <x-button slot="footer" class="cancel" label="Close" command="cancel"></x-button>
+            <x-button slot="footer" x-attr:label="state.provider ? 'Reauthenticate' : 'Sign in'" command="signIn" x-attr:disabled="!state.ready || state.busy"></x-button>
+        </x-form>
     `,
     controller({state, context = {}, page, navigation}) {
         const lifetime = new AbortController();

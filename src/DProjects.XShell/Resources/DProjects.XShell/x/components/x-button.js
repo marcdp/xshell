@@ -83,7 +83,7 @@ export default {
             cursor:pointer; 
             justify-content: var(--x-button-justify-content);
             text-decoration:none;            
-            color:var(--x-color-primary);
+            color:var(--x-button-color, var(--x-color-primary));
             font-family: var(--x-font-family); 
             font-size: var(--x-font-size);
             background: var(--x-button-background);
@@ -105,7 +105,7 @@ export default {
         :host([disabled])  {pointer-events:none;}
         :host([disabled]) .button {none; border-color:var(--x-color-xx-gray); color:var(--x-color-xx-gray);}
 
-        :host div.more {width:1.75em; border:var(--x-button-border); border-radius:0 var(--x-button-border-radius) var(--x-button-border-radius) 0; display:flex; align-items:center; color:var(--x-color-primary); justify-content:center;}
+        :host div.more {width:1.75em; border:var(--x-button-border); border-radius:0 var(--x-button-border-radius) var(--x-button-border-radius) 0; display:flex; align-items:center; color:var(--x-button-color, var(--x-color-primary)); justify-content:center;}
         :host div.more x-icon {margin-right:.1em; }
         :host div.more:hover {border-color:var(--x-color-text); color:var(--x-color-text); background:var(--x-button-background-hover); cursor:pointer; }
         :host div.more:active {background: var(--x-button-background-active);}
@@ -122,7 +122,7 @@ export default {
         :host(.submit) div.more:active {background:var(--x-color-secondary-x-dark);  border-color:var(--x-color-secondary-x-dark);}
         :host(.submit) div.more[expanded] {background:var(--x-color-secondary-dark)!important; border-color:var(--x-color-secondary-dark)!important;}
 
-        :host(.cancel) .button {background:none; border-color:transparent; color:var(--x-color-primary); }
+        :host(.cancel) .button {background:none; border-color:transparent; color:var(--x-button-color, var(--x-color-primary)); }
         :host(.cancel) .button:hover {color:var(--x-color-text); background:var(--x-button-background-hover); cursor:pointer; }
         :host(.cancel) .button:active {background:var(--x-button-background-active);}
         :host(.cancel[disabled]) .button {color:var(--x-color-xxx-gray)}
