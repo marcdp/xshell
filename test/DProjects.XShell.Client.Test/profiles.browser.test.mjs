@@ -833,7 +833,7 @@ async function mountProfilePages() {
     const items = Object.freeze([
         Object.freeze({id:"home", label:"Home", href:"page:x:/pages/global.js", icon:"x-settings", children:[]}),
         Object.freeze({id:"profile", label:"Profile", icon:"x-profile", class:"top right", children:Object.freeze([
-            {label:"Profile selector", href:"/pages/profile-selector.js", open:"embed", outlet:"self"},
+            {label:"Profile selector", href:"/pages/preferences/profiles-selector.js", open:"embed", outlet:"self"},
             {label:"Manage preferences", href:"page:x:/pages/workspace.js?menu-name=preferences", icon:"x-settings", open:"stack"},
             {label:"Diagnostics console", href:"page:x:/pages/logs.js"},
             {label:"About", href:"page:x:/pages/about.js"}

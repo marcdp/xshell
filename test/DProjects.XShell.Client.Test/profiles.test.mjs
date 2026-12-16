@@ -9,7 +9,7 @@ import {
 import {listProfileDatabases} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-discovery.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import detail from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/profiles-detail.js";
-import selector from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/profile-selector.js";
+import selector from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/profiles-selector.js";
 import preferences from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/profiles.js";
 import {profileColorStyle} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/utils/profiles.js";
 

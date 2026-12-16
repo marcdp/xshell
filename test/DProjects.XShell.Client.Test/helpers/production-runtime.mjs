@@ -3764,7 +3764,7 @@ async function verifyConcurrentProfiles(packages) {
         await bindServices(development);
         await start(production);
         assert.equal(await development.evaluate('testServices.has("logReader")'), false);
-        assert.equal(await development.evaluate('Boolean(document.querySelector("x-profile-selector"))'), false);
+        assert.equal(await development.evaluate('Boolean(document.querySelector("x-profiles-selector"))'), false);
         await development.evaluate(`Promise.all([
             ${resolve("profiles")}.create({id:"development", label:"Development", icon:"x-settings", color:"#003366"}),
             ${resolve("profiles")}.create({id:"production", label:"Production", icon:"x-check", color:"#2563eb"})

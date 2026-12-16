@@ -55,7 +55,7 @@ export default {
                 description: "Load the embedded Profile selector while its parent menu is collapsed.",
                 template: `
                     <x-menuitem label="Profiles" expand-on="click">
-                        <x-menuitem label="Profile selector" href="x:/pages/profile-selector.js" open="embed" outlet="self" loading="eager"></x-menuitem>
+                        <x-menuitem label="Profile selector" href="x:/pages/preferences/profiles-selector.js" open="embed" outlet="self" loading="eager"></x-menuitem>
                     </x-menuitem>
                 `
             }

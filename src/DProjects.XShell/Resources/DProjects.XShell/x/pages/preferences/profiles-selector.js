@@ -1,9 +1,12 @@
-import {profileColorStyle, resolveProfileIcon} from "../utils/profiles.js";
+import {profileColorStyle, resolveProfileIcon} from "../../utils/profiles.js";
 
 // page
 export default {
     contract: {
-        description: "Displays the active profile and allows switching between available profiles."
+        description: "Displays the active profile and allows switching between available profiles.",
+        properties: {
+            readonly: { type: "boolean", default:false, query: true, state:true }
+        }
     },
 
     meta: {
@@ -23,7 +26,6 @@ export default {
             x-attr:icon="profile.displayIcon"
             class="profile-icon"
             x-style="profile.colorStyle"
-            x-attr:disabled="state.busy"
             x-attr:selected="profile.id == state.currentId"
             x-attr:suffix="profile.id == state.currentId ? '✓' : ''"
             x-attr:data-id="profile.id"
@@ -36,7 +38,7 @@ export default {
         currentId: "",
         profiles: [],
         error: "",
-        busy: false
+        readonly:false
     },
 
     controller({state, profiles, events, bus, dialog, loader}) {
@@ -66,9 +68,8 @@ export default {
             async switchProfile({event}) {
                 // Ignore the active profile and repeated requests.
                 const id = event.currentTarget.dataset.id;
-                if (state.busy || !id || id === state.currentId) return;
+                if (!id || id === state.currentId) return;
 
-                state.busy = true;
                 state.error = "";
 
                 try {
@@ -83,8 +84,6 @@ export default {
                 } catch (error) {
                     state.error = error.message;
                 }
-
-                state.busy = false;
             }
         };
     }

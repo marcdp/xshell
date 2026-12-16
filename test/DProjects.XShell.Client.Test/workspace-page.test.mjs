@@ -239,7 +239,7 @@ test("bundled manifests select named Area navigation menus and compose global sh
     assert.ok(embeddedItems.every(item => item.outlet === "self" && !Object.hasOwn(item, "embedded")));
     const [profileSelector] = globalItems.find(item => item.id === "profile").children;
     assert.deepEqual([profileSelector.href, profileSelector.open, profileSelector.outlet],
-        ["/_assets/x/0.9.0.dev/pages/profile-selector.js", "embed", "self"]);
+        ["/_assets/x/0.9.0.dev/pages/preferences/profiles-selector.js", "embed", "self"]);
     const [filesystemShortcut] = config.xshell.services.menus.options.definitions.global.items.find(item => item.label === "Filesystems").children;
     assert.deepEqual([filesystemShortcut.href, filesystemShortcut.open, filesystemShortcut.outlet], ["/_assets/x-filesystem/0.9.0.dev/pages/global/filesystems.js", "embed", "self"]);
     assert.ok(!Object.hasOwn(filesystemShortcut, "embedded"));
