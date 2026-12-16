@@ -286,6 +286,8 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.ok((await sibling.evaluate(databaseNames)).includes(workLegacy));
         assert.match(await sibling.evaluate('fixture.capture(fixture.profiles.remove("work"))'), /active/);
         assert.match(await root.evaluate('fixture.capture(fixture.profiles.remove("work"))'), /another XShell tab/);
+        assert.deepEqual(await root.evaluate("fixture.profiles.listPendingRemovals()"), []);
+        assert.equal(await root.evaluate('fixture.profiles.get("work").then(profile => profile.label)'), "Work");
         await sibling.evaluate(`(async () => {
             await fixture.preferences.set("theme", "work value");
             await fixture.preferences.set("work-only", true);
@@ -411,6 +413,8 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
             lock.name === ${JSON.stringify(workIdentities)} && lock.mode === "exclusive"))`);
         await root.evaluate("releaseIdentityStorage()");
         assert.match(await root.evaluate("removal"), /still pending/);
+        assert.equal(await root.evaluate(`navigator.locks.query().then(({held}) =>
+            ${JSON.stringify([workVault, workIdentities])}.every(name => held.some(lock => lock.name === name && lock.mode === "exclusive")))`), true);
         assert.equal(await root.evaluate('workHandshake("/apps/demo", "work")'), "hello-error");
         assert.deepEqual(await root.evaluate("fixture.profiles.listPendingRemovals()"), ["work"]);
         assert.match(await root.evaluate(`(async () => {
@@ -589,7 +593,7 @@ test("Chromium retries Profile removal when catalog verification fails or finds 
             try {
                 indexedDB.databases = undefined;
                 results.push(await profiles.estimateStorage("retry"), await capture(profiles.remove("retry")),
-                    await profiles.listPendingRemovals(), await names());
+                    await profiles.listPendingRemovals(), await names(), await capture(profiles.create({id:"retry", label:"Unsafe"})));
 
                 let enumerations = 0;
                 indexedDB.databases = async () => {
@@ -613,10 +617,77 @@ test("Chromium retries Profile removal when catalog verification fails or finds 
         assert.deepEqual(result[0], {bytes:null, complete:false});
         assert.match(result[1], /could not enumerate/i);
         assert.deepEqual(result.slice(2, 4), [["retry"], [...shared, "xshell-uninstalled@retry"]]);
-        assert.match(result[4], /could not enumerate/i);
-        assert.deepEqual(result.slice(5, 7), [["retry"], shared]);
-        assert.match(result[7], /cleanup was incomplete/i);
-        assert.deepEqual(result.slice(8), [["retry"], ["unrelated@retry", "xshell-late@retry", "xshell-profiles"], [], shared]);
+        assert.match(result[4], /cannot be reused/);
+        assert.match(result[5], /could not enumerate/i);
+        assert.deepEqual(result.slice(6, 8), [["retry"], shared]);
+        assert.match(result[8], /cleanup was incomplete/i);
+        assert.deepEqual(result.slice(9), [["retry"], ["unrelated@retry", "xshell-late@retry", "xshell-profiles"], [], shared]);
+    });
+});
+
+test("Chromium keeps Profile removal pending while an IndexedDB transaction drains", chromiumOnly, async () => {
+    await withFixture(async ({root, open, tab}) => {
+        await open(root, "?mount=/drain");
+        const writer = await tab("?mount=/drain-other");
+        const name = "/drain:xshell-uninstalled@work";
+        await root.evaluate('fixture.profiles.create({id:"work", label:"Original"})');
+        await writer.evaluate(`(async () => {
+            const name = ${JSON.stringify(name)};
+            await fixture.seedHistoricalLog(name, "original data");
+            window.blocker = await fixture.request(indexedDB.open(name));
+            const db = await fixture.request(indexedDB.open(name));
+            const transaction = db.transaction("logs", "readwrite");
+            const store = transaction.objectStore("logs");
+            const drain = window.drain = {closing:false, release:false, complete:false};
+            db.onversionchange = () => { db.close(); drain.closing = true; };
+            window.drained = new Promise((resolve, reject) => {
+                transaction.oncomplete = () => { drain.complete = true; resolve(); };
+                transaction.onabort = () => reject(transaction.error);
+            });
+            // Chain real requests so the transaction stays active after close() asks it to drain.
+            const keepAlive = () => {
+                store.get(1).onsuccess = () => {
+                    if (!drain.release) keepAlive();
+                    else store.delete(1);
+                };
+            };
+            keepAlive();
+        })()`);
+
+        assert.match(await root.evaluate('fixture.capture(fixture.profiles.remove("work"))'), /still pending/);
+        await writer.evaluate("blocker.close()");
+        assert.deepEqual(await writer.evaluate("drain"), {closing:true, release:false, complete:false});
+        assert.deepEqual(await root.evaluate("fixture.profiles.listPendingRemovals()"), ["work"]);
+        assert.match(await root.evaluate('fixture.capture(fixture.profiles.create({id:"work", label:"Too soon"}))'), /cannot be reused/);
+        assert.match(await root.evaluate('fixture.capture(fixture.profiles.remove("work"))'), /removal is in progress/);
+
+        await writer.evaluate("drain.release = true; drained");
+        await eventually(root, "fixture.profiles.listPendingRemovals().then(ids => !ids.length)");
+        assert.deepEqual((await root.evaluate(databaseNames)).sort(), ["/drain-other:xshell-profiles", "/drain:xshell-profiles"]);
+        await root.evaluate('fixture.profiles.create({id:"work", label:"Replacement"})');
+        assert.deepEqual(await root.evaluate('fixture.profiles.estimateStorage("work")'), {bytes:0, complete:true});
+    });
+});
+
+test("Chromium retries a blocked Profile removal after the removing tab closes", chromiumOnly, async () => {
+    await withFixture(async ({root, open, tab, close}) => {
+        await open(root);
+        const remover = await tab("?remover");
+        await root.evaluate(`(async () => {
+            await fixture.profiles.create({id:"work", label:"Original"});
+            await fixture.seedHistoricalLog("xshell-uninstalled@work", "original data");
+            window.blocker = await fixture.request(indexedDB.open("xshell-uninstalled@work"));
+        })()`);
+        assert.match(await remover.evaluate('fixture.capture(fixture.profiles.remove("work"))'), /still pending/);
+        await close(remover);
+        await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.storageNames.profileLifecycleName("", "work")))');
+        assert.deepEqual(await root.evaluate("fixture.profiles.listPendingRemovals()"), ["work"]);
+        assert.match(await root.evaluate('fixture.capture(fixture.profiles.create({id:"work", label:"Too soon"}))'), /cannot be reused/);
+        await root.evaluate('blocker.close(); fixture.profiles.remove("work")');
+        assert.deepEqual(await root.evaluate("fixture.profiles.listPendingRemovals()"), []);
+        assert.deepEqual(await root.evaluate(databaseNames), ["xshell-profiles"]);
+        await root.evaluate('fixture.profiles.create({id:"work", label:"Replacement"})');
+        assert.deepEqual(await root.evaluate('fixture.profiles.estimateStorage("work")'), {bytes:0, complete:true});
     });
 });
 
@@ -1210,10 +1281,43 @@ test("Chromium reuses a cleaned Profile ID and admits it from a saved tab select
         const restored = await tab(mount + "&session-selection=work");
         assert.equal(await restored.evaluate("fixture.activeAtBootstrap"), "work");
         assert.equal(await restored.evaluate("fixture.profiles.current.label"), "Replacement");
+        assert.deepEqual(await restored.evaluate(`import("/resources/xshell/utils/storage-discovery.js").then(({listProfileDatabases}) =>
+            listProfileDatabases(fixture.config.app.basePath, "work"))`), []);
         assert.equal(await restored.evaluate('fixture.preferences.get("theme", null)'), null);
         assert.equal(await restored.evaluate("fixture.vault.ready()"), "uninitialized");
         assert.equal(await restored.evaluate(`navigator.storage.getDirectory().then(origin => origin.getDirectoryHandle(
             fixture.storageNames.opfsDirectoryName(fixture.config.app.basePath, "work"))).then(() => "inherited", error => error.name)`), "NotFoundError");
+    });
+});
+
+test("Chromium discards a storage estimate that spans removal and reuse of a Profile ID", chromiumOnly, async () => {
+    await withFixture(async ({root, open, tab}) => {
+        await open(root);
+        const remover = await tab("?remover");
+        await root.evaluate(`(async () => {
+            await fixture.profiles.create({id:"work", label:"Original"});
+            await fixture.seedHistoricalLog("xshell-uninstalled@work", "original data");
+            const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+            window.resumeEstimate = resume.resolve;
+            // Hold the estimate after it has already measured the old IndexedDB records.
+            const native = StorageManager.prototype.getDirectory;
+            StorageManager.prototype.getDirectory = async function() {
+                StorageManager.prototype.getDirectory = native;
+                entered.resolve();
+                await resume.promise;
+                return native.call(this);
+            };
+            window.estimate = fixture.profiles.estimateStorage("work").catch(error => error.message);
+            await entered.promise;
+        })()`);
+        try {
+            await remover.evaluate(`(async () => {
+                await fixture.profiles.remove("work");
+                await fixture.profiles.create({id:"work", label:"Replacement"});
+            })()`);
+        } finally { await root.evaluate("resumeEstimate()"); }
+        assert.match(await root.evaluate("estimate"), /profile was removed/i);
+        assert.deepEqual(await root.evaluate('fixture.profiles.estimateStorage("work")'), {bytes:0, complete:true});
     });
 });
 
@@ -1594,23 +1698,26 @@ test("Chromium retries incomplete OPFS removal in Core without the filesystem mo
             try { failed = await capture(profiles.remove("retry")); }
             finally { FileSystemDirectoryHandle.prototype.removeEntry = removeEntry; }
             const stillPending = await profiles.listPendingRemovals();
+            const reuseWhilePending = await capture(profiles.create({id:"retry", label:"Too soon"}));
             const retained = (await directory.getFileHandle("owned.txt")).name;
             await profiles.remove("retry");
             await profiles.create({id:"empty", label:"Empty"});
             await profiles.remove("empty");
-            return {modules:Object.keys(config.modules), unavailable, failed, pending, stillPending, retained,
-                done:await profiles.listPendingRemovals(), names:await Array.fromAsync(origin.keys()),
-                recreate:await profiles.create({id:"retry",label:"Recreate"})};
+            const recreate = await profiles.create({id:"retry", label:"Recreate"});
+            return {modules:Object.keys(config.modules), unavailable, failed, pending, stillPending, reuseWhilePending, retained, recreate,
+                done:await profiles.listPendingRemovals(), names:await Array.fromAsync(origin.keys()), estimate:await profiles.estimateStorage("retry")};
         })()`);
         assert.deepEqual(results.modules, []);
         assert.match(results.unavailable, /OPFS cleanup was incomplete/);
         assert.match(results.failed, /OPFS cleanup was incomplete/);
         assert.deepEqual(results.pending, ["retry"]);
         assert.deepEqual(results.stillPending, ["retry"]);
+        assert.match(results.reuseWhilePending, /cannot be reused/);
         assert.equal(results.retained, "owned.txt");
         assert.deepEqual(results.done, []);
         assert.deepEqual(results.names, []);
         assert.equal(results.recreate.id, "retry");
+        assert.deepEqual(results.estimate, {bytes:0, complete:true});
     });
 });
 

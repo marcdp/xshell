@@ -1222,8 +1222,10 @@ async function exerciseProfileRemoval() {
             id:1, method:"secrets.get", args:["token", {identityId:owner.id}]});
         await write.promise;
 
+        // Keep valid edit input from the handle's realm for both sides of document teardown.
+        const obsoleteEdit = child.JSON.parse('{"description":"obsolete"}');
         const reading = outcome(owner.getInfo());
-        const editing = outcome(manager.update(child.JSON.parse('{"description":"obsolete"}')));
+        const editing = outcome(manager.update(obsoleteEdit));
         const creating = outcome(runtime.service.create(child.JSON.parse('{"name":"obsolete"}')));
         const removing = outcome(runtime.service.remove(owner.id));
         old.frame.remove();
@@ -1255,7 +1257,7 @@ async function exerciseProfileRemoval() {
         await fresh.runtime.getVault().initialize(fresh.child.JSON.parse(JSON.stringify({password})));
         check(await outcome(owner.getInfo()) === "identity-context-invalid", "An old handle accessed the recreated Profile.");
         check(await outcome(owner.secrets.get("token")) === "identity-context-invalid", "Old protected access reached the new worker.");
-        check(await outcome(manager.update({})) === "identity-context-invalid", "An old provider permit survived recreation.");
+        check(await outcome(manager.update(obsoleteEdit)) === "identity-context-invalid", "An old provider permit survived recreation.");
         const retired = await Promise.all([reading, editing, creating, removing]);
         check(retired.every(result => result === "identity-context-invalid" || /abort|connection was lost/i.test(result)),
             "An old pending Identity operation survived removal: " + retired.join(", "));

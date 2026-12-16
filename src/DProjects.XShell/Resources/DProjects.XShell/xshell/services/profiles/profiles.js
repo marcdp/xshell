@@ -109,14 +109,15 @@ export default class Profiles {
         return value && !value.status ? profileDefinition(value) : null;
     }
     async estimateStorage(id, {signal} = {}) {
-        // Check membership around the read so an estimate cannot outlive profile removal.
+        // Check the Profile lifetime around the scan so a reused ID cannot inherit an earlier estimate.
         checkProfileId(id);
         signal?.throwIfAborted();
-        requireUsableProfile(await this.#registry.get(id, {existingOnly:true}));
+        const {incarnation} = requireUsableProfile(await this.#registry.get(id, {existingOnly:true}));
         const databases = await estimateProfileIndexedDBSize(this.#basePath, id, {signal});
         const opfs = await estimateOpfsSize(this.#basePath, id, {signal});
-        requireUsableProfile(await this.#registry.get(id, {existingOnly:true}));
+        const current = requireUsableProfile(await this.#registry.get(id, {existingOnly:true}));
         signal?.throwIfAborted();
+        if (current.incarnation !== incarnation) throw new Error("This profile was removed during storage estimation.");
         const complete = databases.complete && opfs.complete, bytes = (databases.bytes ?? 0) + (opfs.bytes ?? 0);
         return {bytes:complete || bytes > 0 ? bytes : null, complete};
     }

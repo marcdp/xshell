@@ -114,8 +114,9 @@ including successful runtime initialization in the reloaded tab. Metadata can re
 ## Storage scope and compatibility
 
 `xshell/utils/storage-names.js` defines the IndexedDB and OPFS names, tab and last-active keys, and profile lifecycle lock names.
-It uses `normalizeUrlPrefix()` from `xshell/utils/urls.js` without resolving runtime Services. The host publishes the naming module for
-early admission; the runtime uses the packaged copy. Optional module keys remain defined by `xshell/utils/module.js`.
+It uses `normalizeUrlPrefix()` from `xshell/utils/urls.js` without resolving runtime Services. The self-contained framework Bootstrap
+inlines the naming rules needed for early admission. The runtime uses the packaged naming module. Optional module keys remain defined
+by `xshell/utils/module.js`.
 
 Database names follow `[application-path:]xshell-{service}[@{profile-id}]`. The application prefix uses the normalized mount pathname
 without its trailing slash, followed by `:`. A root mount omits this prefix. Default omits the `@profile-id` suffix, as does the
@@ -212,8 +213,8 @@ make the combined result partial or unavailable.
 The scan waits for pending IndexedDB opens, including temporarily blocked opens, until they finish or the scan is canceled.
 It scans all records in batches, yields between short transactions, and closes database
 connections on cancellation or when removal or a schema change asks for them to close. Different batches and databases may reflect
-different moments if records change. Logical bytes omit indexes, engine overhead, and compression and cannot predict disk usage, quota
-consumption, or space recovered by deleting a profile.
+different moments if records change. The service discards a result if the Profile was removed or its ID was reused during the scan.
+Logical bytes omit indexes, engine overhead, and compression and cannot predict disk usage, quota consumption, or space recovered by deleting a profile.
 
 ## Storage diagnostics
 
@@ -276,11 +277,12 @@ Cleanup also removes all committed and pending module selections owned by the pr
 It does not evict shared ZIPs or mappings. A saved selection or an operation that still uses the ID may target a recreated profile.
 
 A blocked IndexedDB deletion cannot be canceled. XShell reports that it is pending and retains both admission barriers while
-the native requests are unresolved. New Vault generations cannot reopen the stores during maintenance.
-Startup checks the durable Profile record under its generation lock before opening the Vault database. Close DevTools or tabs that hold the affected databases open. If cleanup is interrupted or
-partially fails, **Incomplete removals** offers a retry and the Profile stays unavailable. Removal re-enumerates databases under the same locks
-and retires the Profile only after a successful catalog read confirms that no owned databases remain. Completed removals retain only a private
-retirement marker. Creation can replace that marker and reuse the ID once cleanup has finished.
+the native requests are unresolved and the removing document remains alive. New Vault generations cannot reopen the stores during maintenance.
+Startup checks the durable Profile record under its generation lock before opening the Vault database. Close DevTools or tabs that hold the affected
+databases open. If cleanup is interrupted or partially fails, **Incomplete removals** offers a retry and the Profile stays unavailable.
+Closing the removing tab releases its locks. The committed deleting record still blocks admission and ID reuse until another tab finishes cleanup.
+Removal re-enumerates databases under the same locks and retires the Profile only after a successful catalog read confirms that no owned databases
+remain. Completed removals retain only a private retirement marker. Creation can replace that marker and reuse the ID once cleanup has finished.
 Participating documents hold shared admission while their provider can access its files, so exclusive removal cannot race with their
 operations. Cooperative locks do not control arbitrary same-origin code or older runtimes; those clients can access or recreate
 directories directly. Other software that opens a profile-owned database can still block removal. Profiles do not provide separate browser quotas.
