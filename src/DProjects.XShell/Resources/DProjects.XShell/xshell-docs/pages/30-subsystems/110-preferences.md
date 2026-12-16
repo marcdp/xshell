@@ -21,9 +21,12 @@ The `profiles` section opens **Manage profiles**. The Profile choices above the 
 
 The Filesystems section is available when the application includes the `x-filesystem` module.
 
-Under **Preferences → Appearance**, theme mode, accent color, and animations apply immediately. **Restore default accent** selects Blue.
+**Preferences → Appearance** controls theme mode and animations. Both apply immediately. Configure the application accent through
+**Color** in the [Profile editor](170-profiles.md). Changes to the active Profile's color appear live. Clearing the color restores
+the default blue palette.
 **Default** animations use the shared 250ms transition duration. **Reduced** sets that duration to 0ms for UI that uses it.
-The X theme service stores mode in `xshell.theme`, accent in `xshell.theme.accent`, and animations in `xshell.theme.animations` for each profile.
+The X Theme Service stores mode in `xshell.theme` and animations in `xshell.theme.animations` for each profile. The independent
+accent preference and its Theme Service methods were removed. The active Profile's color supplies the accent.
 The main layout uses `xshell.toggled`, `xshell.dockSrc`, `xshell.dockPosition`, and `xshell.dockSize.*` for menu and dock settings.
 These keys store strings. The settings restore asynchronously, and changes made while a read is pending take precedence over the saved value.
 

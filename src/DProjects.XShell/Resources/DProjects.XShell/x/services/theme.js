@@ -1,12 +1,6 @@
+import { isProfileColor } from "../utils/profiles.js";
+
 const MODES = Object.freeze(["system", "light", "dark"]);
-const ACCENT_KEY = "xshell.theme.accent";
-const DEFAULT_ACCENT = "blue";
-const ACCENTS = [
-    {id: "blue", label: "Blue", color: "#2563eb"}, {id: "slate", label: "Slate", color: "#64748b"},
-    {id: "cyan", label: "Cyan", color: "#0891b2"}, {id: "green", label: "Green", color: "#16a34a"},
-    {id: "purple", label: "Purple", color: "#9333ea"}, {id: "orange", label: "Orange", color: "#ea580c"},
-    {id: "red", label: "Red", color: "#dc2626"}, {id: "yellow", label: "Yellow", color: "#eab308"}
-];
 const ANIMATIONS = ["default", "reduced"];
 const ANIMATIONS_KEY = "xshell.theme.animations";
 const DEFAULT_ANIMATIONS = "default";
@@ -28,29 +22,29 @@ export default class Theme {
     #mode = "system";
     #revision = 0;
     #pendingWrite = Promise.resolve();
-    #accent = DEFAULT_ACCENT;
-    #restoringAccent = true;
-    #pendingAccentWrite = Promise.resolve();
     #animations = DEFAULT_ANIMATIONS;
     #restoringAnimations = true;
     #pendingAnimationsWrite = Promise.resolve();
 
     // ctor
-    constructor({ bus, preferences }, options) {
+    constructor({ bus, events, preferences, profiles }, options) {
         // Apply defaults while the independent preferences load.
         this.#bus = bus;
         this.#preferences = preferences;
         this.#applyMode();
-        this.#applyAccent();
         this.#applyAnimations();
         this.#restoreMode();
-        this.#restoreAccent();
         this.#restoreAnimations();
+
+        // Profiles is initialized before module controllers resolve Theme.
+        this.#syncProfileColor(profiles.current?.color);
+        events.on(bus, "profiles:changed", () => {
+            if (this.#syncProfileColor(profiles.current?.color)) this.#emitChange();
+        });
     }
 
     // props
     get mode() { return this.#mode; }
-    get accent() { return this.#accent; }
     get animations() { return this.#animations; }
 
     // methods
@@ -72,27 +66,6 @@ export default class Theme {
         this.setMode(MODES[(index + 1) % MODES.length]);
     }
 
-    getAccents() {
-        // Expose the palette without letting callers modify supported options.
-        return ACCENTS.map(accent => ({ ...accent }));
-    }
-
-    setAccent(accent) {
-        // An explicit choice of Blue also wins over an unfinished restore.
-        if (!ACCENTS.some(option => option.id === accent)) return;
-        const changed = accent !== this.#accent;
-        if (!changed && !this.#restoringAccent) return;
-        this.#restoringAccent = false;
-
-        // Queue accent writes independently so the latest selection is persisted.
-        this.#pendingAccentWrite = this.#pendingAccentWrite.then(() => this.#preferences.set(ACCENT_KEY, accent)).catch(() => {});
-        if (changed) {
-            this.#accent = accent;
-            this.#applyAccent();
-            this.#emitChange();
-        }
-    }
-
     setAnimations(animations) {
         // An explicit choice of Default also wins over an unfinished restore.
         if (!ANIMATIONS.includes(animations)) return;
@@ -100,7 +73,7 @@ export default class Theme {
         if (!changed && !this.#restoringAnimations) return;
         this.#restoringAnimations = false;
 
-        // Serialize animation writes independently of mode and accent.
+        // Serialize animation writes independently of mode.
         this.#pendingAnimationsWrite = this.#pendingAnimationsWrite.then(() => this.#preferences.set(ANIMATIONS_KEY, animations)).catch(() => {});
         if (changed) {
             this.#animations = animations;
@@ -128,22 +101,14 @@ export default class Theme {
         }
     }
 
-    async #restoreAccent() {
-        // Ignore invalid storage and any read superseded by an explicit choice.
-        try {
-            const saved = await this.#preferences.get(ACCENT_KEY, DEFAULT_ACCENT);
-            if (!this.#restoringAccent || saved === this.#accent || !ACCENTS.some(option => option.id === saved)) return;
-            this.#accent = saved;
-            this.#applyAccent();
-            this.#emitChange();
-        } catch { }
-        finally { this.#restoringAccent = false; }
-    }
-
-    #applyAccent() {
-        // Let the existing root declarations supply the default Blue.
-        if (this.#accent === DEFAULT_ACCENT) document.documentElement.removeAttribute("data-accent");
-        else document.documentElement.setAttribute("data-accent", this.#accent);
+    #syncProfileColor(value) {
+        // Update the inline property only when the effective color changes.
+        const color = isProfileColor(value) ? value.toLowerCase() : "";
+        const style = document.documentElement.style;
+        if (style.getPropertyValue("--x-profile-color") === color) return false;
+        if (color) style.setProperty("--x-profile-color", color);
+        else style.removeProperty("--x-profile-color");
+        return true;
     }
 
     async #restoreAnimations() {
@@ -165,6 +130,6 @@ export default class Theme {
     }
 
     #emitChange() {
-        this.#bus.emit("x:theme:changed", { mode: this.#mode, accent: this.#accent, animations: this.#animations });
+        this.#bus.emit("x:theme:changed", { mode: this.#mode, animations: this.#animations });
     }
 }

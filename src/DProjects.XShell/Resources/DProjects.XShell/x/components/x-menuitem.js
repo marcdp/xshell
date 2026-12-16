@@ -114,6 +114,12 @@ export default {
         /* Icon backgrounds and selection apply to both anchors and command buttons. */
         :host x-anchor .icon {background:var(--x-menuitem-icon-background, transparent);}
         :host x-button.selected::part(button) {background:var(--x-menuitem-background-selected);}
+        /* Each entry owns its identity, including entries nested under the active Profile. */
+        :host(.profile-icon) {
+            --x-profile-background: initial;
+            --x-profile-foreground: initial;
+            --x-menuitem-icon-background: initial;
+        }
         :host(.profile-icon) x-anchor .icon,  :host(.profile-icon) x-button::part(icon) {
             display:flex;
             margin-left:0em;
@@ -129,9 +135,14 @@ export default {
             box-sizing: border-box;
             align-items: center;
             transform: translateY(0em);
-            background:var(--x-menuitem-icon-background, var(--x-profile-background, var(--x-color-primary)));
-            __outline:.1em var(--x-menuitem-icon-background, var(--x-profile-background, var(--x-color-primary))) solid;
+            __outline:.1em var(--x-menuitem-icon-background, var(--x-profile-background, var(--x-profile-default-background))) solid;
             color:var(--x-profile-foreground, light-dark(#fff, #000))!important;
+            background:var(--x-menuitem-icon-background, var(--x-profile-background, var(--x-profile-default-background)))!important;
+        }
+        @supports (color: contrast-color(white)) {
+            :host(.profile-icon) x-button::part(icon), :host(.profile-icon) x-anchor .icon {
+                color:var(--x-profile-foreground, contrast-color(var(--x-menuitem-icon-background, var(--x-profile-default-background))))!important;
+            }
         }
         :host(.profile-icon) x-anchor .icon {
             margin-left:.3em;

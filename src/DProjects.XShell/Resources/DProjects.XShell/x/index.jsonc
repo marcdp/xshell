@@ -49,6 +49,7 @@
                             "icon": "x-settings",
                             "items": [
                                 {"source": "profiles", "order": -10},
+                                {"id": "profiles", "label": "Manage profiles", "icon": "x-settings", "href": "/pages/preferences/profiles.js"},
                                 {"label": "-", "order": 0},
                                 {"id": "appearance", "label": "Appearance", "href": "/pages/preferences/appearance.js"},
                                 {"id": "browser-permissions", "label": "Browser permissions", "href": "/pages/preferences/browser-permissions.js"},
@@ -56,7 +57,6 @@
                                 {"id": "identities", "label": "Identities", "href": "/pages/preferences/identities.js"},
                                 {"id": "keyboard", "label": "Keyboard", "href": "/pages/preferences/keyboard-shortcuts.js"},
                                 {"id": "modules", "label": "Modules", "href": "/pages/preferences/modules.js"},
-                                {"id": "profiles", "label": "Profiles", "href": "/pages/preferences/profiles.js"},
                                 {"id": "storage", "label": "Storage", "href": "/pages/preferences/storage.js"},
                                 {"id": "vault", "label": "Vault", "href": "/pages/preferences/vault.js"},
                                 {"label": "-", "order": 50},

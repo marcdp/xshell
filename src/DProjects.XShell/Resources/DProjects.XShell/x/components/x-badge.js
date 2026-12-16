@@ -23,7 +23,7 @@ export default {
             display:inline-block;
             border-radius:1em; 
             background-color:var(--x-color-primary); 
-            color:var(--x-color-white);
+            color:var(--x-color-on-primary);
             padding:.225em .5em .175em .5em; 
             font-size:var(--x-font-size-x-small); 
             line-height:calc(var(--x-font-size-x-small) + .25em);

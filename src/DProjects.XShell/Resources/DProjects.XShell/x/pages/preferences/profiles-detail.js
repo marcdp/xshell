@@ -14,7 +14,10 @@ export default {
                 <x-datafield type="text" label="Label" required x-model="state.label" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield type="textarea" label="Description" x-model="state.description" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield type="picker" label="Icon" placeholder="x-profile" x-model="state.icon" domain="query:x.icons" x-attr:disabled="state.busy"></x-datafield>
-                <x-datafield type="radios" class="palette cno-border cno-padding" label="Color" x-prop:domain="state.colors" x-model="state.color" x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield type="radios" class="palette cno-border cno-padding" label="Color"
+                    description="Identifies the profile and defines the application's primary accent color."
+                    x-prop:domain="state.colors" x-model="state.color" x-attr:disabled="state.busy"></x-datafield>
+                <x-button x-if="state.color" class="anchor" label="Use default blue" x-attr:disabled="state.busy" x-on:click="clearColor"></x-button>
             </x-datafields>            
             <x-details label="Advanced" class="datafield">
                 <x-datafields columns="2">

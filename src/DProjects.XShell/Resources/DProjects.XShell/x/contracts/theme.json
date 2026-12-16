@@ -1,18 +1,12 @@
 {
   "label": "Theme",
-  "description": "Controls the application color scheme, accent color and animations.",
+  "description": "Controls the application color scheme and animations, and applies the active Profile's color.",
   "properties": {
     "mode": {
       "type": "string",
       "readonly": true,
       "enum": [ "system", "light", "dark" ],
       "description": "Active theme mode. System follows the operating system color scheme."
-    },
-    "accent": {
-      "type": "string",
-      "readonly": true,
-      "enum": [ "blue", "slate", "cyan", "green", "purple", "orange", "red", "yellow" ],
-      "description": "Active accent ID. Blue is the default."
     },
     "animations": {
       "type": "string",
@@ -23,17 +17,12 @@
   },
   "events": {
     "x:theme:changed": {
-      "description": "Emitted on the Bus when the theme mode, accent or animations preference changes.",
+      "description": "Emitted on the Bus when the theme mode, animations preference or effective Profile color changes.",
       "detail": {
         "mode": {
           "type": "string",
           "required": true,
           "description": "The active theme mode."
-        },
-        "accent": {
-          "type": "string",
-          "required": true,
-          "description": "The active accent ID."
         },
         "animations": {
           "type": "string",
@@ -72,38 +61,6 @@
     },
     "toggleMode": {
       "description": "Selects the next supported theme mode."
-    },
-    "getAccents": {
-      "description": "Returns the supported accent options.",
-      "returns": {
-        "type": "array",
-        "description": "Accent IDs, display labels and CSS swatch colors.",
-        "schema": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": { "type": "string" },
-              "label": { "type": "string" },
-              "color": { "type": "string" }
-            },
-            "required": [ "id", "label", "color" ],
-            "additionalProperties": false
-          }
-        }
-      }
-    },
-    "setAccent": {
-      "description": "Applies and persists a supported accent. Use blue to restore the default.",
-      "parameters": [
-        {
-          "name": "accent",
-          "type": "string",
-          "required": true,
-          "enum": [ "blue", "slate", "cyan", "green", "purple", "orange", "red", "yellow" ],
-          "description": "Accent ID to apply."
-        }
-      ]
     },
     "setAnimations": {
       "description": "Applies and persists a supported animations preference.",

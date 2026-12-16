@@ -60,7 +60,7 @@ test("the public Profile and metadata inputs validate optional icons and colors"
 });
 
 test("profile color presentation uses a theme fallback and chooses a contrasting foreground", () => {
-    const fallback = {"--x-profile-background":"var(--x-color-primary)", "--x-profile-foreground":"light-dark(#fff, #000)"};
+    const fallback = {"--x-profile-background":"var(--x-profile-default-background)", "--x-profile-foreground":"light-dark(#fff, #000)"};
     for (const color of [undefined, "var(--x-color-primary)", "#abcdef;color:red"]) assert.deepEqual(profileColorStyle(color), fallback);
     assert.deepEqual(profileColorStyle("#ffffff"), {"--x-profile-background":"#ffffff", "--x-profile-foreground":"#000"});
     assert.deepEqual(profileColorStyle("#003366"), {"--x-profile-background":"#003366", "--x-profile-foreground":"#fff"});

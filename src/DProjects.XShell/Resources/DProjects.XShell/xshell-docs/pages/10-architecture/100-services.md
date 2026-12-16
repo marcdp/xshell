@@ -41,17 +41,14 @@ the module inventory.
 [Search](../30-subsystems/140-search.md) is a singleton registered by the `x` UI module. Its contract is discovered from the module inventory,
 and modules can contribute providers through `xshell.services.search.options.providers`. Framework startup is independent of Search.
 
-The X module controller declares `theme` as a constructor dependency, so normal service
-injection resolves it while modules initialize. The service starts with System mode, the Blue accent, and Default animations, then restores each
-preference independently through Preferences. It uses `data-theme`, `data-accent`, and `data-animations` on the document root to apply selections.
-System, Blue, and Default animations use the default CSS declarations and omit their respective attributes. Native CSS `color-scheme` and
-`light-dark()` resolve the visual palette. The service emits `x:theme:changed` with `{ mode, accent, animations }` on the Bus when a selection or
-restoration changes any of these values.
-A newer selection takes precedence over an unfinished restore for the same preference.
+The X module controller resolves `theme` through service injection after XShell initializes Profiles. Theme starts in System mode with
+Default animations, then restores those preferences independently. A newer selection takes precedence over an unfinished restore for
+the same preference. Theme uses `data-theme` and `data-animations` on the document root. System uses the browser's color scheme.
 
-This startup integration does not run until asynchronous configuration, contract, and implementation discovery reaches `XShell.init()`. A saved forced
-mode or accent may take effect after the initial UI render because the preference reads are asynchronous. Preventing an earlier host-document flash would require
-integration before the current asynchronous bootstrap boundary.
+Theme reads the active [Profile](../30-subsystems/170-profiles.md) color on startup and updates `--x-profile-color` when Profile
+metadata changes. CSS uses relative `oklch()` colors to retain the Profile hue while adjusting lightness for each scheme. The original blue palette
+applies when the Profile has no color. Theme emits `x:theme:changed` with `{ mode, animations }` on the Bus when mode, animations, or the effective
+Profile color changes. A saved mode or animation choice can take effect after the initial render while Preferences loads.
 
 The root Services instance owns the registry. The registry starts in the `created` state, when XShell can register preconstructed core and
 runtime services. The first call to `Services.init()` moves it to `initializing`, when configured services are registered. Successful completion

@@ -265,7 +265,7 @@ export default {
             border: 0;
             border-radius: .65em;
             background: var(--x-color-primary);
-            color: white;
+            color: var(--x-color-on-primary);
             font: inherit;
             cursor: pointer;
         }

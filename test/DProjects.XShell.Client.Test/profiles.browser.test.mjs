@@ -110,6 +110,16 @@ const fixture = `<!doctype html><script type="module">
             await profiles.init();
             Object.assign(fixture, {activeAtBootstrap:profiles.current.id, preferences:new Preferences(dependencies),
                 writer:new Writer(dependencies), reader:new Reader(dependencies)});
+            if (params.has("theme")) {
+                const [{default:Theme}, {default:Events}] = await Promise.all([
+                    import("/resources/x/services/theme.js"), import("/resources/xshell/services/events.js")
+                ]);
+                const style = document.head.appendChild(document.createElement("link"));
+                style.rel = "stylesheet";
+                style.href = "/resources/x/styles/index.css";
+                await new Promise((resolve, reject) => { style.onload = resolve; style.onerror = reject; });
+                fixture.theme = new Theme({bus, profiles, preferences:fixture.preferences, events:new Events()});
+            }
             if (params.has("titles")) await (${mountTitlePages})();
         }
     } catch (error) { fixture.startupError = error.message; }
@@ -170,10 +180,10 @@ async function withFixture(run) {
     const server = createServer(async (req, res) => {
         const path = new URL(req.url, "http://localhost").pathname;
         if (path === "/") return res.writeHead(200, {"Content-Type":"text/html", "Cache-Control":"no-store"}).end(fixture);
-        if (!/^\/resources\/[\w./-]+\.(?:js|svg)$/u.test(path)) return res.writeHead(404).end();
+        if (!/^\/resources\/[\w./-]+\.(?:js|svg|css)$/u.test(path)) return res.writeHead(404).end();
         try {
             const content = await readFile(new URL(path.slice(11), resources));
-            const mime = path.endsWith(".svg") ? "image/svg+xml" : "text/javascript";
+            const mime = path.endsWith(".svg") ? "image/svg+xml" : path.endsWith(".css") ? "text/css" : "text/javascript";
             res.writeHead(200, {"Content-Type":mime}).end(content);
         } catch { res.writeHead(404).end(); }
     });
@@ -663,6 +673,44 @@ test("Chromium upgrades Profile records and tracks edits separately from success
     });
 });
 
+test("Chromium applies live Profile colors across tabs and initializes a switched Profile's color", chromiumOnly, async () => {
+    await withFixture(async ({root, open, tab}) => {
+        await open(root, "?theme");
+        const sibling = await tab("?theme&tab=sibling");
+        const color = 'document.documentElement.style.getPropertyValue("--x-profile-color")';
+        const startedAt = await root.evaluate("performance.timeOrigin");
+        assert.equal(await root.evaluate(color), "");
+
+        // The real registry and BroadcastChannel notify both tabs using Default.
+        await root.evaluate('fixture.profiles.update("default", {color:"#DC2626"})');
+        await eventually(root, color + ' === "#dc2626"');
+        await eventually(sibling, color + ' === "#dc2626"');
+
+        // System mode recomputes the custom variants when the browser scheme changes.
+        const systemScheme = value => root.send("Emulation.setEmulatedMedia", {features:[{name:"prefers-color-scheme", value}]});
+        const renderedAccent = 'getComputedStyle(document.documentElement).accentColor';
+        await systemScheme("light");
+        const lightAccent = await root.evaluate(renderedAccent);
+        await systemScheme("dark");
+        await eventually(root, renderedAccent + " !== " + JSON.stringify(lightAccent));
+        assert.equal(await root.evaluate("fixture.theme.mode"), "system");
+        assert.equal(await root.evaluate(color), "#dc2626");
+        await sibling.evaluate('fixture.profiles.create({id:"work", label:"Work", color:"#000080"})');
+        await root.evaluate('fixture.profiles.update("work", {color:"#16a34a"})');
+        assert.equal(await root.evaluate(color), "#dc2626");
+
+        await sibling.evaluate('fixture.profiles.update("default", {color:""})');
+        await eventually(root, color + ' === ""');
+        await eventually(sibling, color + ' === ""');
+        assert.equal(await root.evaluate("performance.timeOrigin"), startedAt);
+
+        await root.evaluate('void fixture.profiles.select("work")');
+        await eventually(root, 'window.fixture?.ready && fixture.activeAtBootstrap === "work"');
+        assert.equal(await root.evaluate(color), "#16a34a");
+        assert.equal(await sibling.evaluate(color), "");
+    });
+});
+
 test("Chromium persists optional profile icons and colors without changing registry version or active storage", chromiumOnly, async () => {
     await withFixture(async ({root, open, tab}) => {
         await open(root);
@@ -912,6 +960,15 @@ test("Chromium edits profile icons and optional colors in Preferences and refres
         assert.equal(await root.evaluate('fixture.profiles.get("work").then(p => Object.hasOwn(p, "icon"))'), false);
         assert.equal(await root.evaluate('fixture.profiles.get("work").then(p => p.color)'), "#003366");
         await eventually(root, 'fixture.row("work")?.icon === "x-profile"');
+
+        // Clear the Profile color through the editor and persist the default identity.
+        await root.evaluate('fixture.mountPage("profiles-detail", "work")');
+        const clearColor = `document.querySelector('#profiles-detail x-button[label="Use default blue"]')`;
+        await eventually(root, clearColor);
+        await root.evaluate(clearColor + '.click()');
+        await eventually(root, '!fixture.colorRadio() && !(' + clearColor + ')');
+        await root.evaluate('fixture.save()');
+        await eventually(root, 'fixture.profiles.get("work").then(profile => !Object.hasOwn(profile, "color"))');
     });
 });
 
@@ -938,9 +995,9 @@ test("Chromium switches profiles through the bottom-left menu and preserves Pref
             await eventually(root, `${description} === "Active profile"`);
         }
         const defaultIcon = 'fixture.profileControl("default")?.querySelector("[part=icon]")';
-        await root.evaluate('fixture.menu.style.setProperty("--x-color-primary", "#006ce0")');
+        await root.evaluate('fixture.menu.style.setProperty("--x-profile-default-background", "#006ce0")');
         await eventually(root, `${defaultIcon}?.icon === "x-profile" && getComputedStyle(${defaultIcon}).backgroundColor === "rgb(0, 108, 224)"`);
-        await root.evaluate('fixture.menu.style.setProperty("--x-color-primary", "#4a9eff")');
+        await root.evaluate('fixture.menu.style.setProperty("--x-color-primary", "#dc2626"); fixture.menu.style.setProperty("--x-profile-default-background", "#4a9eff")');
         assert.equal(await root.evaluate(`getComputedStyle(${defaultIcon}).backgroundColor`), "rgb(74, 158, 255)");
         await eventually(root, 'fixture.profileItem("default", true)?.selected && fixture.profileControl("default", true)?.querySelector(".suffix")?.textContent === "✓"');
         const initialTime = await root.evaluate("performance.timeOrigin");
@@ -970,7 +1027,17 @@ test("Chromium switches profiles through the bottom-left menu and preserves Pref
         }
         const sibling = await tab("?tab=sibling");
         await root.send("Page.bringToFront");
-        await sibling.evaluate('fixture.profiles.update("work", {label:"Work", icon:"x-settings"})');
+        const workIcon = 'fixture.profileControl("work")?.querySelector("[part=icon]")';
+        await sibling.evaluate('fixture.profiles.update("work", {color:"#ffffff"})');
+        await eventually(root, 'getComputedStyle(' + workIcon + ').backgroundColor === "rgb(255, 255, 255)"');
+        assert.equal(await root.evaluate('getComputedStyle(' + workIcon + ').color'), "rgb(0, 0, 0)");
+        const triggerIcon = 'fixture.item("Default").shadowRoot.querySelector("x-anchor .icon")';
+        await sibling.evaluate('fixture.profiles.update("default", {color:"#dc2626"})');
+        await eventually(root, 'getComputedStyle(' + triggerIcon + ').backgroundColor === "rgb(220, 38, 38)"');
+        await sibling.evaluate('fixture.profiles.create({id:"uncolored", label:"Uncolored"})');
+        const uncoloredIcon = 'fixture.profileControl("uncolored")?.querySelector("[part=icon]")';
+        await eventually(root, uncoloredIcon + ' && getComputedStyle(' + uncoloredIcon + ').backgroundColor === "rgb(74, 158, 255)"');
+        await sibling.evaluate('fixture.profiles.update("work", {label:"Work", icon:"x-settings", color:"#003366"})');
         await eventually(root, 'fixture.profileItem("work")?.label === "Work" && fixture.profileItem("work", true)?.icon === "x-settings"');
         await sibling.evaluate('fixture.profiles.create({id:"temporary", label:"Temporary"})');
         await eventually(root, 'fixture.profileItem("temporary") && fixture.profileItem("temporary", true)');

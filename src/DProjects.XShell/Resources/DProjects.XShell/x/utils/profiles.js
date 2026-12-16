@@ -16,10 +16,15 @@ export async function resolveProfileIcon(loader, icon) {
     return "x-profile";
 }
 
+export function isProfileColor(color) {
+    // Match the Profiles registry's six-digit RGB format.
+    return typeof color === "string" && color.length === 7 && /^#[0-9a-f]{6}$/i.test(color);
+}
+
 export function profileColorStyle(color) {
-    // Use the theme for uncustomized profiles; never interpret metadata as CSS.
-    if (typeof color !== "string" || color.length !== 7 || !/^#[0-9a-f]{6}$/i.test(color)) {
-        return {"--x-profile-background":"var(--x-color-primary)", "--x-profile-foreground":"light-dark(#fff, #000)"};
+    // Use the default identity color independently of the active Profile.
+    if (!isProfileColor(color)) {
+        return {"--x-profile-background":"var(--x-profile-default-background)", "--x-profile-foreground":"light-dark(#fff, #000)"};
     }
 
     // Choose the higher-contrast foreground using relative luminance in linear sRGB.

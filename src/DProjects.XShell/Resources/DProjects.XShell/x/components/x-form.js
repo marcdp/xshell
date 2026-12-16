@@ -136,7 +136,7 @@ export default {
         .wizard-header li:first-child:before {display:none;}
         .wizard-header li:last-child:after {display:none;}
         .wizard-header li[visited] span.label {}
-        .wizard-header li[visited] span.icon {background:var(--x-color-primary); color:var(--x-color-white);}
+        .wizard-header li[visited] span.icon {background:var(--x-color-primary); color:var(--x-color-on-primary);}
         .wizard-header li[selected] span.label {font-weight:600; }
 
         .errors {margin-top:1em;padding:1em;color:var(--x-datafield-error-color);border: var(--x-datafield-border); border-color:var(--x-datafield-error-color);border-radius:var(--x-datafield-border-radius);}
