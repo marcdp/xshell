@@ -8,6 +8,7 @@ export const GENERATION_EVENT = "accounts:vault-generation-invalidated";
 export const RESET_EVENT = "accounts:reset-changed";
 export const INTERACTION_TIMEOUT = 65_000;
 export const AUTH_REQUEST_TIMEOUT = 150_000;
+export const PASSWORD_REQUEST_TIMEOUT = 120_000;
 export const RESET_PHASES = ["preparing", "deleting", "blocked", "completed", "failed", "idle"];
 
 const credentialFields = {

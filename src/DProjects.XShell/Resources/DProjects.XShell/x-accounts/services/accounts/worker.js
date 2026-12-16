@@ -151,7 +151,8 @@ class AccountsWorker {
             stop.signal.addEventListener("abort", generation.retireWorker, {once:true});
             generation.signal.addEventListener("abort", () => {
                 stop.abort(generation.signal.reason);
-                vault.lock();
+                // Generation shutdown already drains all admitted operations.
+                vault.revoke();
                 for (const peer of this.#peers) {
                     if (peer.context?.generation !== generation) continue;
                     if (generation.signal.reason.code === "accounts-context-invalid") this.#send(peer, {type:"storage-invalidated"});

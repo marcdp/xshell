@@ -48,10 +48,12 @@ export default {
         :scope {height:100%;}
         :scope > div {display:flex; flex-direction: row; flex:1; height:100%;}
 
-        :scope > div .menu-container {min-width:16; width:18em; background:var(--x-layout-main-drawer-background); padding:1.5em}
+        :scope > div .menu-container {min-width:16; width:18em; background:var(--x-layout-main-drawer-background); padding:1.5em; display:flex; flex-direction: column;}
 
         :scope > div .page-container {display:block; padding:1.5em; flex:1; overflow-y:auto; min-width:50%; scrollbar-width: var(--x-scrollbar-width); scrollbar-gutter: var(--x-scrollbar-gutter); }
         :scope > div .page-container.hide-title > x-page {--x-layout-embed-heading-display:none;}
+
+        x-menuitem.flex {flex: 1; visibility: hidden;}
     `,
 
     template: `

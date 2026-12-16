@@ -49,8 +49,6 @@
                             "icon": "x-settings",
                             "items": [
                                 {"source": "profiles", "order": -10},
-                                {"id": "profiles", "label": "Manage profiles", "icon": "x-settings", "href": "/pages/preferences/profiles.js"},
-                                {"label": "-", "order": 0},
                                 {"id": "appearance", "label": "Appearance", "href": "/pages/preferences/appearance.js"},
                                 {"id": "browser-permissions", "label": "Browser permissions", "href": "/pages/preferences/browser-permissions.js"},
                                 {"id": "i18n", "label": "Internationalization", "href": "/pages/preferences/i18n.js"},
@@ -61,7 +59,9 @@
                                 {"id": "vault", "label": "Vault", "href": "/pages/preferences/vault.js"},
                                 {"label": "-", "order": 50},
                                 {"label": "-", "order": 100},
-                                {"id": "about", "order": 101, "label": "About", "href": "/pages/about.js"}
+                                {"id": "about", "order": 101, "label": "About", "href": "/pages/about.js"},
+                                {"label": "-", "class": "flex", "order": 999},
+                                {"id": "profiles", "label": "Manage profiles", "icon": "x-settings", "href": "/pages/preferences/profiles.js", "order": 999}
                             ]
                         }
                     }

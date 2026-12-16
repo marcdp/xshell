@@ -1,6 +1,6 @@
 import {accountsError, accountsPeerLock, accountsWorkerName, TIMEOUT, VERSION} from "./protocol.js";
-import {hasVaultInteraction, isVaultQuery} from "./vault/commands.js";
-import {AUTH_REQUEST_TIMEOUT} from "./vault/protocol.js";
+import {hasPasswordCryptography, hasVaultInteraction, isVaultQuery} from "./vault/commands.js";
+import {AUTH_REQUEST_TIMEOUT, PASSWORD_REQUEST_TIMEOUT} from "./vault/protocol.js";
 import {documentInteraction} from "./vault/interactions.js";
 
 // class
@@ -33,7 +33,7 @@ export default class AccountsWorkerClient {
             catch (error) { reject(error); return; }
             const timer = setTimeout(() => this.#close(connection,
                 accountsError("accounts-worker-timeout", "The Accounts worker did not answer the request in time.")),
-                hasVaultInteraction(method) ? AUTH_REQUEST_TIMEOUT : TIMEOUT);
+                hasVaultInteraction(method) ? AUTH_REQUEST_TIMEOUT : hasPasswordCryptography(method) ? PASSWORD_REQUEST_TIMEOUT : TIMEOUT);
             connection.pending.set(id, {resolve, reject, timer, method});
         });
     }

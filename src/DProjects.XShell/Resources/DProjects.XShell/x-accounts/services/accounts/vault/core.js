@@ -207,8 +207,21 @@ export default class AccountsVaultCore {
 
     // methods
     lock() {
-        // Invalidate all authenticated work synchronously.
-        this.#lock();
+        // Revoke access immediately, then wait for the already admitted native transactions.
+        this.revoke();
+        return this.#storage.drain();
+    }
+
+    revoke() {
+        // Invalidate current work and abort active transactions before the caller can yield.
+        this.#epoch++;
+        this.#attempt = null;
+        this.#key = null;
+        this.#expiresAt = null;
+        this.#stopExpirationTimer();
+        this.#cancelOwnershipSession();
+        if (this.#metadata) this.#setStatus("locked", true);
+        else this.#notify(STATUS_EVENT);
     }
 
     async ready(signal) {
@@ -295,7 +308,7 @@ export default class AccountsVaultCore {
 
         // Commit is authoritative even when the request owner disconnected too late to abort it.
         this.#metadata = saved;
-        this.#lock();
+        await this.lock();
     }
 
     async setSessionMinutes(minutes, request) {
@@ -405,8 +418,8 @@ export default class AccountsVaultCore {
         try { check(); }
         catch {
             if (this.#status === "uninitialized") this.#setStatus("locked");
-            // The metadata committed before cancellation, even when the new session cannot be installed.
-            return;
+            // The committed metadata remains authoritative, but this request did not establish a session.
+            throw storageError("vault-initialization-interrupted", "Vault initialization committed, but authentication was interrupted. Unlock with the master password.");
         }
         this.#startSession(dek);
     }
@@ -507,18 +520,6 @@ export default class AccountsVaultCore {
         } catch (error) {
             throw error.code ? error : storageError("vault-storage-unavailable");
         }
-    }
-
-    #lock() {
-        // Invalidate current work and abort active writes before the caller can yield.
-        this.#epoch++;
-        this.#cancelOwnershipSession();
-        this.#attempt = null;
-        this.#key = null;
-        this.#expiresAt = null;
-        this.#stopExpirationTimer();
-        if (this.#metadata) this.#setStatus("locked", true);
-        else this.#notify(STATUS_EVENT);
     }
 
     async #addPasskey(options, request) {
@@ -759,7 +760,7 @@ export default class AccountsVaultCore {
     #lockIfExpired() {
         // Enforce the deadline even when the browser has suspended the timer.
         if (this.#expiresAt === null || this.#expiresAt > Date.now()) return false;
-        this.#lock();
+        this.revoke();
         return true;
     }
 
@@ -799,7 +800,7 @@ export default class AccountsVaultCore {
         check();
         if (!metadata) {
             this.#metadata = null;
-            this.#lock();
+            this.revoke();
             this.#setStatus("uninitialized");
             throw new Error("Vault is not initialized.");
         }

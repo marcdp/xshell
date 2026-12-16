@@ -8,6 +8,30 @@ import {chromiumOnly, runInChromium, withChromiumPage} from "./helpers/chromium.
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
 
+function holdMetadataWrite(method, condition) {
+    // Keep a native write active until the test lets the cancellation reach IndexedDB.
+    return `
+        const lifecycle = new BroadcastChannel("accounts-vault-test-lifecycle");
+        const originalWrite = IDBObjectStore.prototype.${method};
+        IDBObjectStore.prototype.${method} = function(value, ...args) {
+            const request = originalWrite.call(this, value, ...args);
+            if (this.name !== "metadata" || !(${condition})) return request;
+            const transaction = this.transaction;
+            const abort = transaction.abort.bind(transaction);
+            let released = false;
+            transaction.abort = () => lifecycle.postMessage("abort-requested");
+            lifecycle.onmessage = ({data}) => { if (data === "release") released = true; };
+            const keepAlive = () => {
+                if (released) abort();
+                else this.get("vault").onsuccess = keepAlive;
+            };
+            keepAlive();
+            lifecycle.postMessage("write-active");
+            return request;
+        };
+    `;
+}
+
 async function serveVaultAssets(request, response) {
     // Serve native modules through independently versioned framework and Accounts assets.
     const path = new URL(request.url, "http://localhost").pathname;
@@ -36,6 +60,50 @@ async function serveVaultAssets(request, response) {
                     this.#send(peer, {type:"closed", error:{code:"accounts-worker-disconnected", message:"Lost reply"}});
                 } else this.#send(peer, {type:"result", id, value});
             `);
+        }
+        if (mountFixture(path, match, "before")) source = holdMetadataWrite("add", 'value.id === "vault"') + source;
+        if (mountFixture(path, match, "drain")) source = holdMetadataWrite("put", "value.sessionMinutes === 23") + source;
+        if (path.startsWith("/accounts-vault-after/") && match[1] === "x-accounts" && match[2] === "services/accounts/vault/storage.js") {
+            // Pause only after the Accounts storage promise confirms the native initialization commit.
+            source = source.replace("return storage.write(names, batch(names, read, write, check, track), signal);", `
+                const written = storage.write(names, batch(names, read, write, check, track), signal);
+                if (!Array.isArray(names) || names.length !== 6 || names[0] !== "metadata") return written;
+                return written.then(async value => {
+                    const lifecycle = new BroadcastChannel("accounts-vault-test-lifecycle");
+                    await new Promise(resolve => {
+                        lifecycle.onmessage = ({data}) => { if (data === "release") resolve(); };
+                        lifecycle.postMessage("write-committed");
+                    });
+                    lifecycle.close();
+                    return value;
+                });
+            `);
+        }
+        if (mountFixture(path, match, "slowpassword") || mountFixture(path, match, "timeouts")) {
+            const delay = path.startsWith("/accounts-vault-slowpassword/") ? 10_300 : 410;
+            source = `
+                const timing = new BroadcastChannel("accounts-vault-test-timing");
+                const derive = SubtleCrypto.prototype.deriveKey;
+                let delay = ${delay};
+                timing.onmessage = ({data}) => {
+                    if (typeof data === "number") { delay = data; timing.postMessage("configured"); }
+                };
+                SubtleCrypto.prototype.deriveKey = async function(algorithm, ...args) {
+                    if (algorithm.name === "PBKDF2") await new Promise(resolve => setTimeout(resolve, delay));
+                    return derive.call(this, algorithm, ...args);
+                };
+            ` + source;
+        }
+        if (path.startsWith("/accounts-vault-timeouts/") && match[1] === "x-accounts") {
+            // Shorten the fixture's deadlines only, keeping the native PBKDF2 work intact.
+            if (match[2] === "services/accounts/protocol.js") source = source.replace("TIMEOUT = 10000", "TIMEOUT = 350");
+            if (match[2] === "services/accounts/vault/protocol.js") {
+                source = source.replace("PASSWORD_REQUEST_TIMEOUT = 120_000", "PASSWORD_REQUEST_TIMEOUT = 2300");
+            }
+            if (match[2] === "services/accounts/worker.js") {
+                source = source.replace("this.#send(peer, {type:\"result\", id, value});",
+                    'if (value?.name !== "lost-normal-reply") this.#send(peer, {type:"result", id, value});');
+            }
         }
         response.writeHead(200, {"Content-Type":"text/javascript"}).end(source);
     } catch { response.writeHead(404).end(); }
@@ -513,4 +581,172 @@ test("Chrome tabs share the Accounts Vault and Profile removal retires it before
         server.close();
         await rm(temp, {recursive:true, force:true, maxRetries:3});
     }
+});
+
+test("Accounts distinguishes Vault initialization cancellation before and after the native commit", {...chromiumOnly, timeout:65000}, async () => {
+    await runInChromium(async () => {
+        const phase = new URLSearchParams(location.search).get("phase");
+        const mount = "/accounts-vault-" + phase;
+        const framework = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
+        const {default: Client} = await import(mount + "/_assets/x-accounts/0.9.0.dev/services/accounts/client.js");
+        const deps = {config:{xshell:{assets:{path:"/_assets/xshell/selected"}}},
+            resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}};
+        const a = new Client(deps), b = new Client(deps);
+        const control = new BroadcastChannel("accounts-vault-test-lifecycle");
+        const intercepted = Promise.withResolvers(), canceled = Promise.withResolvers();
+        control.onmessage = ({data}) => {
+            if (data === "write-active" || data === "write-committed") intercepted.resolve(data);
+            if (data === "abort-requested") canceled.resolve();
+        };
+        const password = "initialized Vault master password";
+        const check = (condition, message) => { if (!condition) throw new Error(message); };
+        try {
+            await a.vault.ready();
+            await b.vault.ready();
+            const attempt = a.vault.initialize({password}).then(() => null, error => error);
+            const state = await intercepted.promise;
+            check(state === (phase === "before" ? "write-active" : "write-committed"), "fixture intercepted the wrong transaction phase");
+            const locking = b.vault.lock();
+            if (phase === "before") await canceled.promise;
+            else await locking;
+            control.postMessage("release");
+            await locking;
+            const error = await attempt;
+            check(error !== null, "interrupted initialization falsely resolved");
+            if (phase === "before") {
+                check(error.code !== "vault-initialization-interrupted" && await b.vault.ready() === "uninitialized",
+                    "precommit cancellation was reported as committed");
+            } else {
+                check(error.code === "vault-initialization-interrupted" && await b.vault.ready() === "locked",
+                    "committed initialization did not report a locked Vault");
+                const retry = await a.vault.initialize({password:"other master password"}).then(() => null, error => error);
+                check(retry?.message.includes("already initialized"), "retry overwrote the committed initialization");
+                await b.vault.unlock({password});
+                check(await a.vault.ready() === "unlocked", "could not authenticate the preserved initialization");
+            }
+        } finally {
+            control.postMessage("release");
+            control.close();
+            a.dispose();
+            b.dispose();
+        }
+    }, ["phase=before", "phase=after"], {realTime:true, handleRequest:serveVaultAssets});
+});
+
+test("Vault lock revokes access immediately and concurrent locks await protected native settlement", {...chromiumOnly, timeout:35000}, async () => {
+    await runInChromium(async () => {
+        const mount = "/accounts-vault-drain";
+        const framework = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
+        const {default: Client} = await import(mount + "/_assets/x-accounts/0.9.0.dev/services/accounts/client.js");
+        const deps = {config:{xshell:{assets:{path:"/_assets/xshell/selected"}}},
+            resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}};
+        const changed = [];
+        const a = new Client({...deps, bus:{emit(event, detail) { changed.push({event, detail}); }}});
+        const locksObserved = Promise.withResolvers();
+        let revoked = 0;
+        const b = new Client({...deps, bus:{emit(event, detail) {
+            if (event === "accounts:vault-status-changed" && detail.status === "locked" && ++revoked === 2) locksObserved.resolve();
+        }}});
+        const control = new BroadcastChannel("accounts-vault-test-lifecycle");
+        const active = Promise.withResolvers(), canceled = Promise.withResolvers();
+        control.onmessage = ({data}) => {
+            if (data === "write-active") active.resolve();
+            if (data === "abort-requested") canceled.resolve();
+        };
+        const check = (condition, message) => { if (!condition) throw new Error(message); };
+        try {
+            const account = await a.create("manual", {name:"still-readable"});
+            await a.getInfo(account.id);
+            await b.vault.ready();
+            await a.vault.initialize({password:"native drain master password"});
+            await b.vault.ready();
+            const session = a.vault.sessionSignal;
+            const mutation = a.vault.setSessionMinutes(23).then(() => null, error => error);
+            await active.promise;
+
+            // Both ports observe revocation even though the transaction deliberately remains active.
+            let acknowledged = 0;
+            const first = b.vault.lock().then(() => acknowledged++);
+            const second = a.vault.lock().then(() => acknowledged++);
+            await canceled.promise;
+            await locksObserved.promise;
+            check(session.aborted && b.vault.status === "locked", "lock did not immediately retire the session");
+            check((await a.getInfo(account.id)).name === "still-readable", "lock blocked unrelated Account metadata");
+            check(acknowledged === 0, "a lock reply preceded transaction settlement");
+
+            control.postMessage("release");
+            await Promise.all([first, second]);
+            check(acknowledged === 2 && await mutation !== null, "lock did not wait for rollback");
+            check(a.vault.sessionMinutes === 60 && !changed.some(({event}) => event === "accounts:vault-settings-changed"),
+                "the revoked settings write committed or emitted an event");
+            await b.vault.lock();
+            check(await b.vault.ready() === "locked", "locking an idle Vault failed");
+        } finally {
+            control.postMessage("release");
+            control.close();
+            a.dispose();
+            b.dispose();
+        }
+    }, [""], {realTime:true, handleRequest:serveVaultAssets});
+});
+
+test("Accounts password initialization can take longer than the ordinary ten-second deadline", {...chromiumOnly, timeout:35000}, async () => {
+    await runInChromium(async () => {
+        const mount = "/accounts-vault-slowpassword";
+        const framework = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
+        const {default: Client} = await import(mount + "/_assets/x-accounts/0.9.0.dev/services/accounts/client.js");
+        const client = new Client({config:{xshell:{assets:{path:"/_assets/xshell/selected"}}},
+            resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}});
+        try {
+            await client.vault.ready();
+            const start = performance.now();
+            await client.vault.initialize({password:"delayed native master password"});
+            if (performance.now() - start <= 10000 || client.vault.status !== "unlocked") {
+                throw new Error("The password operation did not succeed beyond the normal deadline.");
+            }
+        } finally { client.dispose(); }
+    }, [""], {realTime:true, handleRequest:serveVaultAssets});
+});
+
+test("password deadlines are bounded and ordinary Account mutations keep their shorter deadline", {...chromiumOnly, timeout:35000}, async () => {
+    await runInChromium(async () => {
+        const mount = "/accounts-vault-timeouts", framework = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
+        const {default: Client} = await import(mount + "/_assets/x-accounts/0.9.0.dev/services/accounts/client.js");
+        const {indexedDBName} = await import(framework + "utils/storage-names.js");
+        const client = new Client({config:{xshell:{assets:{path:"/_assets/xshell/selected"}}},
+            resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}});
+        const timing = new BroadcastChannel("accounts-vault-test-timing");
+        const password = "bounded initial password", replacement = "bounded replacement password";
+        const writer = "xshell:accounts-writer:" + indexedDBName("accounts", mount);
+        const check = (condition, message) => { if (!condition) throw new Error(message); };
+        const timedOut = error => error?.code === "accounts-mutation-indeterminate" && error.cause?.code === "accounts-worker-timeout";
+        try {
+            // Each deriver call takes longer than the fixture's ordinary deadline.
+            await client.vault.initialize({password});
+            await client.vault.lock();
+            await client.vault.unlock({password});
+            await client.vault.changePassword({currentPassword:password, newPassword:replacement});
+            check(await client.vault.ready() === "locked", "slow password replacement did not globally lock");
+
+            let start = performance.now();
+            const normal = await client.create("manual", {name:"lost-normal-reply"}).catch(error => error);
+            check(timedOut(normal) && performance.now() - start < 1700, "normal mutation used the password deadline");
+            check(await client.getByName("lost-normal-reply"), "normal mutation did not reconcile after timeout");
+            await navigator.locks.request(writer, {signal:AbortSignal.timeout(3000)}, () => {});
+            await client.vault.ready();
+
+            // The shortened password deadline still ends a derivation that cannot finish in time.
+            const configured = new Promise(resolve => {
+                timing.onmessage = ({data}) => { if (data === "configured") resolve(); };
+            });
+            timing.postMessage(3800);
+            await configured;
+            start = performance.now();
+            const passwordError = await client.vault.unlock({password:replacement}).catch(error => error);
+            const duration = performance.now() - start;
+            check(timedOut(passwordError) && duration >= 2050 && duration < 3650, "password deadline was not extended and bounded");
+            await navigator.locks.request(writer, {signal:AbortSignal.timeout(4000)}, () => {});
+            check(await client.vault.ready() === "locked", "canceled unlock established a session later");
+        } finally { timing.close(); client.dispose(); }
+    }, [""], {realTime:true, handleRequest:serveVaultAssets});
 });

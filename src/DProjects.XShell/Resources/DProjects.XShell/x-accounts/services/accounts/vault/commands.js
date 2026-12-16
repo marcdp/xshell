@@ -28,3 +28,8 @@ export function hasVaultInteraction(method) {
     // Reserve the extended request deadline only for WebAuthn operations.
     return method === "vault.unlockWithPasskey" || method === "vault.passkeys.add";
 }
+
+export function hasPasswordCryptography(method) {
+    // These password-only operations can perform several PBKDF2 derivations before replying.
+    return method === "vault.initialize" || method === "vault.unlock" || method === "vault.changePassword";
+}
