@@ -79,9 +79,9 @@ test("Accounts declares its root, nested facades and scoped management methods",
     assert.deepEqual(schema, contractSchema);
     const result = new JsonValidator().validate(accounts, schema);
     assert.equal(result.valid, true, JSON.stringify(result.errors));
-    assertKeys(properties, "vault connections generationSignal");
-    assertKeys(methods, "list get getByName getInfo has listProviders create createWithProvider manage remove reset");
-    for (const name of ["vault", "connections"]) assert.equal(properties[name].ref, name + "Api");
+    assertKeys(properties, "vault generationSignal");
+    assertKeys(methods, "list get getByName getInfo has listProviders listConnectionProviders create createWithProvider manage remove reset");
+    assert.equal(properties.vault.ref, "vaultApi");
     for (const property of Object.values(properties)) assert.equal(property.readonly, true);
 
     // Verify Account names in the lifecycle, handle, metadata and owner declarations.
@@ -98,24 +98,53 @@ test("Accounts declares its root, nested facades and scoped management methods",
     assertKeys(types.managementAccount.schema.properties, "id getInfo secrets keys certificates connections update");
     assertKeys(types.managementAccount.methods, "getInfo update");
     assert.equal(types.managementAccount.methods.update.returns.ref, "accountInfo");
-    for (const name of ["secretInfo", "keyInfo", "certificateInfo", "connectionInfo", "orphanRemoval"]) {
-        assert.ok(types[name].schema.required.includes("accountId"), name);
+    for (const name of ["secretInfo", "keyInfo", "certificateInfo", "connectionInfo"]) {
+        const {schema} = types[name];
+        assert.ok(schema.required.includes("accountId"), name);
+        assert.equal(schema.properties.accountId.readOnly, true, name);
     }
 
-    // Keep the Vault and Connection facades and the Account-scoped resource methods.
+    // Keep the resource methods on the Account facades with Vault administration separate.
     assertKeys(types.secretsApi.methods, "set has get getInfo list remove");
     assertKeys(types.keysApi.methods, "create has getInfo list update remove sign verify");
     assertKeys(types.certificatesApi.methods, "import has getInfo list update remove");
     assertKeys(types.accountConnectionsApi.methods, "create has getInfo list update remove fetch test");
-    assertKeys(types.connectionsApi.methods, "listProviders fetch");
-    assert.equal(types.connectionsApi.methods.fetch.parameters[1].ref, "connectionFetchOptions");
     assert.equal(types.accountConnectionsApi.methods.fetch.parameters[1].ref, "accountConnectionFetchOptions");
     assert.match(types.account.schema.properties.connections.description, /accountConnectionsApi/);
+    assert.match(types.managementAccount.schema.properties.connections.description, /accountConnectionsApi/);
     assertKeys(types.vaultApi.methods, "ready initialize unlock unlockWithPasskey lock changePassword setSessionMinutes reset");
-    assertKeys(types.vaultApi.schema.properties, "status options generationSignal sessionSignal sessionMinutes sessionExpiresAt resetProgress passkeys orphans");
+    assertKeys(types.vaultApi.schema.properties, "status options generationSignal sessionSignal sessionMinutes sessionExpiresAt resetProgress passkeys");
     assert.deepEqual(types.vaultApi.schema.properties.status.enum, ["unknown", "uninitialized", "locked", "unlocked"]);
     assertKeys(types.passkeysApi.methods, "add list update remove");
-    assertKeys(types.orphansApi.methods, "list remove");
+    for (const name of ["connectionsApi", "connectionFetchOptions", "orphansApi", "orphanFilter", "orphanRemoval"]) {
+        assert.equal(Object.hasOwn(types, name), false, name);
+    }
+});
+
+test("Connection discovery exposes shared metadata and Fetch accepts only scoped selection", () => {
+    // Provider discovery exposes descriptive records while Fetch selects through the handle.
+    const accountProvider = methods.listProviders.returns.schema.items;
+    const connectionProvider = methods.listConnectionProviders.returns.schema.items;
+    assertKeys(accountProvider.properties, "id label description icon");
+    assertKeys(connectionProvider.properties, "id label description icon optionsSchema");
+    assert.equal(connectionProvider.additionalProperties, false);
+
+    const schema = types.accountConnectionFetchOptions.schema;
+    const validator = new JsonValidator();
+    assert.equal(validator.validate({}, schema).valid, true);
+    assert.equal(validator.validate({connection:"company-api"}, schema).valid, true);
+    for (const options of [{connection:"work:company-api"}, {connection:""}, {connection:null}, {accountId:"work"}, {ownerScope:"work"}]) {
+        assert.equal(validator.validate(options, schema).valid, false, JSON.stringify(options));
+    }
+});
+
+test("resource ownership binds to the Account generation and cascade removal is atomic", () => {
+    assert.match(accounts.description, /exactly one Account and has an immutable accountId/);
+    assert.match(accounts.description, /Resource names are unique within the owning Account and collection/);
+    assert.match(types.account.description, /immutable Account UUID and admitted Accounts storage generation/);
+    assert.match(types.account.description, /reject stale handles and caller-selected accountId, owner scope/);
+    assert.match(types.managementAccount.description, /worker verifies Account existence, authenticated ownership, management authority, cancellation and supplied revision preconditions/);
+    assert.match(methods.remove.description, /cascade true, atomically delete the Account and all its Secrets, Keys, Certificates and Connections in one transaction/);
 });
 
 test("Accounts distinguishes reset scopes, metadata availability and generation lifetimes", () => {

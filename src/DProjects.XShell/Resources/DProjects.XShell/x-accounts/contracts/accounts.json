@@ -1,7 +1,7 @@
 {
   "$schema": "../../xshell/schemas/contract.schema.json",
   "label": "Accounts",
-  "description": "Proposed Accounts Service, not yet implemented. An Account represents a Profile-scoped local principal with metadata and associated security resources. Account records can exist without an active login session or a verified external identity. The Accounts SharedWorker is the single writer for normal persistent changes, including Account metadata. Its Profile-local database is selected by indexedDBName(\"accounts\", basePath, profileId) and is independent of legacy storage. The primary entity object store is named \"accounts\". Account metadata reads through list, get, getByName, getInfo and has, including handle metadata reads, use readonly IndexedDB without an active worker or unlocked Vault. A missing, never-initialized Accounts database represents an empty Account registry. Readonly access never creates the database. When it is absent, list returns [], has returns false and lookups return undefined. Reads reject an invalidated context or an existing database that is inaccessible, incompatible or damaged. Mutations spanning stores commit atomically when needed to preserve ownership and revision guarantees. Encrypted resource reads and writes require an admitted worker, Vault authentication, and authenticated ownership checks. Descriptive metadata excludes private keys, credentials, and decrypted secrets. Events report committed changes or invalidation and confer no authority.",
+  "description": "Proposed Accounts Service, not yet implemented. An Account represents a Profile-scoped local principal with metadata and associated security resources. Account records can exist without an active login session or a verified external identity. The Accounts SharedWorker is the single writer for normal persistent changes, including Account metadata. Its Profile-local database is selected by indexedDBName(\"accounts\", basePath, profileId) and is independent of legacy storage. The primary entity object store is named \"accounts\". Account metadata reads through list, get, getByName, getInfo and has, including handle metadata reads, use readonly IndexedDB without an active worker or unlocked Vault. A missing, never-initialized Accounts database represents an empty Account registry. Readonly access never creates the database. When it is absent, list returns [], has returns false and lookups return undefined. Reads reject an invalidated context or an existing database that is inaccessible, incompatible or damaged. Mutations spanning stores commit atomically when needed to preserve ownership and revision guarantees. Every Secret, Key, Certificate and Connection belongs to exactly one Account and has an immutable accountId. Resource names are unique within the owning Account and collection. Encrypted resource reads and writes require the owning Account handle, an admitted worker, Vault authentication and authenticated ownership checks. Descriptive metadata excludes private keys, credentials, and decrypted secrets. Events report committed changes or invalidation and confer no authority.",
   "tags": ["accounts", "storage"],
   "types": {
     "accountId": {
@@ -263,7 +263,7 @@
         "additionalProperties": false,
         "required": ["authType", "realm", "authInfo"],
         "properties": {
-          "authType": {"type": "string", "minLength": 1, "description": "A built-in provider ID returned by accounts.connections.listProviders()."},
+          "authType": {"type": "string", "minLength": 1, "description": "A built-in provider ID returned by accounts.listConnectionProviders()."},
           "realm": {
             "type": "string",
             "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://",
@@ -313,7 +313,7 @@
     },
     "accountConnectionFetchOptions": {
       "type": "object",
-      "description": "Native RequestInit subset with interaction policy and a single Connection reference. Omit it or use undefined to route automatically within the handle's Account UUID. Null, empty and malformed references reject. Reusing the Account name cannot retarget the handle.",
+      "description": "Native RequestInit subset with interaction policy and an optional Connection name. Omit connection or use undefined for automatic selection within the bound Account. Null, empty names and malformed names reject.",
       "schema": {
         "type": "object",
         "additionalProperties": false,
@@ -338,8 +338,8 @@
           "interactive": {"type": "boolean", "default": true, "description": "Allow the configured Vault authentication Page."},
           "connection": {
             "type": "string",
-            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*(?::[a-z0-9]+(?:-[a-z0-9]+)*)?$(?![\\s\\S])",
-            "description": "Use account-name or account-name:connection-name, with lowercase slugs. The Account name must match the handle's original Account; an optional Connection name selects it explicitly within that owner."
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])",
+            "description": "Unqualified lowercase slug naming a Connection within the bound Account. Qualified references reject."
           }
         }
       }
@@ -373,7 +373,7 @@
               "authType": {
                 "type": "string",
                 "minLength": 1,
-                "description": "A built-in provider ID returned by accounts.connections.listProviders()."
+                "description": "A built-in provider ID returned by accounts.listConnectionProviders()."
               },
               "realm": {
                 "type": "string",
@@ -421,7 +421,7 @@
             "format": "uuid",
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])",
             "readOnly": true,
-            "description": "Immutable UUID of the handle's Account."
+            "description": "Immutable UUID of the owning Account."
           },
           "id": {
             "type": "string",
@@ -432,7 +432,7 @@
             "type": "string",
             "minLength": 1,
             "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])",
-            "description": "Immutable lowercase slug, unique within the Secret collection and ownership scope."
+            "description": "Immutable lowercase slug, unique within the owning Account's Secret collection."
           },
           "label": {"type": "string", "description": "Custom display label, or an empty string when unset."},
           "description": {"type": "string"},
@@ -478,14 +478,14 @@
             "format": "uuid",
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])",
             "readOnly": true,
-            "description": "Immutable UUID of the handle's Account."
+            "description": "Immutable UUID of the owning Account."
           },
           "id": {"type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
           "name": {
             "type": "string",
             "minLength": 1,
             "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])",
-            "description": "Immutable lowercase slug, unique within the Key collection and ownership scope."
+            "description": "Immutable lowercase slug, unique within the owning Account's Key collection."
           },
           "label": {"type": "string", "description": "Custom display label, or an empty string when unset."},
           "description": {"type": "string"},
@@ -553,14 +553,14 @@
             "format": "uuid",
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])",
             "readOnly": true,
-            "description": "Immutable UUID of the handle's Account."
+            "description": "Immutable UUID of the owning Account."
           },
           "id": {"type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
           "name": {
             "type": "string",
             "minLength": 1,
             "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])",
-            "description": "Immutable lowercase slug, unique within the Certificate collection and ownership scope."
+            "description": "Immutable lowercase slug, unique within the owning Account's Certificate collection."
           },
           "label": {"type": "string", "description": "Custom display label, or an empty string when unset."},
           "description": {"type": "string"},
@@ -610,7 +610,7 @@
         ],
         "properties": {
           "id": {"type": "string", "format": "uuid"},
-          "accountId": {"type": "string", "format": "uuid", "readOnly": true},
+          "accountId": {"type": "string", "format": "uuid", "readOnly": true, "description": "Immutable UUID of the owning Account."},
           "name": {
             "type": "string",
             "minLength": 1,
@@ -619,7 +619,7 @@
           },
           "label": {"type": "string"},
           "description": {"type": "string"},
-          "authType": {"type": "string", "minLength": 1, "description": "A built-in provider ID returned by accounts.connections.listProviders()."},
+          "authType": {"type": "string", "minLength": 1, "description": "A built-in provider ID returned by accounts.listConnectionProviders()."},
           "realm": {
             "type": "string",
             "pattern": "^https?://",
@@ -1052,7 +1052,7 @@
           "returns": {"type": "void"}
         },
         "fetch": {
-          "description": "Route within this handle's bound Account UUID. A qualified reference must name this Account. Explicit selection must match the destination realm and never falls back. A new request may select a replacement Connection of the original Account with the same name; an admitted request cannot switch to it.",
+          "description": "Select a Connection within the handle's bound Account UUID. Automatic selection uses the exact origin and the most specific matching whole path. An explicitly named Connection must match the destination realm. Selection failures reject with connection-not-found, connection-ambiguous or connection-realm-mismatch as applicable. Fetch never falls back to another Connection, another Account or unauthenticated Fetch. A new request may select a replacement Connection with the same name in the bound Account. An admitted request keeps its original Connection UUID and credential snapshot.",
           "parameters": [
             {
               "name": "input",
@@ -1076,7 +1076,7 @@
     },
     "account": {
       "type": "object",
-      "description": "Frozen handle bound to the immutable UUID and Accounts storage generation. getInfo reads a defensive metadata snapshot. Ordinary handles expose only the consumption methods of each resource facade. Mutations marked for Provider management require a short-lived management handle. Protected calls reject stale handles and caller-selected ownership overrides.",
+      "description": "Frozen handle whose resource operations bind to its immutable Account UUID and admitted Accounts storage generation. getInfo reads a defensive metadata snapshot. Ordinary handles expose permitted resource consumption. Mutations require an authorized, short-lived Account Provider management handle. Resource methods reject stale handles and caller-selected accountId, owner scope or other ownership overrides.",
       "schema": {
         "type": "object",
         "additionalProperties": false,
@@ -1243,163 +1243,6 @@
         }
       }
     },
-    "orphanFilter": {
-      "type": "object",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {"collection": {"type": "string", "enum": ["secrets", "keys", "certificates", "connections"]}}
-      }
-    },
-    "orphanRemoval": {
-      "type": "object",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["collection", "id", "accountId", "expectedRevision"],
-        "properties": {
-          "collection": {"type": "string", "enum": ["secrets", "keys", "certificates", "connections"]},
-          "id": {"type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])"},
-          "accountId": {"type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])"},
-          "expectedRevision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
-        }
-      }
-    },
-    "orphansApi": {
-      "type": "object",
-      "description": "Verified orphan administration. Requires an unlocked Vault; never starts authentication automatically.",
-      "methods": {
-        "list": {
-          "description": "Scan the selected primary stores and list detached metadata for authenticated resources whose original owners are absent. An unavailable registry or damaged ownership rejects classification.",
-          "parameters": [{"name": "filter", "ref": "orphanFilter", "required": false}],
-          "returns": {
-            "type": "array",
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["collection", "id", "accountId", "name", "label", "description", "createdAt", "modifiedAt", "lastUsedAt", "revision"],
-                "properties": {
-                  "collection": {"type": "string", "enum": ["secrets", "keys", "certificates", "connections"]},
-                  "id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])"
-                  },
-                  "accountId": {
-                    "type": "string",
-                    "format": "uuid",
-                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\\s\\S])"
-                  },
-                  "name": {"type": "string", "description": "Immutable lowercase slug."},
-                  "label": {"type": "string"},
-                  "description": {"type": "string"},
-                  "createdAt": {"type": "string", "format": "date-time"},
-                  "modifiedAt": {"type": "string", "format": "date-time"},
-                  "lastUsedAt": {"type": ["string", "null"], "format": "date-time"},
-                  "lastTestedAt": {
-                    "type": ["string", "null"],
-                    "format": "date-time",
-                    "readOnly": true,
-                    "description": "UTC completion time of the last eligible saved test, or null if untested."
-                  },
-                  "lastTestSucceeded": {
-                    "type": ["boolean", "null"],
-                    "readOnly": true,
-                    "description": "Whether that test returned HTTP 2xx, or null if untested."
-                  },
-                  "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}
-                },
-                "if": {"properties": {"collection": {"const": "connections"}}},
-                "then": {"required": ["lastTestedAt", "lastTestSucceeded"]}
-              }
-            }
-          }
-        },
-        "remove": {
-          "description": "Delete one verified orphan by exact collection, resource UUID, absent original owner UUID, and observed revision. Rejects a missing record, an ineligible owner, or a stale revision. No bulk deletion.",
-          "parameters": [{"name": "options", "ref": "orphanRemoval", "required": true}],
-          "returns": {"type": "void"}
-        }
-      }
-    },
-    "connectionFetchOptions": {
-      "type": "object",
-      "description": "Native RequestInit subset with Vault's interactive option and a single Connection reference. Omitted or undefined references preserve global automatic routing. Null, empty and malformed references reject. The worker enforces its own credential, redirect, cache and referrer policies.",
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "method": {"type": "string"},
-          "headers": {"description": "Native Headers or a name/value object or sequence."},
-          "body": {
-            "description": "String, URLSearchParams, ArrayBuffer or view, Blob, File, FormData, or transferable ReadableStream. Null or undefined inherits a Request input's body."
-          },
-          "signal": {
-            "description": "Native AbortSignal for request and response cancellation. Undefined inherits a Request input's signal; null opts out of that signal."
-          },
-          "mode": {"enum": ["cors", "same-origin"]},
-          "credentials": {"type": "string", "description": "Overridden to omit."},
-          "redirect": {"type": "string", "description": "Overridden to error."},
-          "cache": {"type": "string", "description": "Overridden to no-store."},
-          "referrer": {"type": "string", "description": "Overridden to the empty string."},
-          "referrerPolicy": {"type": "string", "description": "Overridden to no-referrer."},
-          "integrity": {"type": "string"},
-          "keepalive": {"const": false},
-          "duplex": {"const": "half"},
-          "interactive": {"type": "boolean", "default": true},
-          "connection": {
-            "type": "string",
-            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*(?::[a-z0-9]+(?:-[a-z0-9]+)*)?$(?![\\s\\S])",
-            "description": "Use account-name for automatic routing within that Account, or account-name:connection-name to select exactly one Connection within its realm. Both lowercase slugs are names, even if UUID-shaped."
-          }
-        }
-      }
-    },
-    "connectionsApi": {
-      "type": "object",
-      "description": "Application-wide authenticated Fetch and Connection authentication provider discovery.",
-      "methods": {
-        "listProviders": {
-          "description": "Returns cloned declarative metadata for built-in providers; available while locked and never returns implementations or credentials.",
-          "returns": {
-            "type": "array",
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["id", "label", "description", "optionsSchema"],
-                "properties": {
-                  "id": {"type": "string", "minLength": 1, "description": "A built-in provider ID returned by connections.listProviders()."},
-                  "label": {"type": "string"},
-                  "description": {"type": "string"},
-                  "icon": {"type": "string", "description": "Icon identifier for the provider."},
-                  "optionsSchema": {"type": "object", "description": "Declarative JSON Schema describing the complete confidential configuration."}
-                }
-              }
-            }
-          }
-        },
-        "fetch": {
-          "description": "Routes by exact origin and the most specific whole path unless a Connection is explicitly named. Explicit selection requires the named owner and matching realm and never falls back. A new request resolves current names; an admitted request retains the original UUIDs and credential snapshot. Errors include account-not-found, connection-not-found, connection-ambiguous and connection-realm-mismatch. May prompt for Vault authentication. For example, work:company-api selects the company-api Connection owned by work. Failed routing never falls back to ordinary Fetch.",
-          "parameters": [
-            {
-              "name": "input",
-              "type": "any",
-              "required": true,
-              "description": "Absolute HTTP or HTTPS string, native URL or native Request. The destination must match a realm supported by its provider."
-            },
-            {"name": "init", "ref": "connectionFetchOptions"}
-          ],
-          "returns": {
-            "type": "any",
-            "description": "Promise of a native Response, including HTTP error responses and a streamed body when present. Vault reconstructs the Response; url, type and redirected are read-only own values and are not preserved by clone(). Headers may be mutable, unlike a network Fetch response."
-          }
-        }
-      }
-    },
     "passkeysApi": {
       "type": "object",
       "description": "Local passkey registration management operations.",
@@ -1458,7 +1301,7 @@
     },
     "managementAccount": {
       "type": "object",
-      "description": "Short-lived handle supplied to the registered Account Provider during manage. Its frozen resource facades additionally expose the mutations marked for management. Authority is restricted to this Account UUID, provider and admitted workflow. Operations check cancellation, authenticated ownership and supplied revision preconditions before committing.",
+      "description": "Short-lived handle supplied to the registered Account Provider during manage. Its frozen resource facades additionally expose the mutations marked for management. Authority is restricted to this Account UUID, provider and admitted workflow. Before committing mutations, the worker verifies Account existence, authenticated ownership, management authority, cancellation and supplied revision preconditions.",
       "schema": {
         "type": "object",
         "additionalProperties": false,
@@ -1498,7 +1341,6 @@
           "sessionMinutes",
           "sessionExpiresAt",
           "resetProgress",
-          "orphans",
           "passkeys"
         ],
         "properties": {
@@ -1542,7 +1384,6 @@
             "readOnly": true,
             "description": "Observed Vault-only reset progress. See resetProgress."
           },
-          "orphans": {"type": "object", "readOnly": true, "description": "Verified orphan management. See orphansApi."},
           "passkeys": {"type": "object", "readOnly": true, "description": "Passkey registration management. See passkeysApi."}
         }
       },
@@ -1590,7 +1431,6 @@
   },
   "properties": {
     "vault": {"ref": "vaultApi", "readonly": true, "description": "Vault authentication, settings and maintenance."},
-    "connections": {"ref": "connectionsApi", "readonly": true, "description": "Global authenticated Fetch and provider discovery."},
     "generationSignal": {
       "type": "any",
       "readonly": true,
@@ -1609,6 +1449,27 @@
             "additionalProperties": false,
             "required": ["id", "label"],
             "properties": {"id": {"type": "string"}, "label": {"type": "string"}, "description": {"type": "string"}, "icon": {"type": "string"}}
+          }
+        }
+      }
+    },
+    "listConnectionProviders": {
+      "description": "Discover the built-in Connection Providers configured for the application. Returns detached descriptive metadata with credentials and implementation objects excluded. Discovery remains available while the Vault is locked.",
+      "returns": {
+        "type": "array",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label", "description", "optionsSchema"],
+            "properties": {
+              "id": {"type": "string", "minLength": 1, "description": "A built-in provider ID returned by accounts.listConnectionProviders()."},
+              "label": {"type": "string"},
+              "description": {"type": "string"},
+              "icon": {"type": "string", "description": "Icon identifier for the provider."},
+              "optionsSchema": {"type": "object", "description": "Declarative JSON Schema describing the complete confidential configuration."}
+            }
           }
         }
       }
@@ -1775,7 +1636,7 @@
       }
     },
     "accounts:resources-changed": {
-      "description": "Forwarded to every connected tab after a Secret, Passkey, Key, Certificate, or Connection is successfully saved or removed, including a committed orphan removal, or after a saved Connection test updates its metadata.",
+      "description": "Forwarded to every connected tab after a Secret, Passkey, Key, Certificate or Connection save or removal commits, or after a saved Connection test updates its metadata.",
       "detail": {
         "kind": {"type": "string", "required": true, "schema": {"enum": ["secret", "passkey", "key", "certificate", "connection"]}},
         "action": {"type": "string", "required": true, "schema": {"enum": ["saved", "removed", "tested"]}}
