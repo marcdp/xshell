@@ -1636,10 +1636,11 @@
       }
     },
     "accounts:resources-changed": {
-      "description": "Forwarded to every connected tab after a Secret, Passkey, Key, Certificate or Connection save or removal commits, or after a saved Connection test updates its metadata.",
+      "description": "Forwarded to every connected tab after a Secret, Passkey, Key, Certificate or Connection save or removal commits, or after a saved Connection test updates its metadata. For kind secret, key, certificate or connection, accountId is required and identifies the owning Account. For kind passkey, omit accountId because Passkeys belong to the Vault. The payload contains only non-confidential metadata.",
       "detail": {
         "kind": {"type": "string", "required": true, "schema": {"enum": ["secret", "passkey", "key", "certificate", "connection"]}},
-        "action": {"type": "string", "required": true, "schema": {"enum": ["saved", "removed", "tested"]}}
+        "action": {"type": "string", "required": true, "schema": {"enum": ["saved", "removed", "tested"]}},
+        "accountId": {"ref": "accountId", "required": false}
       }
     },
     "accounts:vault-status-changed": {

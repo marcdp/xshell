@@ -147,6 +147,17 @@ test("resource ownership binds to the Account generation and cascade removal is 
     assert.match(methods.remove.description, /cascade true, atomically delete the Account and all its Secrets, Keys, Certificates and Connections in one transaction/);
 });
 
+test("resource change events identify the owning Account except for Vault passkeys", () => {
+    // The event schema supports unconditional required flags. The description specifies when the Account ID is present.
+    const {description, detail} = events["accounts:resources-changed"];
+    assertKeys(detail, "kind action accountId");
+    assert.deepEqual(detail.kind, {type:"string", required:true, schema:{enum:["secret", "passkey", "key", "certificate", "connection"]}});
+    assert.deepEqual(detail.action, {type:"string", required:true, schema:{enum:["saved", "removed", "tested"]}});
+    assert.deepEqual(detail.accountId, {ref:"accountId", required:false});
+    assert.match(description, /kind secret, key, certificate or connection, accountId is required and identifies the owning Account/);
+    assert.match(description, /kind passkey, omit accountId because Passkeys belong to the Vault/);
+});
+
 test("Accounts distinguishes reset scopes, metadata availability and generation lifetimes", () => {
     // Both destructive operations require the same explicit confirmation and have different storage effects.
     for (const reset of [methods.reset, types.vaultApi.methods.reset]) {
