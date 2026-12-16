@@ -1,5 +1,5 @@
 import { bindMenuPresenter, getMenuShortcutHints } from "../utils/menu.js";
-import { profileColorStyle, resolveProfileIcon, switchProfile } from "../utils/profiles.js";
+import { resolveProfileIcon, switchProfile } from "../utils/profiles.js";
 // component
 export default {
     contract: {
@@ -59,14 +59,12 @@ export default {
                 x-attr:target="menuitem.target"
                 x-attr:command="menuitem.command"
                 x-attr:suffix="menuitem.suffix"
-                x-style:--x-menuitem-icon-background="menuitem.iconBackground"
                 x-attr:shortcut="state.shortcutHints[indexAbsolute]"
                 x-attr:disabled="menuitem.disabled"
                 x-attr:icon="indent == 0 && menuitem.id == 'profile' && state.profileLabel ? state.profileIcon : menuitem.icon"
                 x-attr:expand-on="indent == 0 ? 'click' : 'hover'"
                 x-attr:selected="menuitem.selected ?? (indent==0 && menuitem.href == state.selected)"
-                x-attr:class="(indent==0 ? 'collapsible ' : '') + menuitem.class + (indent == 0 && menuitem.id == 'profile' && state.profileLabel ? ' profile-icon' : '')"
-                x-style="indent == 0 && menuitem.id == 'profile' ? state.profileStyle : state.emptyStyle"
+                x-attr:class="(indent==0 ? 'collapsible ' : '') + menuitem.class"
                 x-attr:tooltip="indent == 0 && menuitem.id == 'profile' && state.profileLabel ? 'Active profile: ' + state.profileLabel : menuitem.tooltip"
                 x-attr:open="menuitem.open"
                 x-attr:outlet="menuitem.outlet"
@@ -84,8 +82,6 @@ export default {
         menu: null,
         profileLabel: "",
         profileIcon: "x-profile",
-        profileStyle: {},
-        emptyStyle: {},
         shortcutHints: [],
         tasksRunning:    0,
         tasksFinished:   0,
@@ -136,7 +132,6 @@ export default {
                 const generation = ++profileRefresh;
                 const profile = services.resolve("profiles").current;
                 state.profileLabel = profile.label;
-                state.profileStyle = profileColorStyle(profile.color);
                 const icon = await resolveProfileIcon(loader, profile.icon);
                 if (generation === profileRefresh) state.profileIcon = icon;
             },

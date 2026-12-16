@@ -162,7 +162,7 @@ snapshots. An invalid projection throws and preserves the previous snapshots. On
 read-only item snapshots and emits `xshell:menus:change`. Global menu objects retain their identity. A removed root or child source override exposes
 the original static entry again.
 
-Visible items can declare `selected`, `suffix`, and an `iconBackground` color in hexadecimal RGB. An omitted `selected` allows
+Visible items can declare `selected` and `suffix`. An omitted `selected` allows
 presenters to derive selection from Navigation where applicable.
 
 ## Routes

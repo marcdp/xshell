@@ -67,7 +67,6 @@ export default {
                     x-attr:target="menuitem.target"
                     x-attr:command="menuitem.command"
                     x-attr:suffix="menuitem.suffix"
-                    x-style:--x-menuitem-icon-background="menuitem.iconBackground"
                     x-attr:shortcut="state.shortcutHints[indexAbsolute]"
                     x-attr:disabled="menuitem.disabled"
                     x-attr:icon="menuitem.icon"                     

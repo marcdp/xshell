@@ -19,7 +19,6 @@
     --x-transition-duration:250ms;
     
     /* x-colors */
-    --x-profile-default-background:light-dark(#006CE0, #4A9EFF);
     --x-color-on-primary:light-dark(#fff, #000);
 
     /* Preserve the Profile hue and set perceptual lightness for each color scheme. */
@@ -29,7 +28,7 @@
     --x-profile-primary-light:oklch(from var(--x-profile-primary) calc(l + .008) c h);
     --x-profile-primary-x-light:oklch(from var(--x-profile-primary) calc(l + .016) c h);
 
-    --x-color-primary:var(--x-profile-primary, var(--x-profile-default-background));
+    --x-color-primary:var(--x-profile-primary, light-dark(#006CE0, #4A9EFF));
     --x-color-primary-dark:var(--x-profile-primary-dark, light-dark(#005CD0, #2F8EF5));
     --x-color-primary-x-dark:var(--x-profile-primary-x-dark, light-dark(#003CE0, #1476D4));
     --x-color-primary-light:var(--x-profile-primary-light, light-dark(#0473CE, #6FAEFF));

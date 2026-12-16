@@ -57,7 +57,6 @@ export default {
                 x-attr:open="menuitem.open"
                 x-attr:outlet="menuitem.outlet"
                 x-attr:loading="menuitem.loading || 'lazy'"
-                x-style:--x-menuitem-icon-background="menuitem.iconBackground"
                 >                
             </x-menuitem>
         </nav>        

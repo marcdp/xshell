@@ -13,7 +13,7 @@ import CoreUi from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/modu
 import Menus from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/menus.js";
 import Events from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/events.js";
 import preferences from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/profiles.js";
-import {profileColorStyle, switchProfile} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/utils/profiles.js";
+import {isProfileColor, switchProfile} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/utils/profiles.js";
 
 test("profile slugs and the Service contract accept the same exact identities", async () => {
     const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
@@ -59,12 +59,11 @@ test("the public Profile and metadata inputs validate optional icons and colors"
     }
 });
 
-test("profile color presentation uses a theme fallback and chooses a contrasting foreground", () => {
-    const fallback = {"--x-profile-background":"var(--x-profile-default-background)", "--x-profile-foreground":"light-dark(#fff, #000)"};
-    for (const color of [undefined, "var(--x-color-primary)", "#abcdef;color:red"]) assert.deepEqual(profileColorStyle(color), fallback);
-    assert.deepEqual(profileColorStyle("#ffffff"), {"--x-profile-background":"#ffffff", "--x-profile-foreground":"#000"});
-    assert.deepEqual(profileColorStyle("#003366"), {"--x-profile-background":"#003366", "--x-profile-foreground":"#fff"});
-    assert.equal(profileColorStyle("#777777")["--x-profile-foreground"], "#000");
+test("profile presentation accepts only six-digit RGB colors", () => {
+    for (const color of [undefined, "var(--x-color-primary)", "#abcdef;color:red", "#123456\n", "#abc"]) {
+        assert.equal(isProfileColor(color), false);
+    }
+    for (const color of ["#ffffff", "#003366", "#ABCDEF"]) assert.equal(isProfileColor(color), true);
 });
 
 function profilesPage() {
@@ -120,7 +119,6 @@ test("the shared profile inventory preserves identity and survives a failed refr
     assert.deepEqual(snapshot.map(({ id, label, icon, suffix }) => [id, label, icon, suffix]),
         [["profile-default", "Same", "x-profile", "✓"], ["profile-work", "Same", "x-settings", ""], ["profile-other", "Other", "x-profile", ""]]);
     assert.deepEqual(snapshot.map(item => item.selected), [true, false, false]);
-    assert.equal(snapshot[1].iconBackground, "#003366");
 
     profiles.list = async () => { throw new Error("read failed"); };
     await ui.refreshProfiles();

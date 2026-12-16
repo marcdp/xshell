@@ -943,7 +943,6 @@ test("Chromium edits profile icons and optional colors in Preferences and refres
         await root.evaluate("fixture.save()");
         await eventually(root, '!document.querySelector("#profiles-detail") && fixture.row("work")?.icon === "x-check"');
         assert.equal(await root.evaluate('fixture.profiles.get("work").then(p => p.color)'), "#2563eb");
-        assert.equal(await root.evaluate('getComputedStyle(fixture.row("work").shadowRoot.querySelector("[part=icon]")).backgroundColor'), "rgb(37, 99, 235)");
         await sibling.evaluate('fixture.profiles.update("work", {icon:"x-settings"})');
         await eventually(root, 'fixture.row("work")?.icon === "x-settings"');
         await sibling.evaluate('fixture.profiles.update("work", {icon:"x-nonexistent-profile-icon", color:"#003366"})');
@@ -994,11 +993,6 @@ test("Chromium switches profiles through the bottom-left menu and preserves Pref
             const description = `fixture.profileControl("default", ${inPreferences})?.querySelector(".label + .message")?.textContent`;
             await eventually(root, `${description} === "Active profile"`);
         }
-        const defaultIcon = 'fixture.profileControl("default")?.querySelector("[part=icon]")';
-        await root.evaluate('fixture.menu.style.setProperty("--x-profile-default-background", "#006ce0")');
-        await eventually(root, `${defaultIcon}?.icon === "x-profile" && getComputedStyle(${defaultIcon}).backgroundColor === "rgb(0, 108, 224)"`);
-        await root.evaluate('fixture.menu.style.setProperty("--x-color-primary", "#dc2626"); fixture.menu.style.setProperty("--x-profile-default-background", "#4a9eff")');
-        assert.equal(await root.evaluate(`getComputedStyle(${defaultIcon}).backgroundColor`), "rgb(74, 158, 255)");
         await eventually(root, 'fixture.profileItem("default", true)?.selected && fixture.profileControl("default", true)?.querySelector(".suffix")?.textContent === "✓"');
         const initialTime = await root.evaluate("performance.timeOrigin");
         await root.evaluate('fixture.profileControl("default", true).querySelector("button").click()');
@@ -1022,22 +1016,12 @@ test("Chromium switches profiles through the bottom-left menu and preserves Pref
         await root.evaluate('fixture.profiles.create({id:"work", label:"Default", icon:"x-unavailable", color:"#003366"})');
         await eventually(root, 'fixture.profileItem("work")?.icon === "x-profile" && fixture.profileItem("work", true)?.label === "Default"');
         for (const inPreferences of [false, true]) {
-            assert.equal(await root.evaluate(`getComputedStyle(fixture.profileControl("work", ${inPreferences}).querySelector("[part=icon]")).backgroundColor`),
-                "rgb(0, 51, 102)");
+            const icon = `fixture.profileControl("work", ${inPreferences})?.querySelector("[part=icon]")`;
+            await eventually(root, `${icon}?.icon === "x-profile" && getComputedStyle(${icon}).backgroundColor === "rgba(0, 0, 0, 0)"`);
         }
         const sibling = await tab("?tab=sibling");
         await root.send("Page.bringToFront");
-        const workIcon = 'fixture.profileControl("work")?.querySelector("[part=icon]")';
-        await sibling.evaluate('fixture.profiles.update("work", {color:"#ffffff"})');
-        await eventually(root, 'getComputedStyle(' + workIcon + ').backgroundColor === "rgb(255, 255, 255)"');
-        assert.equal(await root.evaluate('getComputedStyle(' + workIcon + ').color'), "rgb(0, 0, 0)");
-        const triggerIcon = 'fixture.item("Default").shadowRoot.querySelector("x-anchor .icon")';
-        await sibling.evaluate('fixture.profiles.update("default", {color:"#dc2626"})');
-        await eventually(root, 'getComputedStyle(' + triggerIcon + ').backgroundColor === "rgb(220, 38, 38)"');
-        await sibling.evaluate('fixture.profiles.create({id:"uncolored", label:"Uncolored"})');
-        const uncoloredIcon = 'fixture.profileControl("uncolored")?.querySelector("[part=icon]")';
-        await eventually(root, uncoloredIcon + ' && getComputedStyle(' + uncoloredIcon + ').backgroundColor === "rgb(74, 158, 255)"');
-        await sibling.evaluate('fixture.profiles.update("work", {label:"Work", icon:"x-settings", color:"#003366"})');
+        await sibling.evaluate('fixture.profiles.update("work", {label:"Work", icon:"x-settings"})');
         await eventually(root, 'fixture.profileItem("work")?.label === "Work" && fixture.profileItem("work", true)?.icon === "x-settings"');
         await sibling.evaluate('fixture.profiles.create({id:"temporary", label:"Temporary"})');
         await eventually(root, 'fixture.profileItem("temporary") && fixture.profileItem("temporary", true)');
@@ -1072,7 +1056,6 @@ test("Chromium switches profiles through the bottom-left menu and preserves Pref
         assert.equal(await root.evaluate('fixture.item("Work").icon'), "x-settings");
         assert.equal(await sibling.evaluate("performance.timeOrigin"), siblingTime);
         assert.equal(await sibling.evaluate("fixture.activeAtBootstrap"), "default");
-        assert.equal(await root.evaluate('fixture.item("Work").style.getPropertyValue("--x-profile-background")'), "#003366");
     });
 });
 

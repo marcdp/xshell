@@ -70,18 +70,6 @@ export default {
         .primary .label {cursor:pointer; white-space: nowrap;}
         .primary .description {min-width: 0;overflow: hidden;text-overflow: ellipsis;white-space: nowrap; color: var(--x-color-text-x-gray);}
         .primary .description:empty {display:none;}
-        :host(.profile-icon) .primary x-icon {
-            display:flex;
-            width:1.6em;
-            font-size:.9em;
-            height:1.6em;
-            border-radius: 50%;
-            transform: translateY(0em);
-            justify-content: center;
-            padding-bottom:.15em;
-            box-sizing: border-box;
-            align-items: center;
-        }
 
         /* list */
         @container style(--x-listview-view: 'list') {

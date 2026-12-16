@@ -1,4 +1,4 @@
-import { isProfileColor, resolveProfileIcon, selectProfileCommand } from "./utils/profiles.js";
+import { resolveProfileIcon, selectProfileCommand } from "./utils/profiles.js";
 
 // class
 export default class Module {
@@ -42,18 +42,16 @@ export default class Module {
         const { profiles, loader } = this.#dependencies;
         const records = await profiles.list();
         const currentId = profiles.current.id;
-        return Promise.all(records.map(async ({ id, label, icon, color }) => {
+        return Promise.all(records.map(async ({ id, label, icon }) => {
             const selected = id === currentId;
             return {
                 id: "profile-" + id,
                 label,
                 description: (selected ? `Active profile` : ``),
                 icon: await resolveProfileIcon(loader, icon),
-                class: "profile-icon",
                 command: selectProfileCommand + id,
                 selected,
-                suffix: selected ? "✓" : "",
-                ...(isProfileColor(color) ? { iconBackground: color } : {})
+                suffix: selected ? "✓" : ""
             };
         }));
     }

@@ -62,7 +62,7 @@ export default {
         ]
     },
     style: `
-        :host {display:flex; position:relative; box-sizing:border-box; flex-direction:column; margin-bottom:.15em; --x-menuitem-icon-background:initial; --x-menuitem-indent: calc(var(--x-menu-indent, -1) + 1);}
+        :host {display:flex; position:relative; box-sizing:border-box; flex-direction:column; margin-bottom:.15em; --x-menuitem-indent: calc(var(--x-menu-indent, -1) + 1);}
         :host(:last-child) {margin-bottom:0;}
         
         /* default */
@@ -111,43 +111,7 @@ export default {
         :host(.collapsible) x-icon.has-childs {display:none;}
         :host(.collapsible) x-button::part(button) {overflow:hidden;}
 
-        /* Icon backgrounds and selection apply to both anchors and command buttons. */
-        :host x-anchor .icon {background:var(--x-menuitem-icon-background, transparent);}
         :host x-button.selected::part(button) {background:var(--x-menuitem-background-selected);}
-        /* Each entry owns its identity, including entries nested under the active Profile. */
-        :host(.profile-icon) {
-            --x-profile-background: initial;
-            --x-profile-foreground: initial;
-            --x-menuitem-icon-background: initial;
-        }
-        :host(.profile-icon) x-anchor .icon,  :host(.profile-icon) x-button::part(icon) {
-            display:flex;
-            margin-left:0em;
-            margin-right:0em;
-            width:1.4em;
-            min-width:1.4em;
-            font-size:1em;
-            height:1.4em;
-            border-radius: 50%;
-            justify-content: center;
-            padding:0;
-            padding-bottom:.15em;
-            box-sizing: border-box;
-            align-items: center;
-            transform: translateY(0em);
-            __outline:.1em var(--x-menuitem-icon-background, var(--x-profile-background, var(--x-profile-default-background))) solid;
-            color:var(--x-profile-foreground, light-dark(#fff, #000))!important;
-            background:var(--x-menuitem-icon-background, var(--x-profile-background, var(--x-profile-default-background)))!important;
-        }
-        @supports (color: contrast-color(white)) {
-            :host(.profile-icon) x-button::part(icon), :host(.profile-icon) x-anchor .icon {
-                color:var(--x-profile-foreground, contrast-color(var(--x-menuitem-icon-background, var(--x-profile-default-background))))!important;
-            }
-        }
-        :host(.profile-icon) x-anchor .icon {
-            margin-left:.3em;
-            margin-right:.4em;
-        }
 
         /* top right */
         :host(.top.right) x-contextmenu {bottom:0!important;}

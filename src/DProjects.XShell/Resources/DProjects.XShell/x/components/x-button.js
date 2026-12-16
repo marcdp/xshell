@@ -143,7 +143,7 @@ export default {
         :host(.menuitem) {}
         :host(.menuitem) .button {display:flex; padding-left:.7em; padding-right:.6em; text-decoration:none; min-height:2.1em; outline:none; border:none; background:var(--x-button-background); border-radius:var(--x-menuitem-border-radius); align-items:baseline;}
         :host(.menuitem) .button > div {flex:1;}
-        :host(.menuitem) .button > x-icon {font-weight:normal; color:var(--x-color-text); background:var(--x-menuitem-icon-background, transparent); margin-right:.1em;}
+        :host(.menuitem) .button > x-icon {font-weight:normal; color:var(--x-color-text); margin-right:.1em;}
         :host(.menuitem) .button > div span.label {font-weight: normal; color:var(--x-color-text);}
         :host(.menuitem) .button > div span.message {font-weight: normal; color:var(--x-color-text-gray);}
         :host .button > kbd {display:var(--x-menuitem-shortcut-display, inline); margin-inline-start:auto; padding-inline-start:.5em; color:var(--x-color-text-gray); font:inherit; font-size:var(--x-font-size-small); white-space:nowrap; overflow:hidden;}

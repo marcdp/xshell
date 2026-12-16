@@ -1,15 +1,9 @@
-import {formatProfileTimestamp, profileColorStyle, resolveProfileIcon} from "../../utils/profiles.js";
+import {formatProfileTimestamp, resolveProfileIcon} from "../../utils/profiles.js";
 import {formatBytes} from "../../utils/format.js";
 
 export default {
     contract: {description:"Manage application profiles and retry incomplete removals."},
     meta: {title:"Profiles", description:"Manage independent XShell environments.", icon:"x-admin"},
-    style: `
-        x-listview-item.profile-icon::part(icon) {
-            background:var(--x-profile-background);
-            color:var(--x-profile-foreground);
-        }
-    `,
     template: `
         <p>Each profile has its own Preferences, Vault, persistent logs, files, and optional modules. Switching profiles reloads this tab.</p>
         <x-notice x-if="state.error" type="error" label="Profiles" x-attr:message="state.error"></x-notice>
@@ -27,7 +21,7 @@ export default {
                     </x-listview-column>
                 </x-listview-head>
                 <x-listview-body>
-                    <x-listview-item x-for="profile in state.profiles" x-key="id" x-attr:value="profile.id" x-attr:label="profile.id" x-attr:description="profile.label" x-attr:icon="profile.displayIcon || 'x-profile'" class="profile-icon" x-style="profile.colorStyle">
+                    <x-listview-item x-for="profile in state.profiles" x-key="id" x-attr:value="profile.id" x-attr:label="profile.id" x-attr:description="profile.label" x-attr:icon="profile.displayIcon || 'x-profile'">
                         <span>        
                             <x-chip x-if="profile.id == state.currentId" label="Active"></x-chip>
                         </span>
@@ -85,7 +79,6 @@ export default {
                     if (alive && generation === refreshGeneration) {
                         const rows = records.map(profile => ({...profile, 
                             estimateKey:"profile-" + profile.id,
-                            colorStyle:profileColorStyle(profile.color),
                             createdDisplay:this.formatDate(profile.createdAt),
                             lastUsedDisplay:formatProfileTimestamp(profile.lastUsedAt)
                         }));

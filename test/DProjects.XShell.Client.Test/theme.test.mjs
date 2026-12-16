@@ -631,7 +631,6 @@ test("Chromium renders and applies the Appearance preferences and Profile palett
         modes()[index + 1].click();
         await until(() => theme.mode === mode && modes()[index + 1].checked, "Mode did not apply");
         if (palette() !== blue[mode]) throw new Error("Default Blue changed in " + mode);
-        const defaultIdentity = rgb("profile-default-background").join();
         const statusColors = JSON.stringify(semantic.map(name => rgb(name)));
         for (const color of ["#000000", "#FFFFFF", "#FFFF00", "#000080", "#DC2626", "#16A34A", "#9333EA", "#2563EB", "#0891B2", "#00FF00", "#00FFFF", "#FF00FF"]) {
             profiles.current = {color};
@@ -656,7 +655,6 @@ test("Chromium renders and applies the Appearance preferences and Profile palett
             checkContrast(rgb("color-on-primary"), rgb("color-primary", "backgroundColor"), 4.5, "Filled primary text");
             checkContrast(rgb("color-primary", "outlineColor"), rgb("datafield-background", "backgroundColor"), 3, "Focus indicator");
             checkContrast(rgb("loading-color"), rgb("loading-background", "backgroundColor"), 3, "Loading indicator");
-            if (rgb("profile-default-background").join() !== defaultIdentity) throw new Error("Uncustomized Profile inherited the accent");
             if (JSON.stringify(semantic.map(name => rgb(name))) !== statusColors) throw new Error("Semantic colors changed");
         }
         profiles.current = {};

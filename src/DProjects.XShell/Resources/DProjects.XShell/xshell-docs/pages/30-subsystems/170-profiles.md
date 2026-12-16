@@ -24,11 +24,10 @@ XShell rejects invalid or duplicate IDs and reserves `default`. An ID becomes av
 A recreated profile starts with empty storage. A saved selection of that ID can open the recreated profile.
 Labels are required, trimmed display text and do not need to be unique. Descriptions may be empty.
 Use the optional **Icon** field in the profile editor to enter an [icon resource identifier](../10-architecture/80-resolvers.md), such as
-`x-settings`. Clear the field to remove the custom icon. Select a swatch under **Color** to set the profile's visual identity and its application accent. Editing the active Profile's color
+`x-settings`. Clear the field to remove the custom icon. Select a swatch under **Color** to set the application accent for that Profile. Editing the active Profile's color
 updates the accent immediately, including in sibling tabs using that Profile. Choose **Use default blue** and save to clear a custom color. If the saved color is outside the preset palette, it appears as an additional swatch.
 
-The Profiles management list and generated menu items fall back to the `x-profile` icon when there is no custom icon or its resource is unavailable,
-and use the default blue identity color when there is no custom color. These fallbacks are not stored. Profile IDs, not display metadata, determine storage names.
+The Profiles management list and generated menu items fall back to the `x-profile` icon when there is no custom icon or its resource is unavailable. The fallback icon is determined at render time. Profile IDs, not display metadata, determine storage names.
 New profiles start with empty user storage and no explicitly installed modules; nothing is copied from Default. To manage modules,
 switch to the target profile and use **Preferences → Modules**. Required modules still come from the application. Catalogs and packages
 are shared, but each profile has its own optional selection, rollback, and safe-mode recovery.

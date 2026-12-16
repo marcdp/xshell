@@ -1459,7 +1459,11 @@ async function verifyProfilesPreferences(page, firstZip) {
     // Exercise the selector and normal Preferences workspace against the packaged Core UI and renderer.
     const control = (selector, label) => `(${vaultControl})(${JSON.stringify(selector)}, ${JSON.stringify(label)})`;
     const button = label => control("x-button", label);
-    const menu = label => `(${vaultControl})("x-menuitem", ${JSON.stringify(label)}, true)?.shadowRoot?.querySelector("x-anchor")?.shadowRoot?.querySelector("a")`;
+    const menu = label => {
+        const item = `(${vaultControl})("x-menuitem", ${JSON.stringify(label)}, true)?.shadowRoot`;
+        return `(${item}?.querySelector("x-anchor")?.shadowRoot?.querySelector("a") ??
+            ${item}?.querySelector("x-button")?.shadowRoot?.querySelector("button"))`;
+    };
     const clickMenu = async label => {
         await waitFor(page, menu(label), "Missing Profiles menu entry " + label);
         await page.evaluate(`${menu(label)}.click()`);
@@ -1483,7 +1487,7 @@ async function verifyProfilesPreferences(page, firstZip) {
     const manage = async label => {
         await clickMenu(label);
         await clickMenu("Manage preferences");
-        await clickMenu("Profiles");
+        await clickMenu("Manage profiles");
         await waitFor(page, add, "The Profiles Preferences section did not open");
     };
 
@@ -3755,7 +3759,7 @@ async function verifyConcurrentProfiles(packages) {
         assert.equal(await development.evaluate(`${resolve("profiles")}.current.id`), "default");
         assert.deepEqual(await development.evaluate(`${resolve("profiles")}.get("legacy-work")`),
             {id:"legacy-work", label:"Legacy work", description:"Existing Profile", color:"#003366", createdAt:null, modifiedAt:null, lastUsedAt:null});
-        assert.equal(await development.evaluate('indexedDB.databases().then(dbs => dbs.find(db => db.name === "xshell-profiles")?.version)'), 2);
+        assert.equal(await development.evaluate('indexedDB.databases().then(dbs => dbs.find(db => db.name === "xshell-profiles")?.version)'), 3);
         // Exercise the packed Preferences UI against Default before composing the other profiles.
         const version = packages.get("x-demo").version;
         const {versions} = (await readJson(join(repository, "index.json"))).modules["x-demo"];
@@ -3782,9 +3786,10 @@ async function verifyConcurrentProfiles(packages) {
 
         const read = async (page, id, label, icon, color, version, withDocs, seed) => {
             await page.send("Page.bringToFront");
-            const button = `(${vaultControl})("x-menuitem", "${label}", true)`;
-            await waitFor(page, `${button}?.icon === "${icon}" && ${button}.tooltip === "Active profile: ${label}" &&
-                ${button}.style.getPropertyValue("--x-profile-background") === "${color}"`, "The active profile button was not decorated");
+            const button = `(${vaultControl})(${JSON.stringify(`x-menuitem[tooltip="Active profile: ${label}"]`)}, "${label}", true)`;
+            await waitFor(page, `${resolve("profiles")}.current.id === "${id}"`, `The browser did not start in Profile '${id}'`);
+            await waitFor(page, `${button}?.icon === "${icon}"`, `The icon for active Profile '${id}' was not applied`);
+            assert.equal(await page.evaluate('document.documentElement.style.getPropertyValue("--x-profile-color")'), color);
             const state = await page.evaluate(`(async () => {
                 const {app, modules} = ${resolve("config")};
                 const resolver = ${resolve("resolver")};

@@ -61,7 +61,6 @@ export default class Menus {
                     icon: {type: ["string", "null"], description: "Optional icon associated with the menu item."},
                     selected: {type: "boolean", description: "Optional explicit selection state."},
                     suffix: {type: "string", description: "Text displayed after the item label."},
-                    iconBackground: {type: "string", minLength: 7, maxLength: 7, pattern: "^#[0-9a-fA-F]{6}$", description: "Optional hexadecimal icon background."},
                     default: {type: "boolean", description: "Whether this item is the default navigation target."},
                     tooltip: {type: ["string", "null"], description: "Optional tooltip text for the menu item."},
                     command: {type: ["string", "null"], description: "Optional command associated with the menu item."},
@@ -371,13 +370,12 @@ export default class Menus {
                 ? this.#areas.getModuleId(this.#getHrefIdentity(href)) : null;
             const shortcut = Array.isArray(item.shortcut) ? Object.freeze([...item.shortcut]) : item.shortcut;
             const nestedSources = childrenSource && !staticOnly ? new Set([...activeSources, childrenSource]) : activeSources;
-            const { selected, suffix, iconBackground } = item;
+            const { selected, suffix } = item;
             return Object.freeze({
                 ...(id !== undefined ? { id } : {}), label, ...(description !== undefined ? { description } : {}), order, href, path,
                 command: item.command ?? null,
                 ...(typeof selected === "boolean" ? { selected } : {}),
                 ...(typeof suffix === "string" ? { suffix } : {}),
-                ...(typeof iconBackground === "string" && iconBackground.length === 7 && /^#[0-9a-f]{6}$/i.test(iconBackground) ? { iconBackground } : {}),
                 ...(shortcut !== undefined ? { shortcut } : {}),
                 ...(disabled !== undefined ? { disabled } : {}),
                 ...(target !== undefined ? { target } : {}),
