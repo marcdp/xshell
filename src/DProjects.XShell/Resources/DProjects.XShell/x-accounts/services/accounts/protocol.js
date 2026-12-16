@@ -1,10 +1,11 @@
 import {validAccountId} from "./metadata.js";
 
-export const VERSION = 2;
+export const VERSION = 3;
 export const TIMEOUT = 10000;
 export const CHANGED = "accounts:changed";
 export const INVALIDATED = "accounts:generation-invalidated";
 export const changeChannel = name => "xshell:" + CHANGED + ":" + name;
+export const writerLockName = name => "xshell:accounts-writer:" + name;
 
 export function accountsWorkerName(database, url) {
     // Let each script generation connect independently. The database-wide Web Lock arbitrates writer ownership.

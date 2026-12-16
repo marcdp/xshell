@@ -1,7 +1,11 @@
 import AccountsGeneration, {makeScope} from "./generation.js";
 import AccountsStorage from "./storage.js";
 import {createAccount, updateAccount, removeAccount} from "./registry.js";
-import {accountsError, accountsPeerLock, accountsWorkerName, changeChannel, TIMEOUT, VERSION, wireError} from "./protocol.js";
+import {accountsError, accountsPeerLock, accountsWorkerName, changeChannel, TIMEOUT, VERSION, wireError, writerLockName} from "./protocol.js";
+import AccountsVaultCore from "./vault/core.js";
+import vaultStorage from "./vault/storage.js";
+import {vaultCommand} from "./vault/commands.js";
+import {completeInteraction, workerAuthentication} from "./vault/interactions.js";
 
 const operations = {
     create: [2, 2, createAccount],
@@ -18,7 +22,7 @@ class AccountsWorker {
     // methods
     connect(port) {
         // Bound the entire handshake, including time spent waiting for storage admission.
-        const peer = {port, lifetime:new AbortController(), last:0};
+        const peer = {port, lifetime:new AbortController(), last:0, interactions:new Map()};
         peer.timer = setTimeout(() => this.#close(peer,
             accountsError("accounts-worker-timeout", "The Accounts port did not complete admission in time.")), TIMEOUT);
         port.onmessage = ({data}) => void this.#receive(peer, data);
@@ -55,18 +59,23 @@ class AccountsWorker {
                 peer.admission.waiting.delete(peer);
                 peer.context = context;
                 this.#peers.add(peer);
-                this.#send(peer, {type:"ready", version:VERSION});
+                this.#send(peer, {type:"ready", version:VERSION, vault:context.vault.snapshot});
                 return;
             }
 
+            if (message?.type === "vault-interaction-result") return completeInteraction(peer, message);
+
             // This internal protocol checks dispatch and consistency. Provider workflow authority belongs at the future public boundary.
-            const {id, method, args} = message ?? {};
-            const spec = Object.hasOwn(operations, method) && operations[method];
-            if (message?.type !== "request" || !Number.isSafeInteger(id) || id <= peer.last || !spec ||
-                !Array.isArray(args) || args.length < spec[0] || args.length > spec[1]) throw new TypeError("Invalid Accounts worker request.");
+            const {id, method, args, session} = message ?? {};
+            const spec = typeof method === "string" && Object.hasOwn(operations, method) && operations[method];
+            const vaultOperation = vaultCommand(method, args?.length);
+            if (message?.type !== "request" || !Number.isSafeInteger(id) || id <= peer.last || !Array.isArray(args) ||
+                !(vaultOperation || spec && spec[0] <= args.length && args.length <= spec[1])) throw new TypeError("Invalid Accounts worker request.");
             peer.last = id;
-            const {generation, storage, notifications} = peer.context;
+            const {generation, storage, notifications, vault} = peer.context;
             const value = await generation.run(async signal => {
+                if (vaultOperation) return vaultOperation(vault, args, {epoch:session?.epoch, instance:session?.instance, signal,
+                    authentication:session => workerAuthentication(peer, id, session, reply => this.#send(peer, reply))});
                 const {account, change} = await spec[2](storage, signal, ...args);
                 // Commit notification is independent of whether the initiating document can still receive its reply.
                 if (change) try { notifications.postMessage(change); } catch { /* Notification failure cannot undo the write. */ }
@@ -75,7 +84,13 @@ class AccountsWorker {
             this.#send(peer, {type:"result", id, value});
         } catch (error) {
             if (peer.context && message?.type === "request" && Number.isSafeInteger(message.id)) {
-                this.#send(peer, {type:"result", id:message.id, error:wireError(error)});
+                const diagnostic = wireError(error);
+                if (typeof message.method === "string" && message.method.startsWith("vault.") &&
+                    diagnostic.code === "accounts-operation-failed" && error instanceof Error) {
+                    diagnostic.code = "vault-operation-failed";
+                    diagnostic.message = error.message;
+                }
+                this.#send(peer, {type:"result", id:message.id, error:diagnostic});
             } else {
                 this.#close(peer, error);
             }
@@ -119,28 +134,40 @@ class AccountsWorker {
         if (accountsWorkerName(scope.name, import.meta.url) !== globalThis.name) {
             throw accountsError("accounts-context-invalid", "The Accounts worker name does not match the Profile and script generation.");
         }
-        await navigator.locks.request("xshell:accounts-writer:" + scope.name, {ifAvailable:true}, async lock => {
+        const writer = writerLockName(scope.name);
+        await navigator.locks.request(writer, {ifAvailable:true}, async lock => {
             stop.signal.throwIfAborted();
             if (!lock) throw accountsError("accounts-worker-busy", "Another Accounts worker generation owns this database.");
             const generation = new AccountsGeneration(scope);
             const notifications = new BroadcastChannel(changeChannel(scope.name));
             const storage = new AccountsStorage(scope.name, generation);
-            stop.signal.addEventListener("abort", generation.invalidate, {once:true});
+            const vault = new AccountsVaultCore(vaultStorage(storage), (event, detail) => {
+                for (const peer of this.#peers) {
+                    if (peer.context?.generation === generation) this.#send(peer, {type:"vault-state", vault:vault.snapshot, event, detail});
+                }
+            });
+            // Writer maintenance can drain the worker without interrupting readonly Account metadata.
+            const unwatch = scope.maintenance.watchStorageMaintenance(writer, () => stop.abort());
+            stop.signal.addEventListener("abort", generation.retireWorker, {once:true});
             generation.signal.addEventListener("abort", () => {
                 stop.abort(generation.signal.reason);
+                vault.lock();
                 for (const peer of this.#peers) {
-                    if (peer.context?.generation === generation) this.#send(peer, {type:"storage-invalidated"});
+                    if (peer.context?.generation !== generation) continue;
+                    if (generation.signal.reason.code === "accounts-context-invalid") this.#send(peer, {type:"storage-invalidated"});
+                    else this.#send(peer, {type:"closed", error:wireError(generation.signal.reason)});
                 }
             }, {once:true});
             try {
                 await generation.run(() => undefined);
                 generation.signal.throwIfAborted();
-                ready({scope, generation, storage, notifications});
+                ready({scope, generation, storage, notifications, vault});
                 await generation.drained;
             } finally {
                 // The generation waits for each native transaction to settle before the writer lock can be released.
                 generation.invalidate();
                 await generation.drained;
+                unwatch();
                 notifications.close();
                 for (const peer of this.#peers) {
                     if (peer.context?.generation === generation) this.#disconnect(peer);

@@ -4,6 +4,9 @@ import {accountsError, CHANGED, changeChannel, INVALIDATED, validChange} from ".
 import {checkAccountId, readAccounts} from "./registry.js";
 import AccountsStorage from "./storage.js";
 import AccountsWorkerClient from "./worker-client.js";
+import {accountsVault} from "./vault/facade.js";
+import {vaultAuthentication} from "./vault/authentication.js";
+import {checkReset, observeReset, resetStorage} from "./vault/reset.js";
 
 const workerUrl = new URL("./worker.js", import.meta.url);
 
@@ -15,19 +18,26 @@ export default class AccountsStorageClient {
     #bus;
     #context;
     #lifetime = new AbortController();
+    #activity = new AbortController();
+    #vault;
+    #authentication;
 
     // ctor
-    constructor({config, resolver, services, bus}) {
+    constructor({config, resolver, services, bus, authentication = vaultAuthentication, vaultOptions}) {
         // The resolver supplies the framework generation independently of the Accounts module generation.
         const {url} = resolver.resolve("esm:" + config.xshell.assets.path + "/utils/storage-names.js");
         this.#frameworkUrl = new URL("../", url).href;
         this.#profile = services?.has?.("profiles") ? services.resolve("profiles").current : {id:"default"};
         this.#bus = bus;
-        globalThis.addEventListener("pagehide", () => this.dispose(), {signal:this.generationSignal});
+        this.#authentication = authentication;
+        this.#vault = accountsVault((method, args, session) => this.#mutate(method, args, session),
+            (scope, options) => this.#reset(scope, options), (event, detail) => this.#notify(event, detail), vaultOptions);
+        globalThis.addEventListener("pagehide", () => this.dispose(), {signal:this.#activity.signal});
     }
 
     // props
     get generationSignal() { return this.#lifetime.signal; }
+    get vault() { return this.#vault.api; }
 
     // methods
     list() {
@@ -65,9 +75,14 @@ export default class AccountsStorageClient {
         // Ownership and any revision precondition are checked again by the worker.
         return this.#mutate("remove", [checkAccountId(id), accountRemovalOptions(options)]);
     }
+    reset(options) {
+        // Full reset retires the entire Accounts storage generation.
+        return this.#reset("accounts", options);
+    }
     dispose() {
         // A restored BFCache document cannot resume a disposed storage generation.
         this.#lifetime.abort(accountsError("accounts-context-invalid", "The Accounts storage context is no longer active."));
+        this.#activity.abort();
     }
 
     // methods private
@@ -86,11 +101,12 @@ export default class AccountsStorageClient {
         this.generationSignal.throwIfAborted();
         const generation = new AccountsGeneration(scope);
         const storage = new AccountsStorage(scope.name, generation);
-        const worker = new AccountsWorkerClient(scope, workerUrl, generation.invalidate);
+        const worker = new AccountsWorkerClient(scope, workerUrl, generation.invalidate, {...this.#vault, authentication:this.#authentication});
         const channel = new BroadcastChannel(changeChannel(scope.name));
         channel.onmessage = ({data}) => {
             if (!this.generationSignal.aborted && validChange(data)) this.#notify(CHANGED, {id:data.id, action:data.action});
         };
+        observeReset(scope, this.#activity.signal, this.#vault.progress);
         generation.signal.addEventListener("abort", () => this.#lifetime.abort(generation.signal.reason), {once:true});
         this.generationSignal.addEventListener("abort", () => {
             generation.invalidate();
@@ -98,7 +114,7 @@ export default class AccountsStorageClient {
             channel.close();
             this.#notify(INVALIDATED, {});
         }, {once:true});
-        return {storage, generation, worker};
+        return {storage, generation, worker, scope};
     }
     async #read(lookup, key) {
         // Only the readonly connection participates in metadata reads.
@@ -107,13 +123,20 @@ export default class AccountsStorageClient {
         this.generationSignal.throwIfAborted();
         return snapshot;
     }
-    async #mutate(method, args) {
+    async #mutate(method, args, session) {
         // Retire stale document clients without holding a document Profile lock across the RPC.
         const {generation, worker} = await this.#open();
         await generation.run(() => undefined);
         this.generationSignal.throwIfAborted();
         // Reconcile indeterminate results with a fresh name lookup for creation or UUID/revision lookup for updates and removal.
-        return worker.request(method, args);
+        return worker.request(method, args, session);
+    }
+    async #reset(kind, options) {
+        // Validate intent before opening coordination. Physical maintenance may invalidate the caller during reset.
+        checkReset(options);
+        const {scope, generation} = await this.#open();
+        this.generationSignal.throwIfAborted();
+        return resetStorage(scope, kind, this.#activity.signal, this.#vault.progress, generation.invalidate);
     }
     #handle(id) {
         // Only metadata is available on Milestone A's internal handle.

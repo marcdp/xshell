@@ -74,6 +74,12 @@ export default class AccountsGeneration {
         this.#ended.resolve();
     };
 
+    retireWorker = () => {
+        // Vault maintenance retires the worker and its sessions while keeping document metadata admission valid.
+        this.#controller.abort(accountsError("accounts-worker-disconnected", "The Accounts worker generation ended."));
+        this.#ended.resolve();
+    };
+
     async run(operation, requestSignal) {
         // Hold both generation and Profile admission until the IndexedDB work settles.
         const {signal} = this;

@@ -1,4 +1,7 @@
 import {accountsError, accountsPeerLock, accountsWorkerName, TIMEOUT, VERSION} from "./protocol.js";
+import {hasVaultInteraction, isVaultQuery} from "./vault/commands.js";
+import {AUTH_REQUEST_TIMEOUT} from "./vault/protocol.js";
+import {documentInteraction} from "./vault/interactions.js";
 
 // class
 export default class AccountsWorkerClient {
@@ -7,16 +10,18 @@ export default class AccountsWorkerClient {
     #scope;
     #url;
     #invalidate;
+    #vault;
 
     // ctor
-    constructor(scope, url, invalidate) {
+    constructor(scope, url, invalidate, vault) {
         this.#scope = scope;
         this.#url = url;
         this.#invalidate = invalidate;
+        this.#vault = vault;
     }
 
     // methods
-    async request(method, args) {
+    async request(method, args, session) {
         // Wait for worker admission before submitting a mutation.
         const connection = this.#connection ?? this.#connect();
         await connection.ready.promise;
@@ -24,11 +29,12 @@ export default class AccountsWorkerClient {
         const id = ++connection.sequence;
         return new Promise((resolve, reject) => {
             // A synchronous send failure is known to precede submission. Port replies arrive on a later task.
-            try { connection.port.postMessage({type:"request", id, method, args}); }
+            try { connection.port.postMessage({type:"request", id, method, args, session}); }
             catch (error) { reject(error); return; }
             const timer = setTimeout(() => this.#close(connection,
-                accountsError("accounts-worker-timeout", "The Accounts worker did not answer the mutation in time.")), TIMEOUT);
-            connection.pending.set(id, {resolve, reject, timer});
+                accountsError("accounts-worker-timeout", "The Accounts worker did not answer the request in time.")),
+                hasVaultInteraction(method) ? AUTH_REQUEST_TIMEOUT : TIMEOUT);
+            connection.pending.set(id, {resolve, reject, timer, method});
         });
     }
 
@@ -48,7 +54,8 @@ export default class AccountsWorkerClient {
         const peerId = crypto.randomUUID();
         const worker = new SharedWorker(this.#url, {type:"module", name, extendedLifetime:true});
         const ended = Promise.withResolvers();
-        const connection = {worker, port:worker.port, ready:Promise.withResolvers(), ended, sequence:0, pending:new Map(), lifetime:new AbortController()};
+        const connection = {worker, port:worker.port, ready:Promise.withResolvers(), ended, sequence:0,
+            pending:new Map(), interactions:new Map(), lifetime:new AbortController()};
         this.#connection = connection;
         const {port, lifetime} = connection;
         const closed = () => this.#close(connection, this.#disconnected());
@@ -71,9 +78,18 @@ export default class AccountsWorkerClient {
 
     #receive(connection, message) {
         // Correlate results to a single pending request in this worker generation.
+        if (this.#connection !== connection) return;
         if (message?.type === "ready" && message.version === VERSION) {
             clearTimeout(connection.timer);
+            this.#vault?.observe(message.vault);
             connection.ready.resolve();
+        } else if (message?.type === "vault-state") {
+            this.#vault?.observe(message.vault, message.event, message.detail);
+        } else if (message?.type === "vault-interaction") {
+            if (this.#vault) void documentInteraction(connection, message, this.#vault.authentication);
+        } else if (message?.type === "vault-interaction-cancel") {
+            const interaction = connection.interactions.get(message.id);
+            if (interaction?.request === message.request) interaction.controller.abort();
         } else if (message?.type === "storage-invalidated") {
             // Only explicit worker storage invalidation retires the document generation.
             this.#invalidate();
@@ -84,6 +100,9 @@ export default class AccountsWorkerClient {
             if (!pending) return;
             connection.pending.delete(message.id);
             clearTimeout(pending.timer);
+            for (const interaction of connection.interactions.values()) {
+                if (interaction.request === message.id) interaction.controller.abort();
+            }
             if (message.error) pending.reject(Object.assign(new Error(message.error.message), message.error));
             else pending.resolve(message.value);
         }
@@ -97,12 +116,17 @@ export default class AccountsWorkerClient {
         connection.ready.reject(error);
         for (const pending of connection.pending.values()) {
             clearTimeout(pending.timer);
+            if (isVaultQuery(pending.method)) { pending.reject(error); continue; }
+            const reconcile = typeof pending.method === "string" && pending.method.startsWith("vault.") ? "Refresh Vault state before issuing another operation."
+                : "Read current Account metadata before submitting another mutation.";
             const indeterminate = accountsError("accounts-mutation-indeterminate",
-                "The Accounts mutation was submitted, but its commit outcome is unknown. Read current Account metadata before submitting another mutation.");
+                "The Accounts mutation was submitted, but its commit outcome is unknown. " + reconcile);
             indeterminate.cause = error;
             pending.reject(indeterminate);
         }
         connection.pending.clear();
+        for (const interaction of connection.interactions.values()) interaction.controller.abort();
+        this.#vault?.invalidate();
         connection.lifetime.abort();
         try { connection.port.postMessage({type:"disconnect"}); } catch { /* The other end may have closed. */ }
         connection.ended.resolve();

@@ -141,9 +141,14 @@ export default class AccountsStorage {
     // methods
     async read(operation, signal) {
         // Readonly consumers never initialize storage and do not cache absence.
+        return this.inspect(ACCOUNT_STORE, operation, signal);
+    }
+
+    async inspect(storeNames, operation, signal) {
+        // Read a transaction snapshot of the requested stores without creating storage.
         const database = await this.#open(false);
         signal.throwIfAborted();
-        if (database) return transact(database.transaction(ACCOUNT_STORE), signal, operation);
+        if (database) return transact(database.transaction(storeNames), signal, operation);
     }
 
     async write(storeNames, operation, signal) {
@@ -159,7 +164,9 @@ export default class AccountsStorage {
         // Keep the connection open so version changes retire the generation even between operations.
         if (this.#database) return this.#database;
         if (!this.#opening) this.#opening = this.#connect(create).finally(() => { this.#opening = undefined; });
-        return this.#opening;
+        const database = await this.#opening;
+        if (!database && create) return this.#open(true);
+        return database;
     }
 
     async #connect(create) {
@@ -180,4 +187,19 @@ export default class AccountsStorage {
             throw error;
         }
     }
+}
+
+export async function clearVaultStorage(name, signal) {
+    // The reset coordinator holds exclusive writer admission before opening this exceptional transaction.
+    const database = await openDatabase(name, false, signal);
+    if (!database) return;
+    database.onversionchange = () => database.close();
+    try {
+        if (stores.some(store => !database.objectStoreNames.contains(store))) throw schemaError();
+        await transact(database.transaction(stores), signal, transaction => checkLayout(database, transaction));
+        const confidential = ["metadata", "passkeys", ...RESOURCE_STORES];
+        await transact(database.transaction(confidential, "readwrite"), signal, transaction => {
+            for (const store of confidential) transaction.objectStore(store).clear();
+        });
+    } finally { database.close(); }
 }
