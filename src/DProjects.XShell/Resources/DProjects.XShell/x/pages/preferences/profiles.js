@@ -21,7 +21,7 @@ export default {
                     </x-listview-column>
                 </x-listview-head>
                 <x-listview-body>
-                    <x-listview-item x-for="profile in state.profiles" x-key="id" x-attr:value="profile.id" x-attr:label="profile.id" x-attr:description="profile.label" x-attr:icon="profile.displayIcon || 'x-profile'" x-style:--x-listview-item-color="profile.displayIconColor">
+                    <x-listview-item x-for="profile in state.profiles" x-key="id" x-attr:value="profile.id" x-attr:label="profile.id" x-attr:description="profile.label" x-attr:icon="profile.displayIcon || 'x-profile'" x-style:--x-listview-item-icon-color="profile.displayIconColor">
                         <span>        
                             <x-chip x-if="profile.id == state.currentId" label="Active"></x-chip>
                         </span>
