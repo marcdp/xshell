@@ -21,7 +21,7 @@ export default {
                     </x-listview-column>
                 </x-listview-head>
                 <x-listview-body>
-                    <x-listview-item x-for="profile in state.profiles" x-key="id" x-attr:value="profile.id" x-attr:label="profile.id" x-attr:description="profile.label" x-attr:icon="profile.displayIcon || 'x-profile'">
+                    <x-listview-item x-for="profile in state.profiles" x-key="id" x-attr:value="profile.id" x-attr:label="profile.id" x-attr:description="profile.label" x-attr:icon="profile.displayIcon || 'x-profile'" x-style:--x-listview-item-color="profile.displayIconColor">
                         <span>        
                             <x-chip x-if="profile.id == state.currentId" label="Active"></x-chip>
                         </span>
@@ -99,7 +99,9 @@ export default {
             async refreshIcons(rows, generation) {
                 // Publish custom icons only for the latest list, without delaying profile actions on resource loading.
                 const resolved = await Promise.all(rows.map(async profile => ({
-                    ...profile, displayIcon:await resolveProfileIcon(loader, profile.icon)
+                    ...profile,
+                    displayIcon:await resolveProfileIcon(loader, profile.icon),
+                    displayIconColor: profile.color
                 })));
                 if (alive && generation === refreshGeneration) state.profiles = resolved;
             },

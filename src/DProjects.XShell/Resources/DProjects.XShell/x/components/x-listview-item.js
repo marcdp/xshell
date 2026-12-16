@@ -65,7 +65,7 @@ export default {
 
         /* primary */
         .primary {display: flex; align-items:center; gap:.3em; min-width:0; width:100%; box-sizing: border-box;  cursor:pointer;}
-        .primary x-icon {display: inline-block; transform: translateY(-.15em);}
+        .primary x-icon {display: inline-block; transform: translateY(-.15em); color:var(--x-listview-item-color)}
         .primary .text {display: flex; align-items: baseline; min-width: 0;flex: 1;}
         .primary .label {cursor:pointer; white-space: nowrap;}
         .primary .description {min-width: 0;overflow: hidden;text-overflow: ellipsis;white-space: nowrap; color: var(--x-color-text-x-gray);}
