@@ -7,9 +7,9 @@ Accepted and implemented.
 ## Decision
 
 Every Identity records an immutable local provider identifier. Ordinary modules configure providers through Identities service options.
-A provider implements `create({input, signal})` and `manage(identity, {input, signal})`. Creation returns a local metadata draft and may
-include a callback for associated Vault writes. The Manual provider uses the stacked Identity and Vault editors. Existing editors load by UUID
-and submit their own changes when the user saves.
+A provider implements `create({input, signal, providerId})` and `manage(identity, {input, signal, providerId})`. Creation returns a local metadata
+draft and may include a callback for associated Vault writes. Providers choose their own interaction. The Manual provider uses the stacked
+Identity and Vault editors. The Login Identity Provider uses a native Navigation dialog and receives credentials through a private callback.
 
 The Identities Service validates and publishes local records, dispatches management to the recorded provider, and coordinates local deletion
 with Vault. Workflow handles bind writes to the original generation, UUID, and provider. The Vault proxy and worker verify that scope and enforce
@@ -33,8 +33,8 @@ the independent Identity registry. The encrypted record formats remain unchanged
 Local inspection, removal, and valid resource consumption remain available when a provider is missing. A replacement implementation keeps
 ownership under its existing registration identifier. Local metadata and claims remain informational and unencrypted.
 
-Interactive sign-in, authentication factors, protocol state, token handling, and remote sessions belong to external authorities and standard
-clients. The optional [OpenID Connect module](../40-extensions/x-oidc.md) uses those clients and maps selected validated claims into a local
-draft. Its implementation can serve multiple independently configured authorities. The core `x` module supplies the Manual provider.
+Interactive sign-in, authentication factors, protocol state, token handling, and remote sessions belong to each provider and its authentication
+protocol. The optional [OpenID Connect module](../40-extensions/x-oidc.md) uses an independent client and maps selected validated claims into
+a local draft. Its implementation can serve multiple independently configured authorities. The core `x` module supplies the Manual provider.
 
 See [Identity](../30-subsystems/70-identity.md) for the contract, configuration, and lifecycle.

@@ -53,8 +53,11 @@ The constructor receives the owning Services container and a private copy of tha
 
 | Member | Behavior |
 | --- | --- |
-| `create({signal, input})` | Return `{metadata}` or `{metadata, provision}` for local creation. Return `undefined` or `null` to cancel. |
-| `manage(identity, {signal, input})` | Manages the supplied Identity and may return a workflow result. Keep the workflow pending while it uses the handle. |
+| `create({signal, input, providerId})` | Return `{metadata}` or `{metadata, provision}` for local creation. Return `undefined` or `null` to cancel. |
+| `manage(identity, {signal, input, providerId})` | Manages the supplied Identity and may return a workflow result. Keep the workflow pending while it uses the handle. |
+
+`providerId` identifies the selected registration on creation and the recorded owner on management. Each provider owns its authentication
+workflow and chooses its own user interaction. Navigation provides presentation while Identities governs publication, management, and cancellation.
 
 The Service validates and copies the returned metadata and sets the UUID and provider. An optional async `provision(identity, {signal})`
 callback uses the usual Vault resource APIs on the pending Identity. Await each operation before returning. During provisioning, Connection
@@ -71,8 +74,9 @@ with the application's privileges. The management scope guards against accidenta
 ### LoginEndpoint integration
 
 An application selects `x-login` and registers `esm:x-login:/providers/identity-login.js` with its trusted LoginEndpoint,
-MeEndpoint, and Vault Connection realm. Creation authenticates interactively and associates MeEndpoint's exact issuer and subject. The pending
-Identity becomes visible after Vault provisions its Bearer Connection with the complete encrypted credential set. Local Vault unlock still applies.
+MeEndpoint, and Vault Connection realm. The provider opens its own [Login dialog](60-authentication.md#login-dialog) bound to that registration
+and associates MeEndpoint's exact issuer and subject. The pending Identity becomes visible after Vault provisions its Bearer Connection with
+the complete encrypted credential set. Local Vault unlock still applies.
 
 Manage the Identity to sign in again. The provider checks the original issuer and subject before replacing the Connection's complete
 confidential configuration with a revision-checked update. Requests through `identity.connections.fetch()` use the configured realm
@@ -80,9 +84,10 @@ and keep the decrypted access value inside Vault. See [Login Identity Provider c
 
 ### OpenID Connect integration
 
-The [optional `x-login-oidc` module](../40-extensions/x-oidc.md) uses Authorization Code Flow with PKCE in a popup. Deployments register an issuer
-and public client ID for each available provider. The module maps selected informational claims after validating the external account and can
-provision Vault resources from a configured endpoint. Local Identity UUIDs continue to identify Vault owners.
+The [optional `x-login-oidc` module](../40-extensions/x-oidc.md) uses its own Page and Authorization Code Flow with PKCE in a popup, through
+the same Identities lifecycle. Deployments register an issuer and public client ID for each available provider. The module maps selected
+informational claims after validating the external account and can provision Vault resources from a configured endpoint. Local Identity UUIDs
+continue to identify Vault owners.
 
 ## Metadata and handles
 

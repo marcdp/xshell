@@ -29,10 +29,10 @@ function passwordHash(password) {
 
 async function exercise({framework, login, password}) {
     const load = path => import(path);
-    const [{default:Identities}, {default:Vault}, {default:JsonValidator}, {default:Login}, {default:LoginClient},
+    const [{default:Identities}, {default:Vault}, {default:JsonValidator}, {default:LoginClient},
         {default:Provider}, {default:normalizeRealm}, {default:Services}] = await Promise.all([
         framework + "services/identities/identities.js", framework + "services/vault/vault.js", framework + "services/json-validator.js",
-        login + "services/login.js", login + "utils/login-client.js", login + "providers/identity-login.js",
+        login + "utils/login-client.js", login + "providers/identity-login.js",
         framework + "services/vault/connections/realm.js", framework + "services.js"
     ].map(load));
     const assert = (condition, message) => { if (!condition) throw new Error(message); };
@@ -41,7 +41,14 @@ async function exercise({framework, login, password}) {
         throw new Error(message);
     };
     const endpoint = location.origin + "/api/login", me = location.origin + "/api/me";
-    const config = {app:{}, xshell:{assets:{path:framework.slice(0, -1)}}};
+    const options = {endpoint, meEndpoint:me, resource:me};
+    const providers = {
+        login:{label:"Fixture Login", implementation:"esm:x-login:/providers/identity-login.js", options},
+        denied:{label:"Fixture denied", implementation:"esm:x-login:/providers/identity-login.js",
+            options:{...options, meEndpoint:location.origin + "/api/admin/me"}},
+        failed:{label:"Fixture rollback", implementation:"esm:failed-fixture", options}
+    };
+    const config = {app:{}, xshell:{assets:{path:framework.slice(0, -1)}, services:{identities:{options:{providers}}}}};
     const activity = [], bus = {emit(event, detail) { activity.push({event, detail}); }};
     const localPassword = "Synthetic local Vault passphrase";
     let unlocks = 0, allowUnlock = false;
@@ -54,11 +61,13 @@ async function exercise({framework, login, password}) {
     let issued, username = "test-user", closeSignIn = false;
 
     // Replace only the interactive navigation step. LoginClient and MeClient use the real TLS host.
-    const loginService = new Login({navigation:{async navigate({href, open, waitForClose, context}) {
-        assert(href === "page:x-login:/pages/login.js" && open === "stack" && waitForClose && context.endpoint === endpoint,
+    const navigation = {async navigate({href, open, params, context, ...rest}) {
+        assert(href === "page:x-login:/pages/login.js" && open === "dialog" && !Object.keys(rest).length &&
+            context.providerId === params.provider && Object.hasOwn(providers, params.provider),
             "The provider did not open the ordinary Login workflow");
+        assert(!Object.hasOwn(context, "endpoint") && !Object.hasOwn(context, "label"), "Public registration fields were copied into context");
         if (closeSignIn) return;
-        const client = new LoginClient({endpoint:context.endpoint});
+        const client = new LoginClient({endpoint:providers[params.provider].options.endpoint});
         const catalog = await client.listProviders({signal:context.signal});
         const providerId = catalog[0].id;
         const challenge = await client.exchange(providerId, {}, {signal:context.signal});
@@ -67,10 +76,10 @@ async function exercise({framework, login, password}) {
         assert(response.status === "success", "The server did not issue fixture credentials");
         issued = response.tokens;
         const delivery = new AbortController();
-        context.onAuthenticated({providerId, response}, {signal:delivery.signal});
+        assert(context.onAuthenticated({providerId, response}, {signal:delivery.signal}), "Private result delivery failed");
         delivery.abort();
         return true;
-    }}});
+    }};
     // class
     class FailedProvision extends Provider {
         // methods
@@ -88,14 +97,8 @@ async function exercise({framework, login, password}) {
         if (reference === "esm:" + framework + "services/vault/connections/realm.js") return normalizeRealm;
         throw new Error("Unexpected resource");
     }};
-    const services = {resolve:name => ({config, loader, vault, login:loginService})[name]};
-    const options = {endpoint, meEndpoint:me, resource:me};
-    const identities = new Identities({config, bus, services, loader, jsonValidator:new JsonValidator()}, {providers:{
-        login:{label:"Fixture Login", implementation:"esm:x-login:/providers/identity-login.js", options},
-        denied:{label:"Fixture denied", implementation:"esm:x-login:/providers/identity-login.js",
-            options:{...options, meEndpoint:location.origin + "/api/admin/me"}},
-        failed:{label:"Fixture rollback", implementation:"esm:failed-fixture", options}
-    }});
+    const services = {resolve:name => ({config, loader, vault, navigation})[name]};
+    const identities = new Identities({config, bus, services, loader, jsonValidator:new JsonValidator()}, {providers});
     try {
         await vault.ready();
         await vault.initialize({password:localPassword});

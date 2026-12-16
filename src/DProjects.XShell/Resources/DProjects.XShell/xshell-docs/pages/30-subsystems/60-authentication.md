@@ -180,87 +180,37 @@ An `http` error adds the numeric `status`. Client diagnostics use fixed messages
 operation and returned result. The [Login Identity Provider](#login-identity-provider) uses the validated result to discover the account and
 provision Vault resources. The server's renewal response uses the same opaque credential set shape as a successful exchange.
 
-### Interactive login service
+### Login dialog
 
-The optional `x-login` module registers the `login` singleton. Use [ordinary service injection](../10-architecture/100-services.md)
-to call `authenticate({endpoint, label, signal})` from trusted application code. The required `endpoint` is the application's
-configured HTTPS LoginEndpoint mount. `label` is optional plain text, and `signal` is an optional live `AbortSignal` owned by the caller.
+Start interactive LoginEndpoint authentication in Preferences or through `identities.createWithProvider(providerId)` and
+`identities.manage(identityId)`. Identities supplies the authoritative registration ID to the Login Identity Provider, which opens
+`page:x-login:/pages/login.js` as a native Navigation dialog over the current Page.
 
-```js
-const result = await login.authenticate({
-    endpoint: "https://server.example/api/login",
-    label: "Example service",
-    signal
-});
+The `provider` query parameter identifies the configured **client Identity Provider**. For example, the Page address
+`page:x-login:/pages/login.js?provider=company-login` selects the `company-login` registration. The Page requires a matching, live in-memory
+workflow and reads the label and HTTPS endpoint from that registration in effective configuration. Direct navigation shows an explanation
+without sending any authentication request. A server Login Provider ID such as `local` comes from LoginClient discovery and identifies
+the server-side sign-in method.
 
-if (result !== undefined) {
-    // The trusted caller owns the authentication result.
-}
-```
-
-The service opens the generic login Page as a stacked workflow. The Page handles interactive challenges and uses LoginClient for HTTP
-transport and protocol validation. On acknowledgment, the service returns `{providerId, response}` directly to the trusted caller.
-`response` is the validated terminal success and can include opaque access and refresh credentials, optional protocol data, or a
-success without credentials. Navigation carries only the boolean success indicator.
-
-Each call owns its own cancellation and result references. An already-aborted caller signal prevents the Page from opening.
-User cancellation, caller cancellation, and closure without acknowledgment resolve to `undefined`. A malformed argument rejects with a
-`TypeError` before navigation. A Navigation rejection while the caller remains active or a success acknowledgment without a captured
-result rejects with the fixed error message `The sign-in workflow could not be completed.` The Page handles ordinary server
-authentication failures interactively and lets the user restart or cancel.
-
-The service accepts the first callback delivery while the caller and Page delivery signals are active. Page disposal ends the delivery
-signal during normal completion too. The caller signal remains authoritative until the service returns. Unacknowledged, cancelled,
-and failed calls release their captured result. Navigation governs presentation when calls overlap.
-
-Use the programmatic API so the endpoint and confidential result stay in the trusted workflow. The generic Invoke Page can read URL
-arguments and hold returned values in Tasks and its result view. Login's option-name schema is outside that Page's supported form
-schema and blocks invocation there. The trusted caller owns the returned credentials. Use the [Login Identity Provider](#login-identity-provider)
-when the account should become a local Identity with Vault resources.
-
-### Generic login Page
-
-The Page's in-memory context is the lower-level workflow contract used by the login service.
-
-A trusted caller opens `page:x-login:/pages/login.js` as a stacked workflow and supplies the configured HTTPS `endpoint` and an
-`onAuthenticated` callback in navigation context. `signal` and a plain-text presentation `label` are optional. An invocation without
-that trusted context shows a local error. The endpoint comes exclusively from context. Query parameters and restored history carry
-navigation state only.
+The Login Identity Provider uses this Navigation invocation internally.
 
 ```js
-const controller = new AbortController();
-let authentication;
 const completed = await navigation.navigate({
     href: "page:x-login:/pages/login.js",
-    open: "stack",
-    waitForClose: true,
-    context: {
-        endpoint: "https://server.example/api/login",
-        label: "Example service",
-        signal: controller.signal,
-        async onAuthenticated(result, {signal}) {
-            signal.throwIfAborted();
-
-            // The trusted caller may perform cancellable preparation here.
-
-            authentication = result;
-        }
-    }
+    params: {provider: providerId},
+    open: "dialog",
+    context: {providerId, signal, onAuthenticated}
 });
 ```
 
-The callback receives `{providerId, response}` once, where `response` is the validated terminal success returned by LoginClient.
-It can contain opaque credentials, or represent a success without credentials. The caller owns that object and its lifetime.
-The Page retires the interactive attempt before invoking the callback. Its second argument carries a separate Page-lifetime signal,
-which remains active during result delivery. Cancellation, Back navigation, stack replacement and Page disposal abort that signal.
-The Page stops waiting when it retires the workflow. The trusted caller must observe the signal before subsequent operations and side
-effects. Aborting cannot forcibly stop arbitrary JavaScript or undo side effects the caller has already performed.
+The invocation-scoped callback accepts one validated terminal LoginClient success. It receives `{providerId, response}`, where this
+`providerId` is the **server** provider selected in the dialog. The Page passes its own lifetime signal in the callback's second argument.
+Both the Identity workflow and the Page must be active at delivery.
 
-The Page closes with the boolean `true` only after the callback completes successfully and while the Page still owns the workflow.
-Cancellation and callback failure close without a success indicator. A callback exception or rejection triggers neither a callback retry
-nor authentication replay. The trusted caller handles application-specific completion errors and can retain its own sanitized outcome
-if it needs to distinguish failure from cancellation. The normal Page result setter publishes a global Page-change event, so the callback
-receives confidential data directly in memory. Credentials never enter Page result, presentation state or history.
+The callback carries the confidential response directly because the Page result is also published on the global Page-change bus. The
+dialog closes with `true` only after the callback explicitly accepts the result. Cancellation, dismissal, or a declined or failed callback
+closes without acknowledgment and releases the captured response. After acknowledged closure, the provider uses the outer workflow signal
+for MeEndpoint and Vault work. The Page lifetime ends on disposal, including after a successful delivery.
 
 The Page discovers the catalog and preselects a sole provider. Multiple providers require a selection, and every initial exchange
 requires an explicit sign-in action. Provider labels and descriptions are plain text. The catalog order is preserved and IDs are matched
@@ -278,9 +228,8 @@ it. Failure, an unsupported challenge, or a transport error ends the attempt. St
 submitted input. Changing providers discards the current attempt and returns to the cached catalog. Local error messages distinguish
 ordinary authentication failure, timeout, network or protocol errors, and HTTP admission limits.
 
-Cancellation from the Page or caller aborts pending work and closes the Page without credentials. The Page also invalidates work on
-host closure, unmount and unload, and checks stack ownership before accepting an asynchronous result. It releases its draft and
-continuation when the attempt ends.
+Cancel, Escape, the dialog's Close control, and structural navigation abort pending work. The Page checks that its dialog host still owns it
+before accepting asynchronous results. Closing, unmounting, or unloading releases the Page's editor model and continuation.
 
 ### Login Identity Provider
 
@@ -312,7 +261,7 @@ An application can register several independently configured providers. Each loc
 ```
 
 The three URLs must be unambiguous HTTPS destinations on the same origin. `resource` is the [Vault Connection realm](100-vault.md#connections).
-Its origin and path restrict where the Connection can send credentials. The provider uses `login.authenticate()` and requires an access
+Its origin and path restrict where the Connection can send credentials. The provider opens the [Login dialog](#login-dialog) and requires an access
 credential before calling `MeClient.getIdentity(accessToken, {signal})` at the configured MeEndpoint. MeClient uses a bounded GET with Bearer
 authentication, no redirects, and no ambient credentials. The outer Identity workflow signal covers account discovery and subsequent writes.
 

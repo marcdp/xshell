@@ -39,10 +39,10 @@ export default class LoginIdentityProvider {
     }
 
     // methods
-    async create({signal}) {
+    async create({signal, providerId}) {
         // Return a pending Identity draft. The Identities service owns publication and rollback.
         const realm = await this.#realm(signal);
-        const authentication = await this.#authenticate("Create Identity", signal);
+        const authentication = await this.#authenticate(providerId, signal);
         if (!authentication) return;
         const {metadata} = authentication;
         let issued = this.#credentials(authentication.tokens);
@@ -56,7 +56,7 @@ export default class LoginIdentityProvider {
         }};
     }
 
-    async manage(identity, {signal}) {
+    async manage(identity, {signal, providerId}) {
         // Observe the exact Identity and Connection before authentication so obsolete workflows cannot replace them.
         const realm = await this.#realm(signal);
         const info = await identity.getInfo();
@@ -70,7 +70,7 @@ export default class LoginIdentityProvider {
         const active = AbortSignal.any([signal, session]);
 
         // Confirm the original account before writing any resources or descriptive metadata.
-        const authentication = await this.#authenticate("Reauthenticate Identity", active);
+        const authentication = await this.#authenticate(providerId, active);
         if (!authentication) return;
         const {metadata, tokens} = authentication;
         if (metadata.issuer !== info.issuer || metadata.subject !== info.subject) {
@@ -104,13 +104,41 @@ export default class LoginIdentityProvider {
         return normalizeRealm(this.#resource);
     }
 
-    async #authenticate(label, signal) {
-        // The outer workflow signal governs account discovery after the Login Page closes.
+    async #authenticate(providerId, signal) {
+        // Keep the dialog result private until Navigation acknowledges successful closure.
         signal.throwIfAborted();
-        const authentication = await this.#services.resolve("login").authenticate({endpoint:this.#endpoint, label, signal});
-        signal.throwIfAborted();
-        if (!authentication) return;
-        const {tokens} = authentication.response;
+        let accepting = true, authentication, tokens;
+        const retire = () => {
+            accepting = false;
+            authentication = undefined;
+        };
+        signal.addEventListener("abort", retire, {once:true});
+        try {
+            const completed = await this.#services.resolve("navigation").navigate({
+                href:"page:x-login:/pages/login.js",
+                params:{provider:providerId},
+                open:"dialog",
+                context:{providerId, signal, onAuthenticated(result, {signal:deliverySignal}) {
+                    // Acknowledge only the first delivery while both lifetimes permit it.
+                    if (!accepting || signal.aborted || deliverySignal.aborted || authentication !== undefined) return false;
+                    authentication = result;
+                    return true;
+                }}
+            });
+            signal.throwIfAborted();
+            if (completed !== true) return;
+            if (!authentication) throw new Error();
+            ({tokens} = authentication.response);
+        } catch {
+            // Navigation exceptions may contain private data.
+            signal.throwIfAborted();
+            throw new Error("The sign-in workflow could not be completed.");
+        } finally {
+            signal.removeEventListener("abort", retire);
+            retire();
+        }
+
+        // Use the outer lifetime for MeEndpoint after the dialog has disposed its own signal.
         if (!tokens?.access) throw new Error("Login did not issue an access credential for this account.");
         const account = await this.#me.getIdentity(tokens.access.value, {signal});
         signal.throwIfAborted();

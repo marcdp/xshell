@@ -147,7 +147,7 @@ export default class Identities {
         // Creation returns a local draft. Validate it before admitting any storage writes.
         const instance = await this.#provider(provider);
         await this.ready();
-        const draft = await runWorkflow(this.generationSignal, signal => instance.create(Object.freeze({signal, input})),
+        const draft = await runWorkflow(this.generationSignal, signal => instance.create(Object.freeze({signal, input, providerId:provider})),
             "The Identity Provider could not complete creation.");
         this.generationSignal.throwIfAborted();
         if (draft === undefined || draft === null) return;
@@ -178,7 +178,7 @@ export default class Identities {
         }
         const instance = await this.#provider(info.provider);
         return runWorkflow(signal, workflowSignal => instance.manage(this.#handle(id, {signal:workflowSignal, info}),
-            Object.freeze({signal:workflowSignal, input})), "The Identity Provider could not complete management.");
+            Object.freeze({signal:workflowSignal, input, providerId:info.provider})), "The Identity Provider could not complete management.");
     }
 
     async get(id) {

@@ -106,7 +106,8 @@ test("providers enforce native Identity and Vault ownership and recover incomple
         class Fixture {
             static optionsSchema = {type:"object", additionalProperties:false, required:["id"], properties:{id:{type:"string"}}};
             constructor(services, {id}) { this.id = id; }
-            async create({input}) {
+            async create({input, providerId}) {
+                check(providerId === this.id, "Creation did not receive the selected registration ID");
                 if (!input) return;
                 if (typeof input !== "string") return input;
                 return {metadata:{name:input}, provision:async identity => {
@@ -120,7 +121,9 @@ test("providers enforce native Identity and Vault ownership and recover incomple
                     if (input === "session-loss") await vault.lock();
                 }};
             }
-            async manage(identity) {
+            async manage(identity, {providerId}) {
+                check(providerId === this.id && providerId === (await identity.getInfo()).provider,
+                    "Management did not receive the recorded registration ID");
                 observed.handle = identity;
                 observed.registration = this.id;
                 if (observed.work) await observed.work(identity);

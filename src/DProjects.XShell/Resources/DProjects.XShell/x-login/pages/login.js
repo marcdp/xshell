@@ -11,7 +11,7 @@ const errorMessages = {
 };
 
 export default {
-    contract: {description: "Complete an interactive LoginEndpoint workflow with a trusted caller."},
+    contract: {description: "Complete interactive LoginEndpoint authentication for a configured Identity Provider."},
     meta: {title: "Sign in"},
     template: `
         <p x-if="state.label" x-text="state.label"></p>
@@ -52,40 +52,40 @@ export default {
         editorReady: false,
         message: ""
     },
-    controller({state, context, page, navigation}) {
+    controller({state, context, page, config}) {
         const lifetime = new AbortController();
-        const {endpoint, signal, label, onAuthenticated} = context ?? {};
-        let client, host, stackIndex, stackHref, attempt;
+        const {providerId:identityProviderId} = context ?? {};
+        let {signal, onAuthenticated} = context ?? {};
+        let client, host, attempt;
         let revision = 0;
 
         return {
-            load() {
-                // Accept the endpoint and result recipient exclusively from the caller's in-memory context.
+            load({query:{provider}}) {
+                // Match the admitted workflow before reading the registration's public configuration.
                 try {
-                    if (typeof onAuthenticated !== "function" || (signal !== undefined && !(signal instanceof AbortSignal))) throw new Error();
+                    const registrations = config.xshell.services?.identities?.options?.providers;
+                    if (!provider || provider !== identityProviderId || typeof onAuthenticated !== "function" ||
+                        !(signal instanceof AbortSignal) || !registrations || !Object.hasOwn(registrations, provider)) throw new Error();
+                    const {label, options:{endpoint}} = registrations[provider];
                     client = new LoginClient({endpoint});
-                    state.label = typeof label === "string" ? label : "";
+                    state.label = label;
                 } catch {
-                    state.phase = "unavailable";
-                    state.message = "Open sign-in from a configured application workflow.";
+                    this.unavailable();
                 }
             },
             mount() {
-                // Associate this instance with its stack entry before dispatching any network work.
+                // Observe dialog closure before dispatching any network work.
+                if (lifetime.signal.aborted) return;
                 host = page.host;
-                stackIndex = navigation.getXPages().indexOf(host);
-                stackHref = navigation.stack[stackIndex]?.href;
+                if (!this.isCurrent()) return this.unavailable();
                 host.addEventListener("close", event => {
                     if (event.target === host) this.dispose();
                 }, {signal:lifetime.signal});
-                if (!client) return;
-                if (host.layout !== "stack" || !this.isCurrent()) {
-                    Object.assign(state, {phase:"unavailable", message:"Open sign-in from a configured application workflow."});
-                    return;
+                if (signal instanceof AbortSignal) {
+                    if (signal.aborted) return this.cancel();
+                    signal.addEventListener("abort", () => void this.cancel(), {once:true, signal:lifetime.signal});
                 }
-                if (signal?.aborted) return this.cancel();
-                signal?.addEventListener("abort", () => void this.cancel(), {once:true, signal:lifetime.signal});
-                void this.discover();
+                if (client) void this.discover();
             },
             unmount() {
                 // Stop work on history navigation and other Page replacements.
@@ -96,10 +96,13 @@ export default {
                 this.dispose();
             },
             isCurrent() {
-                // Navigation can remove a destination before the closing layout finishes its animation.
-                return !lifetime.signal.aborted && stackHref !== undefined && page.host === host && host.isConnected &&
-                    host.canSynchronizePageSrc?.(page) !== false &&
-                    navigation.getXPages()[stackIndex] === host && navigation.stack[stackIndex]?.href === stackHref;
+                // Closing or replacing the host invalidates its active Page before removal finishes.
+                return !lifetime.signal.aborted && host?.layout === "dialog" && host.isConnected &&
+                    page.host === host && host.canSynchronizePageSrc(page);
+            },
+            unavailable() {
+                // Keep direct or mismatched navigation free of authentication work.
+                Object.assign(state, {phase:"unavailable", label:"", message:"Open sign-in from Preferences → Identities."});
             },
             async discover() {
                 // Allow a discovery retry only after an explicit error or an empty catalog.
@@ -215,7 +218,7 @@ export default {
                 state.challenges = [{revision:++revision, schema:response.challenge.schema, data:{}}];
                 state.phase = "challenge";
             },
-            async complete(providerId, response) {
+            async complete(serverProviderId, response) {
                 // Page results are published on the Page-change bus. Deliver credentials only to the context callback.
                 this.retireAttempt();
                 if (!this.isCurrent()) {
@@ -231,9 +234,9 @@ export default {
                 signal.addEventListener("abort", stopWaiting, {once:true});
                 let acknowledged = false;
                 try {
-                    const delivery = onAuthenticated({providerId, response}, {signal});
+                    const delivery = onAuthenticated({providerId:serverProviderId, response}, {signal});
                     response = undefined;
-                    acknowledged = await Promise.race([Promise.resolve(delivery).then(() => true, () => false), cancelled.promise]);
+                    acknowledged = await Promise.race([Promise.resolve(delivery).then(accepted => accepted === true, () => false), cancelled.promise]);
                 } catch {
                     // The caller handles application-specific completion errors.
                 } finally {
@@ -269,11 +272,13 @@ export default {
             },
             dispose() {
                 // Clear confidential state and reject late results on every close path.
+                if (lifetime.signal.aborted) return;
                 lifetime.abort();
                 this.retireAttempt();
+                client = host = signal = onAuthenticated = undefined;
             },
             cancel() {
-                // Close without a result while the workflow still owns its stack entry.
+                // Close without a result while the workflow still owns the dialog.
                 const current = this.isCurrent();
                 this.dispose();
                 if (!current) return;
