@@ -27,7 +27,8 @@ export function maintainIdentityStorage(basePath, profileId, signal, operation, 
 
 export function maintainProfileStorage(basePath, profileId, names, operation, prepareFailed) {
     // Keep generation barriers even when the catalog does not yet contain their databases.
-    return maintainStorage(names, undefined, operation, prepareFailed, profileStorageBarriers(basePath, profileId));
+    const accounts = indexedDBName("accounts", basePath, profileId);
+    return maintainStorage([...names, accounts], undefined, operation, prepareFailed, profileStorageBarriers(basePath, profileId));
 }
 
 function profileStorageBarriers(basePath, profileId) {
