@@ -40,6 +40,14 @@ const loseAcknowledgement = `
     };
 `;
 
+const omitPortCloseNotification = `
+    // Exercise document teardown in a worker that cannot observe MessagePort close events.
+    const listen = MessagePort.prototype.addEventListener;
+    MessagePort.prototype.addEventListener = function(type, ...args) {
+        if (type !== "close") return listen.call(this, type, ...args);
+    };
+`;
+
 async function serveAccountsAssets(request, response) {
     // Serve framework and Accounts from independently selected generation directories.
     const path = new URL(request.url, "http://localhost").pathname;
@@ -50,9 +58,10 @@ async function serveAccountsAssets(request, response) {
         if (match[1] === "x-accounts" && match[2] === "services/accounts/worker.js") {
             if (path.startsWith("/accounts-test-drain/")) source = holdTransaction + source;
             if (path.startsWith("/accounts-test-rpc/")) source = loseAcknowledgement + source;
+            if (path.startsWith("/accounts-test-lifetime/")) source = omitPortCloseNotification + source;
         }
-        if (path.startsWith("/accounts-test-rpc/") && match[2] === "services/accounts/protocol.js") {
-            source = source.replace("TIMEOUT = 10000", "TIMEOUT = 1200");
+        if (/^\/accounts-test-(rpc|handshake|lifetime)\//u.test(path) && match[2] === "services/accounts/protocol.js") {
+            source = source.replace("TIMEOUT = 10000", path.startsWith("/accounts-test-handshake/") ? "TIMEOUT = 2500" : "TIMEOUT = 1200");
         }
         response.writeHead(200, {"Content-Type":"text/javascript"}).end(source);
     } catch { response.writeHead(404).end(); }
@@ -221,7 +230,7 @@ test("Profile removal drains Accounts admission and stale incarnations cannot re
         const {indexedDBName} = await import(framework + "/utils/storage-names.js");
         const module = mount + "/_assets/x-accounts/0.9.0." + "b".repeat(64) + "/services/accounts/";
         const {default: Client} = await import(module + "client.js");
-        const {accountsWorkerName} = await import(module + "protocol.js");
+        const {default: WorkerClient} = await import(module + "worker-client.js");
         const check = (condition, message) => { if (!condition) throw new Error(message); };
         const dependencies = {config:{app:{basePath:mount}, xshell:{assets:{path:"/_assets/xshell/selected"}}},
             resolver:{resolve:() => ({url:location.origin + framework + "/utils/storage-names.js"})}, bus:{emit() {}}};
@@ -250,12 +259,12 @@ test("Profile removal drains Accounts admission and stale incarnations cannot re
 
             // A stale document cannot bypass incarnation validation by opening the worker directly.
             const workerUrl = new URL(module + "worker.js", location.href);
-            const worker = new SharedWorker(workerUrl, {type:"module", name:accountsWorkerName(database, workerUrl), extendedLifetime:true});
-            const reply = new Promise(resolve => { worker.port.onmessage = ({data}) => resolve(data); });
-            worker.port.postMessage({type:"hello", version:1, frameworkUrl:location.origin + framework + "/", profileId:profile.id});
-            const refused = await reply;
-            worker.port.close();
-            check(refused.type === "closed" && refused.error.code === "accounts-context-invalid", "worker admitted the retired incarnation");
+            const staleWorker = new WorkerClient({name:database, frameworkUrl:location.origin + framework + "/", profileId:profile.id},
+                workerUrl, () => {});
+            try {
+                const refused = await staleWorker.request("create", ["manual", {name:"stale-worker"}]).catch(error => error);
+                check(refused.code === "accounts-context-invalid", "worker admitted the retired incarnation");
+            } finally { staleWorker.dispose(); }
             check(!(await indexedDB.databases()).some(entry => entry.name === database), "stale worker initialized storage");
 
             const current = scoped(replacement);
@@ -397,6 +406,154 @@ test("Accounts distinguishes pre-submission failures from committed mutations wi
             wrongScope.dispose();
             uncloneable.dispose();
             client.dispose();
+        }
+    }, [""], {realTime:true, handleRequest:serveAccountsAssets});
+});
+
+test("Accounts retires unadmitted ports without prolonging writer ownership", {...chromiumOnly, timeout:35000}, async () => {
+    await runInChromium(async () => {
+        const mount = "/accounts-test-handshake";
+        const framework = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
+        const module = mount + "/_assets/x-accounts/0.9.0.dev/services/accounts/";
+        const {default: Client} = await import(module + "client.js");
+        const {default: Replacement} = await import(mount + "/_assets/x-accounts/1.0.0.dev/services/accounts/client.js");
+        const {accountsPeerLock, accountsWorkerName, VERSION} = await import(module + "protocol.js");
+        const {indexedDBName} = await import(framework + "utils/storage-names.js");
+        const name = indexedDBName("accounts", mount), writerName = "xshell:accounts-writer:" + name;
+        const url = new URL(module + "worker.js", location.href), workerName = accountsWorkerName(name, url);
+        const deps = {config:{xshell:{assets:{path:"/_assets/xshell/selected"}}},
+            resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}};
+        const owner = new Client(deps), replacement = new Replacement(deps), ports = [];
+        const holdStorage = Promise.withResolvers(), releasePeer = Promise.withResolvers();
+        const check = (condition, message) => { if (!condition) throw new Error(message); };
+        function connect() {
+            const worker = new SharedWorker(url, {type:"module", name:workerName, extendedLifetime:true});
+            const reply = Promise.withResolvers();
+            worker.port.onmessage = ({data}) => reply.resolve(data);
+            ports.push(worker.port);
+            return {port:worker.port, async reply() {
+                let timer;
+                const deadline = new Promise((_, reject) => {
+                    timer = setTimeout(() => reject(new Error("Accounts port did not reply within the test deadline.")), 4000);
+                });
+                try { return await Promise.race([reply.promise, deadline]); }
+                finally { clearTimeout(timer); }
+            }};
+        }
+        try {
+            await owner.create("manual", {name:"initial"});
+            const idle = connect(), malformed = connect(), noLease = connect();
+            let expired = false;
+            const idleReply = idle.reply();
+            void idleReply.then(() => { expired = true; }, () => {});
+            malformed.port.postMessage({type:"hello", version:VERSION, frameworkUrl:framework});
+            const hello = {type:"hello", version:VERSION, frameworkUrl:framework, profileId:"default", peerId:crypto.randomUUID()};
+            noLease.port.postMessage(hello);
+            check((await malformed.reply()).error?.code === "accounts-protocol-incompatible", "incomplete hello was admitted");
+            check((await noLease.reply()).error?.code === "accounts-worker-disconnected", "hello without a document lock was admitted");
+
+            // The replacement acquires ownership while the never-admitted port still awaits its deadline.
+            owner.dispose();
+            await navigator.locks.request(writerName, {signal:AbortSignal.timeout(1800)}, () => {});
+            check(!expired, "writer release waited for the unadmitted port to time out");
+            await replacement.create("manual", {name:"replacement"});
+            check((await idleReply).error?.code === "accounts-worker-timeout", "never-handshaken port did not time out");
+            replacement.dispose();
+            await navigator.locks.request(writerName, {signal:AbortSignal.timeout(1800)}, () => {});
+
+            // Force a valid hello to wait on storage admission, then disconnect while its document lock is still held.
+            const blocked = Promise.withResolvers();
+            void navigator.locks.request(name, () => { blocked.resolve(); return holdStorage.promise; });
+            await blocked.promise;
+            const connected = connect();
+            const lockHeld = Promise.withResolvers();
+            void navigator.locks.request(accountsPeerLock(workerName, hello.peerId), () => { lockHeld.resolve(); return releasePeer.promise; });
+            await lockHeld.promise;
+            connected.port.postMessage(hello);
+            const deadline = AbortSignal.timeout(1800);
+            for (;;) {
+                deadline.throwIfAborted();
+                const {held, pending} = await navigator.locks.query();
+                if (held.some(lock => lock.name === writerName) && pending.some(lock => lock.name === name)) break;
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+            connected.port.postMessage({type:"disconnect"});
+            connected.port.postMessage(hello);
+            await navigator.locks.request(writerName, {signal:AbortSignal.timeout(1800)}, () => {});
+            check(!(await navigator.locks.query()).pending.some(lock => lock.name === name), "abandoned hello left storage admission queued");
+
+            // Bound admission even when a peer sends a valid hello and never disconnects.
+            const stalled = connect();
+            stalled.port.postMessage(hello);
+            check((await stalled.reply()).error?.code === "accounts-worker-timeout", "a stalled handshake did not time out");
+            await navigator.locks.request(writerName, {signal:AbortSignal.timeout(1800)}, () => {});
+            check(!(await navigator.locks.query()).pending.some(lock => lock.name === name), "timed-out hello left storage admission queued");
+        } finally {
+            holdStorage.resolve();
+            releasePeer.resolve();
+            for (const port of ports) port.close();
+            owner.dispose();
+            replacement.dispose();
+        }
+    }, [""], {realTime:true, handleRequest:serveAccountsAssets});
+});
+
+test("Accounts retires a vanished document without timing out a healthy idle peer", {...chromiumOnly, timeout:35000}, async () => {
+    await runInChromium(async () => {
+        const mount = "/accounts-test-lifetime";
+        const framework = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
+        const module = location.origin + mount + "/_assets/x-accounts/0.9.0.dev/services/accounts/";
+        const {default: Client} = await import(module + "client.js");
+        const {default: Replacement} = await import(mount + "/_assets/x-accounts/1.0.0.dev/services/accounts/client.js");
+        const {accountsWorkerName, accountsPeerLock, TIMEOUT} = await import(module + "protocol.js");
+        const {indexedDBName} = await import(framework + "utils/storage-names.js");
+        const name = indexedDBName("accounts", mount), writerName = "xshell:accounts-writer:" + name;
+        const url = new URL(module + "worker.js"), scope = {name, frameworkUrl:framework, profileId:"default"};
+        const peerPrefix = accountsPeerLock(accountsWorkerName(name, url), "00000000-0000-0000-0000-000000000000").slice(0, -36);
+        const deps = {config:{xshell:{assets:{path:"/_assets/xshell/selected"}}},
+            resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}};
+        const healthy = new Client(deps), replacement = new Replacement(deps);
+        const frame = document.createElement("iframe");
+        frame.hidden = true;
+        const check = (condition, message) => { if (!condition) throw new Error(message); };
+        const frameLoaded = new Promise(resolve => frame.addEventListener("load", resolve, {once:true}));
+        frame.srcdoc = "<!doctype html>";
+        document.body.append(frame);
+        try {
+            await healthy.create("manual", {name:"healthy"});
+            const {held:before} = await navigator.locks.query();
+            const healthyLock = before.find(lock => lock.name.startsWith(peerPrefix)).name;
+            await frameLoaded;
+
+            // The iframe uses the production RPC client without a pagehide handler and is removed without disposal.
+            const connect = new frame.contentWindow.Function("module", "scope", "url",
+                "return import(module).then(({default:Client}) => new Client(scope, url, () => {}).request('create', ['manual', {name:'vanished'}]));");
+            await connect(module + "worker-client.js", scope, url.href);
+            const {held:connected} = await navigator.locks.query();
+            const frameLock = connected.find(lock => lock.name.startsWith(peerPrefix) && lock.name !== healthyLock).name;
+            frame.remove();
+            const deadline = AbortSignal.timeout(3500);
+            for (;;) {
+                deadline.throwIfAborted();
+                const {held, pending} = await navigator.locks.query();
+                if (![...held, ...pending].some(lock => lock.name === frameLock)) break;
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+
+            // Give the healthy port no traffic past the admission timeout. Its original lease and writer remain.
+            await new Promise(resolve => setTimeout(resolve, TIMEOUT + 100));
+            const {held} = await navigator.locks.query();
+            check(held.some(lock => lock.name === healthyLock) && held.some(lock => lock.name === writerName),
+                "idle peer lost its original admission");
+            await healthy.create("manual", {name:"still-healthy"});
+            healthy.dispose();
+            await navigator.locks.request(writerName, {signal:AbortSignal.timeout(3000)}, () => {});
+            await replacement.create("manual", {name:"replacement"});
+            check((await replacement.list()).length === 4, "replacement worker could not use committed storage");
+        } finally {
+            frame.remove();
+            healthy.dispose();
+            replacement.dispose();
         }
     }, [""], {realTime:true, handleRequest:serveAccountsAssets});
 });

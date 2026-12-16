@@ -1,7 +1,7 @@
 import AccountsGeneration, {makeScope} from "./generation.js";
 import AccountsStorage from "./storage.js";
 import {createAccount, updateAccount, removeAccount} from "./registry.js";
-import {accountsError, accountsWorkerName, changeChannel, VERSION, wireError} from "./protocol.js";
+import {accountsError, accountsPeerLock, accountsWorkerName, changeChannel, TIMEOUT, VERSION, wireError} from "./protocol.js";
 
 const operations = {
     create: [2, 2, createAccount],
@@ -17,9 +17,10 @@ class AccountsWorker {
 
     // methods
     connect(port) {
-        // Each document has its own admission and cancellation scope.
+        // Bound the entire handshake, including time spent waiting for storage admission.
         const peer = {port, lifetime:new AbortController(), last:0};
-        this.#peers.add(peer);
+        peer.timer = setTimeout(() => this.#close(peer,
+            accountsError("accounts-worker-timeout", "The Accounts port did not complete admission in time.")), TIMEOUT);
         port.onmessage = ({data}) => void this.#receive(peer, data);
         port.onmessageerror = () => this.#disconnect(peer);
         port.addEventListener("close", () => this.#disconnect(peer), {once:true, signal:peer.lifetime.signal});
@@ -29,6 +30,7 @@ class AccountsWorker {
     // methods private
     async #receive(peer, message) {
         // Keep the handshake and mutations explicit. This protocol is internal to the Accounts client.
+        if (peer.lifetime.signal.aborted) return;
         try {
             if (message?.type === "disconnect") return this.#disconnect(peer);
             if (!peer.context) {
@@ -38,7 +40,9 @@ class AccountsWorker {
                     throw accountsError("accounts-protocol-incompatible", "Invalid Accounts worker handshake.");
                 }
                 peer.starting = true;
-                const {frameworkUrl, profileId, incarnation} = message;
+                const {frameworkUrl, profileId, incarnation, peerId} = message;
+                await this.#watchPeer(peer, accountsPeerLock(globalThis.name, peerId));
+                peer.lifetime.signal.throwIfAborted();
                 const context = await this.#admit(peer, frameworkUrl, profileId, incarnation);
                 peer.lifetime.signal.throwIfAborted();
                 context.generation.signal.throwIfAborted();
@@ -46,7 +50,11 @@ class AccountsWorker {
                     context.scope.incarnation !== incarnation) {
                     throw accountsError("accounts-context-invalid", "The Accounts worker belongs to a different Profile or framework generation.");
                 }
+                // Only a fully admitted port keeps the active writer alive.
+                clearTimeout(peer.timer);
+                peer.admission.waiting.delete(peer);
                 peer.context = context;
+                this.#peers.add(peer);
                 this.#send(peer, {type:"ready", version:VERSION});
                 return;
             }
@@ -69,10 +77,20 @@ class AccountsWorker {
             if (peer.context && message?.type === "request" && Number.isSafeInteger(message.id)) {
                 this.#send(peer, {type:"result", id:message.id, error:wireError(error)});
             } else {
-                this.#send(peer, {type:"closed", error:wireError(error)});
-                this.#disconnect(peer);
+                this.#close(peer, error);
             }
         }
+    }
+
+    async #watchPeer(peer, name) {
+        // Queue behind the document's lock. A frozen document can retain it without sending heartbeats.
+        const {signal} = peer.lifetime;
+        const {held} = await navigator.locks.query();
+        signal.throwIfAborted();
+        const disconnected = accountsError("accounts-worker-disconnected", "The Accounts port lost its document lifetime lock.");
+        if (!held.some(lock => lock.name === name && lock.mode === "exclusive")) throw disconnected;
+        void navigator.locks.request(name, {signal}, () => this.#close(peer, disconnected))
+            .catch(error => { if (!signal.aborted) this.#close(peer, error); });
     }
 
     async #admit(peer, frameworkUrl, profileId, incarnation) {
@@ -83,13 +101,15 @@ class AccountsWorker {
         }
         if (!this.#admission) {
             const ready = Promise.withResolvers();
-            const admission = {stop:new AbortController(), ready:ready.promise};
+            const admission = {stop:new AbortController(), ready:ready.promise, waiting:new Set()};
             this.#admission = admission;
             // Retire admission independently of the worker realm so a queued connection can still handshake.
             admission.done = this.#own(frameworkUrl, profileId, incarnation, admission.stop, ready.resolve)
                 .catch(ready.reject).finally(() => { this.#admission = undefined; });
         }
-        return this.#admission.ready;
+        peer.admission = this.#admission;
+        peer.admission.waiting.add(peer);
+        return peer.admission.ready;
     }
 
     async #own(frameworkUrl, profileId, incarnation, stop, ready) {
@@ -135,13 +155,24 @@ class AccountsWorker {
         try { peer.port.postMessage(message); } catch { this.#disconnect(peer); }
     }
 
+    #close(peer, error) {
+        // Handshake failures and lifetime loss use the same port cleanup.
+        this.#send(peer, {type:"closed", error:wireError(error)});
+        this.#disconnect(peer);
+    }
+
     #disconnect(peer) {
-        // Cancel this peer's work and retire the writer admission after the final peer leaves.
-        if (!this.#peers.delete(peer)) return;
+        // A pending hello may sustain startup. It cannot keep the writer alive after the last admitted peer leaves.
+        if (peer.lifetime.signal.aborted) return;
+        const admitted = this.#peers.delete(peer);
+        const waiting = peer.admission?.waiting.delete(peer);
+        clearTimeout(peer.timer);
         peer.lifetime.abort();
         peer.port.onmessage = peer.port.onmessageerror = null;
         peer.port.close();
-        if (!this.#peers.size) this.#admission?.stop.abort();
+        const admission = this.#admission;
+        if (admission && peer.admission === admission && !this.#peers.size &&
+            (admitted || (waiting && !admission.waiting.size))) admission.stop.abort();
     }
 }
 

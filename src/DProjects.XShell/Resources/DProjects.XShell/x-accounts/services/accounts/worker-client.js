@@ -1,4 +1,4 @@
-import {accountsError, accountsWorkerName, TIMEOUT, VERSION} from "./protocol.js";
+import {accountsError, accountsPeerLock, accountsWorkerName, TIMEOUT, VERSION} from "./protocol.js";
 
 // class
 export default class AccountsWorkerClient {
@@ -41,9 +41,14 @@ export default class AccountsWorkerClient {
     #connect() {
         // Open the module-owned worker at its resolved generation URL.
         if (typeof globalThis.SharedWorker !== "function") throw accountsError("accounts-worker-unavailable", "Accounts mutations require a module SharedWorker.");
-        const worker = new SharedWorker(this.#url, {type:"module", name:accountsWorkerName(this.#scope.name, this.#url), extendedLifetime:true});
-        const ready = Promise.withResolvers();
-        const connection = {worker, port:worker.port, ready, sequence:0, pending:new Map(), lifetime:new AbortController()};
+        if (typeof globalThis.navigator?.locks?.request !== "function") {
+            throw accountsError("accounts-storage-unavailable", "Accounts mutations require Web Locks.");
+        }
+        const name = accountsWorkerName(this.#scope.name, this.#url);
+        const peerId = crypto.randomUUID();
+        const worker = new SharedWorker(this.#url, {type:"module", name, extendedLifetime:true});
+        const ended = Promise.withResolvers();
+        const connection = {worker, port:worker.port, ready:Promise.withResolvers(), ended, sequence:0, pending:new Map(), lifetime:new AbortController()};
         this.#connection = connection;
         const {port, lifetime} = connection;
         const closed = () => this.#close(connection, this.#disconnected());
@@ -54,10 +59,13 @@ export default class AccountsWorkerClient {
         port.onmessageerror = closed;
         port.onmessage = ({data}) => this.#receive(connection, data);
         port.start();
-        try {
+        // The browser releases this lock on document teardown, even if neither pagehide nor port close is delivered.
+        void navigator.locks.request(accountsPeerLock(name, peerId), {signal:lifetime.signal}, () => {
+            lifetime.signal.throwIfAborted();
             const {frameworkUrl, profileId, incarnation} = this.#scope;
-            port.postMessage({type:"hello", version:VERSION, frameworkUrl, profileId, incarnation});
-        } catch (error) { this.#close(connection, error); }
+            port.postMessage({type:"hello", version:VERSION, frameworkUrl, profileId, incarnation, peerId});
+            return ended.promise;
+        }).catch(error => this.#close(connection, error));
         return connection;
     }
 
@@ -97,6 +105,7 @@ export default class AccountsWorkerClient {
         connection.pending.clear();
         connection.lifetime.abort();
         try { connection.port.postMessage({type:"disconnect"}); } catch { /* The other end may have closed. */ }
+        connection.ended.resolve();
         connection.port.onmessage = connection.port.onmessageerror = null;
         connection.port.close();
     }

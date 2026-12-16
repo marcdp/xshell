@@ -1,6 +1,6 @@
 import {validAccountId} from "./metadata.js";
 
-export const VERSION = 1;
+export const VERSION = 2;
 export const TIMEOUT = 10000;
 export const CHANGED = "accounts:changed";
 export const INVALIDATED = "accounts:generation-invalidated";
@@ -9,6 +9,12 @@ export const changeChannel = name => "xshell:" + CHANGED + ":" + name;
 export function accountsWorkerName(database, url) {
     // Let each script generation connect independently. The database-wide Web Lock arbitrates writer ownership.
     return database + ":" + new URL(url).pathname;
+}
+
+export function accountsPeerLock(workerName, id) {
+    // Namespace the document's connection lifetime independently of the database writer lock.
+    if (!validAccountId(id)) throw new TypeError("Invalid Accounts peer ID.");
+    return "xshell:accounts-peer:" + workerName + ":" + id;
 }
 
 export function accountsError(code, message) {
