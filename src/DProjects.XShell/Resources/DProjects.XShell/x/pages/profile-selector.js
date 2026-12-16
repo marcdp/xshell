@@ -40,72 +40,51 @@ export default {
     },
 
     controller({state, profiles, events, bus, dialog, loader}) {
-        let alive = true, refreshGeneration = 0;
-
         return {
             async load() {
-                // Refresh the menu when profile metadata or availability changes.
+                // Load profiles and subscribe to changes.
                 events.on(bus, "profiles:changed", "refresh");
                 await this.refresh();
             },
 
-            unload() {
-                // Prevent late operations from updating the unloaded Page.
-                alive = false;
-            },
-
             async refresh() {
-                // Load the available profiles.
-                const generation = ++refreshGeneration;
                 try {
-                    const currentId = profiles.current.id;
+                    // Load profiles and resolve their presentation.
                     const items = await profiles.list();
-
-                    if (!alive || generation !== refreshGeneration) return;
-
-                    state.currentId = currentId;
-                    const rows = items.map(profile => ({
+                    state.profiles = await Promise.all(items.map(async profile => ({
                         ...profile,
                         colorStyle: profileColorStyle(profile.color),
-                        displayIcon: "x-profile"
-                    }));
-                    state.profiles = rows;
-
-                    // Resolve custom icons without delaying the initial menu presentation.
-                    const resolved = await Promise.all(rows.map(async profile => ({
-                        ...profile,
                         displayIcon: await resolveProfileIcon(loader, profile.icon)
                     })));
-
-                    if (alive && generation === refreshGeneration) {
-                        state.profiles = resolved;
-                    }
+                    state.currentId = profiles.current.id;
+                    state.error = "";
                 } catch (error) {
-                    if (alive && generation === refreshGeneration) {
-                        state.error = error.message;
-                    }
+                    state.error = error.message;
                 }
             },
 
             async switchProfile({event}) {
-                // Serialize confirmation and selection, including clicks received before the menu re-renders.
+                // Ignore the active profile and repeated requests.
                 const id = event.currentTarget.dataset.id;
-                if (!alive || state.busy || !id || id === state.currentId) return;
+                if (state.busy || !id || id === state.currentId) return;
+
                 state.busy = true;
                 state.error = "";
-                let switching = false;
+
                 try {
+                    // Confirm and switch to the selected profile.
                     const choice = await dialog.confirm({
                         title:"Switch profile?",
                         message:`Switch to profile '${id}'? XShell will reload this tab. Save any pending changes before switching.`,
                         variant:"yesno"
                     });
-                    if (choice === "yes" && alive) switching = await profiles.select(id);
+
+                    if (choice === "yes" && await profiles.select(id)) return;
                 } catch (error) {
-                    if (alive) state.error = error.message;
-                } finally {
-                    if (alive && !switching) state.busy = false;
+                    state.error = error.message;
                 }
+
+                state.busy = false;
             }
         };
     }

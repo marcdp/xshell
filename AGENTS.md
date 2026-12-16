@@ -240,7 +240,7 @@ When generating, modifying, or refactoring code for XShell, follow these convent
 
 5. **Consistency:** Preserve existing XShell naming conventions, indentation, lifecycle methods, and architectural patterns. Do not introduce unnecessary abstractions or refactor unrelated code.
 
-6. **Complete code:** When asked to generate a Component, Page, or Service, provide complete, directly usable code unless a partial implementation is explicitly requested.
+6. **Simplicity and defensive programming:** Prefer straightforward implementations that directly express the required behavior. Do not introduce lifecycle flags, generation counters, cancellation tokens, concurrency guards, intermediate state, or defensive abstractions without a concrete justification. Rely on existing XShell lifecycle mechanisms, Services, and utilities wherever possible. Avoid speculative complexity intended to address hypothetical scenarios. Preserve necessary safeguards where correctness, security, or data integrity requires them.
 
 7. **JavaScript class sections:** Place `// class` immediately before each class declaration. Use the applicable labels immediately before each
    section in this order: `// static` for general static members, `// options schema`, `// options definition`, `// credentials definition`, `// inner classes`,
@@ -295,7 +295,9 @@ When generating, modifying, or refactoring code for XShell, follow these convent
     Preserve existing XML documentation. When an existing XML documentation summary adequately describes the class's purpose, do not introduce a redundant single-line comment.
 
     Nested classes and records do not require a descriptive class comment unless their purpose is not immediately apparent.
-    
+
+
+
 ### UI Composition and CSS
 When generating or modifying XShell Pages, prioritize reusing existing XShell UI Components instead of implementing custom HTML/CSS presentation structures.
 
