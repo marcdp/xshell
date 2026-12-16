@@ -11,7 +11,7 @@ import moduleSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/
 import accounts from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/contracts/accounts.json" with {type:"json"};
 
 const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
-const {types} = accounts;
+const {types, methods, properties, events} = accounts;
 
 function readIndex(id) {
     // Read the authored module descriptor with its section comments.
@@ -44,14 +44,14 @@ test("Accounts composes as an optional module and its inventory resolves alongsi
     assert.equal(index.id, "x-accounts");
     assert.equal(index.label, "Accounts");
     assert.deepEqual(index.dependencies, {x:"module:x:latest"});
-    assert.equal(readIndex("x-demo").dependencies["x-accounts"], undefined);
 
     // Check the effective module against the resolved Module schema and compare both service configurations.
     const framework = selectModule("xshell", ["identities", "vault", "authenticated-fetch"]);
     const core = selectModule("x");
     const selected = selectModule("x-accounts", ["accounts"]);
-    const baseline = fillModuleDefaults(composeModuleIndexes([framework, core], core));
+    const baseline = fillModuleDefaults(composeModuleIndexes([framework, core, selected], core));
     const config = fillModuleDefaults(composeModuleIndexes([framework, core, selected], selected));
+    assert.equal(baseline.modules["x-accounts"], undefined);
     assert.deepEqual(config.xshell.services, baseline.xshell.services);
     assert.equal(config.xshell.services.accounts, undefined);
     const result = new JsonValidator().validate(config.modules["x-accounts"], moduleSchema, {[contractSchema.$id]:contractSchema});
@@ -79,22 +79,38 @@ test("Accounts declares its root, nested facades and scoped management methods",
     assert.deepEqual(schema, contractSchema);
     const result = new JsonValidator().validate(accounts, schema);
     assert.equal(result.valid, true, JSON.stringify(result.errors));
-    assertKeys(accounts.properties, "identities vault connections generationSignal");
-    assertKeys(accounts.methods, "reset");
-    for (const name of ["identities", "vault", "connections"]) assert.equal(accounts.properties[name].ref, name + "Api");
-    for (const property of Object.values(accounts.properties)) assert.equal(property.readonly, true);
-    assertKeys(types.identitiesApi.methods, "list get getByName getInfo has listProviders create createWithProvider manage remove");
-    assertKeys(types.identity.schema.properties, "id getInfo secrets keys certificates connections");
-    assertKeys(types.identity.methods, "getInfo");
-    assertKeys(types.managementIdentity.methods, "getInfo update");
+    assertKeys(properties, "vault connections generationSignal");
+    assertKeys(methods, "list get getByName getInfo has listProviders create createWithProvider manage remove reset");
+    for (const name of ["vault", "connections"]) assert.equal(properties[name].ref, name + "Api");
+    for (const property of Object.values(properties)) assert.equal(property.readonly, true);
+
+    // Verify Account names in the lifecycle, handle, metadata and owner declarations.
+    for (const name of ["identitiesApi", "identity", "identityId", "identityName", "identityInfo", "managementIdentity"]) {
+        assert.equal(Object.hasOwn(types, name), false, name);
+    }
+    for (const name of ["get", "getByName", "create", "createWithProvider"]) assert.equal(methods[name].returns.ref, "account");
+    assert.equal(methods.getByName.parameters[0].ref, "accountName");
+    assert.equal(methods.get.parameters[0].ref, "accountId");
+    assert.equal(methods.getInfo.returns.ref, "accountInfo");
+    assertKeys(types.accountInfo.schema.properties, "id name provider label description issuer subject claims createdAt modifiedAt lastUsedAt revision");
+    assertKeys(types.account.schema.properties, "id getInfo secrets keys certificates connections");
+    assertKeys(types.account.methods, "getInfo");
+    assertKeys(types.managementAccount.schema.properties, "id getInfo secrets keys certificates connections update");
+    assertKeys(types.managementAccount.methods, "getInfo update");
+    assert.equal(types.managementAccount.methods.update.returns.ref, "accountInfo");
+    for (const name of ["secretInfo", "keyInfo", "certificateInfo", "connectionInfo", "orphanRemoval"]) {
+        assert.ok(types[name].schema.required.includes("accountId"), name);
+    }
+
+    // Keep the Vault and Connection facades and the Account-scoped resource methods.
     assertKeys(types.secretsApi.methods, "set has get getInfo list remove");
     assertKeys(types.keysApi.methods, "create has getInfo list update remove sign verify");
     assertKeys(types.certificatesApi.methods, "import has getInfo list update remove");
-    assertKeys(types.identityConnectionsApi.methods, "create has getInfo list update remove fetch test");
+    assertKeys(types.accountConnectionsApi.methods, "create has getInfo list update remove fetch test");
     assertKeys(types.connectionsApi.methods, "listProviders fetch");
     assert.equal(types.connectionsApi.methods.fetch.parameters[1].ref, "connectionFetchOptions");
-    assert.equal(types.identityConnectionsApi.methods.fetch.parameters[1].ref, "identityConnectionFetchOptions");
-    assert.match(types.identity.schema.properties.connections.description, /identityConnectionsApi/);
+    assert.equal(types.accountConnectionsApi.methods.fetch.parameters[1].ref, "accountConnectionFetchOptions");
+    assert.match(types.account.schema.properties.connections.description, /accountConnectionsApi/);
     assertKeys(types.vaultApi.methods, "ready initialize unlock unlockWithPasskey lock changePassword setSessionMinutes reset");
     assertKeys(types.vaultApi.schema.properties, "status options generationSignal sessionSignal sessionMinutes sessionExpiresAt resetProgress passkeys orphans");
     assert.deepEqual(types.vaultApi.schema.properties.status.enum, ["unknown", "uninitialized", "locked", "unlocked"]);
@@ -104,17 +120,43 @@ test("Accounts declares its root, nested facades and scoped management methods",
 
 test("Accounts distinguishes reset scopes, metadata availability and generation lifetimes", () => {
     // Both destructive operations require the same explicit confirmation and have different storage effects.
-    for (const reset of [accounts.methods.reset, types.vaultApi.methods.reset]) {
+    for (const reset of [methods.reset, types.vaultApi.methods.reset]) {
         assert.deepEqual(reset.parameters, [{name:"options", ref:"resetOptions", required:true}]);
         assert.match(reset.description, /coordinated maintenance/);
     }
     assert.equal(types.resetOptions.schema.properties.confirm.const, true);
-    assert.match(accounts.methods.reset.description, /complete Accounts database.*current Profile/);
-    assert.match(types.vaultApi.methods.reset.description, /preserving Identity metadata/);
-    assert.match(types.identitiesApi.description, /readonly IndexedDB without an active worker or unlocked Vault/);
-    assert.match(types.identitiesApi.description, /damaged storage rejects/);
-    assert.match(accounts.properties.generationSignal.description, /Accounts storage and Profile generation/);
+    assert.match(methods.reset.description, /complete Accounts database.*current Profile/);
+    assert.match(types.vaultApi.methods.reset.description, /preserving Account metadata/);
+    assert.match(accounts.description, /Profile-scoped local principal/);
+    assert.match(accounts.description, /indexedDBName\("accounts", basePath, profileId\)/);
+    assert.match(accounts.description, /primary entity object store is named "accounts"/);
+    assert.match(accounts.description, /readonly IndexedDB without an active worker or unlocked Vault/);
+    assert.match(accounts.description, /never-initialized Accounts database represents an empty Account registry/);
+    assert.match(accounts.description, /Readonly access never creates the database/);
+    assert.match(accounts.description, /reject an invalidated context or an existing database that is inaccessible, incompatible or damaged/);
+    assert.match(properties.generationSignal.description, /Accounts storage and Profile generation/);
     assert.match(types.vaultApi.schema.properties.generationSignal.description, /Vault worker generation/);
     assert.match(types.vaultApi.schema.properties.sessionSignal.description, /authenticated session revision/);
-    assertKeys(accounts.events, "accounts:identities-changed accounts:resources-changed accounts:vault-status-changed accounts:vault-settings-changed accounts:generation-invalidated accounts:vault-generation-invalidated accounts:reset-changed");
+    assertKeys(events, "accounts:changed accounts:resources-changed accounts:vault-status-changed accounts:vault-settings-changed accounts:generation-invalidated accounts:vault-generation-invalidated accounts:reset-changed");
+    assert.equal(events["accounts:changed"].detail.id.ref, "accountId");
+});
+
+test("Account provisioning reserves pending records and recovers incomplete workflows", () => {
+    // Check visibility, authority and settlement of the Provider workflow.
+    const creation = methods.createWithProvider.description;
+    assert.match(creation, /reserve the generated UUID and immutable name.*hidden from ordinary reads and Connection routing/);
+    assert.match(creation, /short-lived provisioning handle scoped to that Provider and pending Account/);
+    assert.match(creation, /cannot update Account metadata or call connections\.fetch or connections\.test/);
+    assert.match(creation, /Publish only after the callback and all admitted operations succeed/);
+    assert.match(creation, /failure or abandonment, atomically remove the pending record and its resources/);
+    assert.match(creation, /name reserved until recovery.*exclude live workflows/);
+});
+
+test("new Connections and unsaved Connection tests describe the same HTTP loopback policy", () => {
+    // Both realm inputs must describe the same host and provider restrictions.
+    const draft = types.connectionTestOptions.schema.oneOf.find(branch => branch.required.includes("realm"));
+    for (const {realm} of [types.connectionCreate.schema.properties, draft.properties]) {
+        assert.match(realm.description, /exact hosts localhost and 127\.0\.0\.1/);
+        assert.match(realm.description, /HTTP Basic accepts HTTP in any environment and other providers accept HTTP only with a Development framework generation/);
+    }
 });

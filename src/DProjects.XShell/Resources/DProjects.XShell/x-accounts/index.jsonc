@@ -3,7 +3,7 @@
     "type": "module",
     "id": "x-accounts",
     "label": "Accounts",
-    "description": "Unified local Identity management, confidential storage, and authenticated Connections.",
+    "description": "Unified local Account management, confidential storage, and authenticated Connections.",
     "version": "0.9.0",
     "copyright": "",
     "icon": "",
