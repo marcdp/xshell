@@ -35,7 +35,7 @@
           },
           "items": {
             "type": "array",
-            "description": "Ordered, normalized root menu items. Items preserve shortcut strings or lists and the declared disabled and target fields. Nested items are in children."
+            "description": "Ordered, normalized root menu items. Inline sources are expanded. Items preserve declared shortcut and presentation fields. Nested items are in children."
           }
         },
         "required": [
@@ -150,7 +150,7 @@
       }
     },
     "registerSource": {
-      "description": "Registers a dynamic menu source with resolve() and optional dependsOn events and installs refresh(). An invalid refresh throws and preserves the previously published menus.",
+      "description": "Registers a synchronous menu source with resolve() and optional dependsOn events and installs refresh(). An invalid refresh throws and preserves the previously published menus.",
       "parameters": [
         {
           "name": "name",

@@ -1,5 +1,5 @@
 import { bindMenuPresenter, getMenuShortcutHints } from "../utils/menu.js";
-import { profileColorStyle, resolveProfileIcon } from "../utils/profiles.js";
+import { profileColorStyle, resolveProfileIcon, switchProfile } from "../utils/profiles.js";
 // component
 export default {
     contract: {
@@ -49,19 +49,22 @@ export default {
 
     `,
     template: `
-        <div x-if="state.menu" x-attr:class="state.expanded ? '' : 'collapsed'">
+        <div x-if="state.menu" x-attr:class="state.expanded ? '' : 'collapsed'" x-on:command="command">
             <x-menuitem x-recursive="(menuitem,index,indexAbsolute,indent) in state.menu"
                 x-key="id,href,path,order,command"
                 x-attr:data-menu-index="menuitem.shortcut ? indexAbsolute : null"
                 x-attr:label="indent == 0 && menuitem.id == 'profile' && state.profileLabel ? state.profileLabel : menuitem.label"
+                x-attr:description="menuitem.description"
                 x-attr:href="menuitem.open == 'embed' && menuitem.outlet == 'self' ? menuitem.href : menuitem.path || menuitem.href"
                 x-attr:target="menuitem.target"
                 x-attr:command="menuitem.command"
+                x-attr:suffix="menuitem.suffix"
+                x-style:--x-menuitem-icon-background="menuitem.iconBackground"
                 x-attr:shortcut="state.shortcutHints[indexAbsolute]"
                 x-attr:disabled="menuitem.disabled"
                 x-attr:icon="indent == 0 && menuitem.id == 'profile' && state.profileLabel ? state.profileIcon : menuitem.icon"
                 x-attr:expand-on="indent == 0 ? 'click' : 'hover'"
-                x-attr:selected="(indent==0 && menuitem.href == state.selected)"
+                x-attr:selected="menuitem.selected ?? (indent==0 && menuitem.href == state.selected)"
                 x-attr:class="(indent==0 ? 'collapsible ' : '') + menuitem.class + (indent == 0 && menuitem.id == 'profile' && state.profileLabel ? ' profile-icon' : '')"
                 x-style="indent == 0 && menuitem.id == 'profile' ? state.profileStyle : state.emptyStyle"
                 x-attr:tooltip="indent == 0 && menuitem.id == 'profile' && state.profileLabel ? 'Active profile: ' + state.profileLabel : menuitem.tooltip"
@@ -70,7 +73,6 @@ export default {
                 x-attr:loading="menuitem.loading || 'lazy'"
                 x-attr:badge="(menuitem.icon == 'x-tasks' ? ((state.tasksRunning + state.tasksFinished) || '') : menuitem.badge)"
                 x-attr:badge-class="(menuitem.icon == 'x-tasks' ? (state.tasksRunning ? 'animate ' : '') + ( state.tasksFinished ? '' : 'plain ' ) : '')"
-                x-on:command="command"
                 x-show="(menuitem.class=='expand' && !state.expanded) || (menuitem.class=='collapse' && state.expanded) || (menuitem.class!='expand' && menuitem.class!='collapse')"
                 >
             </x-menuitem>
@@ -169,6 +171,8 @@ export default {
                 } else if (command == "collapse") {
                     state.expanded = false;
                     await preferences.set("x-app-menu:expanded", state.expanded)
+                } else {
+                    await switchProfile(command, services);
                 }
             }
             

@@ -3,7 +3,7 @@ import { normalizeUrlPrefix } from "../utils/urls.js";
 // class
 export default class Menus {
 
-    // options
+    // options schema
     static optionsSchema = {
         type: "object",
         required: ["definitions"],
@@ -19,7 +19,7 @@ export default class Menus {
                     label: {type: "string", description: "Human-readable menu title."},
                     description: {type: "string", description: "Description of the menu."},
                     icon: {type: ["string", "null"], description: "Optional icon associated with the menu."},
-                    items: {type: "array", items: {$ref: "#/$defs/menuItem"}, description: "Static root menu items."},
+                    items: {type: "array", items: {$ref: "#/$defs/menuItem"}, description: "Root menu items and inline source placeholders."},
                     sources: {
                         type: "array", description: "Root inventory or registered sources, evaluated in array order.",
                         items: {
@@ -39,15 +39,29 @@ export default class Menus {
                 additionalProperties: false
             },
             menuItem: {
+                oneOf: [{ $ref: "#/$defs/visibleItem" }, { $ref: "#/$defs/sourceItem" }]
+            },
+            sourceItem: {
+                type: "object", required: ["source"], additionalProperties: false,
+                properties: {
+                    source: { type: "string", minLength: 1 },
+                    order: { type: "number" }
+                }
+            },
+            visibleItem: {
                 type: "object",
                 anyOf: [{ required: ["label"] }, { required: ["id"], properties: { id: { minLength: 1 } } }],
                 properties: {
                     id: {type: "string", description: "Optional merge key within the immediate sibling array. An empty string does not match other items."},
                     label: {type: "string", description: "Human-readable menu item label. Identified contributions may omit it during composition."},
+                    description: {type: "string", description: "Human-readable description of the menu item."},
                     order: {type: "number", description: "Optional ordering value within the containing menu array. Lower values appear first."},
                     href: {type: ["string", "null"], description: "Canonical XShell navigation target associated with the menu item."},
                     path: {type: "string", description: "Optional public navigation path used as a friendly alias for href."},
                     icon: {type: ["string", "null"], description: "Optional icon associated with the menu item."},
+                    selected: {type: "boolean", description: "Optional explicit selection state."},
+                    suffix: {type: "string", description: "Text displayed after the item label."},
+                    iconBackground: {type: "string", minLength: 7, maxLength: 7, pattern: "^#[0-9a-fA-F]{6}$", description: "Optional hexadecimal icon background."},
                     default: {type: "boolean", description: "Whether this item is the default navigation target."},
                     tooltip: {type: ["string", "null"], description: "Optional tooltip text for the menu item."},
                     command: {type: ["string", "null"], description: "Optional command associated with the menu item."},
@@ -62,8 +76,7 @@ export default class Menus {
                     loading: {type: "string", enum: ["lazy", "eager"], description: "Loading strategy for a Page embedded in the item itself. Defaults to lazy."},
                     class: {type: "string", description: "CSS class to apply to the menu item."},
                     children: {type: "array", items: {$ref: "#/$defs/menuItem"}, description: "Nested menu items."},
-                    childrenSource: {type: "string", description: "Name of a registered runtime source for child items.", minLength: 1},
-                    description: {type: "string", description: "Human-readable description of the menu item."}
+                    childrenSource: {type: "string", description: "Name of a registered runtime source for child items.", minLength: 1}                    
                 },
                 additionalProperties: false
             }
@@ -71,7 +84,7 @@ export default class Menus {
     };
 
 
-    // vars
+    // fields
     #areas;
     #bus;
     #config;
@@ -90,8 +103,7 @@ export default class Menus {
         // Publish static global menus before module controllers execute.
         for (const [name, definition] of Object.entries(definitions)) {
             if (definition.scope !== "global") continue;
-            if (definition.sources?.length) throw new Error(`Global menu '${name}' must use static items. Root sources are unsupported.`);
-            this.#globalMenus.set(name, this.#createMenu(name, name, null).menu);
+            this.#globalMenus.set(name, this.#createMenu(name, name, null, true));
         }
 
         // Reserve global names and validate every Area's slot selections.
@@ -107,7 +119,8 @@ export default class Menus {
 
     // methods
     init() {
-        // Validate all Area projections before publishing them.
+        // Complete global and Area projections after module controllers start.
+        const globals = new Map([...this.#globalMenus.values()].map(instance => [instance, this.#projectMenu(instance)]));
         const areaMenus = new Map();
         for (const area of this.#areas.getAreas()) {
             const menus = new Map();
@@ -117,6 +130,7 @@ export default class Menus {
             this.#validatePaths(area.id, menus);
             areaMenus.set(area.id, menus);
         }
+        for (const [instance, projection] of globals) Object.assign(instance, projection);
         this.#areaMenus = areaMenus;
     }
     getMenus(areaId = null) {
@@ -125,13 +139,13 @@ export default class Menus {
         if (areaId !== null && !area) return [];
         const menus = this.#areaMenus.get(area?.id);
         const contextual = [...(menus?.values() ?? [])].map(instance => instance.menu);
-        return Object.freeze([...contextual, ...this.#globalMenus.values()]);
+        return Object.freeze([...contextual, ...Array.from(this.#globalMenus.values(), instance => instance.menu)]);
     }
     getMenu(name, areaId = null) {
         // Resolve a canonical global name or a slot in the requested Area.
         const area = areaId === null ? this.#areas.getCurrentArea() : this.#areas.getArea(areaId);
         if (areaId !== null && !area) return null;
-        return this.#globalMenus.get(name) ?? this.#areaMenus.get(area?.id)?.get(name)?.menu ?? null;
+        return this.#globalMenus.get(name)?.menu ?? this.#areaMenus.get(area?.id)?.get(name)?.menu ?? null;
     }
     resolvePath(path) {
         // Resolve the owning Area before searching its menus.
@@ -177,7 +191,7 @@ export default class Menus {
         }
     }
 
-    // methods (private)
+    // methods private
     #findInArea(area, predicate) {
         for (const menu of this.#areaMenus.get(area.id)?.values() ?? []) {
             const path = this.#findMenuitemPath(menu.items, predicate);
@@ -220,30 +234,31 @@ export default class Menus {
         const params = query.toString();
         return href.slice(0, queryStart) + (params ? "?" + params : "") + (fragmentStart < 0 ? "" : href.slice(fragmentStart));
     }
-    #createMenu(slot, name, area) {
+    #createMenu(slot, name, area, staticOnly = false) {
         // Keep the effective definition stable while publishing immutable item snapshots.
         const definition = this.#definitions[name];
         const { label = name, description = "", icon = null } = definition;
         const instance = { name, area, definition };
-        Object.assign(instance, this.#projectMenu(instance));
+        Object.assign(instance, this.#projectMenu(instance, undefined, staticOnly));
         instance.menu = Object.freeze({
             name: slot, scope: area ? "area" : "global", label, description, icon,
             get items() { return instance.items; }
         });
         return instance;
     }
-    #projectMenu({ definition, name, area, sources: previous }, refreshedName) {
+    #projectMenu({ definition, name, area, sources: previous }, refreshedName, staticOnly = false) {
         // Reuse other source results and track only sources that remain in the effective menu.
         const sources = new Map();
+        const context = area ? `Area '${area.id}' menu '${name}'` : `Global menu '${name}'`;
         const resolveSource = sourceName => {
             if (sources.has(sourceName)) return sources.get(sourceName);
             if (!this.#sources.has(sourceName)) {
-                throw new Error(`Area '${area.id}' menu '${name}' references unregistered menu source '${sourceName}'.`);
+                throw new Error(`${context} references unregistered menu source '${sourceName}'.`);
             }
             let items = sourceName !== refreshedName ? previous?.get(sourceName) : undefined;
             if (!items) {
                 items = this.#sources.get(sourceName).resolve() ?? [];
-                if (!Array.isArray(items)) throw new Error(`Menu source '${sourceName}' for Area '${area.id}', menu '${name}' must resolve to an array.`);
+                if (!Array.isArray(items)) throw new Error(`Menu source '${sourceName}' for ${context} must resolve to an array.`);
                 items = structuredClone(items);
             }
             sources.set(sourceName, items);
@@ -254,15 +269,20 @@ export default class Menus {
         let items = definition.items || [];
         for (const sourceDefinition of definition.sources || []) {
             const { source } = sourceDefinition;
+            if (!area && source.startsWith("/")) throw new Error(`${context} cannot use inventory source '${source}'.`);
+            if (staticOnly) continue;
             const entries = source.startsWith("/") ? this.#resolveInventory(sourceDefinition, name, area) : resolveSource(source);
             items = this.#mergeSourceItems(items, entries);
         }
-        items = this.#projectItems(items, area, name, resolveSource);
+        items = this.#projectItems(items, area, context, resolveSource, staticOnly);
         return { items, sources, fingerprint: JSON.stringify(items) };
     }
     #refreshSource(name) {
         // Prepare every affected projection before publishing any changes.
         const updates = new Map();
+        for (const instance of this.#globalMenus.values()) {
+            if (instance.sources.has(name)) updates.set(instance, this.#projectMenu(instance, name));
+        }
         for (const [areaId, menus] of this.#areaMenus) {
             const previousSize = updates.size;
             for (const instance of menus.values()) {
@@ -317,21 +337,32 @@ export default class Menus {
         const prefix = segments?.length ? normalizeUrlPrefix("/" + segments.join("/")).slice(0, -1) : "";
         return this.#createMenuFromModuleFiles(owner.files, source, owner.label || moduleId, prefix ? area.prefix + prefix : "", isDefault);
     }
-    #projectItems(items, area, name, resolveSource, activeSources = new Set()) {
-        // Use stable numeric sorting, with zero for items that omit an explicit order.
-        return Object.freeze([...items].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map(item => {
+    #projectItems(items, area, context, resolveSource, staticOnly, activeSources = new Set()) {
+        // Track the current branch so independent uses can share cached source results.
+        const expand = name => {
+            if (activeSources.has(name)) throw new Error(`${context} has a circular menu source '${name}'.`);
+            return resolveSource(name);
+        };
+
+        // Sort siblings before expanding each placeholder as a group.
+        return Object.freeze([...items].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).flatMap(item => {
+            if (Object.hasOwn(item, "source")) {
+                const { source, order } = item;
+                if (typeof source !== "string" || !source.length || (order !== undefined && !Number.isFinite(order))
+                    || Object.keys(item).some(key => key !== "source" && key !== "order")) {
+                    throw new Error(`${context} has an invalid inline source placeholder.`);
+                }
+                if (staticOnly) return [];
+                return this.#projectItems(expand(source), area, context, resolveSource, staticOnly, new Set([...activeSources, source]));
+            }
+
             const { id, description, disabled, target, loading, childrenSource, order = 0 } = item;
             let { label } = item;
             let children = item.children || [];
-            if (!area && childrenSource !== undefined) {
-                throw new Error(`Global menu '${name}' must use static children. Children source '${childrenSource}' is unsupported.`);
-            }
-            if (childrenSource) {
-                if (activeSources.has(childrenSource)) throw new Error(`Menu '${name}' has a circular children source '${childrenSource}'.`);
-                children = this.#mergeSourceItems(children, resolveSource(childrenSource));
-            }
+            if (childrenSource && !staticOnly) children = this.#mergeSourceItems(children, expand(childrenSource));
             if (label === undefined && id && children.length && !item.path && !item.href && !item.command) label = "";
-            if (typeof label !== "string") throw new Error(`Menu '${name}' item '${id ?? ""}' requires a string label.`);
+            if (staticOnly && label === undefined && id) return [];
+            if (typeof label !== "string") throw new Error(`${context} item '${id ?? ""}' requires a string label.`);
 
             // Contextualize destinations and derive resource ownership from the winning href.
             const href = area ? this.#buildAreaHref(item.href, area) : item.href;
@@ -339,10 +370,14 @@ export default class Menus {
             const module = href && !href.startsWith("//") && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(href)
                 ? this.#areas.getModuleId(this.#getHrefIdentity(href)) : null;
             const shortcut = Array.isArray(item.shortcut) ? Object.freeze([...item.shortcut]) : item.shortcut;
-            const nestedSources = childrenSource ? new Set([...activeSources, childrenSource]) : activeSources;
+            const nestedSources = childrenSource && !staticOnly ? new Set([...activeSources, childrenSource]) : activeSources;
+            const { selected, suffix, iconBackground } = item;
             return Object.freeze({
                 ...(id !== undefined ? { id } : {}), label, ...(description !== undefined ? { description } : {}), order, href, path,
                 command: item.command ?? null,
+                ...(typeof selected === "boolean" ? { selected } : {}),
+                ...(typeof suffix === "string" ? { suffix } : {}),
+                ...(typeof iconBackground === "string" && iconBackground.length === 7 && /^#[0-9a-f]{6}$/i.test(iconBackground) ? { iconBackground } : {}),
                 ...(shortcut !== undefined ? { shortcut } : {}),
                 ...(disabled !== undefined ? { disabled } : {}),
                 ...(target !== undefined ? { target } : {}),
@@ -350,7 +385,7 @@ export default class Menus {
                 icon: item.icon ?? null, open: item.open ?? null, outlet: item.outlet ?? null, tooltip: item.tooltip ?? null,
                 default: item.default ?? false, class: item.class ?? "", module,
                 ...(area ? { area: area.id } : {}),
-                children: this.#projectItems(children, area, name, resolveSource, nestedSources)
+                children: this.#projectItems(children, area, context, resolveSource, staticOnly, nestedSources)
             });
         }));
     }

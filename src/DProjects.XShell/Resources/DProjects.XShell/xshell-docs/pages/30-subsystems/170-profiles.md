@@ -7,10 +7,10 @@ Vault contents. Profiles do not supply user accounts, browser permission boundar
 
 ## Using Profiles
 
-Choose **Manage preferences** in the bottom-left Profile menu, then open **Profiles**. The list identifies the active profile,
+Choose **Manage preferences** in the bottom-left Profile menu, then open **Manage profiles**. The list identifies the active profile,
 shows when each profile was last used, and offers **Add profile**, **Edit**, and **Remove** where applicable.
 The editor shows the ID, creation time, last edit, and last use as read-only fields when editing an existing profile.
-To switch, choose a profile in the bottom-left menu and confirm. The tab reloads at its current URL, so save pending work first.
+To switch, choose a profile in the bottom-left menu or Preferences and confirm. A check mark identifies the active profile in both menus. The tab reloads at its current URL, so save pending work first.
 Other tabs do not reload or change profiles.
 
 Non-default profiles prefix the browser tab title with their label (`Work - Preferences`, for example), so tabs running different profiles are easy
@@ -20,17 +20,22 @@ XShell creates the `default` profile with the label **Default** and an empty des
 but the Default profile cannot be removed.
 
 Every profile ID is an immutable slug of 1–48 lowercase ASCII letters or digits, optionally separated by single hyphens.
-XShell rejects invalid, duplicate, reserved, and retired IDs rather than rewriting the supplied identity.
+XShell rejects invalid or duplicate IDs and reserves `default`. An ID becomes available again when removal completes.
+A recreated profile starts with empty storage. A saved selection of that ID can open the recreated profile.
 Labels are required, trimmed display text and do not need to be unique. Descriptions may be empty.
 Use the optional **Icon** field in the profile editor to enter an [icon resource identifier](../10-architecture/80-resolvers.md), such as
 `x-settings`. Clear the field to remove the custom icon. To choose a background, select a swatch under **Color**.
 Choose **Use theme color** to clear a custom color. If the saved color is outside the preset palette, it appears as an additional swatch.
 
-The Profiles list and selector fall back to the `x-profile` icon when there is no custom icon or its resource is unavailable,
+The Profiles management list and generated menu items fall back to the `x-profile` icon when there is no custom icon or its resource is unavailable,
 and use the theme color when there is no custom color. These fallbacks are not stored. Profile IDs, not display metadata, determine storage names.
 New profiles start with empty user storage and no explicitly installed modules; nothing is copied from Default. To manage modules,
 switch to the target profile and use **Preferences → Modules**. Required modules still come from the application. Catalogs and packages
 are shared, but each profile has its own optional selection, rollback, and safe-mode recovery.
+
+The Core UI controller registers the [inline menu source](10-areas.md#sources) named `profiles`. It loads the shared Profile inventory and
+resolves icons before Menus initializes. When Profile metadata changes locally or in a sibling tab, the controller prepares a new snapshot
+and refreshes both menus. Menu commands call `profiles.select(id)` after confirmation.
 
 ## Service, registry, and startup
 
@@ -60,11 +65,12 @@ await profiles.create({id: "work", label: "Work", icon: "x-settings", color: "#2
 await profiles.update("work", {color: ""});
 ```
 
-The application-wide registry uses `indexedDBName("profiles", basePath)` with schema version 2 and one `profiles` object store,
+The application-wide registry uses `indexedDBName("profiles", basePath)` with schema version 3 and one `profiles` object store,
 keyed inline by `id`. Records hold display metadata and, when needed, private cleanup state and previously used custom log names.
 An IndexedDB read/write transaction creates Default only if absent, so concurrent startups cannot overwrite its metadata.
 New profiles have UTC `createdAt` and `modifiedAt` timestamps. Saving an edit updates `modifiedAt`; startup admission records
 `lastUsedAt` separately. The version 1 upgrade sets unrecorded dates to `null` and preserves cleanup state and custom log ownership.
+The version 3 upgrade preserves existing records and storage names.
 
 The registry treats the former built-in CSS color on existing Default records as absent. The next ordinary write of that record
 omits the old value; existing hexadecimal colors are unchanged. This does not require a database version change or a bulk rewrite.
@@ -268,15 +274,14 @@ not inspect or create these historical databases. Core also recursively removes 
 A missing directory is a successful no-op. Unavailable or inaccessible OPFS keeps removal incomplete. Shared data, other profiles'
 storage, unrelated origin files, browser credentials, and the registry itself are not deleted.
 Cleanup also removes all committed and pending module selections owned by the profile at this mount, across all root module IDs.
-It does not evict shared ZIPs or mappings. A stale ID may remain in Session Storage or the last active entry; it cannot be admitted
-or recreated after removal.
+It does not evict shared ZIPs or mappings. A saved selection or an operation that still uses the ID may target a recreated profile.
 
 A blocked IndexedDB deletion cannot be canceled. XShell reports that it is pending and retains both admission barriers while
 the native requests are unresolved. New Vault generations cannot reopen the stores during maintenance.
 Startup checks the durable Profile record under its generation lock before opening the Vault database. Close DevTools or tabs that hold the affected databases open. If cleanup is interrupted or
 partially fails, **Incomplete removals** offers a retry and the Profile stays unavailable. Removal re-enumerates databases under the same locks
 and retires the Profile only after a successful catalog read confirms that no owned databases remain. Completed removals retain only a private
-retirement marker; this implementation never reuses a removed ID, including after reload or interrupted cleanup.
+retirement marker. Creation can replace that marker and reuse the ID once cleanup has finished.
 Participating documents hold shared admission while their provider can access its files, so exclusive removal cannot race with their
 operations. Cooperative locks do not control arbitrary same-origin code or older runtimes; those clients can access or recreate
 directories directly. Other software that opens a profile-owned database can still block removal. Profiles do not provide separate browser quotas.

@@ -3,7 +3,7 @@ import {validProfileColor} from "./color.js";
 import {indexedDBName} from "../../utils/storage-names.js";
 
 const STORE = "profiles";
-const VERSION = 2;
+const VERSION = 3;
 const OPEN_TIMEOUT = 8000;
 const DEFAULT = Object.freeze({id:DEFAULT_PROFILE, label:"Default", description:""});
 const registryError = "Unable to access the Profiles registry. Check that this site can use IndexedDB, close older XShell tabs, and reload.";
@@ -92,7 +92,7 @@ export default class ProfilesRegistry {
                     // Diagnostics may read the current registry but never create or migrate it.
                     if (stale || existingOnly) return request.transaction.abort();
                     if (event.oldVersion === 0) request.result.createObjectStore(STORE, {keyPath:"id"});
-                    else this.#upgrade(request.transaction.objectStore(STORE));
+                    else if (event.oldVersion === 1) this.#upgrade(request.transaction.objectStore(STORE));
                 };
                 request.onerror = () => fail(request.error);
                 request.onblocked = () => fail();

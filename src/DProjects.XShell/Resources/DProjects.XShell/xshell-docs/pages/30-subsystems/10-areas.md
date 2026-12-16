@@ -62,7 +62,7 @@ A matching non-empty string item ID merges in place within its sibling array, in
 configuration precedence. Identified items can omit a label supplied by an earlier manifest. A targetless identified group with children can use
 an empty effective label.
 
-Each definition can supply `scope`, `label`, `description`, `icon`, static `items`, and Area-only `sources`. The default scope is `"area"`.
+Each definition can supply `scope`, `label`, `description`, `icon`, `items`, and `sources`. The default scope is `"area"`.
 Missing display metadata defaults to the definition name, an empty description, and a null icon. Menus sorts each sibling array by numeric
 `order`, using zero for omitted values. Ties retain their order in the merged array. Set explicit values to position entries across manifests.
 
@@ -103,13 +103,29 @@ chain for the canonical Area-aware href. Breadcrumb entries carry `path` and `hr
 
 Set `open: "embed"` and `outlet: "self"` to host a Page inside a menu item. The optional `loading` property controls when that Page loads.
 The default, `"lazy"`, loads the Page as it comes into view. Use `"eager"` to start loading when the embedded Page host connects, even
-while its parent menu is collapsed. The bundled Profile selector uses eager loading. The global Search Page uses the lazy default.
+while its parent menu is collapsed. The global Search Page uses the lazy default.
 
 ### Sources
 
 Set `sources` to an ordered array of objects with a `source` string and optional merge `id`. Menus applies each source's root items in array
-order after the static items. A source starting with `/` names an inventory directory relative to the manifest. A named source comes from
-`menus.registerSource(name, source)`. Use `childrenSource` on an item to merge a named source into that item's static children.
+order after the static definitions, merging identified siblings. Use `childrenSource` on a visible item to merge a registered source into
+its children. Use an inline `source` placeholder in `items` or `children` to place a registered source's items together at a specific position.
+
+```jsonc
+"items": [
+    { "source": "profiles", "order": -10 },
+    { "label": "-" },
+    { "id": "appearance", "label": "Appearance", "href": "/pages/preferences/appearance.js" }
+]
+```
+
+A placeholder accepts a nonempty source name and optional numeric `order`. The sibling sort positions the entire group, and each generated
+item's `order` sorts within that group. Equal orders preserve input order at both levels. An empty source contributes zero items.
+Generated items can contain nested placeholders and `childrenSource`. References back to an active source in the same expansion branch
+cause a circular-source error. Independent uses of the same source share its resolved items within a menu projection.
+
+Use registered sources in global and Area menus. Area root `sources` also accept inventory directories. A root source starting with `/`
+names an inventory directory relative to the manifest.
 
 ```jsonc
 {
@@ -136,10 +152,18 @@ Pages. HTML Page hrefs use `.js`, and Markdown keeps `.md`. Directory index Page
 prefixes determine generated order and are removed from labels and friendly path segments. Page metadata can supply a title, description,
 and icon. The module label names the generated root item.
 
-Module controllers register runtime sources during initialization. A source exposes `resolve()` and can list Bus events in `dependsOn`.
-Call `source.refresh()` or emit a dependency event to refresh root or child content. Menus validates every affected Area before publishing
-new snapshots. Invalid ownership or conflicting destinations cause `refresh()` to throw and leave all previous menus effective. On a valid content
-change, Menus publishes the read-only snapshots and emits `xshell:menus:change`. A removed source override exposes the original static entry again.
+Module controllers call `menus.registerSource(name, source)` during initialization. The source's synchronous `resolve()` returns an array
+of menu definitions. A source can list Bus events in `dependsOn`, or call its installed `source.refresh()` after asynchronously preparing new
+data. Static global snapshots are available to module controllers. After the controllers start, Menus completes the global and Area snapshots
+and reports any unregistered source references.
+
+A refresh reprojects every menu using that source and reuses other source results. Menus checks affected Area aliases before publishing any
+snapshots. An invalid projection throws and preserves the previous snapshots. On an effective change, Menus replaces the affected
+read-only item snapshots and emits `xshell:menus:change`. Global menu objects retain their identity. A removed root or child source override exposes
+the original static entry again.
+
+Visible items can declare `selected`, `suffix`, and an `iconBackground` color in hexadecimal RGB. An omitted `selected` allows
+presenters to derive selection from Navigation where applicable.
 
 ## Routes
 
@@ -181,7 +205,7 @@ leaves the active Area intact and has no Area menu or Area-derived breadcrumb. `
 ## Global menus
 
 Set `scope: "global"` for menus available throughout the application. Global lookups use their definition names. Their hrefs keep the normalized
-resource paths and global definitions support static items only. Area home, alias, and breadcrumb lookup use the Area-scoped menu projections.
+resource paths. Global definitions support static items and registered runtime sources. Area home, alias, and breadcrumb lookup use the Area-scoped menu projections.
 
 ## Keyboard shortcuts
 

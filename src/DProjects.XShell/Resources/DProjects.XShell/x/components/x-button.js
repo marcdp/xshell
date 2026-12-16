@@ -19,6 +19,7 @@ export default {
             message:   {type:"string", default:"", attribute:true, state:true, description:""},
             badge:     {type:"string", default:"", attribute:true, state:true, description:""},
             badgeClass: {type:"string", default:"plain", attribute:true, state:true, description:""},
+            suffix:    {type:"string", default:"", attribute:true, state:true, description:"Optional text following the button label."},
             command:   {type:"string", default:"", attribute:true, state:true, description:""},
             disabled:  {type:"boolean", default:false, attribute:true, state:true, description:"Disables activation of the button."},
             shortcut:  {type:"any", default:"", attribute:true, state:true, description:"Page keyboard shortcut. Use a string or bind an array of alternatives. The first combination is displayed.", schema:{oneOf:[{type:"string"}, {type:"array", minItems:1, items:{type:"string"}}]}},
@@ -99,6 +100,7 @@ export default {
         :host .button[has-more] { border-radius:var(--x-button-border-radius) 0 0 var(--x-button-border-radius); border-right:none;}
         :host .button[expanded] {background:var(--x-button-background-hover)!important;}
         :host .button x-badge {position:absolute; right:-.25em; bottom:-.25em;}
+        :host .button > .suffix {margin-inline-start:.6em; color:var(--x-color-text-gray);}
         
         :host([disabled])  {pointer-events:none;}
         :host([disabled]) .button {none; border-color:var(--x-color-xx-gray); color:var(--x-color-xx-gray);}
@@ -139,11 +141,13 @@ export default {
         :host(.anchor[disabled]) x-icon {color:var(--x-color-xxx-gray)}
 
         :host(.menuitem) {}
-        :host(.menuitem) .button {display:flex; padding-left:.7em; padding-right:.6em; text-decoration:none; height:2.1em; outline:none; border:none; background:var(--x-button-background); border-radius:var(--x-menuitem-border-radius); align-items:center;}
-        :host(.menuitem) .button > x-icon {font-weight: normal; color:var(--x-color-text); margin-right:.1em;}
+        :host(.menuitem) .button {display:flex; padding-left:.7em; padding-right:.6em; text-decoration:none; min-height:2.1em; outline:none; border:none; background:var(--x-button-background); border-radius:var(--x-menuitem-border-radius); align-items:baseline;}
+        :host(.menuitem) .button > div {flex:1;}
+        :host(.menuitem) .button > x-icon {font-weight:normal; color:var(--x-color-text); background:var(--x-menuitem-icon-background, transparent); margin-right:.1em;}
         :host(.menuitem) .button > div span.label {font-weight: normal; color:var(--x-color-text);}
+        :host(.menuitem) .button > div span.message {font-weight: normal; color:var(--x-color-text-gray);}
         :host .button > kbd {display:var(--x-menuitem-shortcut-display, inline); margin-inline-start:auto; padding-inline-start:.5em; color:var(--x-color-text-gray); font:inherit; font-size:var(--x-font-size-small); white-space:nowrap; overflow:hidden;}
-        :host(.menuitem) .button:hover {background:var(--x-color-background-x-gray); }
+        :host(.menuitem) .button:hover {background:var(--x-color-background-xx-gray); }
         :host(.menuitem) .button:active {background:var(--x-color-background-xx-gray); }
         :host(.menuitem) .button:focus {outline:none; background:var(--x-color-background-x-gray);}
         :host(.menuitem[disabled]) .button {color:var(--x-color-xxx-gray)}
@@ -179,11 +183,12 @@ export default {
     template: ` 
         <div>
             <button part="button" class="button" tabindex="1" x-attr:disabled="state.disabled" x-attr:expanded="(state.expanded && !state.command ? true : false)" x-on:click="command" x-attr:has-more="(state.childs && state.command ? true : false)" x-on:keydown.enter="command" x-attr:title="state.tooltip || state.shortcutHint" x-attr:aria-keyshortcuts="state.shortcutKeys">
-                <x-icon class="icon" x-if="state.icon" x-attr:icon="state.icon"></x-icon>
+                <x-icon part="icon" class="icon" x-if="state.icon" x-attr:icon="state.icon"></x-icon>
                 <div x-if="state.label" part="label">
                     <span class="label"   x-if="state.label" x-text="state.label"></span>
                     <span class="message" x-if="state.message" x-text="state.message"></span>
                 </div>
+                <span x-if="state.suffix" class="suffix">{{ state.suffix }}</span>
                 <kbd x-if="state.shortcutHint" aria-hidden="true" x-text="state.shortcutHint"></kbd>
                 <x-icon class="down" x-if="state.childs && !state.command" icon="x-arrow-down-fill"></x-icon>
                 <x-badge x-if="state.badge" x-attr:value="state.badge" x-attr:class="state.badgeClass"></x-badge>

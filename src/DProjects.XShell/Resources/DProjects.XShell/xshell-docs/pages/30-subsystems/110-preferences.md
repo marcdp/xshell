@@ -17,6 +17,8 @@ page:x:/pages/workspace.js?menu-name=preferences&item=modules
 page:x:/pages/workspace.js?menu-name=preferences&item=profiles
 ```
 
+The `profiles` section opens **Manage profiles**. The Profile choices above the Preferences sections switch profiles after confirmation.
+
 The Filesystems section is available when the application includes the `x-filesystem` module.
 
 Under **Preferences → Appearance**, theme mode, accent color, and animations apply immediately. **Restore default accent** selects Blue.

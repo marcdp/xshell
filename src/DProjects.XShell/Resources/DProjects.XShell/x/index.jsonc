@@ -34,7 +34,7 @@
                                     {"label": "Background Tasks", "href": "/pages/tasks.js", "open": "embed", "outlet": "self"}
                                 ]},
                                 {"id": "profile", "order": 950, "label": "Profile", "icon": "x-profile", "class": "top right", "children": [
-                                    {"label": "Profile selector", "href": "/pages/preferences/profiles-selector.js", "open":"embed", "outlet": "self", "loading": "eager", "order":-10},
+                                    {"source": "profiles", "order": -10},
                                     {"label": "-", "order": 0},
                                     {"label": "Manage preferences", "href": "/pages/workspace.js?menu-name=preferences", "icon":"x-settings", "open":"stack"},
                                     {"label": "-", "order": 100},
@@ -48,7 +48,7 @@
                             "description": "Manage application preferences.",
                             "icon": "x-settings",
                             "items": [
-                                {"id": "profiles", "label": "Profiles", "href": "/pages/preferences/profiles-selector.js?readonly=true", "order": -10, "open": "embed", "outlet": "self", "loading": "eager"},
+                                {"source": "profiles", "order": -10},
                                 {"label": "-", "order": 0},
                                 {"id": "appearance", "label": "Appearance", "href": "/pages/preferences/appearance.js"},
                                 {"id": "browser-permissions", "label": "Browser permissions", "href": "/pages/preferences/browser-permissions.js"},
@@ -56,6 +56,7 @@
                                 {"id": "identities", "label": "Identities", "href": "/pages/preferences/identities.js"},
                                 {"id": "keyboard", "label": "Keyboard", "href": "/pages/preferences/keyboard-shortcuts.js"},
                                 {"id": "modules", "label": "Modules", "href": "/pages/preferences/modules.js"},
+                                {"id": "profiles", "label": "Profiles", "href": "/pages/preferences/profiles.js"},
                                 {"id": "storage", "label": "Storage", "href": "/pages/preferences/storage.js"},
                                 {"id": "vault", "label": "Vault", "href": "/pages/preferences/vault.js"},
                                 {"label": "-", "order": 50},

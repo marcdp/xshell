@@ -44,8 +44,8 @@ for removal. Build cleanup on [ADR-0009](0009-cooperative-indexeddb-maintenance.
 Match the exact canonical mount and Profile suffix, including historical named-Profile logs. Retain support for existing custom log metadata
 in registry records. Cleanup also removes precisely matched module selections and the exact OPFS directory. Retain a deletion marker through
 partial or blocked cleanup and write the minimal retirement marker only after a successful catalog read verifies that no owned databases remain.
-This conservatively prevents reuse across interrupted operations and
-stale clients without adding per-incarnation database generations.
+Reuse the ID only after that marker exists. A recreated profile uses the same storage names, so saved selections and operations that
+refer to the ID can target the replacement.
 
 ## Consequences
 

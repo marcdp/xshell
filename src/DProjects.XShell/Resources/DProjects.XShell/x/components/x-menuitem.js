@@ -52,17 +52,17 @@ export default {
             },
             {
                 name: "eager-embed",
-                description: "Load the embedded Profile selector while its parent menu is collapsed.",
+                description: "Load an embedded Page while its parent menu is collapsed.",
                 template: `
-                    <x-menuitem label="Profiles" expand-on="click">
-                        <x-menuitem label="Profile selector" href="x:/pages/preferences/profiles-selector.js" open="embed" outlet="self" loading="eager"></x-menuitem>
+                    <x-menuitem label="Tools" expand-on="click">
+                        <x-menuitem label="Search options" href="x:/pages/search.js" open="embed" outlet="self" loading="eager"></x-menuitem>
                     </x-menuitem>
                 `
             }
         ]
     },
     style: `
-        :host {display:flex; position:relative; box-sizing:border-box; flex-direction:column; margin-bottom:.15em; --x-menuitem-indent: calc(var(--x-menu-indent, -1) + 1);}
+        :host {display:flex; position:relative; box-sizing:border-box; flex-direction:column; margin-bottom:.15em; --x-menuitem-icon-background:initial; --x-menuitem-indent: calc(var(--x-menu-indent, -1) + 1);}
         :host(:last-child) {margin-bottom:0;}
         
         /* default */
@@ -111,22 +111,31 @@ export default {
         :host(.collapsible) x-icon.has-childs {display:none;}
         :host(.collapsible) x-button::part(button) {overflow:hidden;}
 
-        /* profile-icon */
-        :host(.profile-icon) x-anchor .icon {
+        /* Icon backgrounds and selection apply to both anchors and command buttons. */
+        :host x-anchor .icon {background:var(--x-menuitem-icon-background, transparent);}
+        :host x-button.selected::part(button) {background:var(--x-menuitem-background-selected);}
+        :host(.profile-icon) x-anchor .icon,  :host(.profile-icon) x-button::part(icon) {
             display:flex;
-            margin-left:.15em;
-            margin-right:.25em;
-            width:1.6em;            
+            margin-left:0em;
+            margin-right:0em;
+            width:1.4em;
+            min-width:1.4em;
             font-size:1em;
-            height:1.6em;
+            height:1.4em;
             border-radius: 50%;
-            transform: translateY(0em);
             justify-content: center;
+            padding:0;
             padding-bottom:.15em;
             box-sizing: border-box;
             align-items: center;
-            background:var(--x-profile-background); 
-            color:var(--x-profile-foreground, var(--x-color-text))!important;
+            transform: translateY(0em);
+            background:var(--x-menuitem-icon-background, var(--x-profile-background, var(--x-color-primary)));
+            __outline:.1em var(--x-menuitem-icon-background, var(--x-profile-background, var(--x-color-primary))) solid;
+            color:var(--x-profile-foreground, light-dark(#fff, #000))!important;
+        }
+        :host(.profile-icon) x-anchor .icon {
+            margin-left:.3em;
+            margin-right:.4em;
         }
 
         /* top right */
@@ -146,11 +155,11 @@ export default {
         childsLeft: false,
     },
     template: `
-        <hr x-if="state.label=='-'" />
+        <hr x-if="state.label=='-' && !state.command" />
         <div x-elseif="state.open == 'embed' && state.outlet == 'self'">
             <x-page x-attr:src="state.href" layout="embed" x-attr:loading="state.loading"></x-page>
         </div>
-        <x-button x-elseif="state.command" class="menuitem" x-attr:command="state.command" x-attr:label="state.label" x-attr:icon="state.icon" x-attr:disabled="state.disabled" x-attr:badge="state.badge" x-attr:badge-class="state.badgeClass" x-attr:tooltip="state.tooltip" x-attr:shortcut="state.shortcut">
+        <x-button x-elseif="state.command" class="menuitem" x-attr:message="state.description" x-class:selected="state.selected" x-attr:suffix="state.suffix" x-attr:command="state.command" x-attr:label="state.label" x-attr:icon="state.icon" x-attr:disabled="state.disabled" x-attr:badge="state.badge" x-attr:badge-class="state.badgeClass" x-attr:tooltip="state.tooltip" x-attr:shortcut="state.shortcut">
         </x-button>
         <x-anchor x-else class="menuitem anchor" x-class:down="state.childsDown" x-attr:href="state.href" x-attr:target="state.target" x-attr:disabled="state.disabled" x-attr:expanded="state.expanded" x-class:selected="state.selected" x-attr:tooltip="state.tooltip || state.shortcut" x-attr:open="state.open" x-attr:scope="state.scope" x-attr:outlet="state.outlet">
             <x-icon x-if="state.checked" icon="x-check"></x-icon>
@@ -162,7 +171,6 @@ export default {
                     <kbd x-if="state.shortcut" aria-hidden="true" x-text="state.shortcut"></kbd>
                 </span>
                 <span x-if="state.description" class="description">{{ state.description }}</span>
-
              </span>
             <span   x-if="state.suffix" class="suffix">{{ state.suffix }}</span>            
             <x-icon x-if="state.hasChilds" class="has-childs" x-attr:icon="(state.childsDown ? 'x-keyboard-arrow-down' : 'x-keyboard-arrow-right')" x-on:click="expandTrigger"></x-icon>           

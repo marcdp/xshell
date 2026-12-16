@@ -47,6 +47,7 @@ export default {
                 x-attr:href="menuitem.open == 'embed' && menuitem.outlet == 'self' ? menuitem.href : menuitem.path || menuitem.href"
                 x-attr:target="menuitem.target"
                 x-attr:command="menuitem.command"
+                x-attr:suffix="menuitem.suffix"
                 x-attr:shortcut="state.shortcutHints[indexAbsolute]"
                 x-attr:disabled="menuitem.disabled"
                 x-attr:icon="menuitem.icon" 
@@ -56,6 +57,7 @@ export default {
                 x-attr:open="menuitem.open"
                 x-attr:outlet="menuitem.outlet"
                 x-attr:loading="menuitem.loading || 'lazy'"
+                x-style:--x-menuitem-icon-background="menuitem.iconBackground"
                 >                
             </x-menuitem>
         </nav>        

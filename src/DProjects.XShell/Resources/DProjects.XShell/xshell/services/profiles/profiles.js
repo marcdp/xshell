@@ -129,9 +129,12 @@ export default class Profiles {
         const id = checkProfileId(Object.hasOwn(value, "id") ? value.id : undefined);
         if (id === DEFAULT_PROFILE) throw new Error("The default profile is already reserved.");
         const profile = await this.#registry.edit(id, (existing, store) => {
-            if (existing) throw new Error(existing.status ? "This profile ID was used for a removed or deleting profile and cannot be reused." : "This profile ID already exists.");
+            if (existing?.status === "deleting") throw new Error("This profile ID cannot be reused while removal is in progress.");
+            if (existing && existing.status !== "retired") throw new Error("This profile ID already exists.");
+            // Replace the retirement marker only after removal has completed.
             const record = newProfileRecord({id, ...fields});
-            store.add(record);
+            if (existing) store.put(record);
+            else store.add(record);
             return profileDefinition(record);
         });
         this.#notify();

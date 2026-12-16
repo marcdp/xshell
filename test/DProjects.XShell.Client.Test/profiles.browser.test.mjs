@@ -428,7 +428,8 @@ test("Chromium isolates mounted profile storage and Vault sessions, reloads on s
         assert.equal(await otherWork.evaluate("fixture.vault.ready()"), "unlocked");
         assert.equal(await root.evaluate('caches.match("/app.zip").then(response => response.text())'), "package");
         assert.equal(await root.evaluate('fixture.readSecret("default-identity", "token")'), "default secret");
-        assert.match(await root.evaluate('fixture.capture(fixture.profiles.create({id:"work",label:"Another"}))'), /cannot be reused/);
+        const replacement = await root.evaluate('fixture.profiles.create({id:"work",label:"Another"})');
+        assert.equal(replacement.id, "work");
     });
 });
 
@@ -488,7 +489,7 @@ test("Chromium distinguishes bad selection, registry failure, and interrupted cl
 
         // Leave the tab selection untouched when a newer registry version prevents opening it.
         await root.evaluate(`(async () => {
-            const database = await fixture.request(indexedDB.open("/version:xshell-profiles", 3));
+            const database = await fixture.request(indexedDB.open("/version:xshell-profiles", 4));
             database.close();
         })()`);
         const incompatible = await tab("?mount=/version&session-selection=work");
@@ -747,7 +748,7 @@ test("Chromium persists optional profile icons and colors without changing regis
             const records = await fixture.request(database.transaction("profiles").objectStore("profiles").getAll());
             database.close();
             return [database.version, records.map(record => [record.id, ...["icon", "color", "revision"].map(key => Object.hasOwn(record, key))])];
-        })()`), [2, [["blank", false, false, false], ["default", true, true, true], ["plain", false, false, false], ["work", false, false, false]]]);
+        })()`), [3, [["blank", false, false, false], ["default", true, true, true], ["plain", false, false, false], ["work", false, false, false]]]);
     });
 });
 
@@ -756,10 +757,10 @@ async function mountProfilePages() {
     const load = path => import("/resources/" + path);
     const [
         {createPageClassFromJsDefinition}, {createComponentClassFromJsDefinition}, {default:renderer}, {default:proxy},
-        {default:Events}, {default:Loader}, {default:Resolver}
+        {default:Events}, {default:Loader}, {default:Resolver}, {default:Menus}, {default:CoreUi}
     ] = await Promise.all([
         "xshell/loaders/page-js.js", "xshell/loaders/component-js.js", "xshell/render-engines/x-client.js", "xshell/state-engines/proxy.js",
-        "xshell/services/events.js", "xshell/services/loader.js", "xshell/services/resolver.js"
+        "xshell/services/events.js", "xshell/services/loader.js", "xshell/services/resolver.js", "xshell/services/menus.js", "x/module.js"
     ].map(load));
     const assets = "/resources/x";
     const defaults = {renderEngine:"x-client", stateEngine:"proxy"};
@@ -770,8 +771,9 @@ async function mountProfilePages() {
     const {bus, profiles} = fixture;
     const navigation = {buildUrlAbsolute:({href}) => "/" + href, navigate:options => { fixture.navigated = options.href; }};
     const services = {config, bus, profiles, resolver:{resolve:key => ({url:key.slice("esm:".length)})},
-        logger:console, timer:window, navigation, modules:{}, preferences:fixture.preferences, dialog:{confirm:async options => fixture.confirmProfileAction ? fixture.confirmProfileAction(options) : "yes"},
-        tasks:{list:() => []}, areas:{getCurrentArea:() => null}};
+        logger:console, timer:window, navigation, modules:{}, preferences:fixture.preferences, dialog:{confirm:async options => fixture.confirmProfileAction ? fixture.confirmProfileAction(options) : "yes",
+            message:async options => { fixture.switchError = options.message; }},
+        tasks:{list:() => []}, areas:{getCurrentArea:() => null, getAreas:() => [], getModuleId:() => "x"}};
     const icons = new Loader({bus, resolver:new Resolver({config}), services}, {appBasePath:"", xshellAssetsPath:"/resources/xshell"});
     services.loader = {async load(resource) {
         if (resource === "state-engine:proxy") return proxy;
@@ -796,18 +798,19 @@ async function mountProfilePages() {
 
     // Use real Page instances, with a small host for command forwarding and closure instead of a layout.
     const classes = new Map();
-    fixture.mountPage = async (name, id = "", embed) => {
-        const file = (embed ? "/pages/" : "/pages/preferences/") + name + ".js", src = assets + file + (id ? "?profile-id=" + id : "");
+    fixture.mountPage = async (name, id = "") => {
+        const file = (name === "workspace" ? "/pages/" : "/pages/preferences/") + name + ".js";
+        const src = assets + file + (name === "workspace" ? "?menu-name=preferences&item=profiles" : id ? "?profile-id=" + id : "");
         if (!classes.has(name)) {
             const {default:definition} = await load("x" + file);
             classes.set(name, await createPageClassFromJsDefinition(src, context(name, file), definition));
         }
         const Page = classes.get(name), page = new Page({src, bus, navigation:services.navigation});
-        const host = Object.assign(embed ?? document.createElement("x-page"), {page, async close() { await page.unload(); host.remove(); }});
+        const host = Object.assign(document.createElement("x-page"), {page, async close() { await page.unload(); host.remove(); }});
         host.id = name;
         host.setAttribute("src", src);
         host.addEventListener("command", event => page.onCommand(event.detail.command, event.detail.data));
-        if (!embed) document.body.append(host);
+        document.body.append(host);
         await page.load();
         await page.mount({host});
     };
@@ -829,18 +832,29 @@ async function mountProfilePages() {
     fixture.save = () => document.querySelector('#profiles-detail x-button[command="submit"]').shadowRoot.querySelector("button").click();
     fixture.row = id => document.querySelector('#profiles x-listview-item[label="' + id + '"]');
 
-    // Keep the effective menu immutable and use the same IDs and embedded Page as the core contribution.
-    const items = Object.freeze([
-        Object.freeze({id:"home", label:"Home", href:"page:x:/pages/global.js", icon:"x-settings", children:[]}),
-        Object.freeze({id:"profile", label:"Profile", icon:"x-profile", class:"top right", children:Object.freeze([
-            {label:"Profile selector", href:"/pages/preferences/profiles-selector.js", open:"embed", outlet:"self"},
-            {label:"Manage preferences", href:"page:x:/pages/workspace.js?menu-name=preferences", icon:"x-settings", open:"stack"},
-            {label:"Diagnostics console", href:"page:x:/pages/logs.js"},
-            {label:"About", href:"page:x:/pages/about.js"}
-        ])})
-    ]);
-    services.menus = {getMenu:() => ({items})};
-    fixture.mountMenu = () => {
+    // Exercise the real source registration, projections and Workspace presenter.
+    services.menus = new Menus({config, bus, areas:services.areas}, {definitions:{
+        global:{scope:"global", items:[
+            {id:"home", label:"Home", href:"page:x:/pages/global.js", icon:"x-settings"},
+            {id:"profile", label:"Profile", icon:"x-profile", class:"top right", children:[
+                {source:"profiles", order:-10},
+                {label:"Manage preferences", href:"page:x:/pages/workspace.js?menu-name=preferences", icon:"x-settings", open:"stack"},
+                {label:"Diagnostics console", href:"page:x:/pages/logs.js"},
+                {label:"About", href:"page:x:/pages/about.js"}
+            ]}
+        ]},
+        preferences:{scope:"global", items:[
+            {source:"profiles", order:-10},
+            {id:"profiles", label:"Manage profiles", href:assets + "/pages/preferences/profiles.js"}
+        ]}
+    }});
+    fixture.profileItem = (id, preferences = false) => (preferences ? document.querySelector("#workspace") : fixture.menu.shadowRoot)
+        ?.querySelector('x-menuitem[command="x:select-profile:' + id + '"]');
+    fixture.profileControl = (id, preferences) => fixture.profileItem(id, preferences)?.shadowRoot?.querySelector("x-button")?.shadowRoot;
+    fixture.mountMenu = async () => {
+        const coreUi = new CoreUi({...services, events:new Events()});
+        await coreUi.start();
+        services.menus.init();
         Object.assign(document.body.style, {height:"95vh"});
         const element = document.createElement("x-app-menu");
         element.style.setProperty("--x-layout-main-drawer-width", "14em");
@@ -902,7 +916,7 @@ test("Chromium edits profile icons and optional colors in Preferences and refres
 });
 
 test("Chromium switches profiles through the bottom-left menu and preserves Preferences navigation and dismissal", chromiumOnly, async () => {
-    await withFixture(async ({root, open}) => {
+    await withFixture(async ({root, open, tab}) => {
         const mount = async () => {
             await root.evaluate(`(${mountProfilePages})()`);
             await root.evaluate("fixture.mountMenu()");
@@ -917,17 +931,21 @@ test("Chromium switches profiles through the bottom-left menu and preserves Pref
         await root.evaluate(`${trigger}.click();`);
         await eventually(root, expanded);
         assert.ok(await root.evaluate('fixture.item("Manage preferences") && fixture.item("Diagnostics console") && fixture.item("About")'));
-        const embedded = 'fixture.item("Profile selector")?.shadowRoot?.querySelector("x-page[layout=embed]")';
-        await eventually(root, embedded);
-        await root.evaluate(`fixture.mountPage("profile-selector", "", ${embedded})`);
-        const defaultRow = `${embedded}.querySelector('x-menuitem[data-id="default"]')`;
-        await eventually(root, `${defaultRow}?.description === "Active profile"`);
-        const defaultIcon = `${defaultRow}.shadowRoot?.querySelector("x-icon.icon")`;
+        await root.evaluate('fixture.mountPage("workspace")');
+        await eventually(root, 'fixture.navigated.endsWith("/pages/preferences/profiles.js")');
+        for (const inPreferences of [false, true]) {
+            const description = `fixture.profileControl("default", ${inPreferences})?.querySelector(".label + .message")?.textContent`;
+            await eventually(root, `${description} === "Active profile"`);
+        }
+        const defaultIcon = 'fixture.profileControl("default")?.querySelector("[part=icon]")';
         await root.evaluate('fixture.menu.style.setProperty("--x-color-primary", "#006ce0")');
         await eventually(root, `${defaultIcon}?.icon === "x-profile" && getComputedStyle(${defaultIcon}).backgroundColor === "rgb(0, 108, 224)"`);
         await root.evaluate('fixture.menu.style.setProperty("--x-color-primary", "#4a9eff")');
         assert.equal(await root.evaluate(`getComputedStyle(${defaultIcon}).backgroundColor`), "rgb(74, 158, 255)");
-        assert.ok(await root.evaluate(`!${embedded}.querySelector('x-menuitem[label="Add profile"]')`));
+        await eventually(root, 'fixture.profileItem("default", true)?.selected && fixture.profileControl("default", true)?.querySelector(".suffix")?.textContent === "✓"');
+        const initialTime = await root.evaluate("performance.timeOrigin");
+        await root.evaluate('fixture.profileControl("default", true).querySelector("button").click()');
+        assert.equal(await root.evaluate("performance.timeOrigin"), initialTime);
 
         await root.evaluate('fixture.trigger("Manage preferences").click()');
         await eventually(root, `!${expanded} && fixture.navigated.includes("menu-name=preferences")`);
@@ -943,28 +961,50 @@ test("Chromium switches profiles through the bottom-left menu and preserves Pref
         await root.evaluate('document.body.dispatchEvent(new PointerEvent("pointerdown", {bubbles:true}))');
         await eventually(root, `!${expanded}`);
 
-        await root.evaluate('fixture.profiles.create({id:"work", label:"Work", icon:"x-unavailable", color:"#003366"})');
-        const workRow = `${embedded}.querySelector('x-menuitem[data-id="work"]')`;
-        await eventually(root, `Boolean(${workRow})`);
-        // Keep confirmation open while repeated clicks arrive, then cancel and try again.
+        // A shared inventory updates both presenters for local and cross-tab registry changes.
+        await root.evaluate('fixture.profiles.create({id:"work", label:"Default", icon:"x-unavailable", color:"#003366"})');
+        await eventually(root, 'fixture.profileItem("work")?.icon === "x-profile" && fixture.profileItem("work", true)?.label === "Default"');
+        for (const inPreferences of [false, true]) {
+            assert.equal(await root.evaluate(`getComputedStyle(fixture.profileControl("work", ${inPreferences}).querySelector("[part=icon]")).backgroundColor`),
+                "rgb(0, 51, 102)");
+        }
+        const sibling = await tab("?tab=sibling");
+        await root.send("Page.bringToFront");
+        await sibling.evaluate('fixture.profiles.update("work", {label:"Work", icon:"x-settings"})');
+        await eventually(root, 'fixture.profileItem("work")?.label === "Work" && fixture.profileItem("work", true)?.icon === "x-settings"');
+        await sibling.evaluate('fixture.profiles.create({id:"temporary", label:"Temporary"})');
+        await eventually(root, 'fixture.profileItem("temporary") && fixture.profileItem("temporary", true)');
+        await sibling.evaluate('fixture.profiles.remove("temporary")');
+        await eventually(root, '!fixture.profileItem("temporary") && !fixture.profileItem("temporary", true)');
+        const siblingTime = await sibling.evaluate("performance.timeOrigin");
+
+        // Each presenter can request its own confirmation.
         await root.evaluate(`(() => {
             const confirmation = Promise.withResolvers();
             fixture.confirmProfileAction = () => { fixture.confirmations++; return confirmation.promise; };
             fixture.confirmations = 0;
             fixture.resolveConfirmation = confirmation.resolve;
-            fixture.trigger("Default").click();
-            ${workRow}.click();
-            ${workRow}.click();
+            document.dispatchEvent(new CustomEvent("command", {detail:{command:"x:select-profile:work"}}));
+            fixture.documentConfirmations = fixture.confirmations;
+            fixture.profileControl("work").querySelector("button").click();
+            fixture.profileControl("work", true).querySelector("button").click();
         })()`);
-        await eventually(root, `${workRow}.disabled && ${defaultRow}.disabled`);
-        assert.equal(await root.evaluate("fixture.confirmations"), 1);
+        assert.equal(await root.evaluate("fixture.documentConfirmations"), 0);
+        assert.equal(await root.evaluate("fixture.confirmations"), 2);
         await root.evaluate('fixture.resolveConfirmation("no"); delete fixture.confirmProfileAction');
-        await eventually(root, `!${workRow}.disabled && !${defaultRow}.disabled`);
-        await root.evaluate(`${workRow}.click()`);
+        await root.evaluate(`(() => {
+            fixture.originalSelect = fixture.profiles.select;
+            fixture.profiles.select = () => { throw new Error("Cannot persist selection."); };
+            fixture.profileControl("work", true).querySelector("button").click();
+        })()`);
+        await eventually(root, 'fixture.switchError === "Cannot persist selection."');
+        await root.evaluate('fixture.profiles.select = fixture.originalSelect; fixture.profileControl("work", true).querySelector("button").click()');
         await eventually(root, 'window.fixture?.ready && fixture.activeAtBootstrap === "work"');
         await mount();
         await eventually(root, 'fixture.trigger("Work")?.title === "Active profile: Work"');
-        assert.equal(await root.evaluate('fixture.item("Work").icon'), "x-profile");
+        assert.equal(await root.evaluate('fixture.item("Work").icon'), "x-settings");
+        assert.equal(await sibling.evaluate("performance.timeOrigin"), siblingTime);
+        assert.equal(await sibling.evaluate("fixture.activeAtBootstrap"), "default");
         assert.equal(await root.evaluate('fixture.item("Work").style.getPropertyValue("--x-profile-background")'), "#003366");
     });
 });
@@ -1066,7 +1106,6 @@ test("Chromium remembers independent tab profiles across reload, restores stale 
         assert.equal(await root.evaluate("localStorage.getItem(fixture.lastKey)"), "development");
         assert.equal(await root.evaluate(`${JSON.stringify(owned)}.every(key => localStorage.getItem(key) === null)`), true);
         assert.equal(await root.evaluate(`${JSON.stringify(other)}.every(key => localStorage.getItem(key) !== null)`), true);
-        assert.match(await root.evaluate('fixture.capture(fixture.profiles.create({id:"development",label:"Replacement"}))'), /cannot be reused/);
 
         for (const value of ["development", "missing", "Invalid ID"]) {
             await production.evaluate(`sessionStorage.setItem(fixture.key, "${value}"); localStorage.setItem(fixture.lastKey, "production")`);
@@ -1076,6 +1115,28 @@ test("Chromium remembers independent tab profiles across reload, restores stale 
         const blocked = await tab(mount + "&session-storage-error");
         assert.match(await blocked.evaluate("fixture.startupError"), /Session Storage/);
         assert.equal(await blocked.evaluate("fixture.activeAtBootstrap === undefined"), true);
+    });
+});
+
+test("Chromium reuses a cleaned Profile ID and admits it from a saved tab selection", chromiumOnly, async () => {
+    await withFixture(async ({root, open, tab, close}) => {
+        const mount = "?mount=/profile-reuse";
+        await open(root, mount);
+        await root.evaluate('fixture.profiles.create({id:"work", label:"Original"})');
+        const original = await tab(mount + "&session-selection=work");
+        await original.evaluate('fixture.preferences.set("theme", "original data")');
+        await close(original);
+        await eventually(root, 'navigator.locks.query().then(({held}) => !held.some(lock => lock.name === fixture.storageNames.profileLifecycleName(fixture.config.app.basePath, "work")))');
+
+        await root.evaluate('fixture.profiles.remove("work")');
+        const replacement = await root.evaluate('fixture.profiles.create({id:"work", label:"Replacement"})');
+        assert.equal(replacement.id, "work");
+
+        const restored = await tab(mount + "&session-selection=work");
+        assert.equal(await restored.evaluate("fixture.activeAtBootstrap"), "work");
+        assert.equal(await restored.evaluate("fixture.profiles.current.label"), "Replacement");
+        assert.equal(await restored.evaluate('fixture.preferences.get("theme", null)'), null);
+        assert.equal(await restored.evaluate("fixture.vault.ready()"), "uninitialized");
     });
 });
 
@@ -1414,7 +1475,7 @@ test("Chromium retries incomplete OPFS removal in Core without the filesystem mo
             await profiles.remove("empty");
             return {modules:Object.keys(config.modules), unavailable, failed, pending, stillPending, retained,
                 done:await profiles.listPendingRemovals(), names:await Array.fromAsync(origin.keys()),
-                recreate:await capture(profiles.create({id:"retry",label:"Recreate"}))};
+                recreate:await profiles.create({id:"retry",label:"Recreate"})};
         })()`);
         assert.deepEqual(results.modules, []);
         assert.match(results.unavailable, /OPFS cleanup was incomplete/);
@@ -1424,7 +1485,7 @@ test("Chromium retries incomplete OPFS removal in Core without the filesystem mo
         assert.equal(results.retained, "owned.txt");
         assert.deepEqual(results.done, []);
         assert.deepEqual(results.names, []);
-        assert.match(results.recreate, /cannot be reused/);
+        assert.equal(results.recreate.id, "retry");
     });
 });
 

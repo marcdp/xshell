@@ -51,7 +51,7 @@
       }}
     },
     "create": {
-      "description":"Create a new profile with an explicitly supplied immutable ID. Description, icon, and color can be omitted.",
+      "description":"Create a profile with an explicit ID. An ID can be reused after cleanup finishes. Description, icon, and color can be omitted.",
       "parameters":[{"name":"profile", "type":"object", "required":true, "schema":{
         "type":"object", "required":["id", "label"], "additionalProperties":false,
         "properties":{

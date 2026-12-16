@@ -165,6 +165,7 @@ test("bundled manifests select named Area navigation menus and compose global sh
     const bus = new EventTarget();
     const areas = new Areas({ config, bus }, config.xshell.services.areas.options);
     const menus = new Menus({ areas, bus, config }, config.xshell.services.menus.options);
+    menus.registerSource("profiles", { resolve: () => [] });
     menus.init();
     areas.init({ menus });
 
@@ -181,14 +182,16 @@ test("bundled manifests select named Area navigation menus and compose global sh
     const menu = menus.getMenu("preferences");
     assert.deepEqual([menu.name, menu.scope, menu.label, menu.description, menu.icon],
         ["preferences", "global", "Preferences", "Manage application preferences.", "x-settings"]);
-    assert.equal(menu.items[0].href, "/_assets/x/0.9.0.dev/pages/preferences/appearance.js");
+    assert.equal(menu.items.find(item => item.href).href, "/_assets/x/0.9.0.dev/pages/preferences/appearance.js");
     const preferenceIds = menu.items.filter(item => item.href).map(item => item.id);
-    for (const id of ["about", "appearance", "browser-permissions", "filesystems", "i18n", "identities", "keyboard", "modules", "vault"]) {
+    for (const id of ["about", "appearance", "browser-permissions", "filesystems", "i18n", "identities", "keyboard", "modules", "profiles", "vault"]) {
         assert.ok(preferenceIds.includes(id), `Missing Preferences item: ${id}`);
     }
     assert.equal(createPage("preferences", "keyboard", menus).navigations[0].href,
         "/_assets/x/0.9.0.dev/pages/preferences/keyboard-shortcuts.js");
     assert.equal(createPage("preferences", "filesystems", menus).navigations[0].href, "/_assets/x-filesystem/0.9.0.dev/pages/preferences/filesystems.js");
+    assert.equal(createPage("preferences", "profiles", menus).navigations[0].href,
+        "/_assets/x/0.9.0.dev/pages/preferences/profiles.js");
     const identitiesHref = "/_assets/x/0.9.0.dev/pages/preferences/identities.js";
     assert.equal(createPage("preferences", "identities", menus).navigations[0].href, identitiesHref);
     assert.equal(resolver.resolve("page:" + identitiesHref).definition.moduleId, "x");
@@ -235,11 +238,13 @@ test("bundled manifests select named Area navigation menus and compose global sh
     assert.equal(menus.getMenu("global", "cookbook").scope, "global");
     const globalItems = config.xshell.services.menus.options.definitions.global.items;
     const embeddedItems = globalItems.flatMap(item => item.children || []).filter(item => item.open === "embed");
-    assert.equal(embeddedItems.length, 4);
+    assert.equal(embeddedItems.length, 3);
     assert.ok(embeddedItems.every(item => item.outlet === "self" && !Object.hasOwn(item, "embedded")));
     const [profileSelector] = globalItems.find(item => item.id === "profile").children;
-    assert.deepEqual([profileSelector.href, profileSelector.open, profileSelector.outlet],
-        ["/_assets/x/0.9.0.dev/pages/preferences/profiles-selector.js", "embed", "self"]);
+    assert.deepEqual(profileSelector, { source: "profiles", order: -10 });
+    const preferences = config.xshell.services.menus.options.definitions.preferences.items;
+    assert.deepEqual(preferences[0], profileSelector);
+    assert.equal(preferences.find(item => item.id === "profiles").href, "/_assets/x/0.9.0.dev/pages/preferences/profiles.js");
     const [filesystemShortcut] = config.xshell.services.menus.options.definitions.global.items.find(item => item.label === "Filesystems").children;
     assert.deepEqual([filesystemShortcut.href, filesystemShortcut.open, filesystemShortcut.outlet], ["/_assets/x-filesystem/0.9.0.dev/pages/global/filesystems.js", "embed", "self"]);
     assert.ok(!Object.hasOwn(filesystemShortcut, "embedded"));

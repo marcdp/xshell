@@ -58,11 +58,18 @@ test("Menus is constructed and validated by Services with its declarative option
     delete options.definitions.global.items[0].shortcut;
     options.definitions.global.items[1].loading = "auto";
     await assert.rejects(setup(Menus), /loading/);
+    options.definitions.global.items = [{ source: "live", order: -10 }, { id: "partial" }];
+    await setup(Menus);
+    for (const invalid of [{ source: "" }, { source: "live", label: "Ambiguous" }, { source: "live", order: "early" },
+        { source: "live", href: "/page.js" }, { source: "live", command: "open" }, { source: "live", children: [] }]) {
+        options.definitions.global.items = [invalid];
+        await assert.rejects(setup(Menus), /Invalid options for service 'menus'/);
+    }
 });
 
 test("module controller startup can read global menus and register a source before Area homes are derived", async () => {
     const definitions = {
-        global: { scope: "global", items: [{ label: "Help" }] },
+        global: { scope: "global", items: [{ label: "Help" }, { source: "main-pages" }] },
         "main-navigation": { sources: [{ source: "main-pages" }] }
     };
     const { config, areas, bus } = context(definitions, { main: { prefix: "main", menus: { navigation: "main-navigation" } } });
@@ -94,10 +101,13 @@ test("module controller startup can read global menus and register a source befo
         services.register(name, instance);
     }
     await services.init();
-    services.resolve("menus");
+    const earlyMenu = services.resolve("menus").getMenu("global");
+    assert.deepEqual(earlyMenu.items.map(item => item.label), ["Help"]);
     const modules = await services.initialize("modules");
     const menus = await services.initialize("menus");
     areas.init({ menus });
+    assert.equal(menus.getMenu("global"), earlyMenu);
+    assert.deepEqual(earlyMenu.items.map(item => item.label), ["Help", "Home"]);
     assert.equal(areas.getDefaultArea().home, "/main/home");
     assert.equal(menus.resolvePath("/main/home").href, "/main/_assets/demo/home.js");
     await modules.stop();
@@ -114,14 +124,14 @@ test("manifests extend nested named definitions and Areas contextualize reusable
         tools: { label: "Tools", items: [{ id: "settings", label: "Settings", icon: "settings", children: [
             { id: "about", label: "About", path: "about", href: "/pages/about.js", open: "embed", outlet: "self", loading: "eager" }
         ] }] },
-        shortcuts: { scope: "global", label: "Shortcuts", items: [{ label: "Help", href: "/pages/help.js" }] }
+        shortcuts: { scope: "global", label: "Shortcuts", items: [{ label: "Help", href: "/pages/help.js" }, { source: "extra" }] }
     });
     const app = contribution("app", {
         tools: { items: [{ id: "settings", children: [
             { id: "about", description: "Updated" },
             { id: "diagnostics", label: "Diagnostics", path: "diagnostics", href: "/pages/index.js", default: true, open: "dock", outlet: "details" }
         ] }] },
-        shortcuts: { label: "Actions" }
+        shortcuts: { label: "Actions", items: [{ source: "extra" }] }
     }, { base: "1.0.0" });
     const effective = composeModuleIndexes([app, framework, base], app).xshell.services.menus.options;
     const original = structuredClone(effective.definitions);
@@ -134,6 +144,8 @@ test("manifests extend nested named definitions and Areas contextualize reusable
     const global = menus.getMenu("shortcuts");
     assert.equal(global.label, "Actions");
     assert.equal(global.items[0].href, "/_assets/base/pages/help.js");
+    assert.equal(global.items.length, 1);
+    menus.registerSource("extra", { resolve: () => [{ label: "Extra" }] });
     assert.equal(menus.getMenu("navigation"), null);
     menus.init();
     areas.init({ menus });
@@ -159,6 +171,7 @@ test("manifests extend nested named definitions and Areas contextualize reusable
     assert.equal(menus.resolveHref("/_assets/app/pages/index.js?verbose", "lab"), lab.items[0].children[1]);
     assert.deepEqual(menus.getMenuitemBreadcrumb(diagnostics.href).map(({ label, open, outlet }) => [label, open, outlet]),
         [["Settings", null, null], ["Diagnostics", "dock", "details"]]);
+    assert.deepEqual(global.items.map(item => item.label), ["Help", "Extra", "Extra"]);
     assert.deepEqual(menus.getMenus("empty"), [global]);
     assert.equal(menus.getMenu("shortcuts", "lab"), global);
     assert.deepEqual(menus.getMenus("main"), [main, global]);
@@ -169,13 +182,13 @@ test("manifests extend nested named definitions and Areas contextualize reusable
     assert.deepEqual(structuredClone(effective.definitions), original);
 });
 
-test("Menus validates references and retains the global static-only restriction", () => {
-    assert.throws(() => context({}, { main: { menus: { navigation: "missing" } } }), /Area 'main'.*navigation.*unknown menu 'missing'/);
-    assert.throws(() => context({ global: { scope: "global", sources: [{ source: "runtime" }] } }), /Global menu 'global'.*Root sources/);
-    assert.throws(() => context({ global: { scope: "global", items: [{ label: "Group", childrenSource: "runtime" }] } }),
-        /Global menu 'global'.*Children source 'runtime'/);
-    const { menus } = context({ local: { sources: [{ source: "runtime" }] } }, { main: { menus: { navigation: "local" } } });
-    assert.throws(() => menus.init(), /Area 'main' menu 'local' references unregistered menu source 'runtime'/);
+test("global menus defer runtime sources and reject inventory and unregistered sources", () => {
+    assert.throws(() => context({ global: { scope: "global", sources: [{ source: "/pages" }] } }), /Global menu 'global'.*inventory/);
+    const { menus } = context({ global: { scope: "global", items: [{ source: "runtime" }] } });
+    assert.deepEqual(menus.getMenu("global").items, []);
+    assert.throws(() => menus.init(), /Global menu 'global'.*unregistered.*runtime/);
+    const local = context({ local: { sources: [{ source: "runtime" }] } }, { main: { menus: { navigation: "local" } } });
+    assert.throws(() => local.menus.init(), /Area 'main'.*unregistered.*runtime/);
 });
 
 test("Area slots cannot reference or shadow global definitions during construction", () => {
@@ -440,4 +453,57 @@ test("root and child sources refresh read-only projections and emit only on effe
     assert.throws(() => rootSource.refresh(), /must resolve to an array/);
     assert.equal(menu.items[1].label, "New root");
     assert.equal(changes, 2);
+});
+
+test("inline source groups sort independently and refresh all uses atomically", () => {
+    const items = [{ label: "Before", order: -20 }, { source: "live", order: -10 }, { label: "-" },
+        { label: "Group", childrenSource: "other", children: [{ source: "live" }] }, { source: "live" }, { label: "After" }];
+    const { menus, bus } = context({ global: { scope: "global", sources: [{ source: "other" }], items }, local: { items } },
+        { main: { prefix: "main", menus: { navigation: "local" } } });
+    let entries = [{ label: "Late", order: 999 }, { label: "First", href: "/report.js", path: "report", order: -999 },
+        { source: "nested", order: -999 }];
+    let otherCalls = 0;
+    let liveCalls = 0;
+    const live = { dependsOn: ["test:changed"], resolve: () => { liveCalls++; return entries; } };
+    menus.registerSource("live", live);
+    menus.registerSource("other", { resolve: () => { otherCalls++; return [{ label: "Other" }]; } });
+    menus.registerSource("nested", { resolve: () => [{ label: "Nested" }] });
+    menus.registerSource("bridge", { resolve: () => [{ source: "live" }] });
+    const global = menus.getMenu("global");
+    assert.deepEqual(global.items.map(item => item.label), ["Before", "-", "Group", "After"]);
+    menus.init();
+    assert.equal(liveCalls, 2);
+    assert.deepEqual(global.items.map(item => item.label),
+        ["Before", "First", "Nested", "Late", "-", "Group", "First", "Nested", "Late", "After", "Other"]);
+    assert.deepEqual(global.items.find(item => item.label === "Group").children.map(item => item.label), ["First", "Nested", "Late", "Other"]);
+    assert.equal(menus.resolvePath("/main/report").href, "/main/report.js");
+    assert.equal(global.items[1].href, "/report.js");
+    const old = global.items;
+    assert.throws(() => old.push({}), TypeError);
+    assert.throws(() => { old[1].label = "Changed"; }, TypeError);
+
+    let changes = 0;
+    bus.addEventListener("xshell:menus:change", () => changes++);
+    bus.emit("test:changed", {});
+    assert.equal(changes, 0);
+    assert.equal(global.items, old);
+    assert.equal(liveCalls, 4);
+    assert.equal(otherCalls, 2);
+
+    entries = [{ label: "One" }];
+    assert.equal(live.refresh(), true);
+    assert.equal(changes, 1);
+    assert.equal(global.items[1].label, "One");
+    assert.equal(menus.getMenu("navigation").items[1].label, "One");
+    const current = global.items;
+    const contextual = menus.getMenu("navigation").items;
+    entries = [{ source: "live" }];
+    assert.throws(() => live.refresh(), /circular menu source 'live'/);
+    entries = [{ label: "Cycle", childrenSource: "bridge" }];
+    assert.throws(() => live.refresh(), /circular menu source 'live'/);
+    assert.equal(global.items, current);
+    assert.equal(menus.getMenu("navigation").items, contextual);
+    entries = [];
+    assert.equal(live.refresh(), true);
+    assert.deepEqual(global.items.map(item => item.label), ["Before", "-", "Group", "After", "Other"]);
 });

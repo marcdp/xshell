@@ -9,9 +9,11 @@ import {
 import {listProfileDatabases} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/storage-discovery.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import detail from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/profiles-detail.js";
-import selector from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/profiles-selector.js";
+import CoreUi from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/module.js";
+import Menus from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/menus.js";
+import Events from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/events.js";
 import preferences from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/pages/preferences/profiles.js";
-import {profileColorStyle} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/utils/profiles.js";
+import {profileColorStyle, switchProfile} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/utils/profiles.js";
 
 test("profile slugs and the Service contract accept the same exact identities", async () => {
     const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/", import.meta.url);
@@ -90,53 +92,79 @@ function profilesPage() {
     return {controller, calls, state, profiles, dialog, click, notify:() => notify(), setPending:ids => { pending = ids; }};
 }
 
-test("the profile selector handles cancellation, persistence errors and unload during confirmation", async () => {
-    const {calls, profiles, dialog, click} = profilesPage();
-    const state = structuredClone(selector.state);
-    // The real selector reads the ID from the menu item's host, not the nested click target.
-    const selecting = selector.controller({state, profiles, dialog, events:{on() {}}, bus:{}, loader:{}});
-    await selecting.load();
-    await selecting.switchProfile(click("default"));
+function profileMenus() {
+    const bus = Object.assign(new EventTarget(), { emit(type) { this.dispatchEvent(new Event(type)); } });
+    const events = new Events();
+    const areas = { getAreas: () => [], getCurrentArea: () => null };
+    const definition = { scope: "global", items: [{ source: "profiles" }] };
+    const menus = new Menus({ areas, bus }, { definitions: { global: definition, preferences: definition } });
+    const records = [{ id: "default", label: "Same" }, { id: "work", label: "Same", icon: "x-settings", color: "#003366" },
+        { id: "other", label: "Other", icon: "x-missing" }];
+    const profiles = { current: records[0], list: async () => records, select: async () => false };
+    const notices = [];
+    const dialog = { confirm: async () => "yes", message: async options => notices.push(options) };
+    const errors = [];
+    const logger = { error: (...args) => errors.push(args) };
+    const services = { resolve: name => ({ profiles, dialog, logger })[name] };
+    const ui = new CoreUi({ profiles, menus, bus, events, logger, loader: { load: async resource => resource === "icon:x-settings" } });
+    return { ui, menus, services, profiles, dialog, notices, errors, records };
+}
+
+test("the shared profile inventory preserves identity and survives a failed refresh", async () => {
+    const { ui, menus, profiles, errors, records } = profileMenus();
+    await ui.start();
+    menus.init();
+    const preferences = menus.getMenu("preferences"), global = menus.getMenu("global");
+    const snapshot = preferences.items;
+    assert.deepEqual(global.items, snapshot);
+    assert.deepEqual(snapshot.map(({ id, label, icon, suffix }) => [id, label, icon, suffix]),
+        [["profile-default", "Same", "x-profile", "✓"], ["profile-work", "Same", "x-settings", ""], ["profile-other", "Other", "x-profile", ""]]);
+    assert.deepEqual(snapshot.map(item => item.selected), [true, false, false]);
+    assert.equal(snapshot[1].iconBackground, "#003366");
+
+    profiles.list = async () => { throw new Error("read failed"); };
+    await ui.refreshProfiles();
+    assert.equal(errors.length, 1);
+    assert.equal(preferences.items, snapshot);
+    profiles.list = async () => records.slice(0, 1);
+    await ui.refreshProfiles();
+    assert.deepEqual(preferences.items.map(item => item.id), ["profile-default"]);
+    assert.deepEqual(preferences.items, global.items);
+});
+
+test("profile menu commands allow separate confirmations and surface failures", async () => {
+    const { ui, menus, profiles, services, dialog, notices } = profileMenus();
+    await ui.start();
+    menus.init();
+    const [active, work, other] = menus.getMenu("preferences").items;
+    const activate = item => switchProfile(item.command, services);
     const canceled = Promise.withResolvers();
     let confirmations = 0;
-    dialog.confirm = () => { confirmations++; return canceled.promise; };
-    const first = selecting.switchProfile(click("work"));
-    assert.equal(state.busy, true);
-    await selecting.switchProfile(click("work"));
-    await selecting.switchProfile(click("other"));
-    assert.equal(confirmations, 1);
-    canceled.resolve("no");
-    await first;
-    assert.equal(state.busy, false);
-    assert.deepEqual(calls, []);
-
-    const persisted = Promise.withResolvers();
-    const select = profiles.select;
-    profiles.select = async id => { await select(id); return persisted.promise; };
-    dialog.confirm = async () => { confirmations++; return "yes"; };
-    const saving = selecting.switchProfile(click("work"));
-    await selecting.switchProfile(click("other"));
-    assert.equal(state.busy, true);
+    dialog.confirm = options => {
+        assert.match(options.message, /reload this tab/);
+        confirmations++;
+        return canceled.promise;
+    };
+    await activate(active);
+    await activate({ command: "expand" });
+    assert.equal(confirmations, 0);
+    const choices = [activate(work), activate(other)];
     assert.equal(confirmations, 2);
-    persisted.resolve(false); // The Service can ignore a selection already in progress.
-    await saving;
-    assert.equal(state.busy, false);
-    assert.deepEqual(calls, [["select", "work"]]);
+    canceled.resolve("no");
+    await Promise.all(choices);
+
+    const saving = Promise.withResolvers();
+    const calls = [];
+    dialog.confirm = async () => "yes";
+    profiles.select = id => { calls.push(id); return saving.promise; };
+    const switching = activate(work);
+    saving.reject(new Error("Could not save the selected profile."));
+    await switching;
+    assert.deepEqual(calls, ["work"]);
+    assert.equal(notices[0].type, "error");
+    assert.equal(notices[0].message, "Could not save the selected profile.");
     assert.equal(profiles.current.id, "default");
 
-    profiles.select = async () => { throw new Error("Could not save the selected profile."); };
-    await selecting.switchProfile(click("work"));
-    assert.equal(state.error, "Could not save the selected profile.");
-    assert.equal(state.busy, false);
-
-    const confirmation = Promise.withResolvers();
-    dialog.confirm = () => confirmation.promise;
-    const pending = selecting.switchProfile(click("work"));
-    selecting.unload();
-    profiles.select = () => assert.fail("Late confirmation switched the unloaded Page");
-    confirmation.resolve("yes");
-    await pending;
-    assert.equal(state.error, "");
 });
 
 test("the Profiles Page ignores confirmation and refresh completions after unload", async () => {

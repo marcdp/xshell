@@ -1,5 +1,6 @@
 
 import { bindMenuPresenter, getMenuShortcutHints } from "../utils/menu.js";
+import { switchProfile } from "../utils/profiles.js";
 
 export default {
     contract: {
@@ -55,15 +56,18 @@ export default {
 
     template: `
         <div>
-            <div class="menu-container" x-on:click.capture="selectItem">
+            <div class="menu-container" x-on:click.capture="selectItem" x-on:command="profileCommand">
                 <x-menuitem x-recursive="(menuitem,index,indexAbsolute) in state.menu"
                     x-key="id,href,path,command,order" 
                     x-attr:data-menu-index="menuitem.shortcut ? indexAbsolute : null"
                     x-attr:data-item="menuitem.label != '-' && !menuitem.command && !menuitem.target && (menuitem.path || menuitem.href) ? menuitem.id : null"
                     x-attr:label="menuitem.label"
+                    x-attr:description="menuitem.description"
                     x-attr:href="menuitem.path || menuitem.href"
                     x-attr:target="menuitem.target"
                     x-attr:command="menuitem.command"
+                    x-attr:suffix="menuitem.suffix"
+                    x-style:--x-menuitem-icon-background="menuitem.iconBackground"
                     x-attr:shortcut="state.shortcutHints[indexAbsolute]"
                     x-attr:disabled="menuitem.disabled"
                     x-attr:icon="menuitem.icon"                     
@@ -72,7 +76,7 @@ export default {
                     x-attr:open="menuitem.open || 'embed'"
                     x-attr:outlet="menuitem.outlet || 'content'"
                     x-attr:loading="menuitem.loading"
-                    x-attr:selected="state.item != null && menuitem.id == state.item && menuitem.label != '-' && !menuitem.command && !menuitem.target && !!(menuitem.path || menuitem.href)"
+                    x-attr:selected="menuitem.selected ?? (state.item != null && menuitem.id == state.item && menuitem.label != '-' && !menuitem.command && !menuitem.target && !!(menuitem.path || menuitem.href))"
                     >                
                 </x-menuitem>
             </div>
@@ -149,13 +153,14 @@ export default {
                 // Discard the obsolete query parameter without using it as a destination.
                 if (query.has("src")) page.replaceQuery({ src: null });
                 const items = this.collectItems(state.menu);
-                // get the initial item to open based on the state or the first available item, that has no "outlet" property
-                for (const [key, value] of items) {
-                    if (!value.outlet) {
-                        return this.openItem(value);
-                    }
-                }
+                // Honor a section ID before choosing the first destination in the Workspace outlet.
+                const initial = items.get(state.item) ?? [...items.values()].find(item => !item.outlet);
+                if (initial) return this.openItem(initial);
                 state.item = null;
+            },
+            profileCommand({event}) {
+                // Handle Profile actions within the Workspace menu.
+                return switchProfile(event.detail?.command, services);
             },
             selectItem({event}) {
                 // Handle ordinary anchor activation before x-anchor performs its default navigation.
