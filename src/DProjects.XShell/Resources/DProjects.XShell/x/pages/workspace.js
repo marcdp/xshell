@@ -69,9 +69,10 @@ export default {
                     x-attr:icon="menuitem.icon"                     
                     x-attr:class="menuitem.class"
                     x-attr:tooltip="menuitem.tooltip" 
+                    x-attr:open="menuitem.open || 'embed'"
+                    x-attr:outlet="menuitem.outlet || 'content'"
+                    x-attr:loading="menuitem.loading"
                     x-attr:selected="state.item != null && menuitem.id == state.item && menuitem.label != '-' && !menuitem.command && !menuitem.target && !!(menuitem.path || menuitem.href)"
-                    open="embed"
-                    outlet="content"
                     >                
                 </x-menuitem>
             </div>
@@ -147,10 +148,13 @@ export default {
             openInitialItem() {
                 // Discard the obsolete query parameter without using it as a destination.
                 if (query.has("src")) page.replaceQuery({ src: null });
-
                 const items = this.collectItems(state.menu);
-                const item = items.get(state.item) ?? items.values().next().value;
-                if (item) return this.openItem(item);
+                // get the initial item to open based on the state or the first available item, that has no "outlet" property
+                for (const [key, value] of items) {
+                    if (!value.outlet) {
+                        return this.openItem(value);
+                    }
+                }
                 state.item = null;
             },
             selectItem({event}) {

@@ -50,12 +50,6 @@ export default {
     `,
     template: `
 
-        <!--
-        <x-dropdown>
-            <x-button icon="x-file"></x-button>
-            <x-page slot="dropdown" src="x:/page/preferences.js"></x-page>
-        </x-dropdown>-->
-
         <nav>
             <ul x-if="state.menu">
                 <x-menuitem x-recursive="(menuitem,index,indexAbsolute) in state.menu" x-key="id,href,path,command,order" x-recursive-wrapper="ul"
