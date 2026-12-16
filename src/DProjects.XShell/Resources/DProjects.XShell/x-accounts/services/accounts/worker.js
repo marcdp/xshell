@@ -1,7 +1,7 @@
 import AccountsGeneration, {makeScope} from "./generation.js";
 import AccountsStorage from "./storage.js";
 import {createAccount, updateAccount, removeAccount} from "./registry.js";
-import {accountsError, changeChannel, VERSION, wireError} from "./protocol.js";
+import {accountsError, accountsWorkerName, changeChannel, VERSION, wireError} from "./protocol.js";
 
 const operations = {
     create: [2, 2, createAccount],
@@ -39,12 +39,9 @@ class AccountsWorker {
                 }
                 peer.starting = true;
                 const {frameworkUrl, profileId, incarnation} = message;
-                this.#admission ??= this.#admit(frameworkUrl, profileId, incarnation).catch(error => {
-                    this.#admission = undefined;
-                    throw error;
-                });
-                const context = await this.#admission;
+                const context = await this.#admit(peer, frameworkUrl, profileId, incarnation);
                 peer.lifetime.signal.throwIfAborted();
+                context.generation.signal.throwIfAborted();
                 if (context.scope.frameworkUrl !== frameworkUrl || context.scope.profileId !== profileId ||
                     context.scope.incarnation !== incarnation) {
                     throw accountsError("accounts-context-invalid", "The Accounts worker belongs to a different Profile or framework generation.");
@@ -54,7 +51,7 @@ class AccountsWorker {
                 return;
             }
 
-            // Reject replays and unrecognized operations before entering a write transaction.
+            // This internal protocol checks dispatch and consistency. Provider workflow authority belongs at the future public boundary.
             const {id, method, args} = message ?? {};
             const spec = Object.hasOwn(operations, method) && operations[method];
             if (message?.type !== "request" || !Number.isSafeInteger(id) || id <= peer.last || !spec ||
@@ -78,41 +75,58 @@ class AccountsWorker {
         }
     }
 
-    async #admit(frameworkUrl, profileId, incarnation) {
+    async #admit(peer, frameworkUrl, profileId, incarnation) {
+        // A new connection can join an active lease or wait for the retiring lease to release its locks.
+        while (this.#admission?.stop.signal.aborted) {
+            await this.#admission.done;
+            peer.lifetime.signal.throwIfAborted();
+        }
+        if (!this.#admission) {
+            const ready = Promise.withResolvers();
+            const admission = {stop:new AbortController(), ready:ready.promise};
+            this.#admission = admission;
+            // Retire admission independently of the worker realm so a queued connection can still handshake.
+            admission.done = this.#own(frameworkUrl, profileId, incarnation, admission.stop, ready.resolve)
+                .catch(ready.reject).finally(() => { this.#admission = undefined; });
+        }
+        return this.#admission.ready;
+    }
+
+    async #own(frameworkUrl, profileId, incarnation, stop, ready) {
         // Exclude other Accounts worker script generations for the same database.
         const scope = await makeScope(import.meta.url, frameworkUrl, {id:profileId, incarnation});
-        if (scope.name !== globalThis.name) throw accountsError("accounts-context-invalid", "The Accounts worker name does not match the Profile.");
-        const ready = Promise.withResolvers();
-        void navigator.locks.request("xshell:accounts-writer:" + scope.name, {ifAvailable:true}, async lock => {
+        stop.signal.throwIfAborted();
+        if (accountsWorkerName(scope.name, import.meta.url) !== globalThis.name) {
+            throw accountsError("accounts-context-invalid", "The Accounts worker name does not match the Profile and script generation.");
+        }
+        await navigator.locks.request("xshell:accounts-writer:" + scope.name, {ifAvailable:true}, async lock => {
+            stop.signal.throwIfAborted();
             if (!lock) throw accountsError("accounts-worker-busy", "Another Accounts worker generation owns this database.");
             const generation = new AccountsGeneration(scope);
             const notifications = new BroadcastChannel(changeChannel(scope.name));
             const storage = new AccountsStorage(scope.name, generation);
+            stop.signal.addEventListener("abort", generation.invalidate, {once:true});
             generation.signal.addEventListener("abort", () => {
+                stop.abort(generation.signal.reason);
                 for (const peer of this.#peers) {
                     if (peer.context?.generation === generation) this.#send(peer, {type:"storage-invalidated"});
                 }
             }, {once:true});
             try {
                 await generation.run(() => undefined);
-            } catch (error) {
-                generation.invalidate();
-                await generation.drained;
-                notifications.close();
-                throw error;
-            }
-            try {
-                ready.resolve({scope, generation, storage, notifications});
+                generation.signal.throwIfAborted();
+                ready({scope, generation, storage, notifications});
                 await generation.drained;
             } finally {
+                // The generation waits for each native transaction to settle before the writer lock can be released.
                 generation.invalidate();
                 await generation.drained;
                 notifications.close();
-                for (const peer of this.#peers) this.#disconnect(peer);
-                globalThis.close();
+                for (const peer of this.#peers) {
+                    if (peer.context?.generation === generation) this.#disconnect(peer);
+                }
             }
-        }).catch(ready.reject);
-        return ready.promise;
+        });
     }
 
     #send(peer, message) {
@@ -122,11 +136,12 @@ class AccountsWorker {
     }
 
     #disconnect(peer) {
-        // Cancel only this document's uncommitted operations.
-        this.#peers.delete(peer);
+        // Cancel this peer's work and retire the writer admission after the final peer leaves.
+        if (!this.#peers.delete(peer)) return;
         peer.lifetime.abort();
         peer.port.onmessage = peer.port.onmessageerror = null;
         peer.port.close();
+        if (!this.#peers.size) this.#admission?.stop.abort();
     }
 }
 

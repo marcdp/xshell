@@ -69,6 +69,7 @@ export async function updateAccount(storage, signal, id, provider, options, prec
         const store = transaction.objectStore(ACCOUNT_STORE);
         observe(store.get(id), record => {
             const current = requireAccount(record, revision);
+            // This equality check protects persisted ownership. Milestone C must authenticate the Provider workflow before dispatch.
             if (current.provider !== provider) throw accountsError("account-provider-mismatch", "The Account belongs to a different provider.");
             const changed = Object.entries(changes).some(([key, value]) => key === "claims"
                 ? JSON.stringify(value) !== JSON.stringify(current.claims) : value !== current[key]);

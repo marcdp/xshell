@@ -57,7 +57,7 @@ export default class AccountsStorageClient {
         return this.#mutate("create", [checkAccountProvider(provider), accountMetadata(options, true)]);
     }
     update(id, provider, options, preconditions) {
-        // Provider orchestration will supply this internal operation with the admitted owner.
+        // Internal Milestone A operation. A public management handle must obtain workflow-bound authority before invoking it.
         return this.#mutate("update", [checkAccountId(id), checkAccountProvider(provider), accountMetadata(options, false),
             accountRevisionPreconditions(preconditions)]);
     }
@@ -112,6 +112,7 @@ export default class AccountsStorageClient {
         const {generation, worker} = await this.#open();
         await generation.run(() => undefined);
         this.generationSignal.throwIfAborted();
+        // Reconcile indeterminate results with a fresh name lookup for creation or UUID/revision lookup for updates and removal.
         return worker.request(method, args);
     }
     #handle(id) {

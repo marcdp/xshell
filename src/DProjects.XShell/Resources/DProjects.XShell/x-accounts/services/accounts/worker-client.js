@@ -1,4 +1,4 @@
-import {accountsError, TIMEOUT, VERSION} from "./protocol.js";
+import {accountsError, accountsWorkerName, TIMEOUT, VERSION} from "./protocol.js";
 
 // class
 export default class AccountsWorkerClient {
@@ -23,10 +23,12 @@ export default class AccountsWorkerClient {
         if (this.#connection !== connection) throw this.#disconnected();
         const id = ++connection.sequence;
         return new Promise((resolve, reject) => {
-            const timer = setTimeout(() => this.#close(connection, this.#disconnected()), TIMEOUT);
-            connection.pending.set(id, {resolve, reject, timer});
+            // A synchronous send failure is known to precede submission. Port replies arrive on a later task.
             try { connection.port.postMessage({type:"request", id, method, args}); }
-            catch (error) { this.#close(connection, error); }
+            catch (error) { reject(error); return; }
+            const timer = setTimeout(() => this.#close(connection,
+                accountsError("accounts-worker-timeout", "The Accounts worker did not answer the mutation in time.")), TIMEOUT);
+            connection.pending.set(id, {resolve, reject, timer});
         });
     }
 
@@ -39,13 +41,14 @@ export default class AccountsWorkerClient {
     #connect() {
         // Open the module-owned worker at its resolved generation URL.
         if (typeof globalThis.SharedWorker !== "function") throw accountsError("accounts-worker-unavailable", "Accounts mutations require a module SharedWorker.");
-        const worker = new SharedWorker(this.#url, {type:"module", name:this.#scope.name});
+        const worker = new SharedWorker(this.#url, {type:"module", name:accountsWorkerName(this.#scope.name, this.#url), extendedLifetime:true});
         const ready = Promise.withResolvers();
         const connection = {worker, port:worker.port, ready, sequence:0, pending:new Map(), lifetime:new AbortController()};
         this.#connection = connection;
         const {port, lifetime} = connection;
         const closed = () => this.#close(connection, this.#disconnected());
-        connection.timer = setTimeout(closed, TIMEOUT);
+        connection.timer = setTimeout(() => this.#close(connection,
+            accountsError("accounts-worker-timeout", "The Accounts worker did not complete admission in time.")), TIMEOUT);
         worker.addEventListener("error", closed, {signal:lifetime.signal});
         port.addEventListener("close", closed, {signal:lifetime.signal});
         port.onmessageerror = closed;
@@ -79,14 +82,17 @@ export default class AccountsWorkerClient {
     }
 
     #close(connection, error) {
-        // Fail every pending caller and allow later mutations to establish a fresh port.
+        // Admission failure is known. Every submitted request without a reply has an uncertain outcome and is never replayed.
         if (this.#connection !== connection) return;
         this.#connection = undefined;
         clearTimeout(connection.timer);
         connection.ready.reject(error);
         for (const pending of connection.pending.values()) {
             clearTimeout(pending.timer);
-            pending.reject(error);
+            const indeterminate = accountsError("accounts-mutation-indeterminate",
+                "The Accounts mutation was submitted, but its commit outcome is unknown. Read current Account metadata before submitting another mutation.");
+            indeterminate.cause = error;
+            pending.reject(indeterminate);
         }
         connection.pending.clear();
         connection.lifetime.abort();

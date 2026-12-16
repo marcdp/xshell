@@ -38,12 +38,13 @@ function assertKeys(value, expected) {
     assert.deepEqual(Object.keys(value).sort(), expected.split(" ").sort());
 }
 
-test("Accounts composes as an optional module and its inventory resolves alongside legacy contracts", async () => {
+test("the proposed Accounts contract resolves alongside legacy contracts without registering a Service", async () => {
     const index = readIndex("x-accounts");
     assert.equal(index.type, "module");
     assert.equal(index.id, "x-accounts");
     assert.equal(index.label, "Accounts");
     assert.deepEqual(index.dependencies, {x:"module:x:latest"});
+    assert.equal(index.xshell?.services?.accounts, undefined);
 
     // Check the effective module against the resolved Module schema and compare both service configurations.
     const framework = selectModule("xshell", ["identities", "vault", "authenticated-fetch"]);

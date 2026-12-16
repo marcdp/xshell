@@ -6,6 +6,11 @@ export const CHANGED = "accounts:changed";
 export const INVALIDATED = "accounts:generation-invalidated";
 export const changeChannel = name => "xshell:" + CHANGED + ":" + name;
 
+export function accountsWorkerName(database, url) {
+    // Let each script generation connect independently. The database-wide Web Lock arbitrates writer ownership.
+    return database + ":" + new URL(url).pathname;
+}
+
 export function accountsError(code, message) {
     // Keep storage and worker failures distinguishable across the MessagePort.
     return Object.assign(new Error(message), {code});
