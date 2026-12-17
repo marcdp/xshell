@@ -21,12 +21,6 @@ export default {
 
         <x-notice x-if="state.resetProgress" type="working" label="Accounts maintenance" x-attr:message="state.resetProgress"></x-notice>
 
-        <!--<x-toolbar __slot="header-actions" x-if="state.ready">
-            <x-button x-if="state.status == 'locked'" label="Unlock vault" icon="x-key" command="openUnlock" x-attr:disabled="state.busy"></x-button>
-            <x-button x-if="state.status == 'unlocked'" label="Lock" icon="x-lock" command="lock" x-attr:disabled="state.busy"></x-button>
-        </x-toolbar>
-        -->
-
         <x-datafields>
 
             <x-datafield x-if="state.ready" label="Status" description="Current status of the Vault">
@@ -46,6 +40,8 @@ export default {
                         (session expires in <x-countdown x-attr:value="state.sessionExpiresAt" format="{d}d {hh}h {mm}m {ss}s"></x-countdown>)
                     </span>
                     <span x-else>(automatic locking disabled)</span>
+
+                    <x-button x-if="state.status == 'unlocked'" label="Lock" icon="x-lock" command="lock" x-attr:disabled="state.busy"></x-button>
                 </p>
             </x-datafield>
 

@@ -14,7 +14,7 @@ export default {
 
         <x-notice x-if="state.loading" type="working" label="Loading Accounts"></x-notice>
 
-        <x-tabs>
+        <x-tabs x-if="!state.loading">
             <x-tab label="Accounts">
                 <x-datafield label="Accounts" description="List of all accounts registered in the active profile" class="no-padding">
                     <x-listview view="details" aria-label="Accounts" x-on:activate="edit" x-if="!state.loadError && !state.loading">
@@ -47,7 +47,7 @@ export default {
                 </x-datafield>
             </x-tab>
             <x-tab label="Vault">
-                <x-page ref="vault" src="x-accounts:/pages/preferences/accounts-vault.js" layout="embed" loading="lazy"></x-page>
+                <x-page ref="vault" src="x-accounts:/pages/preferences/accounts-vault.js" layout="embed" ></x-page>
             </x-tab>
         </x-tabs>
     `,
