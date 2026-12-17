@@ -221,7 +221,7 @@ export default {
             open(editor, params = {}) {
                 // Stack the Accounts authentication editor.
                 if (vault.status !== "unlocked") return;
-                return this.runAction(() => navigation.navigate({href:accountPage("vault-" + editor), page, open:"stack", params}));
+                return this.runAction(() => navigation.navigate({href:accountPage("accounts-vault-" + editor), page, open:"stack", params}));
             },
 
             changePassword() { return this.open("password"); },

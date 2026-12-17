@@ -672,7 +672,7 @@ test("Chrome tabs share the Accounts Vault and Profile removal retires it before
             await b.evaluate("window.session = accounts.vault.sessionSignal; window.worker = accounts.vault.generationSignal; true");
             // Exercise the real editor controller against a Profile that the test document has not itself admitted.
             await b.evaluate(`(async () => {
-                const {default: Secret} = await import("${mount}/_assets/x-accounts/0.9.0.dev/pages/preferences/vault-secret.js");
+                const {default: Secret} = await import("${mount}/_assets/x-accounts/0.9.0.dev/pages/preferences/accounts-vault-secret.js");
                 const {default: Events} = await import("${mount}/_assets/xshell/0.9.0.dev/services/events.js");
                 const owner = await accounts.getByName("owned"), bus = accountsBus;
                 const state = {...Secret.state, accountId:owner.id, secretId:(await owner.secrets.getInfo("token")).id};

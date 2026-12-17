@@ -460,7 +460,7 @@ export default {
                 return this.runResourceAction(async () => {
                     await getAccount(accounts, id, signal);
                     const params = {"account-id":id, ...(item && {[kind + "-id"]:item.id})};
-                    await navigation.navigate({href:accountPage("vault-" + kind), page, open:"stack", params});
+                    await navigation.navigate({href:accountPage("accounts-vault-" + kind), page, open:"stack", params});
                 });
             },
 

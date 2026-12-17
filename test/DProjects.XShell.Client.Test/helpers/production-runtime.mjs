@@ -1971,13 +1971,13 @@ async function verifyAccountsCookbook(page, address, config) {
         legacyBefore:"uninitialized", separate:true, kept:true, legacySecret:"legacy", localDatabase:true});
     assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
         params.response.url === address + assets + "/services/accounts/client.js" && params.response.fromServiceWorker));
-    assert.equal(config.xshell.services.accounts.options.vault.pageUnlock, "page:x-accounts:/pages/preferences/vault-unlock.js");
+    assert.equal(config.xshell.services.accounts.options.vault.pageUnlock, "page:x-accounts:/pages/preferences/accounts-vault-unlock.js");
     const applicationUrl = new URL(config.app.baseUrl).href, frameworkUrl = address + xshell + "/xshell.js";
     const development = config.app.environment === "Development";
     await verifyAccountsPreferences(page, legacyRealm, applicationUrl, frameworkUrl, development);
     if (development) await verifyAccountsProfileReuse(page, applicationUrl, frameworkUrl);
-    for (const file of ["accounts.js", "accounts-detail.js", "accounts-remove.js", "vault.js", "vault-unlock.js", "vault-secret.js",
-        "vault-key.js", "vault-certificate.js", "vault-connection.js", "vault-passkey.js", "vault-password.js", "shared.js"]) {
+    for (const file of ["accounts.js", "accounts-detail.js", "accounts-remove.js", "accounts-vault.js", "accounts-vault-unlock.js", "accounts-vault-secret.js",
+        "accounts-vault-key.js", "accounts-vault-certificate.js", "accounts-vault-connection.js", "accounts-vault-passkey.js", "accounts-vault-password.js", "shared.js"]) {
         assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
             params.response.url.split("?")[0] === address + assets + "/pages/preferences/" + file && params.response.fromServiceWorker), file);
     }
@@ -2046,8 +2046,8 @@ async function holdSecretEditorRead(page) {
 async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkUrl, verifyExpiration) {
     // Exercise rendered forms, menus and dialogs in both hosted environments.
     const {match, field, button, click, set, expand, timeout, openMenu, menu, fillIdentityClaims} = identityPreferencesControls(page);
-    const list = "preferences/accounts.js", detail = "preferences/accounts-detail.js", manager = "preferences/vault.js";
-    const editor = kind => "preferences/vault-" + kind + ".js";
+    const list = "preferences/accounts.js", detail = "preferences/accounts-detail.js", manager = "preferences/accounts-vault.js";
+    const editor = kind => "preferences/accounts-vault-" + kind + ".js";
     const password = "native Accounts Preferences password", replacement = "replacement Accounts Preferences password";
     const service = "accountsFixture.accounts";
     const status = value => timeout(`${service}.vault.status === ${JSON.stringify(value)}`, "Expected Accounts Vault status " + value);
@@ -2062,7 +2062,7 @@ async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkU
             })`);
         }
         await set("Master password", password, editor("unlock"));
-        assert.equal(await page.evaluate('document.querySelectorAll(\'x-page[layout="dialog"][src*="/preferences/vault-unlock.js"]\').length'), 1);
+        assert.equal(await page.evaluate('document.querySelectorAll(\'x-page[layout="dialog"][src*="/preferences/accounts-vault-unlock.js"]\').length'), 1);
         await click("Unlock", editor("unlock"));
         await status("unlocked");
         if (account) assert.deepEqual(await page.evaluate("concurrentAccountsReads"), [[], []]);
@@ -2466,7 +2466,7 @@ async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkU
     await timeout(`${service}.generationSignal.aborted`, "Full reset did not retire the generation");
     assert.equal(await page.evaluate('retiredAccount.getInfo().then(() => null, error => error.code)'), "accounts-context-invalid");
     await openMenu("Vault");
-    await timeout(field("Status", manager) + '?.textContent.includes("Unlocked")', "Resetting Accounts affected the legacy Vault");
+    await timeout(field("Status", "preferences/vault.js") + '?.textContent.includes("Unlocked")', "Resetting Accounts affected the legacy Vault");
 }
 
 async function verifyAccountsProfileReuse(page, applicationUrl, frameworkUrl) {
@@ -2511,7 +2511,7 @@ async function verifyAccountsProfileReuse(page, applicationUrl, frameworkUrl) {
         await edit("token", "transient profile secret");
         return {id:account.id, secretId:(await account.secrets.getInfo("token")).id};
     })()`);
-    const detail = "preferences/accounts-detail.js", secret = "preferences/vault-secret.js";
+    const detail = "preferences/accounts-detail.js", secret = "preferences/accounts-vault-secret.js";
     await original.click("Edit Account", inventory, `x-button[icon="x-edit"][data-id="${owner.id}"]`);
     const editSecret = original.match(`x-button[tooltip="Edit"][data-id="${owner.secretId}"]`, detail);
     await original.timeout(editSecret, "The Profile Secret row did not load");

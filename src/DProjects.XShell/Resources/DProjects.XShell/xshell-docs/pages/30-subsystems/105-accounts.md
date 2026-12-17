@@ -67,6 +67,8 @@ Implementation paths resolve through the selected module generation using the sa
 
 `accounts.vault.options` exposes the two effective Page references as a readonly snapshot. Both default to `null`. `pageUnlock` identifies the
 optional authentication dialog for protected operations. `pageManager` is an optional manager Page reference for application code.
+The `x-accounts` module sets these options to `page:x-accounts:/pages/preferences/accounts-vault-unlock.js` and
+`page:x-accounts:/pages/preferences/accounts-vault.js`, respectively.
 
 `accounts.listProviders()` returns detached registration details. `accounts.create()` uses the manual Provider. To edit a manual Account, call
 `accounts.manage(id, {edit:{method:"update", args:[{label:"New label"}]}})`. To perform a resource mutation through that workflow, supply the
