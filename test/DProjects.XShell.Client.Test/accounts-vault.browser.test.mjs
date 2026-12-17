@@ -1105,8 +1105,11 @@ test("Accounts Connections route, test, and stream within the bound Account", {.
         const mount = "/accounts-vault-connections";
         const framework = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
         const {default:Client} = await import(mount + "/_assets/x-accounts/0.9.0.dev/services/accounts/client.js");
-        const client = new Client({config:{xshell:{assets:{path:"selected"}}},
-            resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}});
+        const {default:AuthFetch} = await import(mount + "/_assets/x-accounts/0.9.0.dev/services/auth-fetch.js");
+        const config = {xshell:{assets:{path:"selected"}}};
+        const resolver = {resolve:resource => ({url:framework + resource.slice("esm:selected/".length)})};
+        const client = new Client({config, resolver});
+        const authFetch = new AuthFetch({accounts:client, config, resolver});
         const check = (condition, message) => { if (!condition) throw new Error(message); };
         const failed = async work => { try { await work(); } catch (error) { return error; } throw new Error("Expected rejection"); };
         try {
@@ -1124,19 +1127,26 @@ test("Accounts Connections route, test, and stream within the bound Account", {.
             await save(other, "api", realm, "other-credential");
             check(!("authInfo" in base) && base.accountId === work.id, "confidential metadata");
             await failed(() => save(work, "invalid", realm, "invalid token"));
-            const deep = await (await work.connections.fetch(realm + "/deep/echo")).json();
-            const parent = await (await work.connections.fetch(realm + "/deeper/echo")).json();
+            for (const init of [undefined, {connection:undefined}, {connection:null}, {connection:""}]) {
+                check((await (await authFetch.fetch(realm + "/echo", init)).json()).authorization === null, "ordinary Fetch used a credential");
+            }
+            const deep = await (await authFetch.fetch(realm + "/deep/echo", {connection:"work"})).json();
+            const parent = await (await authFetch.fetch(realm + "/deeper/echo", {connection:"work"})).json();
             check(deep.authorization === "Bearer work-deep" && parent.authorization === "Bearer work-base", "wrong whole-path selection");
-            check((await (await other.connections.fetch(realm + "/deep/echo")).json()).authorization === "Bearer other-credential",
+            check((await (await authFetch.fetch(realm + "/deep/echo", {connection:"other"})).json()).authorization === "Bearer other-credential",
                 "wrong Account credential");
-            check((await failed(() => empty.connections.fetch(realm + "/echo"))).code === "connection-not-found", "crossed Account");
-            check((await failed(() => work.connections.fetch(realm + "/echo", {connection:"deep"}))).code === "connection-realm-mismatch", "realm mismatch");
+            check((await failed(() => authFetch.fetch(realm + "/echo", {connection:"empty"}))).code === "connection-not-found", "crossed Account");
+            check((await failed(() => authFetch.fetch(realm + "/echo", {connection:"missing:api"}))).code === "account-not-found", "missing Account fallback");
+            check((await failed(() => authFetch.fetch(realm + "/echo", {connection:"work:deep"}))).code === "connection-realm-mismatch", "realm mismatch");
+            for (const init of [{account:"work"}, {connection:"work:"}, {connection:"Work:api"}, {connection:"work:api:extra"}]) {
+                check(await failed(() => authFetch.fetch(realm + "/echo", init)) instanceof TypeError, "accepted an invalid selector");
+            }
             await failed(() => work.connections.fetch(realm + "/echo", {connection:"work:api"}));
             await failed(() => work.connections.fetch(realm + "/echo", {headers:{Authorization:"custom"}}));
             await failed(() => work.connections.fetch(realm + "/redirect", {redirect:"follow"}));
             document.cookie = "isolation=expected; Path=/";
             const native = new Request(realm + "/echo", {method:"POST", credentials:"include", referrer:location.href});
-            const response = await work.connections.fetch(native, {connection:"api", body:new Uint8Array([0, 5, 255])});
+            const response = await authFetch.fetch(native, {connection:"work:api", body:new Uint8Array([0, 5, 255])});
             const echoed = await response.json();
             check(response instanceof Response && echoed.body.join() === "0,5,255" && echoed.cookie === null &&
                 echoed.referer === null && echoed.authorization === "Bearer work-base", "transport policy or binary upload failed");
@@ -1148,7 +1158,7 @@ test("Accounts Connections route, test, and stream within the bound Account", {.
             const draft = await empty.connections.test({authType:"httpBearer", realm, authInfo:{token:"draft"}});
             check(draft.status === 200 && (await empty.connections.list()).length === 0, "draft became persistent");
             const stop = new AbortController();
-            const streamed = await work.connections.fetch(realm + "/stream", {signal:stop.signal});
+            const streamed = await authFetch.fetch(realm + "/stream", {connection:"work", signal:stop.signal});
             const reader = streamed.body.getReader();
             check(new TextDecoder().decode((await reader.read()).value).includes("first"), "stream was buffered or lost");
             stop.abort();

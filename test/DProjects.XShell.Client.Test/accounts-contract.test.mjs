@@ -132,14 +132,27 @@ test("selecting x-accounts registers the Accounts singleton and preserves legacy
     assert.equal(registry.getContractItemById("accounts").moduleId, "x-accounts");
     for (const id of ["identities", "vault", "authenticated-fetch", "auth-fetch"]) assert.equal(registry.getContractItemById(id).moduleId, "xshell");
     const {parameters} = registry.getContractById("auth-fetch").methods.fetch;
-    assert.deepEqual(parameters.map(({name, required}) => [name, required]), [["input", true], ["init", true]]);
-    assert.deepEqual(parameters[1].schema.required, ["account", "connection"]);
+    assert.deepEqual(parameters.map(({name, required}) => [name, required]), [["input", true], ["init", undefined]]);
+    const requestOptions = parameters[1].schema;
+    assert.deepEqual(Object.keys(requestOptions.properties), ["connection"]);
+    for (const options of [{}, null, {connection:null}, {connection:""}, {connection:"work"}, {connection:"work:api", method:"POST"}]) {
+        assert.equal(validator.validate(options, requestOptions).valid, true, JSON.stringify(options));
+    }
+    for (const options of [{account:"work"}, {connection:"work:"}, {connection:"Work:api"}, {connection:"work:api\n"}, {connection:"work:api:extra"}]) {
+        assert.equal(validator.validate(options, requestOptions).valid, false, JSON.stringify(options));
+    }
 
     // Resolve the adapter through Services with an Accounts dependency that needs no browser storage.
+    const authConfig = {...config, xshell:{...config.xshell, services:{authFetch:authFetchRegistration}}};
+    const authResolver = {resolve(resource, ...args) {
+        if (resource === "esm:" + framework.assetsPath + "/utils/connection.js") return {url:new URL("xshell/utils/connection.js", root).href};
+        return resolver.resolve(resource, ...args);
+    }};
     const authServices = new Services({
-        config:{...config, xshell:{...config.xshell, services:{authFetch:authFetchRegistration}}}, contracts:registry, resolver,
-        loader:{load:async () => AuthFetch}
+        config:authConfig, contracts:registry, resolver:authResolver, loader:{load:async () => AuthFetch}
     });
+    authServices.register("config", authConfig);
+    authServices.register("resolver", authResolver);
     const response = new Response("OK");
     authServices.register("accounts", {async getByName(name) {
         assert.equal(name, "work");
@@ -152,7 +165,7 @@ test("selecting x-accounts registers the Accounts singleton and preserves legacy
     await authServices.init();
     const authFetch = authServices.resolve("authFetch");
     assert.equal(authServices.resolve("authFetch", {type:"service", id:"fixture"}), authFetch);
-    assert.equal(await authFetch.fetch("https://example.test/data", {account:"work", connection:"api"}), response);
+    assert.equal(await authFetch.fetch("https://example.test/data", {connection:"work:api"}), response);
 
     // Exercise the real Services options-schema validation before any Accounts instance can be constructed.
     const provider = {label:"Fixture", implementation:"esm:x-accounts:/provider.js", options:{label:"private"}};

@@ -8,7 +8,8 @@
     "icon": "",
     "copyright": "",
     "dependencies": {
-        "x": "module:x:latest"
+        "x": "module:x:latest",
+        "x-accounts": "module:x-accounts:latest"
     },
 
     // xshell

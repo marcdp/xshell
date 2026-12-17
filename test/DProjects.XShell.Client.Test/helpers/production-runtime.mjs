@@ -868,7 +868,7 @@ async function verifyTimer(page, config) {
     });
 }
 
-async function installPhase6Services(page, xshellUrl, withFilesystems = false) {
+async function installPhase6Services(page, xshellUrl) {
     // Obtain the existing production bootstrap's composition; don't construct substitute Services.
     const prototype = await page.send("Runtime.evaluate", {expression:`import(${JSON.stringify(xshellUrl)}).then(module => module.default.prototype)`,
         awaitPromise:true});
@@ -879,8 +879,7 @@ async function installPhase6Services(page, xshellUrl, withFilesystems = false) {
             globalThis.phase6 = {
                 identities:services.resolve("identities"), vault:services.resolve("vault"),
                 manage:(id, operation) => (${manageManualFixture})(services, id, operation),
-                get modules() { return services.resolve("modules"); },
-                ...(${withFilesystems} && {filesystems:services.resolve("filesystems"), navigation:services.resolve("navigation")})
+                get modules() { return services.resolve("modules"); }
             };
             return true;
         }`});
@@ -977,36 +976,37 @@ async function verifyPackedFilesystemAuthentication() {
         await page.send("Page.navigate", {url:base + site.prefix + "/"});
         await waitForPage(page, home);
         const config = await effectiveConfig(page);
-        await installPhase6Services(page, base + config.app.basePath + config.xshell.assets.path + "/xshell.js", true);
+        await bindAccountsFixture(page, base + config.app.basePath + config.xshell.assets.path + "/xshell.js");
         const password = "synthetic filesystem Vault password";
         const remotePath = site.prefix + "/filesystem-fixture";
         const setup = await page.evaluate(`(async () => {
-            const {filesystems, identities, vault} = phase6;
+            const {services, accounts} = accountsFixture;
+            const filesystems = services.resolve("filesystems"), vault = accounts.vault;
             const scratch = await filesystems.getDefinition("scratch");
             const configuredRoot = await (await filesystems.open("named:scratch")).getEntry("/");
             await vault.initialize({password:${JSON.stringify(password)}});
-            const owner = await identities.create({name:"work"});
+            const owner = await accounts.create({name:"work"});
             const root = location.origin + ${JSON.stringify(remotePath)};
-            const create = (name, realm, username) => phase6.manage(owner.id, identity => identity.connections.create(name,
-                {realm, authType:"httpBasic", authInfo:{username, password:"synthetic"}}));
+            const create = (name, realm, username) => accounts.manage(owner.id, {edit:{collection:"connections", method:"create",
+                args:[name, {realm, authType:"httpBasic", authInfo:{username, password:"synthetic"}}]}});
             await create("files", root + "/", "work");
             await create("narrow", root + "/docs/", "wrong");
             await create("outside", root + "/elsewhere/", "work");
             await vault.lock();
             const options = {host:location.host, path:${JSON.stringify(remotePath + "/docs")}};
-            for (const [name, connection] of [["documents","work:files"], ["automatic","work"], ["missing","work:missing"],
+            for (const [name, connection] of [["documents","work:files"], ["automatic","work"], ["ordinary",null], ["missing","work:missing"],
                 ["mismatch","work:outside"], ["future","work:future-files"], ["company","company:files"]]) {
-                await filesystems.saveDefinition({name, provider:"http", connection, options});
+                await filesystems.saveDefinition({name, provider:"https", connection, options});
             }
-            phase6.documents = await filesystems.openNamed("documents");
-            return [scratch.source, scratch.connection, configuredRoot.type, vault.status, phase6.documents.url];
+            const documents = accountsFixture.documents = await filesystems.openNamed("documents");
+            return [scratch.source, scratch.connection, configuredRoot.type, vault.status, documents.url];
         })()`);
         assert.deepEqual(setup, ["configured", null, "directory", "locked", base + remotePath + "/docs"]);
 
-        const {match, field, timeout, click, set, pickManual} = identityPreferencesControls(page);
+        const {match, field, timeout, click, set} = identityPreferencesControls(page);
         const manager = "preferences/filesystems.js", detail = "preferences/filesystems-detail.js";
-        const unlock = "preferences/vault-unlock.js", editor = "preferences/vault-connection.js", identity = "preferences/identities-detail.js";
-        await page.evaluate(`phase6.navigation.navigate({href:"page:x-filesystem:/pages/preferences/filesystems.js", open:"stack"}).then(() => true)`);
+        const unlock = "preferences/accounts-vault-unlock.js", editor = "preferences/accounts-vault-connection.js", account = "preferences/accounts-detail.js";
+        await page.evaluate(`accountsFixture.services.resolve("navigation").navigate({href:"page:x-filesystem:/pages/preferences/filesystems.js", open:"stack"}).then(() => true)`);
         await click("Inspect scratch", manager, 'x-button[tooltip="Inspect configured filesystem"][data-name="scratch"]');
         await timeout(field("Name", detail) + '?.hasAttribute("disabled")', "Configured registration was editable");
         await click("Close", detail);
@@ -1016,10 +1016,12 @@ async function verifyPackedFilesystemAuthentication() {
         const control = connection + '?.shadowRoot?.querySelector("select")';
         await timeout(`[...(${control}?.options ?? [])].some(option => option.value === "work") &&
             [...(${control}?.options ?? [])].some(option => option.textContent.includes("metadata unavailable"))`,
-        "The editor did not show Identity-only and unavailable Connection choices");
-        assert.equal(await page.evaluate("phase6.vault.status"), "locked");
+        "The editor did not show Account-only and unavailable Connection choices");
+        assert.equal(await page.evaluate("accountsFixture.accounts.vault.status"), "locked");
 
         // The root lookup must open the real unlock dialog and continue with the selected Connection.
+        const optionsEditor = match('x-schema[ref="optionsEditor"]', detail);
+        await timeout(`${optionsEditor}?.validate?.()?.length === 0`, "The Filesystem provider options did not finish loading");
         await click("Test", detail);
         await set("Master password", password, unlock);
         await click("Unlock", unlock);
@@ -1029,7 +1031,7 @@ async function verifyPackedFilesystemAuthentication() {
         await click("Cancel", detail);
         await click("Edit future", manager, 'x-button[tooltip="Edit"][data-name="future"]');
         await timeout(connection + '?.value === "work:future-files"', "The missing reference was not preserved");
-        await click("Add Connection", detail, 'x-button[tooltip="Add Connection"]');
+        await click("Manage Connection", detail, 'x-button[tooltip="Manage Connection"]');
         await timeout(field("Name", editor) + '?.value === "future-files"', "The Vault Connection editor did not receive the referenced name");
         await timeout(field("Realm URL", editor) + "?.value === " + JSON.stringify(base + remotePath + "/docs/"), "The Vault Connection realm was not prefilled");
         await set("Realm URL", base + remotePath + "/docs/future/", editor);
@@ -1037,42 +1039,47 @@ async function verifyPackedFilesystemAuthentication() {
         await set("Username", "work", editor);
         await set("Password", "synthetic", editor);
         await click("Save", editor);
-        await timeout('phase6.identities.getByName("work").then(owner => owner.connections.getInfo("future-files"))',
+        await timeout('accountsFixture.accounts.getByName("work").then(owner => owner.connections.getInfo("future-files"))',
             "The provider did not save the requested Connection");
         await timeout(`[...(${control}?.options ?? [])].some(option => option.value === "work:future-files" &&
             option.textContent.includes("work:future-files") && !/missing|unavailable/u.test(option.textContent))`,
             "The original editor did not list the newly saved Connection");
         await timeout(connection + '?.value === "work:future-files"', "The Filesystem draft did not survive the provider workflow");
 
-        // Create the missing owner through the Identity editor and return to the same qualified reference.
+        // Reopen the new Connection by ID, then create the missing owner through the Account editor.
+        await click("Manage Connection", detail, 'x-button[tooltip="Manage Connection"]');
+        await timeout(field("Name", editor) + '?.value === "future-files" && ' + field("Name", editor) + '?.hasAttribute("readonly")',
+            "The existing Connection did not open for editing");
+        await click("Cancel", editor);
         await click("Cancel", detail);
         await click("Edit company", manager, 'x-button[tooltip="Edit"][data-name="company"]');
-        await timeout(connection + '?.value === "company:files"', "The missing Identity reference was not preserved");
-        await click("Add Connection", detail, 'x-button[tooltip="Add Connection"]');
-        await pickManual();
-        await timeout(field("Name", identity) + '?.value === "company"', "The Identity editor did not receive the referenced name");
-        await click("Save", identity);
+        await timeout(connection + '?.value === "company:files"', "The missing Account reference was not preserved");
+        await click("Manage Connection", detail, 'x-button[tooltip="Manage Connection"]');
+        await timeout(field("Name", account) + '?.value === "company"', "The Account editor did not receive the referenced name");
+        await click("Save", account);
         await timeout(`[...(${control}?.options ?? [])].some(option => option.value === "company")`,
-            "The original editor did not list the new Identity");
-        await timeout(connection + '?.value === "company:files"', "The Filesystem draft did not survive Identity creation");
+            "The original editor did not list the new Account");
+        await timeout(connection + '?.value === "company:files"', "The Filesystem draft did not survive Account creation");
 
         const operations = await page.evaluate(`(async () => {
-            const {documents, filesystems, vault, identities} = phase6;
+            const {services, documents, accounts} = accountsFixture;
+            const filesystems = services.resolve("filesystems");
             const root = await documents.getEntry("/");
             const written = await documents.saveFile("/sample.txt", "authenticated file");
             const entries = (await Array.fromAsync(documents.getEntries("/"))).map(({path}) => path);
             const value = await new Response(await documents.loadReadStream("/sample.txt")).text();
             const direct = await documents.getReadUrl("/sample.txt").then(() => null, error => error.message);
             const reject = async name => (await filesystems.openNamed(name)).getEntry("/").then(() => null, error => error.code ?? error.message);
-            const errors = await Promise.all(["automatic","missing","mismatch"].map(reject));
+            const errors = await Promise.all(["automatic","ordinary","missing","mismatch"].map(reject));
             await filesystems.removeDefinition("documents");
-            const work = await identities.getByName("work");
+            const work = await accounts.getByName("work");
             return [root.type, written.path, entries, value, direct, errors, !!await work.connections.getInfo("files")];
         })()`);
         assert.deepEqual(operations.slice(0, 4), ["directory", "/sample.txt", ["/sample.txt"], "authenticated file"]);
         assert.match(operations[4], /Direct read URLs are unsupported/);
         assert.match(operations[5][0], /HTTP 401/);
-        assert.deepEqual(operations[5].slice(1), ["connection-not-found", "connection-realm-mismatch"]);
+        assert.match(operations[5][1], /HTTP 401/);
+        assert.deepEqual(operations[5].slice(2), ["connection-not-found", "connection-realm-mismatch"]);
         assert.equal(operations[6], true);
         assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
             params.response.url.endsWith("/utils/connection.js") && params.response.fromServiceWorker));
@@ -1961,7 +1968,7 @@ async function verifyAccountsCookbook(page, address, config) {
         await accounts.vault.unlock({password});
         await accounts.manage(account.id, {edit:{collection:"connections", method:"create", args:["service-test", {realm, authType:"httpBasic",
             authInfo:{username:"package-test", password:"synthetic"}}]}});
-        const scoped = await (await account.connections.fetch(endpoint)).json();
+        const scoped = await (await services.resolve("authFetch").fetch(endpoint, {connection:"cookbook-work"})).json();
         await accounts.vault.reset({confirm:true});
         return {name:locked.name, provisioned, localSecret, legacy, scoped, legacyBefore:before, separate:legacyIdentity.id !== account.id,
             kept:await accounts.has(account.id), legacySecret:await legacyIdentity.secrets.get("fixture", {interactive:false}),
@@ -2788,11 +2795,10 @@ async function runHostedCookbook({packed = false} = {}) {
 
             if (filesystemScenario) {
                 // Exercise the HTTP provider loaded through the development bootstrap against the native filesystem endpoint.
-                const filesystemProvider = config.modules["x-filesystem"].assets.path + "/providers/filesystem-http.js";
+                await bindAccountsFixture(page, address + config.xshell.assets.path + "/xshell.js");
                 const hosted = await page.evaluate(`(async () => {
-                    const {default: FilesystemHttp} = await import(${JSON.stringify(filesystemProvider)});
                     const mount = ${JSON.stringify(filesystemMount)};
-                    const filesystem = new FilesystemHttp({}, FilesystemHttp.optionsDefinition.parseUrl(new URL(mount, location.origin).href));
+                    const filesystem = await accountsFixture.services.resolve("filesystems").open(new URL(mount, location.origin).href);
                     await filesystem.saveFile("/cookbook.txt", "Development Cookbook");
                     const contents = await new Response(await filesystem.loadReadStream("/cookbook.txt")).text();
                     await filesystem.deleteFile("/cookbook.txt");

@@ -11,6 +11,7 @@ import RepositorySchema from "../../src/DProjects.XShell/Resources/DProjects.XSh
 import ServerSchema from "../../config/schemas/server.schema.json" with { type: "json" };
 import { Validator } from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/vendor/json-schema/4.1.1/json-schema.js";
 import FilesystemHttp from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-http.js";
+import AuthFetch from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/services/auth-fetch.js";
 
 const projectDirectory = dirname(fileURLToPath(new URL("../../src/DProjects.XShell/DProjects.XShell.csproj", import.meta.url)));
 const assemblyPath = process.env.XSHELL_TEST_ASSEMBLY ?? join(projectDirectory, "bin", "Release", "net10.0", "DProjects.XShell.dll");
@@ -654,7 +655,7 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         assert.deepEqual(Object.keys(filesystemDocument.paths["/{filesystemPath}"]).sort(), ["delete", "get", "head", "options", "patch", "put"]);
 
         // Use the ordinary JavaScript provider against the configured server and exercise its Fetch streaming transport.
-        const filesystem = new FilesystemHttp({}, FilesystemHttp.optionsDefinition.parseUrl(filesystemUrl));
+        const filesystem = new FilesystemHttp({authFetch:new AuthFetch({})}, FilesystemHttp.optionsDefinition.parseUrl(filesystemUrl));
         await filesystem.createDirectory("/reports");
         const entries = [];
         for await (const entry of filesystem.getEntries("/")) entries.push(entry.path);

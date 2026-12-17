@@ -43,8 +43,8 @@ export default {
                         x-attr:disabled="state.busy || state.testing || state.configured"></x-datafield>
                     <x-button x-if="state.canUnlock" class="anchor" icon="x-lock" tooltip="Unlock Vault to list Connections"
                         command="unlockVault" x-attr:disabled="state.busy || state.testing"></x-button>
-                    <x-button x-if="!state.configured" class="anchor" icon="x-add" tooltip="Add Connection"
-                        command="addConnection" x-attr:disabled="state.busy || state.testing"></x-button>
+                    <x-button x-if="!state.configured" class="anchor" icon="x-edit" tooltip="Manage Connection"
+                        command="manageConnection" x-attr:disabled="state.busy || state.testing"></x-button>
                 </div>
             </x-datafields>
 
@@ -94,7 +94,8 @@ export default {
         canUnlock: false
     },
 
-    controller({state, filesystems, page, events, dialog, identities, vault, bus, config, resolver}) {
+    controller({state, filesystems, page, events, dialog, accounts, bus, config, resolver, navigation}) {
+        const vault = accounts.vault;
         let alive = true;
         let urlRevision = 0;
         let activeTest = null;
@@ -135,8 +136,12 @@ export default {
                     }
 
                     this.nameChanged();
-                    events.on(bus, "identities:changed", "refreshConnections");
-                    events.on(bus, "vault:changed", event => this.connectionsUpdated({event}));
+                    events.on(bus, "accounts:changed", "refreshConnections");
+                    events.on(bus, "accounts:vault-status-changed", "refreshConnections");
+                    events.on(bus, "accounts:vault-generation-invalidated", "refreshConnections");
+                    events.on(bus, "accounts:resources-changed", event => {
+                        if (event.detail.kind === "connection") return this.refreshConnections();
+                    });
                     state.ready = true;
                 } catch (error) {
                     if (alive) state.error = error?.message || "Unable to load the filesystem editor.";
@@ -225,27 +230,27 @@ export default {
             },
 
             async refreshConnections() {
-                // Identity routing remains available without Vault access.
+                // Account routing remains available without Vault access.
                 if (state.authentication === "none") {
                     state.connectionDomain = [];
                     state.canUnlock = false;
                     return;
                 }
-                const owners = await identities.list().catch(() => null);
+                const owners = await accounts.list().catch(() => null);
                 let unlocked = false, canUnlock = false;
                 if (owners?.length) {
                     try {
                         await vault.ready();
                         unlocked = vault.status === "unlocked";
-                        canUnlock = !unlocked && !!vault.options.pageUnlock;
-                    } catch { /* Keep Identity choices when Vault is unavailable. */ }
+                        canUnlock = ["locked", "uninitialized"].includes(vault.status) && !!vault.options.pageUnlock;
+                    } catch { /* Keep Account choices when Vault is unavailable. */ }
                 }
 
-                // Read metadata within each Identity so an unrelated failure cannot hide healthy Connections.
+                // Read each Account's Connection metadata independently.
                 const sortedOwners = [...(owners ?? [])].sort((a, b) => a.name.localeCompare(b.name));
                 const inventory = await Promise.all(sortedOwners.map(async owner => ({
                     owner,
-                    connections: unlocked ? await identities.get(owner.id).then(identity => identity?.connections.list({interactive:false})).catch(() => null) : null
+                    connections: unlocked ? await accounts.get(owner.id).then(account => account?.connections.list({interactive:false})).catch(() => null) : null
                 })));
                 if (!alive || state.authentication === "none") return;
                 const domain = [];
@@ -258,9 +263,9 @@ export default {
                 }
                 const selected = this.connectionReference();
                 if (selected !== null && !domain.some(item => item.value === selected)) {
-                    const {identity} = await readConnectionReference(selected, config, resolver);
-                    const scope = inventory.find(({owner}) => owner.name === identity);
-                    const availability = owners && !scope ? "Identity missing" : scope?.connections ? "Connection missing" : "metadata unavailable";
+                    const {account} = await readConnectionReference(selected, config, resolver);
+                    const scope = inventory.find(({owner}) => owner.name === account);
+                    const availability = owners && !scope ? "Account missing" : scope?.connections ? "Connection missing" : "metadata unavailable";
                     domain.push({value:selected, label:selected + " — " + availability});
                 }
                 if (!alive || state.authentication === "none") return;
@@ -268,48 +273,54 @@ export default {
                 state.canUnlock = canUnlock;
             },
 
-            connectionsUpdated({event}) {
-                if (event.detail.kind === "connection") return this.refreshConnections();
-            },
-
             async unlockVault() {
                 // Open the configured Vault workflow only in response to an explicit action.
                 try {
+                    await vault.ready();
+                    if (!alive) return false;
+                    if (vault.status === "unlocked") return true;
                     const href = vault.options.pageUnlock;
-                    if (!href) throw new Error("Vault unlock Page is not configured.");
-                    await dialog.open({href});
+                    if (!href) throw new Error("Accounts Vault unlock Page is not configured.");
+                    await dialog.open({href, context:{vaultGeneration:vault.generationSignal}});
                     await this.refreshConnections();
+                    return alive && vault.status === "unlocked";
                 } catch (error) {
-                    state.error = error?.message || "Unable to unlock Vault.";
+                    if (alive) state.error = error?.message || "Unable to unlock Accounts Vault.";
+                    return false;
                 }
             },
 
-            async addConnection() {
-                // Invoke the provider workflow while keeping the Filesystem draft open.
+            async manageConnection() {
+                // Resolve the owning Account without changing the Filesystem draft.
                 if (!alive || state.busy) return;
                 state.busy = true;
                 state.error = "";
                 try {
-                    const owners = await identities.list();
+                    const owners = await accounts.list();
                     const selected = this.connectionReference();
                     const reference = selected === null ? null : await readConnectionReference(selected, config, resolver);
-                    const owner = reference ? owners.find(item => item.name === reference.identity) : owners.length === 1 ? owners[0] : null;
+                    const owner = reference ? owners.find(item => item.name === reference.account) : owners.length === 1 ? owners[0] : null;
                     if ((reference && !owner) || !owners.length) {
-                        const providers = await identities.listProviders();
-                        const domain = providers.map(({id, ...metadata}) => ({value:id, ...metadata}));
-                        if (!domain.length) throw new Error("No Identity Providers are available.");
-                        const provider = await dialog.picker({title:"Add Identity", label:"Provider", message:"Select Identity Provider", inputType:"radios", domain, required:true});
-                        if (provider && alive) await identities.createWithProvider(provider, {initialName:reference?.identity});
+                        const draft = await dialog.open({href:"page:x-accounts:/pages/preferences/accounts-detail.js",
+                            params:{"initial-name":reference?.account ?? ""}, context:{create:true}});
+                        if (draft && alive) await accounts.create(draft);
                         return this.refreshConnections();
                     }
 
-                    // Prefill from this draft without selecting a provider or creating a Connection.
+                    // Pass immutable IDs to the existing editor, or suggest fields for a new Connection.
                     const domain = owners.map(({id, name, label}) => ({value:id, label:label || name}));
-                    const id = owner?.id ?? await dialog.picker({title:"Add Connection", message:"Identity", inputType:"radios", domain, required:true});
-                    if (!id || !alive) return;
+                    const id = owner?.id ?? await dialog.picker({title:"Manage Connection", message:"Account", inputType:"radios", domain, required:true});
+                    if (!id || !alive || !await this.unlockVault()) return;
+                    const account = await accounts.get(id);
+                    if (!account) throw new Error("The selected Account does not exist.");
+                    const record = reference?.connection ? await account.connections.getInfo(reference.connection, {interactive:false}) : null;
                     const initialName = reference?.connection ?? state.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
                     const initialRealm = /^https?:/.test(state.url) ? state.url.replace(/\/$/, "") + "/" : "";
-                    await identities.manage(id, {resource:"connection", initialName, initialRealm});
+                    const params = record ? {"account-id":id, "connection-id":record.id}
+                        : {"account-id":id, "initial-name":initialName, "initial-realm":initialRealm};
+                    if (!alive) return;
+                    await navigation.navigate({href:"page:x-accounts:/pages/preferences/accounts-vault-connection.js",
+                        page, open:"stack", waitForClose:true, params});
                     await this.refreshConnections();
                 } catch (error) {
                     if (alive) state.error = error?.message || "Unable to open the Connection editor.";

@@ -62,7 +62,7 @@ function createDetail({filesystemName = "", validationErrors = [], record = defi
     // Provide generated-schema validators and capture the generic Filesystems editor calls.
     const state = {...structuredClone(FilesystemDetailPage.state), filesystemName};
     const calls = {listProviders: 0, getDefinition: [], getUrl: [], test: [], saveDefinition: [], close: [], unlock: [], inventory: [],
-        picker:[], createIdentity:[], manageIdentity:[]};
+        picker:[], accountEditor:[], createAccount:[], connectionEditor:[]};
     const filesystems = {
         async listProviders() { calls.listProviders++; return structuredClone(providers); },
         async getDefinition(name) { calls.getDefinition.push(name); return name === record.name ? structuredClone(record) : null; },
@@ -83,28 +83,47 @@ function createDetail({filesystemName = "", validationErrors = [], record = defi
     const events = {on(target, type, listener) {
         target.addEventListener(type, typeof listener === "string" ? event => controller[listener]({event}) : listener);
     }};
-    const vault = {status:vaultStatus, options:{pageUnlock:"page:x:/pages/preferences/vault-unlock.js"}, async ready() {}};
+    const vault = {status:vaultStatus, generationSignal:new AbortController().signal,
+        options:{pageUnlock:"page:x-accounts:/pages/preferences/accounts-vault-unlock.js"}, async ready() {}};
     const config = {xshell:{assets:{path:"/_assets/xshell"}}};
     const resolver = {resolve(id) {
         assert.equal(id, "esm:/_assets/xshell/utils/connection.js");
         return {url:new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/connection.js", import.meta.url).href};
     }};
-    const dialog = {async open(args) { calls.unlock.push(args); vault.status = "unlocked"; },
+    const dialog = {async open(args) {
+        if (args.context.create) {
+            calls.accountEditor.push(args);
+            return {name:args.params["initial-name"] || "new-account"};
+        }
+        calls.unlock.push(args);
+        assert.equal(args.context.vaultGeneration, vault.generationSignal);
+        vault.status = "unlocked";
+    },
         async picker(args) { calls.picker.push(args); return args.domain[0]?.value; }};
-    const identities = {async list() { return structuredClone(owners); },
+    const accounts = {vault, async list() { return structuredClone(owners); },
         async get(id) {
             if (!owners.some(owner => owner.id === id)) return;
-            return {connections:{async list(options) {
-                assert.deepEqual(options, {interactive:false});
-                calls.inventory.push({identityId:id});
-                if (unavailableOwners.includes(id)) throw new Error("Identity inventory unavailable");
-                return structuredClone(connections.filter(item => item.identityId === id));
-            }}};
+            return {connections:{
+                async list(options) {
+                    assert.deepEqual(options, {interactive:false});
+                    calls.inventory.push({accountId:id});
+                    if (unavailableOwners.includes(id)) throw new Error("Account inventory unavailable");
+                    return structuredClone(connections.filter(item => item.accountId === id));
+                },
+                async getInfo(name, options) {
+                    assert.deepEqual(options, {interactive:false});
+                    return connections.find(item => item.accountId === id && item.name === name);
+                }
+            }};
         },
-        async listProviders() { return [{id:"manual", label:"Manual", icon:"x-profile"}]; },
-        async createWithProvider(...args) { calls.createIdentity.push(args); },
-        async manage(...args) { calls.manageIdentity.push(args); vault.status = "unlocked"; }};
-    const controller = FilesystemDetailPage.controller({state, filesystems, page, events, dialog, identities, vault, bus, config, resolver});
+        async create(draft) { calls.createAccount.push(draft); }};
+    const navigation = {async navigate(args) {
+        assert.equal(args.page, page);
+        assert.equal(args.open, "stack");
+        assert.equal(args.waitForClose, true);
+        calls.connectionEditor.push({href:args.href, params:args.params});
+    }};
+    const controller = FilesystemDetailPage.controller({state, filesystems, page, events, dialog, accounts, bus, config, resolver, navigation});
     return {state, calls, controller, host, bus};
 }
 
@@ -222,7 +241,7 @@ test("Filesystem detail loads existing values, merges defaults, and locks identi
 
 test("Filesystem detail lists exact references after explicit unlock and distinguishes missing metadata", async () => {
     const owners = [{id:"id-work", name:"work"}, {id:"id-personal", name:"personal"}];
-    const connections = [{identityId:"id-work", name:"z", label:"Z"}, {identityId:"id-work", name:"a"}, {identityId:"id-personal", name:"files"}];
+    const connections = [{accountId:"id-work", name:"z", label:"Z"}, {accountId:"id-work", name:"a"}, {accountId:"id-personal", name:"files"}];
     const unavailableOwners = [];
     const {state, calls, controller} = createDetail({filesystemName:"work", owners, connections, unavailableOwners});
     await controller.load();
@@ -231,8 +250,8 @@ test("Filesystem detail lists exact references after explicit unlock and disting
     assert.deepEqual(calls.unlock, []);
     assert.deepEqual(calls.inventory, []);
     await controller.unlockVault();
-    assert.deepEqual(calls.unlock, [{href:"page:x:/pages/preferences/vault-unlock.js"}]);
-    assert.deepEqual(calls.inventory, [{identityId:"id-personal"}, {identityId:"id-work"}]);
+    assert.deepEqual(calls.unlock.map(({href}) => href), ["page:x-accounts:/pages/preferences/accounts-vault-unlock.js"]);
+    assert.deepEqual(calls.inventory, [{accountId:"id-personal"}, {accountId:"id-work"}]);
     assert.deepEqual(state.connectionDomain.map(item => item.value), ["personal", "personal:files", "work", "work:a", "work:z", "work:documents"]);
     assert.match(state.connectionDomain.at(-1).label, /Connection missing/);
     unavailableOwners.push("id-work");
@@ -244,33 +263,36 @@ test("Filesystem detail lists exact references after explicit unlock and disting
 
     state.connection = "missing:files";
     await controller.refreshConnections();
-    assert.match(state.connectionDomain.at(-1).label, /Identity missing/);
+    assert.match(state.connectionDomain.at(-1).label, /Account missing/);
 });
 
-test("Filesystem detail requests Identity Provider workflows and retains the draft", async () => {
+test("Filesystem detail uses Accounts editors to create and edit Connections and retains the draft", async () => {
     const owners = [], connections = [];
     const {state, calls, controller} = createDetail({owners, connections, getUrl:async () => "https://files.test/documents"});
     await controller.load();
     await controller.providerChanged({event:{detail:{newValue:"secure"}}});
     Object.assign(state, {name:"Documents.V2", label:"Draft", options:{path:"/documents"}});
-    await controller.addConnection();
-    assert.deepEqual(calls.picker[0].domain, [{value:"manual", label:"Manual", icon:"x-profile"}]);
-    assert.deepEqual(calls.createIdentity[0], ["manual", {initialName:undefined}]);
+    await controller.manageConnection();
+    assert.deepEqual(calls.accountEditor[0], {href:"page:x-accounts:/pages/preferences/accounts-detail.js",
+        params:{"initial-name":""}, context:{create:true}});
+    assert.deepEqual(calls.createAccount[0], {name:"new-account"});
     assert.deepEqual(calls.unlock, []);
     owners.push({id:"work-id", name:"work"});
     await controller.refreshConnections();
     assert.deepEqual(state.connectionDomain.map(item => item.value), ["work"]);
     state.connection = "company:company-files";
-    await controller.addConnection();
-    assert.deepEqual(calls.createIdentity[1], ["manual", {initialName:"company"}]);
+    await controller.manageConnection();
+    assert.deepEqual(calls.accountEditor[1].params, {"initial-name":"company"});
+    assert.deepEqual(calls.createAccount[1], {name:"company"});
     assert.deepEqual(calls.unlock, []);
     owners.push({id:"company-id", name:"company"});
     await controller.refreshConnections();
-    await controller.addConnection();
-    assert.deepEqual(calls.manageIdentity[0], ["company-id", {resource:"connection", initialName:"company-files",
-        initialRealm:"https://files.test/documents/"}]);
-    connections.push({identityId:"company-id", name:"company-files"});
-    await controller.connectionsUpdated({event:{detail:{kind:"connection"}}});
+    await controller.manageConnection();
+    assert.deepEqual(calls.connectionEditor[0], {href:"page:x-accounts:/pages/preferences/accounts-vault-connection.js",
+        params:{"account-id":"company-id", "initial-name":"company-files", "initial-realm":"https://files.test/documents/"}});
+    connections.push({accountId:"company-id", name:"company-files", id:"connection-id"});
+    await controller.manageConnection();
+    assert.deepEqual(calls.connectionEditor[1].params, {"account-id":"company-id", "connection-id":"connection-id"});
     assert.deepEqual(state.connectionDomain.map(item => item.value), ["company", "company:company-files", "work"]);
     assert.deepEqual([state.name, state.label, state.options, state.connection], ["Documents.V2", "Draft", {path:"/documents"}, "company:company-files"]);
     assert.deepEqual(calls.close, []);
@@ -279,11 +301,11 @@ test("Filesystem detail requests Identity Provider workflows and retains the dra
 
     // Automatic routing uses the Filesystem slug, or the Connection editor's empty default.
     state.connection = "work";
-    await controller.addConnection();
-    assert.equal(calls.manageIdentity[1][1].initialName, "documents-v2");
+    await controller.manageConnection();
+    assert.equal(calls.connectionEditor[2].params["initial-name"], "documents-v2");
     state.name = "";
-    await controller.addConnection();
-    assert.equal(calls.manageIdentity[2][1].initialName, "");
+    await controller.manageConnection();
+    assert.equal(calls.connectionEditor[3].params["initial-name"], "");
     await controller.providerChanged({event:{detail:{newValue:"mem"}}});
     assert.equal(controller.connectionReference(), null);
 });
@@ -505,7 +527,7 @@ test("Filesystem Preferences render Test feedback, configured inspection, and th
         const state = structuredClone(detail.state);
         const response = Promise.withResolvers();
         let operation;
-        const controller = detail.controller({state, page: {host}, events:{on() {}}, filesystems: {
+        const controller = detail.controller({state, page: {host}, events:{on() {}}, accounts:{vault:{}}, filesystems: {
             async listProviders() {
                 return [{id: "mem", label: "Memory", icon: "x-thunder", description: "Temporary storage", authentication: "none", optionsSchema: {type: "object"}}];
             },

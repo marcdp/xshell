@@ -20,20 +20,25 @@ the available Connection authentication schemes. The Cookbook **Accounts** page 
 
 ## Auth Fetch Service
 
-Selecting `x-accounts` registers the `authFetch` singleton. Its `auth-fetch` contract ships with XShell. The Service resolves the Account by name
-for every request and delegates to `account.connections.fetch()`. Both `account` and `connection` are required lowercase slug names. The Connection
-name is local to the selected Account. Global Connection routing and qualified references such as `"work:api"` are unsupported.
+Selecting `x-accounts` registers the `authFetch` singleton. Its `auth-fetch` contract ships with XShell. Use `init.connection` to select how each
+request runs.
+
+| `init.connection` | Behavior |
+| --- | --- |
+| Omitted, `undefined`, `null`, or `""` | Use native Fetch with the supplied Request options. |
+| `"work"` | Select the most specific Connection whose realm matches the URL within Account `work`. |
+| `"work:api"` | Use Connection `api` in Account `work` if its realm matches the URL. |
 
 ```javascript
 const authFetch = services.resolve("authFetch");
-const response = await authFetch.fetch("https://api.example.com/data", {
-    account: "work",
-    connection: "api"
-});
+const response = await authFetch.fetch("https://api.example.com/data", {connection: "work:api"});
 ```
 
-The remaining options follow Accounts Connection Fetch, including its supported Request options, Vault interaction, realm restrictions, and
-cancellation. The Service returns the native `Response` and propagates Connection errors. A missing Account rejects with `account-not-found`.
+Each name is a lowercase ASCII slug with letters or digits separated by single hyphens. Empty segments, multiple colons, and other malformed
+references reject. For a reference, the Service resolves the Account by name for each request and delegates to `account.connections.fetch()`.
+The authenticated path follows Accounts Connection Fetch for supported Request options, Vault interaction, realm checks, and cancellation.
+A missing Account rejects with `account-not-found`. An equally specific match rejects with `connection-ambiguous`. The Service returns a native
+`Response` and propagates authentication and routing errors without retrying as ordinary Fetch.
 
 ## Accounts Preferences
 

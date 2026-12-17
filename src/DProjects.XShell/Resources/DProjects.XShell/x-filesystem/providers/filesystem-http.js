@@ -81,7 +81,7 @@ export default class FilesystemHttp extends Filesystem {
     #transport;
 
     // ctor
-    constructor(services, options = {}, transport = {request: (url, init) => fetch(url, init), authenticated: false}) {
+    constructor(services, options = {}, transport = {request: (url, init) => services.authFetch.fetch(url, init), authenticated: false}) {
         // Defend direct construction by projecting the structured provider options.
         const normalizedUrl = new URL(FilesystemHttp.optionsDefinition.getUrl(options));
         super(options);

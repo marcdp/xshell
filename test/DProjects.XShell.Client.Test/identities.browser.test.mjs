@@ -583,15 +583,6 @@ async function exerciseConnectionOwnership() {
         equal(await second.connections.fetch(realm).catch(error => error.code), "identity-not-found");
         equal((await vault.orphans.list({collection:"connections"}))[0].identityId, second.id);
 
-        // The Filesystem selector can still show healthy Connections using the real scoped metadata API.
-        const {default:detail} = await import("/x-filesystem/pages/preferences/filesystems-detail.js");
-        const detailState = {...detail.state, authentication:"optional", connection:"second:service"};
-        const controller = detail.controller({state:detailState, identities:service, vault, config:{xshell:{assets:{path:"/xshell"}}},
-            resolver:{resolve:() => ({url:"/utils/connection.js"})}});
-        await controller.refreshConnections();
-        equal(detailState.connectionDomain.find(item => item.value === "first:service")?.label, "first:service");
-        equal(detailState.connectionDomain.find(item => item.value === "second:service")?.label, "second:service — Identity missing");
-
         await writeOwner(store => store.put(ownerRecord));
         equal((await second.connections.fetch(realm)).status, 204);
         equal(await service.remove(first.id).catch(error => error.code), "identity-owned-resources");
@@ -1334,8 +1325,7 @@ for (const [name, options] of [["Chromium", chromiumOnly], ["Firefox", firefoxOn
             }
             if (!/^\/[\w./-]+\.js$/u.test(req.url)) return res.writeHead(404).end();
             try {
-                const path = req.url.startsWith("/x-filesystem/") ? ".." + req.url : req.url.slice(1);
-                const source = await readFile(new URL(path, resources), "utf8");
+                const source = await readFile(new URL(req.url.slice(1), resources), "utf8");
                 const instrumentation = req.url === "/services/vault/worker.js" ? `\n(${gateIdentityUsageTransaction})();` : "";
                 res.writeHead(200, {"Content-Type":"text/javascript"}).end(source + instrumentation);
             }

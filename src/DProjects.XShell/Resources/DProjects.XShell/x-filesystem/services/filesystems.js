@@ -6,7 +6,7 @@ const DEFINITION_PREFIX = "x-filesystem:filesystem:";
 const NAMED_SCHEME = "named";
 const TEST_TIMEOUT = 10000;
 const routingErrors = Object.freeze({
-    "identity-not-found": "The selected Vault Identity does not exist.",
+    "account-not-found": "The selected Account does not exist.",
     "connection-not-found": "No eligible Vault Connection matches the filesystem root.",
     "connection-ambiguous": "Multiple Vault Connections match the filesystem root. Select a specific Connection.",
     "connection-realm-mismatch": "The filesystem root is outside the selected Vault Connection's realm."
@@ -255,6 +255,7 @@ export default class Filesystems {
     }
     async test(provider, options, connection = null, {signal} = {}) {
         // Use fixed diagnostics so validation details, provider errors, and abort reasons stay private.
+        if (connection === "") connection = null;
         const started = performance.now();
         let failure = "Select a configured filesystem provider.";
         let timeout;
@@ -309,10 +310,9 @@ export default class Filesystems {
         } catch (error) {
             if (signal?.aborted) failure = "Filesystem test was cancelled.";
             else if (timeout?.aborted) failure = "Filesystem test timed out.";
-            else if (error?.name === "AbortError" && error.message === "Vault access cancelled.") failure = "Vault authentication was cancelled.";
             else if (error instanceof DOMException && error.name === "AbortError") failure = "Filesystem test was cancelled.";
             else if (connection !== null && Object.hasOwn(routingErrors, error?.code)) failure = routingErrors[error.code];
-            else if (connection !== null && (/^vault-/.test(error?.code ?? "") ||
+            else if (connection !== null && (error?.code === "authentication-required" || /^vault-/.test(error?.code ?? "") ||
                 /^Vault |^Incompatible Vault /.test(error?.message ?? ""))) failure = "Vault authentication failed. Check Vault access and try again.";
             return {success: false, error: failure, duration: Math.round(performance.now() - started)};
         }
@@ -559,9 +559,8 @@ export default class Filesystems {
                 return typeof property === "string" ? services.resolve(property) : undefined;
             }
         });
-        // Bind the qualified reference to this instance and resolve AuthenticatedFetch only when it sends a request.
-        const request = connection === null ? (url, init) => fetch(url, init)
-            : (url, init) => services.resolve("authenticatedFetch").fetch(url, {...init, connection});
+        // Bind this instance's reference and resolve the request service only when needed.
+        const request = (url, init) => services.resolve("authFetch").fetch(url, {...init, connection});
         return new Implementation(dependencies, structuredClone(options), Object.freeze({request, authenticated: connection !== null}));
     }
     #getScheme(url) {
@@ -624,7 +623,7 @@ export default class Filesystems {
             throw new TypeError(`Filesystem definition options cannot be cloned: ${cause.message}`, {cause});
         }
         const provider = definition.provider.trim().toLowerCase();
-        const connection = definition.connection === undefined ? null : definition.connection;
+        const connection = definition.connection === "" ? null : definition.connection ?? null;
         await this.#checkReference(connection);
         return {
             name: definition.name,

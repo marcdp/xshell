@@ -65,13 +65,13 @@
             }
         },
         "saveDefinition": {
-            "description": "Validates and saves one Preferences-backed registration. Configured names are reserved. Vault entities are resolved only when making requests.",
+            "description": "Validates and saves one Preferences-backed registration. Configured names are reserved. Accounts and Connections are resolved only when making requests.",
             "parameters": [
                 {
                     "name": "definition",
                     "type": "object",
                     "required": true,
-                    "description": "Definition containing name and provider with optional label, description, connection, and provider options. Connection is a top-level identity-name or identity-name:connection-name reference. Null or omission requests ordinary execution where supported.",
+                    "description": "Definition containing name and provider with optional label, description, connection, and provider options. Use account-name for automatic selection within the Account or account-name:connection-name for explicit selection. Omission, null and an empty string request ordinary Fetch where supported.",
                     "schema": {
                         "type": "object",
                         "required": ["name", "provider"],
@@ -163,7 +163,7 @@
                     "type": "any",
                     "schema": {"type": ["string", "null"]},
                     "required": false,
-                    "description": "Qualified Connection reference for this attempt. Omit or pass null to use ordinary execution where supported."
+                    "description": "Use account-name for automatic selection within the Account or account-name:connection-name for explicit selection. Omit, pass null or pass an empty string to use ordinary Fetch where supported."
                 },
                 {
                     "name": "control",

@@ -3,6 +3,28 @@ import test from "node:test";
 import AuthFetch from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/services/auth-fetch.js";
 import {makeAccountHandle} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/services/accounts/resources/handle.js";
 
+function authFetch(accounts) {
+    // Resolve the shared parser from the framework generation used by this fixture.
+    const config = {xshell:{assets:{path:"/_assets/xshell"}}};
+    const resolver = {resolve(id) {
+        assert.equal(id, "esm:/_assets/xshell/utils/connection.js");
+        return {url:new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/utils/connection.js", import.meta.url).href};
+    }};
+    return new AuthFetch({accounts, config, resolver});
+}
+
+test("Auth Fetch delegates ordinary requests with their native options intact", async t => {
+    const input = new Request("https://example.test/data");
+    const response = new Response("ordinary");
+    const network = t.mock.method(globalThis, "fetch", async () => response);
+    const service = authFetch({getByName() { assert.fail("Unexpected Account lookup"); }});
+    const options = {headers:new Headers(), signal:new AbortController().signal, keepalive:true, redirect:"manual"};
+    for (const init of [undefined, null, options, {...options, connection:undefined}, {...options, connection:null}, {...options, connection:""}]) {
+        assert.equal(await service.fetch(input, init), response);
+        assert.deepEqual(network.mock.calls.at(-1).arguments, [input, init]);
+    }
+});
+
 test("Auth Fetch delegates the original Request and options and preserves the streamed Response", async () => {
     const url = "https://example.test/data";
     const input = new Request(url, {method:"PUT", body:"original"});
@@ -10,7 +32,7 @@ test("Auth Fetch delegates the original Request and options and preserves the st
     const body = new Blob(["override"]);
     const {signal} = new AbortController();
     const options = {connection:"api", method:"POST", headers, body, signal, interactive:false};
-    const init = Object.freeze({account:"work", ...options});
+    const init = Object.freeze({...options, connection:"work:api"});
     const response = new Response(new Blob(["unavailable"]).stream(), {status:503});
     const connections = {
         fetch(request, forwarded) {
@@ -21,10 +43,10 @@ test("Auth Fetch delegates the original Request and options and preserves the st
             return response;
         }
     };
-    const service = new AuthFetch({accounts:{async getByName(name) {
+    const service = authFetch({async getByName(name) {
         assert.equal(name, "work");
         return {connections};
-    }}});
+    }});
 
     const result = await service.fetch(input, init);
     assert.equal(result, response);
@@ -33,30 +55,41 @@ test("Auth Fetch delegates the original Request and options and preserves the st
     assert.equal(input.bodyUsed, false);
 });
 
+test("Auth Fetch leaves automatic realm selection to the named Account", async () => {
+    const response = new Response("automatic");
+    const service = authFetch({async getByName(name) {
+        assert.equal(name, "work");
+        return {connections:{async fetch(input, init) {
+            assert.equal(input, "https://example.test/data");
+            assert.deepEqual(init, {interactive:false});
+            return response;
+        }}};
+    }});
+    assert.equal(await service.fetch("https://example.test/data", {connection:"work", interactive:false}), response);
+});
+
 test("Auth Fetch rejects invalid selectors before lookup and never falls back when a selection is missing", async t => {
     const network = t.mock.method(globalThis, "fetch", () => assert.fail("Unexpected ordinary Fetch"));
     const notFound = Object.assign(new Error("Connection not found"), {code:"connection-not-found"});
-    const dependencies = {
-        get vault() { assert.fail("Unexpected legacy Vault lookup"); },
-        get authenticatedFetch() { assert.fail("Unexpected legacy authenticatedFetch lookup"); },
-        accounts: {async getByName(name) {
-            if (name === "work") return {connections:{async fetch() { throw notFound; }}};
-        }}
-    };
-    const lookup = t.mock.method(dependencies.accounts, "getByName");
-    const service = new AuthFetch(dependencies);
+    const ambiguous = Object.assign(new Error("Multiple Connections match"), {code:"connection-ambiguous"});
+    const accounts = {async getByName(name) {
+        if (name === "work") return {connections:{async fetch(input, init) { throw init.connection ? notFound : ambiguous; }}};
+    }};
+    const lookup = t.mock.method(accounts, "getByName");
+    const service = authFetch(accounts);
     const url = "https://example.test/data";
 
-    for (const init of [undefined, null, [], {}, {account:"work"}, {connection:"api"}]) {
+    for (const init of [[], {account:"work"}, {account:undefined, connection:"work:api"},
+        Object.defineProperty({}, "connection", {get() { assert.fail("Unexpected option getter access"); }, enumerable:true})]) {
         await assert.rejects(service.fetch(url, init), TypeError);
     }
-    for (const name of [undefined, null, "", 42, "API", " api", "api\n", "my--api", "work:api"]) {
-        await assert.rejects(service.fetch(url, {account:name, connection:"api"}), TypeError);
-        await assert.rejects(service.fetch(url, {account:"work", connection:name}), TypeError);
+    for (const connection of [42, false, {}, "API", " api", "api\n", "my--api", ":api", "work:", "work:API", "work:api:extra"]) {
+        await assert.rejects(service.fetch(url, {connection}), TypeError);
     }
     assert.equal(lookup.mock.callCount(), 0);
-    await assert.rejects(service.fetch(url, {account:"missing", connection:"api"}), {code:"account-not-found"});
-    await assert.rejects(service.fetch(url, {account:"work", connection:"missing"}), error => error === notFound);
+    await assert.rejects(service.fetch(url, {connection:"missing:api"}), {code:"account-not-found"});
+    await assert.rejects(service.fetch(url, {connection:"work:missing"}), error => error === notFound);
+    await assert.rejects(service.fetch(url, {connection:"work"}), error => error === ambiguous);
     assert.equal(network.mock.callCount(), 0);
 });
 
@@ -76,11 +109,11 @@ test("Auth Fetch resolves a fresh Account handle and propagates cancellation and
         }}},
         {connections:{async fetch() { throw indeterminate; }}}
     ];
-    const service = new AuthFetch({accounts:{async getByName(name) {
+    const service = authFetch({async getByName(name) {
         assert.equal(name, "work");
         return handles.shift();
-    }}});
-    const init = {account:"work", connection:"api"};
+    }});
+    const init = {connection:"work:api"};
     await assert.rejects(service.fetch(input, {...init, signal:controller.signal}), error => error === aborted);
     await assert.rejects(service.fetch(input, init), error => error === indeterminate);
     assert.equal(handles.length, 0);
@@ -88,8 +121,8 @@ test("Auth Fetch resolves a fresh Account handle and propagates cancellation and
 
 test("Auth Fetch leaves validation of forwarded options to Connection Fetch", async () => {
     const handle = makeAccountHandle("00000000-0000-0000-0000-000000000001", () => {}, () => assert.fail("Unexpected transport"));
-    const service = new AuthFetch({accounts:{async getByName() { return handle; }}});
-    const init = Object.defineProperty({account:"work", connection:"api"}, "method", {
+    const service = authFetch({async getByName() { return handle; }});
+    const init = Object.defineProperty({connection:"work:api"}, "method", {
         enumerable:true,
         get() { assert.fail("Unexpected option getter access"); }
     });

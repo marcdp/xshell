@@ -1,23 +1,21 @@
 {
     "$schema": "../schemas/contract.schema.json",
     "label": "Auth Fetch",
-    "description": "Performs authenticated HTTP requests through an explicitly named Connection in an Account.",
+    "description": "Performs ordinary Fetch or authenticates through a Connection in a named Account.",
     "methods": {
         "fetch": {
-            "description": "Resolves the Account by name for each request and delegates to account.connections.fetch(). A missing Account rejects with account-not-found. Connection realm checks, Vault interaction, cancellation and request outcomes follow Accounts Connection Fetch.",
+            "description": "For a Connection reference, resolves the Account by name for each request and delegates to account.connections.fetch(). A missing Account rejects with account-not-found. Realm checks, Vault interaction, cancellation and request outcomes follow Accounts Connection Fetch. Authenticated requests never fall back to ordinary Fetch.",
             "parameters": [
-                {"name":"input", "type":"any", "required":true, "description":"Absolute HTTP or HTTPS URL string, native URL or native Request. The destination must match a realm supported by its provider."},
+                {"name":"input", "type":"any", "required":true, "description":"Native Fetch input. Authenticated requests use an absolute HTTP or HTTPS URL string, native URL or native Request within a supported Connection realm."},
                 {
                     "name": "init",
                     "type": "object",
-                    "required": true,
-                    "description": "Explicit Account and Connection selection plus the options supported by Accounts Connection Fetch.",
+                    "description": "Use native RequestInit for ordinary Fetch or the options supported by Accounts Connection Fetch for authenticated requests. Omitted, undefined, null or empty connection selects ordinary Fetch.",
                     "schema": {
-                        "type": "object",
-                        "required": ["account", "connection"],
+                        "type": ["object", "null"],
+                        "not": {"type":"object", "required":["account"]},
                         "properties": {
-                            "account": {"type":"string", "pattern":"^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "description":"Name of the Account."},
-                            "connection": {"type":"string", "pattern":"^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "description":"Unqualified Connection name local to the selected Account."}
+                            "connection": {"type":["string","null"], "pattern":"^(?:[a-z0-9]+(?:-[a-z0-9]+)*(?::[a-z0-9]+(?:-[a-z0-9]+)*)?)?$(?![\\s\\S])", "description":"Use account-name for realm-based selection within that Account or account-name:connection-name for explicit selection. Both names use lowercase ASCII slugs."}
                         }
                     }
                 }

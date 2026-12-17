@@ -104,20 +104,20 @@ await filesystems.removeDefinition("documents");
 `description` serve as display metadata. Filesystems merges provider defaults, validates effective options against `optionsDefinition.schema`,
 and derives the canonical URL with `optionsDefinition.getUrl()`. The registration name, metadata, and Connection reference stay out of the URL.
 
-Use a [qualified Connection reference](60-authentication.md#declarative-connection-references). `"work"` routes within Identity `work`.
-`"work:company-files"` selects its exact Connection. Omission is normalized to `null`, which requests ordinary execution where supported.
-Empty or malformed references reject. Structurally valid references can be saved before the referenced entities exist.
+Use an [Auth Fetch Connection reference](105-accounts.md#auth-fetch-service). `"work"` routes within Account `work`.
+`"work:company-files"` selects its exact Connection. Omission, `null`, and the empty string request ordinary Fetch where supported.
+Malformed references reject. Structurally valid references can be saved before the referenced entities exist.
 
-Definitions and named instances can be loaded while Vault is locked. The HTTP provider invokes Authenticated Fetch when it sends a request
-using a configured reference. Vault resolves the selection and enforces the Connection's realm and transport policy on that request.
-A failed selection or authentication fails the Filesystem operation. Raw provider URLs use ordinary Fetch.
+Definitions and named instances can be loaded while Accounts Vault is locked. The HTTP provider sends requests through `authFetch`.
+Accounts resolves each configured reference and enforces the selected Connection's realm and transport policy. A failed selection or
+authentication fails the Filesystem operation. Raw provider URLs use ordinary Fetch through the same Service.
 
 Named runtime instances cache by registration name, separately from raw provider URL instances. Different named Filesystems can use the same
 provider URL with different Connections. Saving or removing a registration invalidates that name's cache entry. Keep the `named:<name>`
 reference in navigation so the selected definition and its authentication are applied.
 
 A Connection can be shared by multiple Filesystems. Removing a Filesystem removes its registration only. Requests made after a referenced
-Identity or Connection is removed fail until the reference can be resolved again. A new request can resolve a replacement with the same name.
+Account or Connection is removed fail until the reference can be resolved again. A new request can resolve a replacement with the same name.
 
 ### Declarative definitions
 
@@ -158,16 +158,15 @@ It displays the registration's icon and description in browsers that support [ri
 Filesystem definitions store the provider ID.
 Configured definitions open read-only with **Test** and **Close**. For editable definitions, the detail Page
 generates provider fields from the options schema and displays one **Connection** selector for providers that support authentication.
-Optional providers offer **None**. Identity-only routing is available while Vault is locked. Use **Unlock Vault to list Connections** to load
-explicit choices. Connections are listed within each Identity, so unrelated orphaned Connections do not hide healthy choices.
-The current reference remains visible when metadata is unavailable or the Identity or Connection is missing.
+Optional providers offer **None**. Automatic routing within a named Account is available as a choice while Accounts Vault is locked.
+Use **Unlock Vault to list Connections** to load explicit choices. The current reference remains visible when metadata is unavailable
+or the Account or Connection is missing.
 
-The add action opens the owning Identity's [provider workflow](70-identity.md#provider-implementation). It suggests the Connection name from the
-selected qualified reference or a slug based on the Filesystem name, and the canonical HTTP realm when available. The Manual provider opens
-the scoped Vault Connection editor. If there is no suitable Identity, select an Identity Provider and create one. A missing referenced Identity
-provides a suggested name for creation.
-The Filesystem draft stays open underneath, and the selector refreshes after committed changes. Entities created
-in either editor persist independently of the Filesystem. Changing the provider, its options, or the Connection clears the prior Test result.
+**Manage Connection** opens the [Accounts Preferences](105-accounts.md#accounts-preferences) editor for the selected Connection. To create a
+Connection under a manual Account, the editor suggests the name from the selected reference or Filesystem name and the canonical HTTP realm
+when available. If the referenced Account is missing, the Account editor suggests its name for creation.
+The Filesystem draft stays open underneath, and the selector refreshes after committed changes. Accounts and Connections persist independently
+of the Filesystem. Changing the provider, its options, or the Connection clears the prior Test result.
 The read-only **URL** and **Reference** fields show the canonical URL and the named reference. Save works without a successful Test.
 
 ### Authenticated read URLs
@@ -323,7 +322,7 @@ the capability in `listProviders()`.
 | `"required"` | A Connection reference is required. Open these providers by a named definition. |
 
 The provider constructor receives `(services, options, transport)`. The HTTP provider sends all operations through
-`transport.request(url, init)`. Filesystems supplies either ordinary Fetch or Authenticated Fetch with the definition's reference.
+`transport.request(url, init)`. Filesystems passes the definition's reference as `init.connection` to `authFetch.fetch(url, init)`.
 The `authenticated` flag allows the HTTP provider to disallow direct read URLs. The provider options schema and URL projection do not
 receive the Connection reference. Memory, OPFS, and local-file providers use no Vault authentication.
 For raw URL opening, the round trip prevents the URL from becoming an independent configuration source:

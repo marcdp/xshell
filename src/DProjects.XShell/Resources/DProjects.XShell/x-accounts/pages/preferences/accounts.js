@@ -14,9 +14,9 @@ export default {
 
         <x-notice x-if="state.loading" type="working" label="Loading Accounts"></x-notice>
 
-        <x-tabs x-if="!state.loading">
+        <x-tabs >
             <x-tab label="Accounts">
-                <x-datafield label="Accounts" description="List of all accounts registered in the active profile" class="no-padding">
+                <x-datafield label="Accounts" description="List of all accounts registered in the active profile" class="no-padding" x-if="!state.loading">
                     <x-listview view="details" aria-label="Accounts" x-on:activate="edit" x-if="!state.loadError && !state.loading">
                         <x-listview-head>
                             <x-listview-column label="Account"></x-listview-column>

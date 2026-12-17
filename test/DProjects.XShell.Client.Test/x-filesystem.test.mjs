@@ -8,6 +8,7 @@ import globalFilesystemsDefinition from "../../src/DProjects.XShell/Resources/DP
 import Filesystem, {checkAbort, matchesPattern, parentPath} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem.js";
 import FilesystemFile from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-file.js";
 import FilesystemHttp from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-http.js";
+import AuthFetch from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/services/auth-fetch.js";
 import FilesystemMem from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-mem.js";
 import FilesystemOpfs from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-opfs.js";
 import Filesystems from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/services/filesystems.js";
@@ -67,7 +68,7 @@ function createPreferences(initial = [], events = []) {
 function createRuntime(providers, services = {}, diagnostics = logger) {
     // Build scheme-dispatched providers beside a global Resolver and Loader with no Filesystem category.
     const jsonValidator = new JsonValidator();
-    const serviceScope = createServices({jsonValidator, ...services});
+    const serviceScope = createServices({jsonValidator, authFetch:new AuthFetch({}), ...services});
     const config = {
         app: { basePath: "", baseUrl: new URL("../../", import.meta.url).href },
         xshell: { assets: { path: "/_assets/xshell" }, resolver: {} }
@@ -659,11 +660,11 @@ test("Filesystems validates reference syntax and provider capabilities before ex
     const stored = {name:"ordinary", provider:"secure", options:{}};
     const preferences = createPreferences([[key + stored.name, stored], [key + "stale", {name:"stale", provider:"missing", options:{}}]]);
     const captured = [];
-    const authenticatedFetch = {async fetch(url, init) { captured.push([url, init]); }};
+    const authFetch = {async fetch(url, init) { captured.push([url, init]); }};
     const {filesystems, serviceScope} = createRuntime({secure:{implementation}, mem:{implementation:mem}},
-        {preferences, authenticatedFetch});
+        {preferences, authFetch});
     const definition = {name:"work", provider:"secure"};
-    for (const connection of ["", "work:", "Work:files", "work:files:extra", false, {}, 1]) {
+    for (const connection of ["work:", "Work:files", "work:files:extra", false, {}, 1]) {
         await assert.rejects(filesystems.saveDefinition({...definition, connection}), /Connection reference must be/);
     }
     await assert.rejects(filesystems.saveDefinition({...definition, options:{connection:"work:files"}}), /outside provider options/);
@@ -674,7 +675,7 @@ test("Filesystems validates reference syntax and provider capabilities before ex
     assert.equal((await ordinary.getDefinition(stored.name)).connection, null);
     assert.equal((await ordinary.openNamed(stored.name)).transport.authenticated, false);
     assert.deepEqual(await preferences.get(key + stored.name), stored);
-    await ordinary.saveDefinition(stored);
+    await ordinary.saveDefinition({...stored, connection:""});
     assert.equal((await preferences.get(key + stored.name)).connection, null);
 
     await filesystems.saveDefinition({...definition, connection:"unprovisioned:files"});
@@ -694,7 +695,9 @@ test("HTTP Filesystems bind the configured reference to all requests and never f
     const implementation = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/providers/filesystem-http.js", import.meta.url).href;
     const native = t.mock.method(globalThis, "fetch", async () => Response.json({path:"/docs", type:"directory"}));
     let failure;
-    const authenticated = t.mock.fn(async (url, init) => {
+    const ordinary = new AuthFetch({});
+    const request = t.mock.fn(async (url, init) => {
+        if (init.connection === null) return ordinary.fetch(url, init);
         if (failure) throw failure;
         if (init.method === "PUT") {
             assert.equal(init.duplex, "half");
@@ -705,7 +708,7 @@ test("HTTP Filesystems bind the configured reference to all requests and never f
         return Response.json({path:"/docs", type:"directory"});
     });
     const {filesystems, serviceScope} = createRuntime({https:{implementation, options:{scheme:"https"}}}, {
-        preferences, authenticatedFetch:{fetch:authenticated}
+        preferences, authFetch:{fetch:request}
     });
     for (const [name, connection] of [["first", "work:files"], ["second", "personal"], ["ordinary", null]]) {
         await filesystems.saveDefinition({name, provider:"https", connection, options});
@@ -725,8 +728,9 @@ test("HTTP Filesystems bind the configured reference to all requests and never f
     assert.equal(await new Response(await first.loadReadStream("/file.txt")).text(), "contents");
     const stream = new Blob(["streamed"]).stream();
     await first.saveFile("/file.txt", stream, {signal});
-    const calls = authenticated.mock.calls.map(({arguments:[url, init]}) => [url.href, init.connection, init.method, init.headers.get("Accept"), init.signal]);
+    const calls = request.mock.calls.map(({arguments:[url, init]}) => [url.href, init.connection, init.method, init.headers.get("Accept"), init.signal]);
     assert.deepEqual(calls, [
+        ...Array.from({length:3}, () => ["https://files.test/docs", null, "GET", "application/vnd.dprojects.fs.entry+json", undefined]),
         ["https://files.test/docs", "work:files", "GET", "application/vnd.dprojects.fs.entry+json", signal],
         ["https://files.test/docs", "personal", "GET", "application/vnd.dprojects.fs.entry+json", undefined],
         ["https://files.test/docs/file.txt", "work:files", "GET", "*/*", undefined],
@@ -734,22 +738,22 @@ test("HTTP Filesystems bind the configured reference to all requests and never f
     ]);
     await assert.rejects(first.getReadUrl("/file.txt"), /Direct read URLs are unsupported/);
     await assert.rejects(first.getEntry("/", {signal:AbortSignal.abort()}), {name:"AbortError"});
-    for (const [code, diagnostic] of [["identity-not-found", /Identity does not exist/], ["connection-not-found", /No eligible/],
+    for (const [code, diagnostic] of [["account-not-found", /Account does not exist/], ["connection-not-found", /No eligible/],
         ["connection-ambiguous", /Multiple Vault Connections/], ["connection-realm-mismatch", /outside the selected/]]) {
         failure = Object.assign(new Error("synthetic private detail"), {code});
         await assert.rejects(first.getEntry("/"), {code});
         const result = await filesystems.test("https", options, "work:files");
         assert.match(result.error, diagnostic);
         assert.doesNotMatch(result.error, /synthetic private detail/);
-        assert.equal(authenticated.mock.calls.at(-1).arguments[1].connection, "work:files");
+        assert.equal(request.mock.calls.at(-1).arguments[1].connection, "work:files");
     }
-    failure = new DOMException("Vault access cancelled.", "AbortError");
-    assert.equal((await filesystems.test("https", options, "work:files")).error, "Vault authentication was cancelled.");
+    failure = Object.assign(new Error("Vault is locked."), {code:"authentication-required"});
+    assert.match((await filesystems.test("https", options, "work:files")).error, /Vault authentication failed/);
     assert.equal(native.mock.callCount(), 3);
     await filesystems.removeDefinition("first");
     assert.equal(await filesystems.getDefinition("first"), null);
     assert.equal((await filesystems.getDefinition("second")).connection, "personal");
-    assert.ok(serviceScope.resolved.every(name => name === "authenticatedFetch"));
+    assert.ok(serviceScope.resolved.every(name => name === "authFetch"));
 });
 
 test("Filesystems.openNamed preserves options and caches by registration name", async () => {
@@ -1316,6 +1320,8 @@ test("direct filesystem construction validates structured provider options", () 
 test("x-filesystem manifest uses the providers directory for instance implementations", () => {
     // Keep authored provider implementations separate from Services and give HTTP variants their scheme defaults.
     const manifest = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-filesystem/index.jsonc", import.meta.url), "utf8");
+    const {dependencies} = JSON.parse(manifest.replace(/^\s*\/\/[^\r\n]*/gm, ""));
+    assert.deepEqual(dependencies, {x:"module:x:latest", "x-accounts":"module:x-accounts:latest"});
     assert.match(manifest, /"implementation"\s*:\s*"\/providers\/filesystem-mem\.js"/);
     assert.match(manifest, /"implementation"\s*:\s*"\/providers\/filesystem-http\.js"/);
     assert.match(manifest, /"http"\s*:\s*\{[^\r\n]*"options"\s*:\s*\{\s*"scheme"\s*:\s*"http"\s*\}/);

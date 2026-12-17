@@ -1,6 +1,5 @@
-import {checkAccountName} from "./accounts/metadata.js";
 import {accountsError} from "./accounts/protocol.js";
-import {checkResourceName, isRecord} from "./accounts/resources/protocol.js";
+import {isRecord} from "./accounts/resources/protocol.js";
 
 // class
 export default class AuthFetch {
@@ -10,24 +9,35 @@ export default class AuthFetch {
 
     // fields
     #accounts;
+    #config;
+    #resolver;
 
     // ctor
-    constructor({accounts}) {
+    constructor({accounts, config, resolver}) {
         this.#accounts = accounts;
+        this.#config = config;
+        this.#resolver = resolver;
     }
 
     // methods
     async fetch(input, init) {
-        // Require two explicit names in the same options record used by Connection Fetch.
-        if (!isRecord(init)) throw new TypeError("Auth Fetch options must be an object with Account and Connection names.");
-        const {account, ...options} = Object.getOwnPropertyDescriptors(init);
-        const name = checkAccountName(account?.enumerable ? account.value : undefined);
-        const connection = options.connection;
-        checkResourceName(connection?.enumerable ? connection.value : undefined, "Connection");
+        // Native Fetch handles requests without a Connection reference.
+        if (init == null) return fetch(input, init);
+        if (!isRecord(init) || Object.hasOwn(init, "account")) throw new TypeError("Auth Fetch options must use connection as the only selection option.");
+        const {connection: reference, ...options} = Object.getOwnPropertyDescriptors(init);
+        if (reference && (!reference.enumerable || !Object.hasOwn(reference, "value"))) {
+            throw new TypeError("Auth Fetch connection must be an enumerable data property.");
+        }
+        if (reference?.value == null || reference.value === "") return fetch(input, init);
 
-        // Resolve the current Account and preserve option descriptors for Connection Fetch validation.
-        const owner = await this.#accounts.getByName(name);
+        // Keep Request options intact for Connection Fetch and forward only the local Connection name.
+        const {url} = this.#resolver.resolve("esm:" + this.#config.xshell.assets.path + "/utils/connection.js");
+        const {parseAccountConnectionReference} = await import(url);
+        const {account, connection} = parseAccountConnectionReference(reference.value);
+        const owner = await this.#accounts.getByName(account);
         if (!owner) throw accountsError("account-not-found", "Account not found.");
-        return owner.connections.fetch(input, Object.defineProperties({}, options));
+        const forwarded = Object.defineProperties({}, options);
+        if (connection !== undefined) forwarded.connection = connection;
+        return owner.connections.fetch(input, forwarded);
     }
 }

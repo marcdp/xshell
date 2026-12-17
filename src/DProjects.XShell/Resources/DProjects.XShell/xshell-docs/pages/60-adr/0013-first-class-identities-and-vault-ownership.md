@@ -374,9 +374,9 @@ must be replaced for protected work. Independent metadata access and historical 
 
 ## Consumers and subsequent Filesystem integration
 
-Named Filesystems use the shared [qualified Connection reference](../30-subsystems/60-authentication.md#declarative-connection-references)
-as a top-level `connection` field. Filesystems passes the reference unchanged to Authenticated Fetch for HTTP requests.
-A missing or null field requests ordinary execution where the provider supports it.
+This decision originally integrated named Filesystems with the Identity-owned Authenticated Fetch Service. Filesystems now passes its
+top-level `connection` field to the [Accounts Auth Fetch Service](../30-subsystems/105-accounts.md#auth-fetch-service). The reference uses an
+Account name, optionally followed by a colon and the local Connection name.
 
 The same selection and protected execution model is reusable by DataSets,
 Modules, Pages, and other Services. See [Filesystems](../30-subsystems/130-filesystems.md).
