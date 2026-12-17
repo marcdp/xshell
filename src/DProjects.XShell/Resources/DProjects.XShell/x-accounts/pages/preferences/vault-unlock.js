@@ -1,5 +1,7 @@
 import {accountError, formatSessionDuration, meetsPasswordMinimum, MIN_PASSWORD_LENGTH, passkeyEnrollmentSupported} from "./shared.js";
 
+const passwordMethod = {value:"password", label:"Master password", description:"Use your master password to unlock the vault.", icon:"x-password"};
+
 export default {
     meta: {
         title:"Unlock Accounts Vault",
@@ -9,6 +11,7 @@ export default {
     template: `
         <x-notice x-if="state.busy || (!state.ready && !state.error)" type="working" x-attr:label="state.message"></x-notice>
         <x-notice x-if="state.error" type="error" x-attr:label="state.setupPasskey ? 'Passkey setup' : 'Vault authentication'" x-attr:message="state.error"></x-notice>
+        <x-notice x-if="state.passkeyWarning" type="warning" label="Passkeys unavailable" message="Unable to list Passkeys. You can still unlock with your master password."></x-notice>
         <x-form x-if="!state.ready && state.error">
             <x-button slot="footer" class="cancel" label="Cancel" command="cancel"></x-button>
         </x-form>
@@ -50,6 +53,7 @@ export default {
         ready: false,
         busy: false,
         error: "",
+        passkeyWarning: false,
         status: "locked",
         message: "Loading Vault...",
         passwordPolicy: `Create a master password with at least ${MIN_PASSWORD_LENGTH} characters.`,
@@ -67,7 +71,7 @@ export default {
         const lifetime = new AbortController();
         const generation = page.context?.vaultGeneration ?? vault.generationSignal;
         const signal = AbortSignal.any([lifetime.signal, generation, accounts.generationSignal]);
-        let enrollmentPassword, refreshVersion = 0;
+        let enrollmentPassword, lockedSession;
 
         return {
             async load() {
@@ -75,7 +79,7 @@ export default {
                 const invalidate = () => {
                     if (lifetime.signal.aborted) return;
                     this.clearCredentials();
-                    Object.assign(state, {ready:false, setupPasskey:false, error:"The Accounts Vault context changed. Reopen this dialog."});
+                    Object.assign(state, {ready:false, setupPasskey:false, passkeyWarning:false, error:"The Accounts Vault context changed. Reopen this dialog."});
                 };
                 if (signal.aborted) return invalidate();
                 signal.addEventListener("abort", invalidate, {once:true, signal:lifetime.signal});
@@ -91,13 +95,24 @@ export default {
                 }
             },
 
-            async sync() {
-                // A tab may unlock or reset the Vault while this prompt is open.
-                const version = ++refreshVersion;
+            mount() {
+                // A tab can unlock the Vault before this prompt has a host to close.
+                if (!signal.aborted && vault.status === "unlocked") return this.closeUnlocked();
+            },
+
+            sync() {
+                // Build the password form from the current status without waiting for Passkey discovery.
                 signal.throwIfAborted();
+                const session = vault.sessionSignal;
+                if (vault.status === "locked" && lockedSession === session) return;
+                if (state.status !== vault.status || lockedSession) this.clearPasswords();
+                lockedSession = vault.status === "locked" ? session : undefined;
                 state.status = vault.status;
-                if (state.status === "unlocked") return this.closeUnlocked();
-                const passkeySupported = globalThis.isSecureContext && typeof navigator.credentials?.get === "function";
+                state.passkeyWarning = false;
+                if (state.status === "unlocked") {
+                    if (page.host) return this.closeUnlocked();
+                    return;
+                }
                 state.passkeyEnrollmentSupported = passkeyEnrollmentSupported();
                 const minutes = vault.sessionMinutes;
                 state.sessionDescription = minutes === 0 ? "Automatic locking is disabled."
@@ -105,23 +120,28 @@ export default {
                 if (state.status === "uninitialized") page.label = "Create Accounts Vault";
                 else if (state.status === "locked") {
                     page.label = "Unlock Accounts Vault";
-                    try {
-                        const passkeys = passkeySupported ? await vault.passkeys.list() : [];
-                        if (signal.aborted || version !== refreshVersion || vault.status !== "locked") return;
-                        state.credentials = [...passkeys.map(item => (
-                            {value:"passkey:" + item.id, label:item.label || item.id, description:item.description, icon:"x-passkey"})),
-                            {value:"password", label:"Master password", description:"Use your master password to unlock the vault.", icon:"x-password"}
-                        ];
-                        state.credential = state.credentials[0].value;
-                    } catch (error) {
-                        if (!signal.aborted && version === refreshVersion) state.error = accountError(error, "Unable to list authentication methods.");
-                        return;
-                    }
+                    state.credentials = [passwordMethod];
+                    state.credential = passwordMethod.value;
+                    if (globalThis.isSecureContext && typeof navigator.credentials?.get === "function") void this.discoverPasskeys(session);
                 } else {
                     Object.assign(state, {ready:false, error:"Accounts Vault is unavailable."});
                     return;
                 }
                 state.ready = true;
+            },
+
+            async discoverPasskeys(session) {
+                // Apply discovery only to the same locked session and keep a password draft intact.
+                const current = () => !signal.aborted && !session.aborted && lockedSession === session && vault.status === "locked";
+                try {
+                    const passkeys = await vault.passkeys.list();
+                    if (!current()) return;
+                    state.credentials = [...passkeys.map(item => (
+                        {value:"passkey:" + item.id, label:item.label || item.id, description:item.description, icon:"x-passkey"})), passwordMethod];
+                    if (!state.busy && !state.error && !(page.host && page.refs.password?.value)) state.credential = state.credentials[0].value;
+                } catch {
+                    if (current()) state.passkeyWarning = true;
+                }
             },
 
             async initialize() {
@@ -149,7 +169,7 @@ export default {
                 } catch (error) {
                     if (!signal.aborted) {
                         state.error = accountError(error, "Unable to create Accounts Vault. Check its current status before trying again.");
-                        if (vault.status === "locked") await this.sync();
+                        if (vault.status === "locked") this.sync();
                     }
                 } finally {
                     if (!lifetime.signal.aborted) state.busy = false;
@@ -190,14 +210,18 @@ export default {
                 } catch (error) {
                     if (!signal.aborted) {
                         state.error = accountError(error, "Authentication failed or was canceled. Check your password or select another method.");
-                        if (vault.status === "uninitialized") await this.sync();
                     }
                 } finally {
-                    if (!lifetime.signal.aborted) state.busy = false;
+                    if (!lifetime.signal.aborted) {
+                        state.busy = false;
+                        if (!signal.aborted && (vault.status !== "locked" || lockedSession !== vault.sessionSignal)) this.sync();
+                    }
                 }
             },
 
             clearPasswords() {
+                // The Page exposes refs only once it has mounted.
+                if (!page.host) return;
                 for (const name of ["password", "confirmPassword"]) {
                     const field = page.refs[name];
                     if (field) field.value = "";
@@ -217,14 +241,14 @@ export default {
             closeUnlocked() {
                 signal.throwIfAborted();
                 if (vault.status !== "unlocked") throw Object.assign(new Error(), {code:"authentication-required"});
-                this.clearCredentials();
+                this.unload();
                 return page.close({unlocked:true});
             },
 
             cancel() {
                 if (state.busy) return;
                 if (!signal.aborted && vault.status === "unlocked") return this.closeUnlocked();
-                this.clearCredentials();
+                this.unload();
                 return page.close();
             }
         };

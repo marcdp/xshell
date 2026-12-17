@@ -1,4 +1,4 @@
-import {accountError, confirmResourceRemoval, displayDateTime, readVaultResource, recordPreconditions, vaultEditorAccess} from "./shared.js";
+import {accountError, confirmResourceRemoval, displayDateTime, recordPreconditions, vaultEditorAccess, watchVaultResource} from "./shared.js";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
@@ -19,7 +19,7 @@ export default {
 
     template: `
         <x-notice x-if="state.error" type="error" label="Certificate editor" x-attr:message="state.error"></x-notice>
-        <x-notice x-if="state.busy" type="working" label="Working"></x-notice>
+        <x-notice x-if="state.busy || (!state.ready && !state.error)" type="working" x-attr:label="state.busy ? 'Working' : 'Loading certificate...'"></x-notice>
 
         <x-form x-if="!state.ready && state.error">
             <x-button slot="footer" label="Close" command="cancel"></x-button>
@@ -74,10 +74,10 @@ export default {
     controller({state, page, services, bus, events, dialog}) {
         const accounts = services.resolve("accounts");
         const accountId = state.accountId ?? null;
-        let original, certificates, write, ownerSignal;
+        let original, certificates, write, ownerSignal, editorSignal;
         const resourceOptions = (fields = {}) => ({...fields, interactive:false});
-        const readOptions = (fields = {}) => ({...resourceOptions(fields), signal:ownerSignal});
         const lifetime = new AbortController();
+        const retirement = new AbortController();
         let selectedFile;
 
         return {
@@ -85,7 +85,7 @@ export default {
                 // Bind this editor to its admitted resource scope before reading any values.
                 try {
                     events.on(bus, "accounts:changed", event => {
-                        if (event.detail.id === accountId && event.detail.action === "removed") {
+                        if (!lifetime.signal.aborted && event.detail.id === accountId && event.detail.action === "removed") {
                             this.invalidate("This Account no longer exists.");
                             lifetime.abort();
                         }
@@ -95,10 +95,13 @@ export default {
                     const access = await vaultEditorAccess(accounts, "certificates", accountId, lifetime.signal, message => this.invalidate(message));
                     certificates = access.resources;
                     ownerSignal = access.signal;
+                    editorSignal = AbortSignal.any([ownerSignal, retirement.signal]);
                     write = access.write;
                     state.accountDisplay = access.accountDisplay;
                     if (state.editing) {
-                        original = await readVaultResource(certificates, id, readOptions());
+                        original = await watchVaultResource(bus, {accountId, kind:"certificate", resources:certificates, id, signal:editorSignal},
+                            message => this.invalidate(message));
+                        editorSignal.throwIfAborted();
                         const {name, label, description, createdAt, modifiedAt, lastUsedAt, revision} = original;
                         Object.assign(state, {uuid:id, name, label, description, revision,
                             createdDisplay:displayDateTime(createdAt), modifiedDisplay:displayDateTime(modifiedAt), lastUsedDisplay:displayDateTime(lastUsedAt)});
@@ -106,10 +109,10 @@ export default {
                         Object.assign(state, {typeDisplay:type === "personal" ? "Personal" : "Public",
                             formatDisplay:format === "pkcs12" ? "PKCS#12" : format.toUpperCase(), fileName, size, fingerprint});
                     }
-                    ownerSignal?.throwIfAborted();
+                    editorSignal.throwIfAborted();
                     state.ready = true;
                 } catch (error) {
-                    if (!lifetime.signal.aborted && !ownerSignal?.aborted) state.error = accountError(error, "Unable to load the certificate. Check that the Account is available and editable.");
+                    if (!lifetime.signal.aborted && !editorSignal?.aborted) state.error = accountError(error, "Unable to load the certificate. Check that the Account is available and editable.");
                 }
             },
 
@@ -125,7 +128,7 @@ export default {
                 const {type, format} = state;
                 const bytes = new Uint8Array(await file.arrayBuffer());
                 try {
-                    ownerSignal?.throwIfAborted();
+                    editorSignal.throwIfAborted();
                     await write("import", name, bytes, resourceOptions({...options, type, format:type === "personal" ? "pkcs12" : format, fileName:file.name}));
                 } finally {
                     bytes.fill(0);
@@ -140,7 +143,7 @@ export default {
                 state.error = "";
                 state.busy = true;
                 try {
-                    ownerSignal?.throwIfAborted();
+                    editorSignal.throwIfAborted();
                     if (!original) {
                         await this.importFile(name, {label, description});
                     } else {
@@ -149,10 +152,10 @@ export default {
                         if (description !== original.description) metadata.description = description;
                         if (Object.keys(metadata).length) await write("update", original.name, metadata, resourceOptions(recordPreconditions(original)));
                     }
-                    if (!ownerSignal.aborted) await page.close();
+                    if (!ownerSignal.aborted) await this.cancel();
                 } catch (error) {
                     if (!lifetime.signal.aborted && error?.code === "accounts-mutation-indeterminate") this.invalidate(accountError(error));
-                    else if (!ownerSignal.aborted) state.error = accountError(error, "Unable to save the certificate.");
+                    else if (!editorSignal.aborted) state.error = accountError(error, "Unable to save the certificate.");
                 } finally {
                     state.busy = false;
                 }
@@ -160,23 +163,25 @@ export default {
 
             async removeRecord() {
                 // Confirm deletion of this exact record in the original Account and session.
-                if (!state.ready || state.busy || !original || ownerSignal.aborted) return;
+                if (!state.ready || state.busy || !original || editorSignal.aborted) return;
                 state.busy = true;
                 state.error = "";
                 try {
-                    if (!await confirmResourceRemoval(dialog, "certificate", original, ownerSignal)) return;
+                    if (!await confirmResourceRemoval(dialog, "certificate", original, editorSignal)) return;
+                    editorSignal.throwIfAborted();
                     await write("remove", original.name, resourceOptions(recordPreconditions(original)));
-                    if (!ownerSignal.aborted) await page.close();
+                    if (!ownerSignal.aborted) await this.cancel();
                 } catch (error) {
                     if (!lifetime.signal.aborted && error?.code === "accounts-mutation-indeterminate") this.invalidate(accountError(error));
-                    else if (!ownerSignal.aborted) state.error = accountError(error, "Unable to remove the certificate.");
+                    else if (!editorSignal.aborted) state.error = accountError(error, "Unable to remove the certificate.");
                 } finally {
                     if (!lifetime.signal.aborted) state.busy = false;
                 }
             },
 
             invalidate(message) {
-                // Remove the protected form and clear any transient input.
+                // Remove the protected form and cancel reads and pending confirmations.
+                retirement.abort();
                 selectedFile = undefined;
                 Object.assign(state, {ready:false, error:message});
             },

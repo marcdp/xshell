@@ -1,4 +1,4 @@
-import {accountError, confirmResourceRemoval, displayDateTime, readVaultResource, recordPreconditions, vaultEditorAccess} from "./shared.js";
+import {accountError, confirmResourceRemoval, displayDateTime, recordPreconditions, vaultEditorAccess, watchVaultResource} from "./shared.js";
 
 export default {
     contract: {
@@ -17,7 +17,7 @@ export default {
 
     template: `
         <x-notice x-if="state.error" type="error" label="Secret editor" x-attr:message="state.error"></x-notice>
-        <x-notice x-if="state.busy" type="working" label="Working"></x-notice>
+        <x-notice x-if="state.busy || (!state.ready && !state.error)" type="working" x-attr:label="state.busy ? 'Working' : 'Loading secret...'"></x-notice>
 
         <x-form x-if="!state.ready && state.error">
             <x-button slot="footer" label="Close" command="cancel"></x-button>
@@ -27,8 +27,8 @@ export default {
                 <x-datafield type="slug" label="Name" required x-model="state.name" autofocus x-attr:disabled="state.busy" x-attr:readonly="state.editing"></x-datafield>
                 <x-datafield type="text" label="Account" readonly x-prop:value="state.accountDisplay"></x-datafield>
                 <x-datafield type="select" label="Type" x-prop:domain="state.valueTypes" x-model="state.valueType" required x-attr:disabled="state.busy"></x-datafield>
-                <x-datafield x-if="state.valueType == 'text'" type="password" label="Secret" autocomplete="off" x-model="state.editorValue" x-attr:required="!state.editing" x-attr:disabled="state.busy"></x-datafield>
-                <x-datafield x-if="state.valueType == 'json'" type="textarea" label="JSON value" spellcheck="false" x-model="state.editorValue" required x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield x-if="state.valueType == 'text'" type="password" ref="secretValue" label="Secret" autocomplete="off" x-model="state.editorValue" x-attr:required="!state.editing" x-attr:disabled="state.busy"></x-datafield>
+                <x-datafield x-if="state.valueType == 'json'" type="textarea" ref="jsonValue" label="JSON value" spellcheck="false" x-model="state.editorValue" required x-attr:disabled="state.busy"></x-datafield>
             </x-datafields>
             <x-details label="Advanced" class="datafield">
                 <x-datafields columns="2">
@@ -68,10 +68,11 @@ export default {
     controller({state, page, services, bus, events, dialog}) {
         const accounts = services.resolve("accounts");
         const accountId = state.accountId ?? null;
-        let original, secrets, write, ownerSignal;
+        let original, secrets, write, ownerSignal, editorSignal;
         const resourceOptions = (fields = {}) => ({...fields, interactive:false});
-        const readOptions = (fields = {}) => ({...resourceOptions(fields), signal:ownerSignal});
+        const readOptions = (fields = {}) => ({...resourceOptions(fields), signal:editorSignal});
         const lifetime = new AbortController();
+        const retirement = new AbortController();
         let originalValue, originalType;
 
         return {
@@ -79,7 +80,7 @@ export default {
                 // Bind this editor to its admitted resource scope before reading any values.
                 try {
                     events.on(bus, "accounts:changed", event => {
-                        if (event.detail.id === accountId && event.detail.action === "removed") {
+                        if (!lifetime.signal.aborted && event.detail.id === accountId && event.detail.action === "removed") {
                             this.invalidate("This Account no longer exists.");
                             lifetime.abort();
                         }
@@ -89,16 +90,19 @@ export default {
                     const access = await vaultEditorAccess(accounts, "secrets", accountId, lifetime.signal, message => this.invalidate(message));
                     secrets = access.resources;
                     ownerSignal = access.signal;
+                    editorSignal = AbortSignal.any([ownerSignal, retirement.signal]);
                     write = access.write;
                     state.accountDisplay = access.accountDisplay;
                     if (state.editing) {
-                        original = await readVaultResource(secrets, id, readOptions());
+                        original = await watchVaultResource(bus, {accountId, kind:"secret", resources:secrets, id, signal:editorSignal},
+                            message => this.invalidate(message));
+                        editorSignal.throwIfAborted();
                         const {name, label, description, createdAt, modifiedAt, lastUsedAt, revision} = original;
                         Object.assign(state, {uuid:id, name, label, description, revision,
                             createdDisplay:displayDateTime(createdAt), modifiedDisplay:displayDateTime(modifiedAt), lastUsedDisplay:displayDateTime(lastUsedAt)});
                         const info = original;
                         const value = await secrets.get(info.name, readOptions(recordPreconditions(info)));
-                        ownerSignal?.throwIfAborted();
+                        editorSignal.throwIfAborted();
                         if (value === undefined) throw new Error("Secret not found.");
                         const valueType = typeof value === "string" ? "text" : "json";
                         state.valueType = valueType;
@@ -106,32 +110,34 @@ export default {
                         originalValue = state.editorValue;
                         originalType = valueType;
                     }
-                    ownerSignal?.throwIfAborted();
+                    editorSignal.throwIfAborted();
                     state.ready = true;
                 } catch (error) {
-                    if (!lifetime.signal.aborted && !ownerSignal?.aborted) state.error = accountError(error, "Unable to load the secret. Check that the Account is available and editable.");
+                    if (!lifetime.signal.aborted && !editorSignal?.aborted) state.error = accountError(error, "Unable to load the secret. Check that the Account is available and editable.");
                 }
             },
 
             async removeRecord() {
                 // Confirm deletion of this exact record in the original Account and session.
-                if (!state.ready || state.busy || !original || ownerSignal.aborted) return;
+                if (!state.ready || state.busy || !original || editorSignal.aborted) return;
                 state.busy = true;
                 state.error = "";
                 try {
-                    if (!await confirmResourceRemoval(dialog, "secret", original, ownerSignal)) return;
+                    if (!await confirmResourceRemoval(dialog, "secret", original, editorSignal)) return;
+                    editorSignal.throwIfAborted();
                     await write("remove", original.name, resourceOptions(recordPreconditions(original)));
-                    if (!ownerSignal.aborted) await page.close();
+                    if (!ownerSignal.aborted) await this.cancel();
                 } catch (error) {
                     if (!lifetime.signal.aborted && error?.code === "accounts-mutation-indeterminate") this.invalidate(accountError(error));
-                    else if (!ownerSignal.aborted) state.error = accountError(error, "Unable to remove the secret.");
+                    else if (!editorSignal.aborted) state.error = accountError(error, "Unable to remove the secret.");
                 } finally {
                     if (!lifetime.signal.aborted) state.busy = false;
                 }
             },
 
             invalidate(message) {
-                // Remove the protected form and clear any transient input.
+                // Remove the protected form and cancel reads and pending confirmations.
+                retirement.abort();
                 this.clearSecret();
                 Object.assign(state, {ready:false, error:message});
             },
@@ -143,6 +149,12 @@ export default {
             },
 
             clearSecret() {
+                // Clear the bound field before the template removes it.
+                const refs = page.host ? page.refs : null;
+                for (const name of ["secretValue", "jsonValue"]) {
+                    const field = refs?.[name];
+                    if (field) field.value = "";
+                }
                 state.editorValue = "";
                 originalValue = undefined;
             },
@@ -155,7 +167,7 @@ export default {
                 state.error = "";
                 state.busy = true;
                 try {
-                    ownerSignal?.throwIfAborted();
+                    editorSignal.throwIfAborted();
                     const {valueType, editorValue} = state;
                     let value = editorValue;
                     if (valueType === "json") {
@@ -168,10 +180,10 @@ export default {
                     } else if (editorValue !== originalValue || valueType !== originalType || label !== original.label || description !== original.description) {
                         await write("set", original.name, value, resourceOptions({...recordPreconditions(original), label, description}));
                     }
-                    if (!ownerSignal.aborted) await page.close();
+                    if (!ownerSignal.aborted) await this.cancel();
                 } catch (error) {
                     if (!lifetime.signal.aborted && error?.code === "accounts-mutation-indeterminate") this.invalidate(accountError(error));
-                    else if (!ownerSignal.aborted) state.error = accountError(error, "Unable to save the secret.");
+                    else if (!editorSignal.aborted) state.error = accountError(error, "Unable to save the secret.");
                 } finally {
                     state.busy = false;
                 }

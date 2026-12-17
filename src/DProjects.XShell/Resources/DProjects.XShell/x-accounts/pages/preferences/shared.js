@@ -120,13 +120,52 @@ export async function confirmResourceRemoval(dialog, kind, record, signal) {
     return true;
 }
 
-export async function readVaultResource(collection, id, access) {
-    // Match the exact UUID within the owning collection, even when a name has been reused.
-    const records = await collection.list(access);
-    access.signal.throwIfAborted();
-    const record = records.find(item => item.id === id);
-    if (!record) throw Object.assign(new Error(), {code:"vault-resource-conflict"});
-    return record;
+export async function watchVaultResource(bus, {accountId, kind, resources, id, signal}, invalidate) {
+    // Listen before loading the original snapshot so changes in flight are also checked.
+    const changed = "accounts:resources-changed";
+    const removed = "This record was removed or replaced. Close this editor.";
+    let original, pending, changedDuringLoad = false;
+    const refresh = async ({detail}) => {
+        if (signal.aborted || detail?.accountId !== accountId || detail.kind !== kind) return;
+        if (!original) {
+            changedDuringLoad = true;
+            return;
+        }
+
+        // Supersede older checks and read metadata in the admitted Account and session.
+        pending?.abort();
+        pending = new AbortController();
+        const check = AbortSignal.any([signal, pending.signal]);
+        let records;
+        try {
+            records = await resources.list({interactive:false, signal:check});
+        } catch {
+            if (!check.aborted) invalidate("Unable to verify this record. Reopen it before making further changes.");
+            return;
+        }
+        if (check.aborted) return;
+        const current = records.find(item => item.id === id);
+        const named = records.find(item => item.name === original.name);
+        if (!current || (named && named.id !== id)) invalidate(removed);
+        else if (current.revision !== original.revision) invalidate(errors.get("vault-resource-conflict"));
+    };
+    const stop = () => bus.removeEventListener(changed, refresh);
+    signal.throwIfAborted();
+    bus.addEventListener(changed, refresh);
+    signal.addEventListener("abort", stop, {once:true});
+    try {
+        const records = await resources.list({interactive:false, signal});
+        signal.throwIfAborted();
+        original = records.find(item => item.id === id);
+        if (!original) invalidate(removed);
+        else if (changedDuringLoad) await refresh({detail:{accountId, kind}});
+        signal.throwIfAborted();
+        return original;
+    } catch (error) {
+        stop();
+        signal.removeEventListener("abort", stop);
+        throw error;
+    }
 }
 
 export function watchVaultSession(accounts, lifetime, invalidate) {

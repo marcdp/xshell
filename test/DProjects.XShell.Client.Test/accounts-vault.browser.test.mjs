@@ -643,8 +643,10 @@ test("Chrome tabs share the Accounts Vault and Profile removal retires it before
                 const framework = location.origin + "${mount}/_assets/xshell/0.9.0.dev/";
                 const {default: Client} = await import("${mount}/_assets/x-accounts/0.9.0.dev/services/accounts/client.js");
                 const {default: Profiles} = await import(framework + "services/profiles/profiles.js");
+                const {default: Bus} = await import(framework + "services/bus.js");
+                window.accountsBus = new Bus({}, {});
                 const config = {app:{basePath:"${mount}"}, xshell:{assets:{path:"/_assets/xshell/selected"}}};
-                const deps = {config, resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}, bus:{emit() {}}};
+                const deps = {config, resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}, bus:accountsBus};
                 window.profiles = new Profiles(deps);
                 await profiles.init();
                 window.openAccounts = current => new Client({...deps, services:{has:name => name === "profiles", resolve:() => ({current})}});
@@ -656,8 +658,10 @@ test("Chrome tabs share the Accounts Vault and Profile removal retires it before
             await a.evaluate(`(async () => {
                 window.profile = await profiles.create({id:"work", label:"Work"});
                 window.accounts = openAccounts(profile);
-                await accounts.create({name:"owned"});
+                const account = await accounts.create({name:"owned"});
                 await accounts.vault.initialize({password:"native Profile master password"});
+                window.writeSecret = (name, value) => accounts.manage(account.id, {edit:{collection:"secrets", method:"set", args:[name,value]}});
+                await writeSecret("token", "transient Profile fixture");
             })()`);
             assert.equal(await b.evaluate(`(async () => {
                 window.profile = await profiles.get("work");
@@ -666,8 +670,42 @@ test("Chrome tabs share the Accounts Vault and Profile removal retires it before
                 return accounts.vault.ready();
             })()`), "unlocked");
             await b.evaluate("window.session = accounts.vault.sessionSignal; window.worker = accounts.vault.generationSignal; true");
+            // Exercise the real editor controller against a Profile that the test document has not itself admitted.
+            await b.evaluate(`(async () => {
+                const {default: Secret} = await import("${mount}/_assets/x-accounts/0.9.0.dev/pages/preferences/vault-secret.js");
+                const {default: Events} = await import("${mount}/_assets/xshell/0.9.0.dev/services/events.js");
+                const owner = await accounts.getByName("owned"), bus = accountsBus;
+                const state = {...Secret.state, accountId:owner.id, secretId:(await owner.secrets.getInfo("token")).id};
+                const listeners = new Set(), add = bus.addEventListener.bind(bus), remove = bus.removeEventListener.bind(bus);
+                bus.addEventListener = (name, listener) => {
+                    if (name === "accounts:resources-changed") listeners.add(listener);
+                    add(name, listener);
+                };
+                bus.removeEventListener = (name, listener) => { listeners.delete(listener); remove(name, listener); };
+                const started = Promise.withResolvers(), delayed = Promise.withResolvers();
+                const editor = window.editor = {state, listeners, started, delayed};
+                accounts.get = async () => ({...owner, secrets:{...owner.secrets, async list(options) {
+                    const records = await owner.secrets.list(options);
+                    if (state.ready) {
+                        editor.signal = options.signal;
+                        started.resolve();
+                        await delayed.promise;
+                    }
+                    return records;
+                }}});
+                const controller = Secret.controller({state, page:{}, services:{resolve:() => accounts}, bus, events:new Events()});
+                await controller.load();
+                if (!state.ready || state.editorValue !== "transient Profile fixture") throw new Error("The Secret did not load");
+            })()`);
+            await a.evaluate('writeSecret("pulse", true)');
+            await b.evaluate("editor.started.promise");
             await a.evaluate('profiles.remove("work")');
             assert.deepEqual(await b.evaluate("[session.aborted, worker.aborted, accounts.generationSignal.aborted]"), [true, true, true]);
+            assert.deepEqual(await b.evaluate(`(async () => {
+                editor.delayed.resolve();
+                await new Promise(resolve => setTimeout(resolve, 0));
+                return [editor.signal.aborted, editor.listeners.size, editor.state.ready, editor.state.editorValue === ""];
+            })()`), [true, 0, false, true]);
             await a.evaluate('profiles.create({id:"work", label:"Replacement"})');
             assert.deepEqual(await b.evaluate(`(async () => {
                 const stale = openAccounts(profile);

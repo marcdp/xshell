@@ -1,4 +1,4 @@
-import {accountError, confirmResourceRemoval, displayDateTime, readVaultResource, recordPreconditions, vaultEditorAccess, connectionTestDisplay} from "./shared.js";
+import {accountError, confirmResourceRemoval, displayDateTime, recordPreconditions, vaultEditorAccess, watchVaultResource, connectionTestDisplay} from "./shared.js";
 
 export default {
     contract: {
@@ -23,7 +23,7 @@ export default {
 
     template: `
         <x-notice x-if="state.error" type="error" label="Connection editor" x-attr:message="state.error"></x-notice>
-        <x-notice x-if="state.busy" type="working" label="Working"></x-notice>
+        <x-notice x-if="state.busy || (!state.ready && !state.error)" type="working" x-attr:label="state.busy ? 'Working' : 'Loading connection...'"></x-notice>
         <x-form x-if="!state.ready && state.error">
             <x-button slot="footer" label="Close" command="cancel"></x-button>
         </x-form>
@@ -89,10 +89,11 @@ export default {
     controller({state, page, services, bus, events, dialog}) {
         const accounts = services.resolve("accounts");
         const accountId = state.accountId ?? null;
-        let original, connections, write, ownerSignal;
+        let original, connections, write, ownerSignal, editorSignal;
         const resourceOptions = (fields = {}) => ({...fields, interactive:false});
-        const readOptions = (fields = {}) => ({...resourceOptions(fields), signal:ownerSignal});
+        const readOptions = (fields = {}) => ({...resourceOptions(fields), signal:editorSignal});
         const lifetime = new AbortController();
+        const retirement = new AbortController();
         let providers = [];
 
         return {
@@ -100,7 +101,7 @@ export default {
                 // Bind this editor to its admitted resource scope before reading any values.
                 try {
                     events.on(bus, "accounts:changed", event => {
-                        if (event.detail.id === accountId && event.detail.action === "removed") {
+                        if (!lifetime.signal.aborted && event.detail.id === accountId && event.detail.action === "removed") {
                             this.invalidate("This Account no longer exists.");
                             lifetime.abort();
                         }
@@ -110,13 +111,16 @@ export default {
                     const access = await vaultEditorAccess(accounts, "connections", accountId, lifetime.signal, message => this.invalidate(message));
                     connections = access.resources;
                     ownerSignal = access.signal;
+                    editorSignal = AbortSignal.any([ownerSignal, retirement.signal]);
                     write = access.write;
                     state.accountDisplay = access.accountDisplay;
                     providers = await accounts.listConnectionProviders();
                     ownerSignal.throwIfAborted();
                     state.providerDomain = providers.map(({id, label, icon, description}) => ({value:id, label, icon, description}));
                     if (state.editing) {
-                        original = await readVaultResource(connections, id, readOptions());
+                        original = await watchVaultResource(bus, {accountId, kind:"connection", resources:connections, id, signal:editorSignal},
+                            message => this.invalidate(message));
+                        editorSignal.throwIfAborted();
                         const {name, label, description, createdAt, modifiedAt, lastUsedAt, revision} = original;
                         Object.assign(state, {uuid:id, name, label, description, revision,
                             createdDisplay:displayDateTime(createdAt), modifiedDisplay:displayDateTime(modifiedAt), lastUsedDisplay:displayDateTime(lastUsedAt),
@@ -128,10 +132,10 @@ export default {
                         state.name = state.initialName || "";
                         state.realm = state.initialRealm || "";
                     }
-                    ownerSignal?.throwIfAborted();
+                    editorSignal.throwIfAborted();
                     state.ready = true;
                 } catch (error) {
-                    if (!lifetime.signal.aborted && !ownerSignal?.aborted) state.error = accountError(error, "Unable to load the connection. Check that the Account is available and editable.");
+                    if (!lifetime.signal.aborted && !editorSignal?.aborted) state.error = accountError(error, "Unable to load the connection. Check that the Account is available and editable.");
                 }
             },
 
@@ -159,7 +163,7 @@ export default {
             clearTest() { state.testResult = null; },
 
             clearConfiguration() {
-                const editor = page.refs.configuration;
+                const editor = page.host ? page.refs.configuration : null;
                 if (editor) editor.value = {};
                 state.configurationProviders = [];
                 this.clearTest();
@@ -172,24 +176,24 @@ export default {
                 this.clearTest();
                 let savedTest = false;
                 try {
-                    ownerSignal?.throwIfAborted();
+                    editorSignal.throwIfAborted();
                     if (!state.realm || !state.type) throw new Error("Select a provider and enter a realm URL.");
                     const options = original && state.configMode === "keep"
                         ? {name:original.name, ...recordPreconditions(original)}
                         : {authType:state.type, realm:state.realm, authInfo:this.configuration()};
                     if (state.testUrl.trim()) options.url = state.testUrl.trim();
                     savedTest = Object.hasOwn(options, "name");
-                    const {status, duration} = await connections.test(options, {interactive:false, signal:ownerSignal});
-                    if (ownerSignal.aborted) return;
+                    const {status, duration} = await connections.test(options, {interactive:false, signal:editorSignal});
+                    if (editorSignal.aborted) return;
                     state.testResult = {type:status >= 200 && status < 300 ? "success" : "warning", message:"HTTP " + status + " · " + duration + " ms"};
                 } catch (error) {
                     // Never render network errors or configuration values from a request.
                     if (!lifetime.signal.aborted && error?.code === "connection-outcome-indeterminate" && ownerSignal.aborted) {
                         this.invalidate(accountError(error));
-                    } else if (!ownerSignal.aborted) state.testResult = {type:"error", message:accountError(error,
+                    } else if (!editorSignal.aborted) state.testResult = {type:"error", message:accountError(error,
                         "The connection test failed. Check the URL, provider configuration, and server CORS settings.")};
                 } finally {
-                    if (savedTest && !lifetime.signal.aborted && !ownerSignal?.aborted) await this.refreshUsage();
+                    if (savedTest && !lifetime.signal.aborted && !editorSignal.aborted) await this.refreshUsage();
                     state.testing = false;
                 }
             },
@@ -198,7 +202,7 @@ export default {
                 // Refresh operational metadata without replacing the editor's configuration snapshot or unsaved fields.
                 try {
                     const current = await connections.getInfo(original.name, readOptions());
-                    if (current?.id !== original.id || lifetime.signal.aborted || ownerSignal?.aborted) return;
+                    if (current?.id !== original.id || current.revision !== original.revision || editorSignal.aborted) return;
                     Object.assign(state, {lastUsedDisplay:displayDateTime(current.lastUsedAt), ...connectionTestDisplay(current)});
                 } catch { /* The test can fail while Vault or the owner becomes unavailable. */ }
             },
@@ -211,7 +215,7 @@ export default {
                 state.error = "";
                 state.busy = true;
                 try {
-                    ownerSignal?.throwIfAborted();
+                    editorSignal.throwIfAborted();
                     if (!state.type || !state.realm) throw new Error("Select a provider and enter a realm URL.");
                     const options = {};
                     if (!original || label !== original.label) options.label = label;
@@ -223,10 +227,10 @@ export default {
 
                         await write("create", name, resourceOptions({...options, realm:state.realm, authType:state.type}));
                     }
-                    if (!ownerSignal.aborted) await page.close();
+                    if (!ownerSignal.aborted) await this.cancel();
                 } catch (error) {
                     if (!lifetime.signal.aborted && error?.code === "accounts-mutation-indeterminate") this.invalidate(accountError(error));
-                    else if (!ownerSignal.aborted) state.error = accountError(error, "Unable to save the connection.");
+                    else if (!editorSignal.aborted) state.error = accountError(error, "Unable to save the connection.");
                 } finally {
                     state.busy = false;
                 }
@@ -234,23 +238,25 @@ export default {
 
             async removeRecord() {
                 // Confirm deletion of this exact record in the original Account and session.
-                if (!state.ready || state.busy || state.testing || !original || ownerSignal.aborted) return;
+                if (!state.ready || state.busy || state.testing || !original || editorSignal.aborted) return;
                 state.busy = true;
                 state.error = "";
                 try {
-                    if (!await confirmResourceRemoval(dialog, "connection", original, ownerSignal)) return;
+                    if (!await confirmResourceRemoval(dialog, "connection", original, editorSignal)) return;
+                    editorSignal.throwIfAborted();
                     await write("remove", original.name, resourceOptions(recordPreconditions(original)));
-                    if (!ownerSignal.aborted) await page.close();
+                    if (!ownerSignal.aborted) await this.cancel();
                 } catch (error) {
                     if (!lifetime.signal.aborted && error?.code === "accounts-mutation-indeterminate") this.invalidate(accountError(error));
-                    else if (!ownerSignal.aborted) state.error = accountError(error, "Unable to remove the connection.");
+                    else if (!editorSignal.aborted) state.error = accountError(error, "Unable to remove the connection.");
                 } finally {
                     if (!lifetime.signal.aborted) state.busy = false;
                 }
             },
 
             invalidate(message) {
-                // Remove the protected form and clear any transient input.
+                // Remove the protected form and cancel reads and pending confirmations.
+                retirement.abort();
                 this.clearConfiguration();
                 Object.assign(state, {ready:false, error:message});
             },

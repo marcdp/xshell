@@ -33,9 +33,12 @@ can create, edit, and remove their resources through the manual Provider. Connec
 the Provider and realm, accepts complete credential replacements, and can test a saved Connection or a draft. Saved credentials stay in
 the Vault. Secret values appear only in the Secret editor. The Key editor displays public-key information. Certificates retain their original
 filename and import metadata. The Account removal dialog offers restricted removal or explicit cascade deletion of owned resources.
+When another tab changes, removes, or replaces the selected record, the editor asks you to close it and reopen the current record to edit again.
+The Secret editor clears the decrypted value, and the Connection editor discards any credential draft.
 
 **Accounts Vault** initializes, unlocks, and locks the Vault, manages the session duration, and shows the expiration of the active session.
-Use it to enroll, edit, or remove passkeys and change the master password. Choosing **Reset vault** clears confidential resources and
+The master password remains available when the unlock dialog cannot load registered Passkeys. Use Accounts Vault to enroll, edit, or remove
+passkeys and change the master password. Choosing **Reset vault** clears confidential resources and
 authentication registrations while preserving published Account metadata. **Reset all Accounts** deletes the entire Accounts database
 for the active Profile, invalidates existing handles, and requires reopening the application before managing Accounts again. Both actions
 require separate confirmation.

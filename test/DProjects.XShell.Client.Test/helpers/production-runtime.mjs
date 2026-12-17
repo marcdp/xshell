@@ -1998,9 +1998,54 @@ async function bindAccountsFixture(page, frameworkUrl) {
     assert.equal(result.exceptionDetails, undefined, result.exceptionDetails?.exception?.description);
 }
 
+async function observeSecretEditorReads(page, accountId) {
+    // Wrap handles while the editor opens and delay delivery of a real worker metadata result.
+    await page.evaluate(`(() => {
+        const {accounts, services} = accountsFixture, get = accounts.get.bind(accounts);
+        const observation = globalThis.editorReads = {count:0};
+        const bus = services.resolve("bus");
+        const add = bus.addEventListener.bind(bus), remove = bus.removeEventListener.bind(bus);
+        const listeners = new Set();
+        observation.listeners = listeners;
+        bus.addEventListener = (name, listener) => {
+            if (name === "accounts:resources-changed") listeners.add(listener);
+            add(name, listener);
+        };
+        bus.removeEventListener = (name, listener) => {
+            listeners.delete(listener);
+            remove(name, listener);
+        };
+        observation.restore = () => {
+            delete bus.addEventListener;
+            delete bus.removeEventListener;
+        };
+        observation.finishOpening = () => delete accounts.get;
+        accounts.get = async id => {
+            if (id !== ${JSON.stringify(accountId)}) return get(id);
+            const owner = await get(id);
+            return {...owner, secrets:{...owner.secrets, async list(options) {
+                observation.count++;
+                const gate = observation.next;
+                observation.next = null;
+                const records = await owner.secrets.list(options);
+                if (gate) {
+                    gate.signal = options.signal;
+                    await gate.promise;
+                    gate.released = true;
+                }
+                return records;
+            }}};
+        };
+    })()`);
+}
+
+async function holdSecretEditorRead(page) {
+    await page.evaluate("editorReads.next = editorReads.gate = Promise.withResolvers(); true");
+}
+
 async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkUrl, verifyExpiration) {
     // Exercise rendered forms, menus and dialogs in both hosted environments.
-    const {match, field, click, set, expand, timeout, openMenu, menu, fillIdentityClaims} = identityPreferencesControls(page);
+    const {match, field, button, click, set, expand, timeout, openMenu, menu, fillIdentityClaims} = identityPreferencesControls(page);
     const list = "preferences/accounts.js", detail = "preferences/accounts-detail.js", manager = "preferences/vault.js";
     const editor = kind => "preferences/vault-" + kind + ".js";
     const password = "native Accounts Preferences password", replacement = "replacement Accounts Preferences password";
@@ -2145,7 +2190,7 @@ async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkU
     assert.deepEqual(await page.evaluate(`Promise.all([${account}.then(owner => owner.secrets.get("token")),
         ${lookup("cookbook-work")}.then(owner => owner.secrets.get("token"))])`), [{changed:true}, "other Account"]);
 
-    // A real second tab changes visible metadata and invalidates a decrypted editor's session.
+    // A real second tab changes Accounts and resource records through the manual Provider.
     const peer = await page.createPage();
     await peer.send("Page.navigate", {url:applicationUrl});
     await waitForPage(peer, home);
@@ -2154,21 +2199,115 @@ async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkU
     await peer.evaluate(`${service}.manage(${JSON.stringify(id)}, {edit:{method:"update", args:[{label:"Changed in peer"}]}})`);
     await expand("Advanced", detail);
     await timeout(field("Label", detail) + '?.value === "Changed in peer"', "Cross-tab Account metadata did not refresh");
-    const secret = await page.evaluate(resource("secrets", "token"));
-    await click("Edit secret", detail, `x-button[tooltip="Edit"][data-id="${secret.id}"]`);
-    await set("JSON value", "false", editor("secret"));
+    const secretScope = editor("secret");
+    const peerWrite = (collection, method, ...args) =>
+        peer.evaluate(`${service}.manage(${JSON.stringify(id)}, {edit:${JSON.stringify({collection, method, args})}})`);
+    const openResource = async (kind, collection, name) => {
+        const info = await page.evaluate(resource(collection, name));
+        await click("Edit " + kind, detail, `x-button[tooltip="Edit"][data-id="${info.id}"]`);
+        await timeout(button("Save", editor(kind)), "The " + kind + " editor did not open");
+        return info;
+    };
+    const retired = async (kind, message) => {
+        const scope = editor(kind);
+        await timeout(match(`x-notice[message*="${message}"]`, scope), "The " + kind + " editor did not retire");
+        for (const label of ["Save", "Test", "Remove " + kind]) assert.equal(await page.evaluate(`Boolean(${button(label, scope)})`), false);
+    };
+    const closeEditor = async kind => {
+        await click("Close", editor(kind));
+        await closed(editor(kind));
+    };
+    const delivered = async predicate => timeout(`resourceEvents.some(detail => ${predicate})`, "The resource event did not reach the editor tab");
+    const resetEvents = () => page.evaluate("resourceEvents.length = 0");
+    await page.evaluate(`globalThis.resourceEvents = [];
+        accountsFixture.services.resolve("bus").addEventListener("accounts:resources-changed", event => resourceEvents.push(event.detail));`);
+
+    await observeSecretEditorReads(page, id);
+    const secret = await openResource("secret", "secrets", "token");
+    await page.evaluate("editorReads.finishOpening()");
+    await set("JSON value", "false", secretScope);
+    await resetEvents();
+    await writeSecret(peer, other, "unrelated Account edit");
+    await peerWrite("keys", "update", "signature", {label:"Peer key label"});
+    await delivered(`detail.accountId === ${JSON.stringify(other)}`);
+    await delivered('detail.kind === "key"');
+    assert.deepEqual(await page.evaluate(`[editorReads.count, ${field("JSON value", secretScope)}.value]`), [1, "false"]);
+
+    // Delay a same-kind snapshot, then release it only after a newer revision has retired the editor.
+    await holdSecretEditorRead(page);
+    await peerWrite("secrets", "set", "pulse", true);
+    await timeout("editorReads.gate.signal", "The first metadata response was not held");
     await writeSecret(peer, id, 123);
-    await click("Save", editor("secret"));
-    await timeout(match('x-notice[message*="changed or was replaced"]', editor("secret")), "Stale Secret save was accepted");
-    if (verifyExpiration) await peer.evaluate(`${service}.vault.setSessionMinutes(1)`);
-    await peer.evaluate(`${service}.vault.lock()`);
-    await timeout(`!${field("JSON value", editor("secret"))}`, "The Secret remained visible after Vault lock");
-    await click("Close", editor("secret"));
+    await retired("secret", "changed or was replaced");
+    await page.evaluate("editorReads.gate.resolve()");
+    await timeout("editorReads.gate.released", "The obsolete metadata lookup did not finish");
+    assert.deepEqual(await page.evaluate(`[editorReads.gate.signal.aborted, editorReads.listeners.size, Boolean(${field("JSON value", secretScope)})]`),
+        [true, 0, false]);
+    assert.equal(await page.evaluate(`${account}.then(owner => owner.secrets.get("token"))`), 123);
+    assert.equal(await page.evaluate(`${service}.manage(${JSON.stringify(id)}, {edit:{collection:"secrets", method:"set",
+        args:["token", false, {expectedId:${JSON.stringify(secret.id)}, expectedRevision:${secret.revision}}]}}).catch(error => error.code)`),
+        "vault-resource-conflict");
+    await closeEditor("secret");
+    await page.evaluate("editorReads.restore()");
+
+    // Removal clears the decrypted form, and a same-name replacement cannot revive it.
+    await openResource("secret", "secrets", "token");
+    await page.evaluate(`globalThis.retiredSecretField = ${field("JSON value", secretScope)}; true`);
+    await peerWrite("secrets", "remove", "token");
+    await retired("secret", "removed or replaced");
+    await writeSecret(peer, id, 123);
+    assert.notEqual((await page.evaluate(resource("secrets", "token"))).id, secret.id);
+    await retired("secret", "removed or replaced");
+    assert.deepEqual(await page.evaluate(`[Boolean(${field("JSON value", secretScope)}), retiredSecretField.value]`), [false, ""]);
+    await closeEditor("secret");
+
+    await openResource("key", "keys", "signature");
+    await peerWrite("keys", "update", "signature", {description:"Peer changed signing metadata"});
+    await retired("key", "changed or was replaced");
+    await closeEditor("key");
+    await openResource("certificate", "certificates", "original");
+    await peerWrite("certificates", "remove", "original");
+    await retired("certificate", "removed or replaced");
+    await closeEditor("certificate");
+    const connection = await openResource("connection", "connections", "endpoint");
+    await set("Provider configuration", "replace", editor("connection"));
+    await set("Password", "unsaved draft", editor("connection"));
+    await peerWrite("connections", "update", "endpoint", {authInfo:{username:"package-test", password:"replacement"}});
+    await retired("connection", "changed or was replaced");
+    assert.equal(await page.evaluate(`Boolean(${field("Password", editor("connection"))})`), false);
+    assert.equal(await page.evaluate(`${service}.manage(${JSON.stringify(id)}, {edit:{collection:"connections", method:"update",
+        args:["endpoint", {authInfo:{username:"package-test", password:"unsaved draft"}},
+            {expectedId:${JSON.stringify(connection.id)}, expectedRevision:${connection.revision}}]}}).catch(error => error.code)`),
+        "vault-resource-conflict");
+    await closeEditor("connection");
+
+    // Closing a Page and locking a live session both cancel pending protected metadata reads.
+    for (const lock of [false, true]) {
+        await observeSecretEditorReads(page, id);
+        await openResource("secret", "secrets", "token");
+        await page.evaluate("editorReads.finishOpening()");
+        await holdSecretEditorRead(page);
+        await peerWrite("secrets", "set", "pulse", lock);
+        await timeout("editorReads.gate.signal", "No metadata lookup was pending");
+        if (lock) {
+            if (verifyExpiration) await peer.evaluate(`${service}.vault.setSessionMinutes(1)`);
+            await peer.evaluate(`${service}.vault.lock()`);
+            await timeout(`!${field("JSON value", secretScope)}`, "The Secret remained visible after Vault lock");
+            await closeEditor("secret");
+        } else {
+            await click("Cancel", secretScope);
+            await closed(secretScope);
+        }
+        await page.evaluate("editorReads.gate.resolve()");
+        await timeout("editorReads.gate.released", "The retired metadata lookup did not finish");
+        assert.deepEqual(await page.evaluate("[editorReads.gate.signal.aborted, editorReads.listeners.size]"), [true, 0]);
+        await page.evaluate("editorReads.restore()");
+    }
     await page.browserCommand("Target.closeTarget", {targetId:peer.targetId});
     await unlock(detail, password);
     if (verifyExpiration) {
         // Let the worker's real one-minute timer expire while the decrypted editor is open.
-        await click("Edit secret", detail, `x-button[tooltip="Edit"][data-id="${secret.id}"]`);
+        await openResource("secret", "secrets", "token");
         await timeout(field("JSON value", editor("secret")) + '?.value === "123"', "The Secret did not reload with its latest value");
         const remaining = await page.evaluate(`Date.parse(${service}.vault.sessionExpiresAt) - Date.now()`);
         assert.ok(remaining > 0 && remaining <= 60000);
@@ -2182,11 +2321,14 @@ async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkU
 
     for (const [kind, name, collection] of resources) {
         const record = resource(collection, name);
-        const {id:resourceId} = await page.evaluate(record);
+        const info = await page.evaluate(record);
+        if (!info) continue;
+        const {id:resourceId} = info;
         await click("Remove " + kind, detail, `x-button[tooltip="Remove"][data-id="${resourceId}"]`);
         await yes();
         await timeout(`${record}.then(info => !info)`, "The confirmed resource was not removed");
     }
+    await page.evaluate(`${service}.manage(${JSON.stringify(id)}, {edit:{collection:"secrets", method:"remove", args:["pulse"]}})`);
     await click("Cancel", detail);
     const removal = "preferences/accounts-remove.js";
     const remove = accountId => click("Remove Account", list, `x-button[tooltip="Remove"][data-id="${accountId}"]`);
@@ -2227,6 +2369,78 @@ async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkU
     await status("locked");
     await click("Unlock vault", manager);
     await timeout(field("Method", editor("unlock")) + '?.value === "passkey:test-device"', "The registered passkey was unavailable");
+    await click("Unlock", editor("unlock"));
+    await status("unlocked");
+    await closed(editor("unlock"));
+
+    // Hold a genuine registration list across unlock and relock, then open a fresh prompt.
+    await click("Lock", manager);
+    await status("locked");
+    await page.evaluate(`(() => {
+        const accounts = ${service}, vault = accounts.vault;
+        const gate = globalThis.passkeyDiscovery = Promise.withResolvers();
+        Object.defineProperty(accounts, "vault", {configurable:true, value:Object.create(vault, {passkeys:{value:{
+            ...vault.passkeys, async list() {
+                const records = await vault.passkeys.list();
+                gate.captured = true;
+                await gate.promise;
+                gate.released = true;
+                return records;
+            }
+        }}})});
+    })()`);
+    await click("Unlock vault", manager);
+    await timeout("passkeyDiscovery.captured", "The registration lookup was not held");
+    await timeout(field("Master password", editor("unlock")), "Password unlocking waited for Passkey discovery");
+    await page.evaluate(`delete ${service}.vault; ${service}.vault.unlock({password:${JSON.stringify(password)}})`);
+    await closed(editor("unlock"));
+    await click("Lock", manager);
+    await status("locked");
+    await page.evaluate("passkeyDiscovery.resolve()");
+    await timeout("passkeyDiscovery.released", "The obsolete Passkey discovery did not finish");
+    await closed(editor("unlock"));
+
+    // Damage a real persisted registration and keep the original only for test cleanup.
+    await page.evaluate(`(() => {
+        globalThis.passkeyFixture = mode => new Promise((resolve, reject) => {
+            const request = indexedDB.open(accountsFixture.database);
+            request.onerror = () => reject(request.error);
+            request.onsuccess = () => {
+                const db = request.result;
+                const tx = db.transaction("passkeys", mode === "verify" ? "readonly" : "readwrite");
+                const store = tx.objectStore("passkeys"), read = store.get("test-device");
+                let damaged = false;
+                read.onsuccess = () => {
+                    if (mode === "damage") {
+                        passkeyFixture.original = read.result;
+                        store.put({...read.result, version:0, label:"private fixture diagnostic"});
+                    } else if (mode === "restore") store.put(passkeyFixture.original);
+                    else damaged = read.result?.version === 0;
+                };
+                tx.oncomplete = () => { db.close(); resolve(damaged); };
+                tx.onabort = () => { db.close(); reject(tx.error); };
+            };
+        });
+        return passkeyFixture("damage");
+    })()`);
+    assert.match(await page.evaluate(`${service}.vault.passkeys.list().then(() => "", error => error.message)`), /damaged/i);
+    await click("Unlock vault", manager);
+    const warning = match('x-notice[type="warning"][label="Passkeys unavailable"]', editor("unlock"));
+    await timeout(warning, "The damaged registration did not produce a warning");
+    assert.equal(await page.evaluate(`${warning}.message`), "Unable to list Passkeys. You can still unlock with your master password.");
+    await set("Master password", "incorrect fixture password", editor("unlock"));
+    await click("Unlock", editor("unlock"));
+    await timeout(match('x-notice[type="error"][label="Vault authentication"]', editor("unlock")), "A password failure was hidden");
+    await set("Master password", password, editor("unlock"));
+    await click("Unlock", editor("unlock"));
+    await status("unlocked");
+    await closed(editor("unlock"));
+    assert.equal(await page.evaluate('passkeyFixture("verify")'), true);
+    await page.evaluate('passkeyFixture("restore")');
+    await click("Lock", manager);
+    await status("locked");
+    await click("Unlock vault", manager);
+    await timeout(field("Method", editor("unlock")) + '?.value === "passkey:test-device"', "Passkey-first selection was lost");
     await click("Unlock", editor("unlock"));
     await status("unlocked");
     await closed(editor("unlock"));
@@ -2288,13 +2502,39 @@ async function verifyAccountsProfileReuse(page, applicationUrl, frameworkUrl) {
     await original.set("Name", "retired-profile-account", "preferences/accounts-detail.js");
     await original.click("Save", "preferences/accounts-detail.js");
     await original.timeout(original.match('x-listview-item[label="retired-profile-account"]', inventory), "Profile Account was not published");
+    const owner = await original.tab.evaluate(`(async () => {
+        const {accounts} = accountsFixture;
+        const account = await accounts.getByName("retired-profile-account");
+        await accounts.vault.initialize({password:"Profile retirement fixture password"});
+        const edit = (name, value) => accounts.manage(account.id, {edit:{collection:"secrets", method:"set", args:[name,value]}});
+        globalThis.writeProfileSecret = edit;
+        await edit("token", "transient profile secret");
+        return {id:account.id, secretId:(await account.secrets.getInfo("token")).id};
+    })()`);
+    const detail = "preferences/accounts-detail.js", secret = "preferences/vault-secret.js";
+    await original.click("Edit Account", inventory, `x-button[icon="x-edit"][data-id="${owner.id}"]`);
+    const editSecret = original.match(`x-button[tooltip="Edit"][data-id="${owner.secretId}"]`, detail);
+    await original.timeout(editSecret, "The Profile Secret row did not load");
+    await observeSecretEditorReads(original.tab, owner.id);
+    await original.click("Edit secret", detail, `x-button[tooltip="Edit"][data-id="${owner.secretId}"]`);
+    await original.timeout(original.field("Secret", secret) + '?.value === "transient profile secret"', "The Profile Secret did not load");
+    await original.tab.evaluate("editorReads.finishOpening()");
+    await holdSecretEditorRead(original.tab);
+    await original.tab.evaluate('writeProfileSecret("pulse", true)');
+    await original.timeout("editorReads.gate.signal", "The Profile Secret metadata result was not held");
+    // The host holds Profile admission until the tab closes. Reset its Accounts generation while the editor is still mounted.
+    await original.tab.evaluate("accountsFixture.accounts.reset({confirm:true})");
+    await original.timeout("accountsFixture.accounts.generationSignal.aborted", "Reset did not retire the Profile's Accounts generation");
+    await original.tab.evaluate("editorReads.gate.resolve()");
+    await original.timeout("editorReads.gate.released", "The retired Profile metadata lookup did not finish");
+    assert.deepEqual(await original.tab.evaluate(`[editorReads.gate.signal.aborted, editorReads.listeners.size,
+        Boolean(${original.field("Secret", secret)})]`), [true, 0, false]);
     await page.browserCommand("Target.closeTarget", {targetId:original.tab.targetId});
     const lockName = await page.evaluate(`import(${JSON.stringify(new URL("utils/storage-names.js", frameworkUrl).href)})
         .then(({profileLifecycleName}) => profileLifecycleName(${JSON.stringify(new URL(applicationUrl).pathname)}, ${JSON.stringify(id)}))`);
     await waitFor(page, `navigator.locks.query().then(({held}) => held.every(lock => lock.name !== ${JSON.stringify(lockName)}))`,
         "The closed Accounts tab did not release its Profile");
     await page.evaluate(`${profiles}.remove(${JSON.stringify(id)})`);
-
     await createProfile();
     const replacement = await openProfile();
     await replacement.timeout(replacement.match('x-empty[label="No Accounts"]', inventory), "The reused Profile restored the old Accounts");
