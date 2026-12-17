@@ -18,6 +18,28 @@ An Account handle binds `secrets`, `keys`, `certificates`, and `connections` to 
 and fetch or test Connections within the Account. Resource changes go through the owning Account Provider. `listConnectionProviders()` describes
 the available Connection authentication schemes. The Cookbook **Accounts** page demonstrates manual creation and readonly metadata.
 
+## Accounts Preferences
+
+Selecting `x-accounts` adds **Accounts** and **Accounts Vault** to Preferences. The legacy **Identities** and **Vault** entries continue to use
+their own services and storage.
+
+**Accounts** lists published metadata even while Accounts Vault is locked. Use **Add Account** to create a manual Account. The name and UUID
+are fixed at creation. Labels can be edited and shared by multiple Accounts. The detail page shows the Provider, dates, description, issuer,
+subject, and ordered claims. Accounts from configured Providers remain available for read-only inspection, including Accounts whose Provider
+registration has been removed. Interactive creation and management for custom Providers require a separately defined workflow.
+
+After you unlock Accounts Vault, the detail page lists the selected Account's Connections, Secrets, Keys, and Certificates. Manual Accounts
+can create, edit, and remove their resources through the manual Provider. Connections have Account-local names. The Connection editor shows
+the Provider and realm, accepts complete credential replacements, and can test a saved Connection or a draft. Saved credentials stay in
+the Vault. Secret values appear only in the Secret editor. The Key editor displays public-key information. Certificates retain their original
+filename and import metadata. The Account removal dialog offers restricted removal or explicit cascade deletion of owned resources.
+
+**Accounts Vault** initializes, unlocks, and locks the Vault, manages the session duration, and shows the expiration of the active session.
+Use it to enroll, edit, or remove passkeys and change the master password. Choosing **Reset vault** clears confidential resources and
+authentication registrations while preserving published Account metadata. **Reset all Accounts** deletes the entire Accounts database
+for the active Profile, invalidates existing handles, and requires reopening the application before managing Accounts again. Both actions
+require separate confirmation.
+
 ## Service configuration
 
 Configure `xshell.services.accounts.options` on the application or in a module contribution. The optional `providers` object maps IDs to a

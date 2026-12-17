@@ -11,6 +11,7 @@ import {makeAccountHandle} from "./resources/handle.js";
 import {optionsSchema as providerOptionsSchema, providerInfo, resolveProviders} from "./providers/registry.js";
 import {listProviders as listConnectionProviders} from "./connections/registry.js";
 import {readResponse} from "./connections/transport.js";
+import {awaitVaultUnlockDialog} from "../../utils/vault-unlock-dialog.js";
 
 const workerUrl = new URL("./worker.js", import.meta.url);
 const vaultPage = {anyOf:[{type:"string", pattern:"^(?:page:[^:\\s]+:/\\S+|/\\S+|https?://\\S+)$(?![\\s\\S])"}, {type:"null"}]};
@@ -35,7 +36,6 @@ export default class AccountsStorageClient {
     #authentication;
     #providers;
     #services;
-    #unlock;
 
     // ctor
     constructor(dependencies, configuredOptions) {
@@ -197,15 +197,8 @@ export default class AccountsStorageClient {
         const dialog = href && this.#services?.has?.("dialog") && this.#services.resolve("dialog");
         if (interactive === false || !dialog?.open) throw accountsError("authentication-required", "Vault is locked.");
         const vaultGeneration = this.vault.generationSignal;
-        signal?.throwIfAborted();
-        this.#unlock ??= Promise.resolve().then(() => dialog.open({href, context:{vaultGeneration}})).finally(() => { this.#unlock = undefined; });
-        if (signal) {
-            const {promise, reject} = Promise.withResolvers();
-            const abort = () => reject(signal.reason);
-            signal.addEventListener("abort", abort, {once:true});
-            try { await Promise.race([this.#unlock, promise]); }
-            finally { signal.removeEventListener("abort", abort); }
-        } else await this.#unlock;
+        const promptSignal = AbortSignal.any([signal, this.generationSignal, vaultGeneration].filter(Boolean));
+        await awaitVaultUnlockDialog(dialog, href, vaultGeneration, promptSignal);
         vaultGeneration.throwIfAborted();
         this.generationSignal.throwIfAborted();
         signal?.throwIfAborted();

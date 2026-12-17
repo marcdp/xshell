@@ -1,0 +1,156 @@
+import {accountError, accountPage, displayDate, manualProvider, openUnlock} from "./shared.js";
+
+export default {
+    contract:{description:"Manage independent Account metadata and informational claims."},
+    meta:{
+        title:"Accounts",
+        description:"Manage accounts."
+    },
+    template:`
+        <x-notice x-if="state.error" type="error" label="Account management" x-attr:message="state.error"></x-notice>
+
+        <x-notice x-elseif="state.loadError" type="error" label="Unable to load Accounts" x-attr:message="state.loadError"></x-notice>
+
+        <x-notice x-if="state.loading" type="working" label="Loading Accounts"></x-notice>
+
+        <x-datafield x-if="!state.loadError && !state.loading" label="Accounts" class="no-padding">
+            <x-listview view="details" aria-label="Accounts" x-on:activate="edit">
+                <x-listview-head>
+                    <x-listview-column label="Account"></x-listview-column>
+                    <x-listview-column label="Provider"></x-listview-column>
+                    <x-listview-column label="Created" width="7em"></x-listview-column>
+                    <x-listview-column label="Last used" width="10em"></x-listview-column>
+                    <x-listview-column width="5em" style="text-align:right">
+                        <x-button class="anchor" icon="x-add" tooltip="Add Account" command="add" x-attr:disabled="state.busy"></x-button>
+                    </x-listview-column>
+                </x-listview-head>
+                <x-listview-body>
+                    <x-listview-item x-for="item in state.items" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
+                        x-attr:description="item.label != item.name ? item.label : ''" x-attr:icon="item.providerIcon">
+                        <span slot="bottom" x-if="item.summary" x-text="item.summary"></span>
+                        <span x-text="item.providerLabel"></span>
+                        <span x-text="item.createdDisplay"></span>
+                        <span x-text="item.lastUsedDisplay"></span>
+                        <div style="text-align:right">
+                            <x-button class="anchor" icon="x-edit" x-attr:tooltip="item.editable ? 'Manage Account' : 'Inspect Account'" x-attr:data-id="item.id" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
+                            <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="item.id" x-on:click="remove" x-attr:disabled="state.busy"></x-button>
+                        </div>
+                    </x-listview-item>
+                </x-listview-body>
+            </x-listview>
+            <x-empty x-if="!state.items.length" icon="x-profile" label="No Accounts" message="Add an Account to organize metadata and confidential resources.">
+
+                <x-button label="Add account" command="add" x-attr:disabled="state.busy"></x-button>
+            </x-empty>
+        </x-datafield>
+    `,
+    state:{
+        items:[],
+        loading:true,
+        loadError:"",
+        busy:false,
+        error:""
+    },
+
+    controller({state, services, bus, events, navigation, page, dialog}) {
+        const accounts = services.resolve("accounts");
+        const lifetime = new AbortController();
+        const signal = AbortSignal.any([lifetime.signal, accounts.generationSignal]);
+        let refreshVersion = 0;
+
+        return {
+            async load() {
+                // Metadata refreshes work independently of the Vault connection.
+                events.on(bus, "accounts:changed", "refresh");
+                const invalidate = () => {
+                    Object.assign(state, {items:[], loading:false, loadError:accountError(accounts.generationSignal.reason, "Accounts storage is unavailable.")});
+                };
+                if (accounts.generationSignal.aborted) return invalidate();
+                events.on(accounts.generationSignal, "abort", invalidate);
+                await this.refresh();
+            },
+
+            async refresh() {
+                // Replace the inventory with the latest snapshot, including Accounts of missing Providers.
+                const version = ++refreshVersion;
+                const current = () => !signal.aborted && version === refreshVersion;
+                try {
+                    const [items, providers] = await Promise.all([accounts.list(), accounts.listProviders()]);
+                    if (!current()) return;
+                    const available = new Map(providers.map(provider => [provider.id, provider]));
+                    state.items = items.map(item => ({
+                        ...item,
+                        editable:item.provider === manualProvider,
+                        providerLabel:item.provider === manualProvider ? "Manual (built-in)"
+                            : available.has(item.provider) ? available.get(item.provider).label + " (configured)" : item.provider + " (unavailable)",
+                        providerIcon:available.get(item.provider)?.icon ?? "x-profile",
+                        createdDisplay:displayDate(item.createdAt),
+                        lastUsedDisplay:displayDate(item.lastUsedAt),
+                        summary:[item.description, item.issuer && `Issuer: ${item.issuer}`, item.subject && `Subject: ${item.subject}`].filter(Boolean).join(" · ")
+                    }));
+                    state.loadError = "";
+                } catch (error) {
+                    if (current()) Object.assign(state, {items:[], loadError:accountError(error, "Unable to read the Account registry.")});
+                } finally {
+                    if (current()) state.loading = false;
+                }
+            },
+
+            async runWorkflow(workflow) {
+                // Keep one workflow active and reconcile uncertain results without submitting again.
+                if (state.busy || signal.aborted) return;
+                state.busy = true;
+                state.error = "";
+                try { await workflow(); }
+                catch (error) {
+                    if (!signal.aborted) {
+                        state.error = accountError(error, "The Account workflow failed.");
+                        await this.refresh();
+                    }
+                } finally {
+                    if (!lifetime.signal.aborted) state.busy = false;
+                }
+            },
+
+            add() {
+                return this.runWorkflow(async () => {
+                    // The manual Provider is the supported creation workflow in Preferences.
+                    const draft = await dialog.open({href:accountPage("accounts-detail"), context:{create:true}});
+                    signal.throwIfAborted();
+                    if (draft) {
+                        await accounts.create(draft);
+                        await this.refresh();
+                    }
+                });
+            },
+
+            edit({event}) {
+                // Navigate by the immutable Account UUID from the current row.
+                const id = event.detail?.value ?? event.currentTarget.dataset.id;
+                if (!state.items.some(item => item.id === id)) return;
+                return this.runWorkflow(() => navigation.navigate({href:accountPage("accounts-detail"), page, open:"stack", params:{"account-id":id}}));
+            },
+
+            remove({event}) {
+                // Bind both the confirmation and the mutation to the observed UUID and revision.
+                const item = state.items.find(row => row.id === event.currentTarget.dataset.id);
+                if (!item) return;
+                return this.runWorkflow(async () => {
+                    const selection = await dialog.open({href:accountPage("accounts-remove"), context:{name:item.name}});
+                    signal.throwIfAborted();
+                    if (!selection?.confirmed) return;
+                    await accounts.vault.ready();
+                    signal.throwIfAborted();
+                    if (accounts.vault.status === "locked" && !await openUnlock(accounts, dialog, signal)) return;
+                    signal.throwIfAborted();
+                    await accounts.remove(item.id, {cascade:selection.cascade === true, expectedRevision:item.revision});
+                    await this.refresh();
+                });
+            },
+
+            unload() {
+                lifetime.abort();
+            }
+        };
+    }
+};

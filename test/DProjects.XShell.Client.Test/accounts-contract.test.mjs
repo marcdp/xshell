@@ -6,6 +6,7 @@ import {composeModuleIndexes, fillModuleDefaults, fillResolverRules, normalizeCo
 import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/contracts.js";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
+import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 import contractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with {type:"json"};
 import serviceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/service.schema.json" with {type:"json"};
 import moduleSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/module.schema.json" with {type:"json"};
@@ -76,7 +77,8 @@ test("selecting x-accounts registers the Accounts singleton and preserves legacy
     assert.equal(index.label, "Accounts");
     assert.deepEqual(index.dependencies, {x:"module:x:latest"});
     const authored = index.xshell.services.accounts;
-    assert.deepEqual(authored, {contract:"accounts", implementation:"/services/accounts/client.js", lifetime:"singleton", options:{}});
+    const vault = {pageUnlock:"page:x-accounts:/pages/preferences/vault-unlock.js", pageManager:"page:x-accounts:/pages/preferences/vault.js"};
+    assert.deepEqual(authored, {contract:"accounts", implementation:"/services/accounts/client.js", lifetime:"singleton", options:{vault}});
 
     // Check the effective module against the resolved Module schema and compare both service configurations.
     const framework = selectModule("xshell", ["identities", "vault", "authenticated-fetch"]);
@@ -86,8 +88,20 @@ test("selecting x-accounts registers the Accounts singleton and preserves legacy
     const config = fillModuleDefaults(composeModuleIndexes([framework, core, selected], selected));
     assert.equal(baseline.modules["x-accounts"], undefined);
     assert.equal(baseline.xshell.services.accounts, undefined);
-    const {accounts:registration, ...legacy} = config.xshell.services;
-    assert.deepEqual(legacy, baseline.xshell.services);
+    const {accounts:registration, menus, ...legacy} = config.xshell.services;
+    const {menus:legacyMenus, ...baselineServices} = baseline.xshell.services;
+    assert.deepEqual(legacy, baselineServices);
+    const menuItems = menus.options.definitions.preferences.items;
+    const legacyItems = legacyMenus.options.definitions.preferences.items;
+    assert.deepEqual(menuItems.slice(0, legacyItems.length), legacyItems);
+    assert.ok(legacyItems.some(item => item.id === "identities") && legacyItems.some(item => item.id === "vault"));
+    assert.deepEqual(menuItems.slice(legacyItems.length).map(item => [item.id, item.href]),
+        [["accounts", "page:x-accounts:/pages/preferences/accounts.js"], ["accounts-vault", vault.pageManager]]);
+    const ids = menuItems.flatMap(item => item.id ? [item.id] : []);
+    assert.equal(new Set(ids).size, ids.length);
+    const override = {services:{accounts:{options:{vault:{pageUnlock:null}}}}};
+    const overridden = composeModuleIndexes([framework, core, selected], selected, override);
+    assert.deepEqual(overridden.xshell.services.accounts.options.vault, {pageUnlock:null, pageManager:vault.pageManager});
     assert.deepEqual(registration, {...authored, implementation:selected.assetsPath + authored.implementation});
     const validator = new JsonValidator();
     assert.equal(validator.validate(registration, configSchema.$defs.xshellService).valid, true);
@@ -97,6 +111,11 @@ test("selecting x-accounts registers the Accounts singleton and preserves legacy
     // Load the authored files through the inventory-backed resolver declarations and the real Contracts validator.
     config.app = {baseUrl:"https://example.test/", basePath:"/", environment:"Development"};
     fillResolverRules(config);
+    const resolver = new Resolver({config}, config.xshell.resolver);
+    for (const [href, file] of [[vault.pageUnlock, "vault-unlock.js"], [vault.pageManager, "vault.js"],
+        [menuItems.at(-2).href, "accounts.js"]]) {
+        assert.equal(resolver.resolve(href)?.path, selected.assetsPath + "/pages/preferences/" + file);
+    }
     const loader = {async load(resource) {
         if (resource === "schema:service") return {...serviceSchema, $defs:{[contractSchema.$id]:contractSchema}};
         const id = resource.slice("contract:".length);

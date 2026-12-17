@@ -18,7 +18,24 @@
                 "contract": "accounts",
                 "implementation": "/services/accounts/client.js",
                 "lifetime": "singleton",
-                "options": {}
+                "options": {
+                    "vault": {
+                        "pageUnlock": "page:x-accounts:/pages/preferences/vault-unlock.js",
+                        "pageManager": "page:x-accounts:/pages/preferences/vault.js"
+                    }
+                }
+            },
+            "menus": {
+                "options": {
+                    "definitions": {
+                        "preferences": {
+                            "items": [
+                                {"id": "accounts", "label": "Accounts", "href": "page:x-accounts:/pages/preferences/accounts.js", "order": 40},
+                                {"id": "accounts-vault", "label": "Accounts Vault", "href": "page:x-accounts:/pages/preferences/vault.js", "order": 41}
+                            ]
+                        }
+                    }
+                }
             }
         }
     }
