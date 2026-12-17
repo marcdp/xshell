@@ -59,6 +59,7 @@ async function serveAccountsAssets(request, response) {
             if (path.startsWith("/accounts-test-drain/")) source = holdTransaction + source;
             if (path.startsWith("/accounts-test-rpc/")) source = loseAcknowledgement + source;
             if (path.startsWith("/accounts-test-lifetime/")) source = omitPortCloseNotification + source;
+            if (path.startsWith("/accounts-test-handshake/")) source = source.replace("RECONNECT_GRACE = 5000", "RECONNECT_GRACE = 750");
         }
         if (/^\/accounts-test-(rpc|handshake|lifetime)\//u.test(path) && match[2] === "services/accounts/protocol.js") {
             source = source.replace("TIMEOUT = 10000", path.startsWith("/accounts-test-handshake/") ? "TIMEOUT = 2500" : "TIMEOUT = 1200");
@@ -320,6 +321,10 @@ test("the Accounts writer stays admitted until its last port and in-flight trans
             check(duringDrain.some(lock => lock.name === writerLock && lock.mode === "exclusive"), "writer released during transaction");
             check(duringDrain.some(lock => lock.name === name && lock.mode === "shared"), "storage admission released during transaction");
 
+            // Let the reconnect grace expire while the transaction still holds the retiring lease.
+            await new Promise(resolve => setTimeout(resolve, 5250));
+            check((await navigator.locks.query()).held.some(lock => lock.name === writerLock), "grace expiry released an active transaction");
+
             // A hello submitted during drain waits for a new admission to the same worker.
             const hello = Promise.withResolvers();
             const post = MessagePort.prototype.postMessage;
@@ -337,7 +342,7 @@ test("the Accounts writer stays admitted until its last port and in-flight trans
             reconnecting.dispose();
 
             // A different script generation can write after the old one releases ownership.
-            await navigator.locks.request(writerLock, {signal:AbortSignal.timeout(3000)}, () => {});
+            await navigator.locks.request(writerLock, {signal:AbortSignal.timeout(8000)}, () => {});
             const next = await replacement.create({name:"replacement"});
             const list = await replacement.list();
             check((await next.getInfo()).name === "replacement" && list.map(account => account.name).join(",") === "first,last,replacement,resumed",
@@ -548,7 +553,7 @@ test("Accounts retires a vanished document without timing out a healthy idle pee
                 "idle peer lost its original admission");
             await healthy.create({name:"still-healthy"});
             healthy.dispose();
-            await navigator.locks.request(writerName, {signal:AbortSignal.timeout(3000)}, () => {});
+            await navigator.locks.request(writerName, {signal:AbortSignal.timeout(8000)}, () => {});
             await replacement.create({name:"replacement"});
             check((await replacement.list()).length === 4, "replacement worker could not use committed storage");
         } finally {

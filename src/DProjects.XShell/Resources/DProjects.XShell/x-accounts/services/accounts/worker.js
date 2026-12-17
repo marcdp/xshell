@@ -14,6 +14,8 @@ import Connections from "./connections/connections.js";
 import {awaitUpload, connectionOperation} from "./connections/operation.js";
 import {transferResponse} from "./connections/transport.js";
 
+const RECONNECT_GRACE = 5000;
+
 const operations = {
     create:[2, 2],
     manage:[3, 3],
@@ -34,7 +36,7 @@ class AccountsWorker {
         peer.timer = setTimeout(() => this.#close(peer,
             accountsError("accounts-worker-timeout", "The Accounts port did not complete admission in time.")), TIMEOUT);
         port.onmessage = ({data}) => void this.#receive(peer, data);
-        port.onmessageerror = () => this.#disconnect(peer);
+        port.onmessageerror = () => this.#disconnect(peer, false);
         port.addEventListener("close", () => this.#disconnect(peer), {once:true, signal:peer.lifetime.signal});
         port.start();
     }
@@ -57,18 +59,25 @@ class AccountsWorker {
                 await this.#watchPeer(peer, accountsPeerLock(globalThis.name, peerId));
                 peer.lifetime.signal.throwIfAborted();
                 const context = await this.#admit(peer, frameworkUrl, profileId, incarnation, providers);
-                peer.lifetime.signal.throwIfAborted();
-                context.generation.signal.throwIfAborted();
                 if (context.scope.frameworkUrl !== frameworkUrl || context.scope.profileId !== profileId ||
                     context.scope.incarnation !== incarnation || context.providerConfiguration !== JSON.stringify(providers)) {
                     throw accountsError("accounts-context-invalid", "The Accounts worker belongs to a different Profile or framework generation.");
                 }
-                // Only a fully admitted port keeps the active writer alive.
+                // Recheck the Profile before reusing a lease, then commit admission without yielding to retirement.
+                await context.generation.run(() => undefined, peer.lifetime.signal);
+                peer.lifetime.signal.throwIfAborted();
+                const admission = peer.admission;
+                // Honor the deadline even if the worker has not run the timer callback yet.
+                if (admission.idleUntil && performance.now() >= admission.idleUntil) admission.stop.abort();
+                context.generation.signal.throwIfAborted();
+                peer.port.postMessage({type:"ready", version:VERSION, vault:context.vault.snapshot});
+                clearTimeout(admission.idleTimer);
+                admission.idleTimer = undefined;
+                admission.idleUntil = undefined;
                 clearTimeout(peer.timer);
-                peer.admission.waiting.delete(peer);
+                admission.waiting.delete(peer);
                 peer.context = context;
                 this.#peers.add(peer);
-                this.#send(peer, {type:"ready", version:VERSION, vault:context.vault.snapshot});
                 return;
             }
 
@@ -136,7 +145,7 @@ class AccountsWorker {
                 }
                 this.#send(peer, {type:"result", id:message.id, error:diagnostic});
             } else {
-                this.#close(peer, error);
+                this.#close(peer, error, false);
             }
         } finally {
             if (cancellation && !streaming) {
@@ -167,6 +176,7 @@ class AccountsWorker {
             const ready = Promise.withResolvers();
             const admission = {stop:new AbortController(), ready:ready.promise, waiting:new Set()};
             this.#admission = admission;
+            admission.stop.signal.addEventListener("abort", () => clearTimeout(admission.idleTimer), {once:true});
             // Retire admission independently of the worker realm so a queued connection can still handshake.
             admission.done = this.#own(frameworkUrl, profileId, incarnation, providers, admission.stop, ready.resolve)
                 .catch(ready.reject).finally(() => { this.#admission = undefined; });
@@ -213,9 +223,10 @@ class AccountsWorker {
                 if (change.action === "removed") connections.retireAccount(change.id);
                 try { notifications.postMessage(change); } catch { /* Notification failure cannot undo a write. */ }
             }, generation, detail => notify(RESOURCES_EVENT, detail), protectedStorage.track);
-            // Writer maintenance can drain the worker without interrupting readonly Account metadata.
+            // Writer maintenance and worker failures bypass the reconnect window.
             const unwatch = scope.maintenance.watchStorageMaintenance(writer, () => stop.abort());
             stop.signal.addEventListener("abort", generation.retireWorker, {once:true});
+            globalThis.addEventListener("error", generation.retireWorker, {signal:stop.signal});
             generation.signal.addEventListener("abort", () => {
                 stop.abort(generation.signal.reason);
                 // Generation shutdown drains storage while revocation cancels externally waiting operations.
@@ -250,14 +261,16 @@ class AccountsWorker {
         try { peer.port.postMessage(message, transfer); } catch { this.#disconnect(peer); }
     }
 
-    #close(peer, error) {
+    #close(peer, error, allowReconnect) {
         // Handshake failures and lifetime loss use the same port cleanup.
-        this.#send(peer, {type:"closed", error:wireError(error)});
-        this.#disconnect(peer);
+        if (peer.lifetime.signal.aborted) return;
+        try { peer.port.postMessage({type:"closed", error:wireError(error)}); }
+        catch { /* The other end may have closed. */ }
+        this.#disconnect(peer, allowReconnect);
     }
 
-    #disconnect(peer) {
-        // A pending hello may sustain startup. It cannot keep the writer alive after the last admitted peer leaves.
+    #disconnect(peer, allowReconnect = true) {
+        // Release the departing port and cancel its operations immediately.
         if (peer.lifetime.signal.aborted) return;
         const admitted = this.#peers.delete(peer);
         const waiting = peer.admission?.waiting.delete(peer);
@@ -266,8 +279,13 @@ class AccountsWorker {
         peer.port.onmessage = peer.port.onmessageerror = null;
         peer.port.close();
         const admission = this.#admission;
-        if (admission && peer.admission === admission && !this.#peers.size &&
-            (admitted || (waiting && !admission.waiting.size))) admission.stop.abort();
+        if (!admission || peer.admission !== admission || admission.stop.signal.aborted || this.#peers.size) return;
+
+        // Only a valid reconnect can cancel the deadline. Pending hellos can sustain startup only.
+        if (admitted && allowReconnect) {
+            admission.idleUntil = performance.now() + RECONNECT_GRACE;
+            admission.idleTimer = setTimeout(() => admission.stop.abort(), RECONNECT_GRACE);
+        } else if (admitted || (waiting && !admission.idleUntil && !admission.waiting.size)) admission.stop.abort();
     }
 }
 

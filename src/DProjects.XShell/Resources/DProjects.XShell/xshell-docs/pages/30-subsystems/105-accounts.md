@@ -109,6 +109,12 @@ Use `accounts.vault.ready()` to learn the Vault status. Call `initialize({passwo
 collection also supports listing, editing the registration metadata, and removal. `lock()` revokes the Vault session and cancels protected work.
 Storage, Vault worker, and authenticated session signals describe separate lifetimes.
 
+When the last admitted connection closes, the Accounts worker starts a five-second reconnect window. A reload within that window can resume the
+unlocked session if the browser retains the same SharedWorker and the Profile and storage generation are still current. The session keeps its
+original expiration, and the key stays in worker memory. When the window expires, the worker revokes the session and lets native transactions
+settle before releasing the writer lease. A retired or terminated worker requires authentication again.
+Explicit locking, Profile invalidation, storage maintenance, and uncaught worker errors still revoke access immediately.
+
 `accounts.vault.reset({confirm:true})` clears the Vault and resources, preserving published Account metadata.
 
 Subscribe through the XShell Bus. `accounts:changed` reports committed Account changes. `accounts:resources-changed` includes `accountId` for

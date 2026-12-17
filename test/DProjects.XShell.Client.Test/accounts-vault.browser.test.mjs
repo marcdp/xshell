@@ -37,7 +37,7 @@ function holdVaultWrite(method, condition, store = "metadata") {
 async function serveVaultAssets(request, response) {
     // Serve native modules through independently versioned framework and Accounts assets.
     const path = new URL(request.url, "http://localhost").pathname;
-    if (path === "/accounts-vault-sessions/frame" || path === "/accounts-vault-profile/page" ||
+    if (path === "/accounts-vault-sessions/frame" || path === "/accounts-vault-profile/page" || path === "/accounts-vault-reload/page" ||
         path === "/accounts-vault-connections/page" || path === "/accounts-vault-providers/page") {
         response.writeHead(200, {"Content-Type":"text/html"}).end("<!doctype html>");
         return true;
@@ -125,7 +125,7 @@ async function serveVaultAssets(request, response) {
         `);
         return true;
     }
-    const match = /^\/accounts-vault(?:-[a-z]+)?\/_assets\/(xshell|x-accounts)\/0\.9\.0\.dev\/([\w./-]+\.js)$/u.exec(path);
+    const match = /^\/accounts-vault(?:-[a-z]+)?\/_assets\/(xshell|x-accounts)\/(?:0\.9|1\.0)\.0\.dev\/([\w./-]+\.js)$/u.exec(path);
     if (!match) return false;
     try {
         let source = await readFile(new URL(match[1] + "/" + match[2], resources), "utf8");
@@ -199,7 +199,7 @@ async function serveVaultAssets(request, response) {
                 source = source.replace("PASSWORD_REQUEST_TIMEOUT = 120_000", "PASSWORD_REQUEST_TIMEOUT = 2300");
             }
             if (match[2] === "services/accounts/worker.js") {
-                source = source.replace("this.#send(peer, {type:\"result\", id, value});",
+                source = source.replace("RECONNECT_GRACE = 5000", "RECONNECT_GRACE = 750").replace("this.#send(peer, {type:\"result\", id, value});",
                     'if (value?.name !== "lost-normal-reply") this.#send(peer, {type:"result", id, value});');
             }
         }
@@ -253,13 +253,146 @@ test("Accounts Vault initializes and authenticates in the Accounts database with
             check(JSON.stringify(await client.getInfo(account.id)) === JSON.stringify(originalAccount), "Vault changed Account metadata");
             db.close();
             client.dispose();
-            await navigator.locks.request(writer, {signal:AbortSignal.timeout(3000)}, () => {});
+            await navigator.locks.request(writer, {signal:AbortSignal.timeout(8000)}, () => {});
             const reopened = new Client(dependencies);
             try {
                 check(await reopened.vault.ready() === "locked" && await reopened.has(account.id), "reopening preserved an unlocked session or lost the Account");
             } finally { reopened.dispose(); }
             check((await indexedDB.databases()).map(x => x.name).join(",") === name, "Vault opened foreign storage");
         } finally { client.dispose(); }
+    }, [""], {realTime:true, handleRequest:serveVaultAssets});
+});
+
+test("Reload and overlapping tab reconnects preserve one Accounts writer and the original Vault expiration", {...chromiumOnly, timeout:35000}, async () => {
+    const server = createServer(async (request, response) => {
+        if (!await serveVaultAssets(request, response)) response.writeHead(404).end();
+    });
+    const temp = await mkdtemp(join(tmpdir(), "xshell-accounts-reload-"));
+    try {
+        await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+        const mount = "/accounts-vault-reload", url = "http://127.0.0.1:" + server.address().port + mount + "/page";
+        const open = `(async () => {
+            const mount = "${mount}", framework = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
+            const assets = mount + "/_assets/x-accounts/";
+            const {default: Client} = await import(assets + "0.9.0.dev/services/accounts/client.js");
+            const {indexedDBName} = await import(framework + "utils/storage-names.js");
+            window.writer = "xshell:accounts-writer:" + indexedDBName("accounts", mount);
+            window.deps = {config:{xshell:{assets:{path:"/_assets/xshell/selected"}}},
+                resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}};
+            window.accounts = new Client(deps);
+            return [await accounts.vault.ready(), accounts.vault.sessionExpiresAt];
+        })()`;
+        const waitForPage = async page => {
+            const deadline = AbortSignal.timeout(3500);
+            while (!await page.evaluate(`location.href === "${url}" && document.readyState === "complete" && !window.accounts`).catch(() => false)) {
+                deadline.throwIfAborted();
+                await new Promise(resolve => setTimeout(resolve, 20));
+            }
+        };
+        await withChromiumPage(join(temp, "profile"), async a => {
+            const b = await a.createPage();
+            await Promise.all([a.send("Page.navigate", {url}), b.send("Page.navigate", {url})]);
+            await Promise.all([waitForPage(a), waitForPage(b)]);
+            assert.deepEqual(await a.evaluate(open), ["uninitialized", null]);
+            const expiration = await a.evaluate(`(async () => {
+                await accounts.vault.initialize({password:"native Accounts reload password"});
+                const account = await accounts.create({name:"reload"});
+                await accounts.manage(account.id, {edit:{collection:"secrets", method:"set", args:["token", "reload fixture"]}});
+                return accounts.vault.sessionExpiresAt;
+            })()`);
+            assert.ok(expiration);
+
+            // Reload the only Accounts peer, then admit both pages to the existing session.
+            await a.send("Page.reload");
+            await waitForPage(a);
+            assert.deepEqual(await Promise.all([a.evaluate(open), b.evaluate(open)]), [["unlocked", expiration], ["unlocked", expiration]]);
+            assert.equal(await a.evaluate('accounts.getByName("reload").then(account => account.secrets.get("token"))'), "reload fixture");
+
+            // A canceled timeout cannot retire the shared writer while both tabs are editing.
+            await new Promise(resolve => setTimeout(resolve, 5250));
+            const write = 'accounts.create({name:"overlap"}).then(() => "created", error => error.code)';
+            assert.deepEqual((await Promise.all([a.evaluate(write), b.evaluate(write)])).sort(), ["account-name-conflict", "created"]);
+            assert.equal(await b.evaluate(`(async () => {
+                const {default: Replacement} = await import("${mount}/_assets/x-accounts/1.0.0.dev/services/accounts/client.js");
+                const competing = new Replacement(deps);
+                try { return await competing.create({name:"competing"}).then(() => "created", error => error.code); }
+                finally { competing.dispose(); }
+            })()`), "accounts-worker-busy");
+            assert.equal(await a.evaluate('navigator.locks.query().then(({held}) => held.filter(lock => lock.name === writer && lock.mode === "exclusive").length)'), 1);
+            assert.equal(await b.evaluate("accounts.vault.ready()"), "unlocked");
+
+            await b.evaluate("window.session = accounts.vault.sessionSignal; true");
+            await a.evaluate("accounts.vault.lock()");
+            assert.deepEqual(await b.evaluate("accounts.vault.ready().then(status => [status, session.aborted])"), ["locked", true]);
+
+            // An unhandled worker error revokes a new session without starting reconnect grace.
+            await a.evaluate(`(async () => {
+                await accounts.vault.unlock({password:"native Accounts reload password"});
+                const generation = accounts.vault.generationSignal;
+                window.workerEnded = new Promise(resolve => generation.addEventListener("abort", () => resolve(true), {once:true}));
+            })()`);
+            const {targetInfos} = await a.browserCommand("Target.getTargets");
+            const target = targetInfos.find(({type, url}) => type === "shared_worker" && url.includes("/0.9.0.dev/services/accounts/worker.js"));
+            assert.ok(target, "Accounts SharedWorker is missing");
+            const worker = await a.attach(target.targetId);
+            await worker.evaluate('setTimeout(() => { throw new Error("Injected Accounts worker error"); }, 0); true');
+            await a.evaluate("navigator.locks.request(writer, {signal:AbortSignal.timeout(3000)}, () => {})");
+            await a.evaluate("workerEnded");
+            assert.equal(await a.evaluate("accounts.vault.ready()"), "locked");
+        });
+    } finally {
+        server.close();
+        await rm(temp, {recursive:true, force:true, maxRetries:3});
+    }
+});
+
+test("A pending or invalid hello cannot extend grace or revive a retired Accounts Vault", {...chromiumOnly, timeout:35000}, async () => {
+    await runInChromium(async () => {
+        const mount = "/accounts-vault-reload", frameworkUrl = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
+        const module = mount + "/_assets/x-accounts/0.9.0.dev/services/accounts/";
+        const {default: Client} = await import(module + "client.js");
+        const {default: WorkerClient} = await import(module + "worker-client.js");
+        const {accountsPeerLock, accountsWorkerName, VERSION, writerLockName} = await import(module + "protocol.js");
+        const {indexedDBName} = await import(frameworkUrl + "utils/storage-names.js");
+        const name = indexedDBName("accounts", mount), writer = writerLockName(name);
+        const url = new URL(module + "worker.js", location.href), workerName = accountsWorkerName(name, url);
+        const scope = {name, frameworkUrl, profileId:"default"};
+        const owner = new Client({config:{xshell:{assets:{path:"/_assets/xshell/selected"}}},
+            resolver:{resolve:() => ({url:frameworkUrl + "utils/storage-names.js"})}});
+        const invalid = new WorkerClient({...scope, frameworkUrl:frameworkUrl.replace("0.9.0", "1.0.0")}, url, () => {});
+        const check = (condition, message) => { if (!condition) throw new Error(message); };
+        const release = Promise.withResolvers();
+        let pending;
+        try {
+            await owner.vault.initialize({password:"native Accounts timeout password"});
+            pending = new SharedWorker(url, {type:"module", name:workerName, extendedLifetime:true}).port;
+            const started = performance.now();
+            owner.dispose();
+            const error = await invalid.request("vault.ready", []).catch(error => error);
+            check(error.code === "accounts-context-invalid", "wrong framework generation was admitted");
+            check((await navigator.locks.query()).held.some(lock => lock.name === writer), "failed hello cut the grace period short");
+
+            const retired = await navigator.locks.request(writer, {signal:AbortSignal.timeout(8000)}, () => performance.now());
+            check(retired - started >= 4900, "writer retired before the five-second grace elapsed");
+
+            // Send a valid hello on the same pending port after the old writer has released its lease.
+            const peerId = crypto.randomUUID();
+            const ready = Promise.withResolvers(), result = Promise.withResolvers();
+            pending.onmessage = ({data}) => (data.type === "result" ? result : ready).resolve(data);
+            void navigator.locks.request(accountsPeerLock(workerName, peerId), () => {
+                pending.postMessage({type:"hello", version:VERSION, frameworkUrl, profileId:scope.profileId, peerId});
+                return release.promise;
+            });
+            const admitted = await ready.promise;
+            check(admitted.type === "ready" && admitted.vault.status !== "unlocked", "late hello restored the retired session");
+            pending.postMessage({type:"request", id:1, method:"vault.ready", args:[]});
+            check((await result.promise).value === "locked", "late peer did not require authentication");
+        } finally {
+            release.resolve();
+            pending?.close();
+            invalid.dispose();
+            owner.dispose();
+        }
     }, [""], {realTime:true, handleRequest:serveVaultAssets});
 });
 
@@ -350,7 +483,7 @@ test("a lost Accounts password change reply reconciles through a fresh worker se
             if (!generation.aborted || !session.aborted || storage.aborted || !await client.getByName("work")) {
                 throw new Error("Transport loss invalidated the wrong context.");
             }
-            await navigator.locks.request("xshell:accounts-writer:" + scope.name, {signal:AbortSignal.timeout(3000)}, () => {});
+            await navigator.locks.request("xshell:accounts-writer:" + scope.name, {signal:AbortSignal.timeout(8000)}, () => {});
             if (await client.vault.ready() !== "locked") throw new Error("Lost acknowledgement retained an unlocked worker");
             await client.vault.unlock({password:newPassword});
             await successor.request("vault.ready", []);
@@ -575,7 +708,7 @@ test("Vault reset can recover damaged metadata through exclusive maintenance wit
             const account = await a.create({name:"preserved"});
             await a.vault.initialize({password:"valid credentials for damaged storage"});
             a.dispose();
-            await navigator.locks.request(writerLock, {signal:AbortSignal.timeout(3000)}, () => {});
+            await navigator.locks.request(writerLock, {signal:AbortSignal.timeout(8000)}, () => {});
             db = await request(indexedDB.open(name));
             const tx = db.transaction("metadata", "readwrite");
             const complete = new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error); });
@@ -705,9 +838,23 @@ test("Chrome tabs share the Accounts Vault and Profile removal retires it before
                 const stale = openAccounts(profile);
                 const code = await stale.vault.ready().catch(error => error.code);
                 stale.dispose();
-                const current = openAccounts(await profiles.get("work"));
+                const current = window.replacement = openAccounts(await profiles.get("work"));
                 return [code, await current.vault.ready(), (await current.list()).length];
             })()`), ["accounts-context-invalid", "uninitialized", 0]);
+
+            // Profile deletion also bypasses grace when the unlocked worker has no admitted peers.
+            await b.evaluate(`(async () => {
+                await replacement.vault.initialize({password:"native replacement Profile password"});
+                replacement.dispose();
+            })()`);
+            await Promise.all([
+                a.evaluate('profiles.remove("work")'),
+                b.evaluate(`(async () => {
+                    const {indexedDBName} = await import("${mount}/_assets/xshell/0.9.0.dev/utils/storage-names.js");
+                    const writer = "xshell:accounts-writer:" + indexedDBName("accounts", "${mount}", "work");
+                    await navigator.locks.request(writer, {signal:AbortSignal.timeout(3000)}, () => {});
+                })()`)
+            ]);
         });
     } finally {
         server.close();

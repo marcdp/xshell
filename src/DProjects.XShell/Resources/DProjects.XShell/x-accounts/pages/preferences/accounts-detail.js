@@ -22,8 +22,8 @@ export default {
         <x-form x-if="state.ready" command="save">
             <x-notice x-if="state.readOnly" type="info" label="Read-only Account" x-attr:message="state.providerNotice"></x-notice>
 
-            <x-datafields>
-                <x-datafield label="Name" type="slug" x-model="state.name" required x-attr:disabled="!!state.persistedId || state.busy"></x-datafield>
+            <x-datafields columns="2">
+                <x-datafield label="Name" type="slug" x-model="state.name" required x-attr:disabled="!!state.persistedId || state.busy" columns="2"></x-datafield>
                 <x-datafield label="Issuer" type="text" x-model="state.issuer" x-attr:readonly="state.readOnly" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield label="Subject" type="text" x-model="state.subject" x-attr:readonly="state.readOnly" x-attr:disabled="state.busy"></x-datafield>
             </x-datafields>
