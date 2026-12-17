@@ -2525,6 +2525,7 @@ async function verifyAccountsProfileReuse(page, applicationUrl, frameworkUrl) {
     // The host holds Profile admission until the tab closes. Reset its Accounts generation while the editor is still mounted.
     await original.tab.evaluate("accountsFixture.accounts.reset({confirm:true})");
     await original.timeout("accountsFixture.accounts.generationSignal.aborted", "Reset did not retire the Profile's Accounts generation");
+    await original.timeout("!" + original.field("Secret", secret), "The retired Profile Secret field did not disappear");
     await original.tab.evaluate("editorReads.gate.resolve()");
     await original.timeout("editorReads.gate.released", "The retired Profile metadata lookup did not finish");
     assert.deepEqual(await original.tab.evaluate(`[editorReads.gate.signal.aborted, editorReads.listeners.size,

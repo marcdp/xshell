@@ -65,8 +65,7 @@ export default {
         sessionDescription: ""
     },
 
-    controller({state, page, services, bus, events}) {
-        const accounts = services.resolve("accounts");
+    controller({state, page, accounts, bus, events}) {
         const vault = accounts.vault;
         const lifetime = new AbortController();
         const generation = page.context?.vaultGeneration ?? vault.generationSignal;

@@ -65,8 +65,7 @@ export default {
         valueTypes: [{value:"text", label:"Text"}, {value:"json", label:"JSON"}]
     },
 
-    controller({state, page, services, bus, events, dialog}) {
-        const accounts = services.resolve("accounts");
+    controller({state, page, accounts, bus, events, dialog}) {
         const accountId = state.accountId ?? null;
         let original, secrets, write, ownerSignal, editorSignal;
         const resourceOptions = (fields = {}) => ({...fields, interactive:false});

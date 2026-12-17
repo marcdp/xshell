@@ -58,8 +58,7 @@ export default {
         revision: null
     },
 
-    controller({state, page, services}) {
-        const accounts = services.resolve("accounts");
+    controller({state, page, accounts}) {
         const vault = accounts.vault;
         const lifetime = new AbortController();
         let session;

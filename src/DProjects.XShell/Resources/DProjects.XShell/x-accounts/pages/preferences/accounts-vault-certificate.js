@@ -71,8 +71,7 @@ export default {
         formats:[{value:"pem", label:"PEM"}, {value:"der", label:"DER"}]
     },
 
-    controller({state, page, services, bus, events, dialog}) {
-        const accounts = services.resolve("accounts");
+    controller({state, page, accounts, bus, events, dialog}) {
         const accountId = state.accountId ?? null;
         let original, certificates, write, ownerSignal, editorSignal;
         const resourceOptions = (fields = {}) => ({...fields, interactive:false});

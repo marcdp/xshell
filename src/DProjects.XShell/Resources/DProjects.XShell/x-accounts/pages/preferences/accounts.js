@@ -52,8 +52,7 @@ export default {
         error:""
     },
 
-    controller({state, services, bus, events, navigation, page, dialog}) {
-        const accounts = services.resolve("accounts");
+    controller({state, accounts, bus, events, navigation, page, dialog}) {
         const lifetime = new AbortController();
         const signal = AbortSignal.any([lifetime.signal, accounts.generationSignal]);
         let refreshVersion = 0;
@@ -96,13 +95,18 @@ export default {
                 }
             },
 
-            async runWorkflow(workflow) {
-                // Keep one workflow active and reconcile uncertain results without submitting again.
+            async add() {
+                // The manual Provider is the supported creation workflow in Preferences.
                 if (state.busy || signal.aborted) return;
                 state.busy = true;
                 state.error = "";
-                try { await workflow(); }
-                catch (error) {
+                try {
+                    const draft = await dialog.open({href:accountPage("accounts-detail"), context:{create:true}});
+                    signal.throwIfAborted();
+                    if (!draft) return;
+                    await accounts.create(draft);
+                    await this.refresh();
+                } catch (error) {
                     if (!signal.aborted) {
                         state.error = accountError(error, "The Account workflow failed.");
                         await this.refresh();
@@ -112,30 +116,22 @@ export default {
                 }
             },
 
-            add() {
-                return this.runWorkflow(async () => {
-                    // The manual Provider is the supported creation workflow in Preferences.
-                    const draft = await dialog.open({href:accountPage("accounts-detail"), context:{create:true}});
-                    signal.throwIfAborted();
-                    if (draft) {
-                        await accounts.create(draft);
-                        await this.refresh();
-                    }
-                });
-            },
-
             edit({event}) {
                 // Navigate by the immutable Account UUID from the current row.
+                if (state.busy || signal.aborted) return;
                 const id = event.detail?.value ?? event.currentTarget.dataset.id;
                 if (!state.items.some(item => item.id === id)) return;
-                return this.runWorkflow(() => navigation.navigate({href:accountPage("accounts-detail"), page, open:"stack", params:{"account-id":id}}));
+                return navigation.navigate({href:accountPage("accounts-detail"), page, open:"stack", params:{"account-id":id}});
             },
 
-            remove({event}) {
+            async remove({event}) {
                 // Bind both the confirmation and the mutation to the observed UUID and revision.
+                if (state.busy || signal.aborted) return;
                 const item = state.items.find(row => row.id === event.currentTarget.dataset.id);
                 if (!item) return;
-                return this.runWorkflow(async () => {
+                state.busy = true;
+                state.error = "";
+                try {
                     const selection = await dialog.open({href:accountPage("accounts-remove"), context:{name:item.name}});
                     signal.throwIfAborted();
                     if (!selection?.confirmed) return;
@@ -145,7 +141,15 @@ export default {
                     signal.throwIfAborted();
                     await accounts.remove(item.id, {cascade:selection.cascade === true, expectedRevision:item.revision});
                     await this.refresh();
-                });
+                } catch (error) {
+                    // Reconcile against current metadata if the outcome is uncertain.
+                    if (!signal.aborted) {
+                        state.error = accountError(error, "The Account workflow failed.");
+                        await this.refresh();
+                    }
+                } finally {
+                    if (!lifetime.signal.aborted) state.busy = false;
+                }
             },
 
             unload() {

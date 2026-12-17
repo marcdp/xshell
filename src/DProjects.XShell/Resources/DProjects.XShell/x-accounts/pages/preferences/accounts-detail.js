@@ -219,8 +219,7 @@ export default {
         connections:[], secrets:[], keys:[], certificates:[], inventoryErrors:{}, inventoryLoading:{}
     },
 
-    controller({state, page, services, bus, events, navigation, dialog, context = {}}) {
-        const accounts = services.resolve("accounts");
+    controller({state, page, accounts, bus, events, navigation, dialog, context = {}}) {
         const vault = accounts.vault;
         const lifetime = new AbortController();
         const owner = new AbortController();

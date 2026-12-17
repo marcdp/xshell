@@ -693,7 +693,7 @@ test("Chrome tabs share the Accounts Vault and Profile removal retires it before
                     }
                     return records;
                 }}});
-                const controller = Secret.controller({state, page:{}, services:{resolve:() => accounts}, bus, events:new Events()});
+                const controller = Secret.controller({state, page:{}, accounts, bus, events:new Events()});
                 await controller.load();
                 if (!state.ready || state.editorValue !== "transient Profile fixture") throw new Error("The Secret did not load");
             })()`);

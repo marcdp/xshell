@@ -32,8 +32,7 @@ export default {
 
     state: {ready:false, busy:false, error:"", passwordPolicy:`Use at least ${MIN_PASSWORD_LENGTH} Unicode code points for the new password.`},
 
-    controller({state, page, services}) {
-        const accounts = services.resolve("accounts");
+    controller({state, page, accounts}) {
         const vault = accounts.vault;
         const lifetime = new AbortController();
         let session;

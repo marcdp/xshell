@@ -84,8 +84,7 @@ export default {
         revision: null
     },
 
-    controller({state, page, services, bus, events, dialog}) {
-        const accounts = services.resolve("accounts");
+    controller({state, page, accounts, bus, events, dialog}) {
         const accountId = state.accountId ?? null;
         let original, keys, write, ownerSignal, editorSignal;
         const resourceOptions = (fields = {}) => ({...fields, interactive:false});

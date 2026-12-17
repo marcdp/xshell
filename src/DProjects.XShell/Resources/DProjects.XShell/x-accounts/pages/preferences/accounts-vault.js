@@ -97,8 +97,7 @@ export default {
         inventoryErrors:{}, passkeySupported:false, passkeys:[], resetProgress:"", invalid:false
     },
 
-    controller({state, services, dialog, bus, events, navigation, page}) {
-        const accounts = services.resolve("accounts");
+    controller({state, accounts, dialog, bus, events, navigation, page}) {
         const vault = accounts.vault;
         const lifetime = new AbortController();
         const signal = AbortSignal.any([lifetime.signal, accounts.generationSignal]);
@@ -175,53 +174,78 @@ export default {
                 }
             },
 
-            async runAction(action) {
+            async reconnect() {
+                // Show the worker's current status even when reconnection fails.
                 if (signal.aborted || state.busy || state.resetProgress) return;
                 state.busy = true;
                 state.error = "";
-                try { await action(); }
-                catch (error) {
+                try {
+                    try { await vault.ready(); }
+                    finally { await this.sync(); }
+                } catch (error) {
                     if (!signal.aborted) state.error = accountError(error, "The Accounts Vault operation failed.");
                 } finally {
                     if (!lifetime.signal.aborted) state.busy = false;
                 }
             },
 
-            reconnect() {
-                return this.runAction(async () => {
-                    try { await vault.ready(); }
-                    finally { await this.sync(); }
-                });
-            },
-
-            saveSessionMinutes({event}) {
+            async saveSessionMinutes({event}) {
+                // Restore the persisted selection if the change fails.
+                if (signal.aborted || state.busy || state.resetProgress) return;
                 const value = event.detail.newValue;
                 if (state.status !== "unlocked" || Number(value) === vault.sessionMinutes ||
                     !state.sessionDurations.some(option => option.value === value)) return;
-                return this.runAction(async () => {
+                state.busy = true;
+                state.error = "";
+                try {
                     try { await vault.setSessionMinutes(Number(value)); }
                     finally { this.syncSettings(); }
-                });
+                } catch (error) {
+                    if (!signal.aborted) state.error = accountError(error, "The Accounts Vault operation failed.");
+                } finally {
+                    if (!lifetime.signal.aborted) state.busy = false;
+                }
             },
 
-            openUnlock() {
-                return this.runAction(async () => {
+            async openUnlock() {
+                // Keep one authentication dialog open and read the resulting Vault state.
+                if (signal.aborted || state.busy || state.resetProgress) return;
+                state.busy = true;
+                state.error = "";
+                try {
                     await openUnlock(accounts, dialog, signal);
                     await this.sync();
-                });
+                } catch (error) {
+                    if (!signal.aborted) state.error = accountError(error, "The Accounts Vault operation failed.");
+                } finally {
+                    if (!lifetime.signal.aborted) state.busy = false;
+                }
             },
 
-            lock() {
-                return this.runAction(async () => {
+            async lock() {
+                // Refresh the displayed status and inventory after the session is revoked.
+                if (signal.aborted || state.busy || state.resetProgress) return;
+                state.busy = true;
+                state.error = "";
+                try {
                     await vault.lock();
                     await this.sync();
-                });
+                } catch (error) {
+                    if (!signal.aborted) state.error = accountError(error, "The Accounts Vault operation failed.");
+                } finally {
+                    if (!lifetime.signal.aborted) state.busy = false;
+                }
             },
 
-            open(editor, params = {}) {
-                // Stack the Accounts authentication editor.
-                if (vault.status !== "unlocked") return;
-                return this.runAction(() => navigation.navigate({href:accountPage("accounts-vault-" + editor), page, open:"stack", params}));
+            async open(editor, params = {}) {
+                // Only open authentication editors for a usable Vault session.
+                if (signal.aborted || state.busy || state.resetProgress || vault.status !== "unlocked") return;
+                state.error = "";
+                try {
+                    await navigation.navigate({href:accountPage("accounts-vault-" + editor), page, open:"stack", params});
+                } catch (error) {
+                    if (!signal.aborted) state.error = accountError(error, "The Accounts Vault operation failed.");
+                }
             },
 
             changePassword() { return this.open("password"); },
@@ -233,23 +257,34 @@ export default {
                 if (state.passkeys.some(item => item.id === id)) return this.open("passkey", {"passkey-id":id});
             },
 
-            removePasskey({event}) {
+            async removePasskey({event}) {
                 // Bind confirmation to the registration and session from the visible row.
+                if (signal.aborted || state.busy || state.resetProgress || vault.status !== "unlocked") return;
                 const item = state.passkeys.find(row => row.id === event.currentTarget.dataset.id);
-                if (!item || vault.status !== "unlocked") return;
+                if (!item) return;
                 const access = AbortSignal.any([signal, vault.generationSignal, vault.sessionSignal]);
-                return this.runAction(async () => {
+                state.busy = true;
+                state.error = "";
+                try {
                     const result = await dialog.confirm({title:"Remove passkey?", variant:"yesno",
                         message:"Permanently remove passkey '" + item.id + "'?"});
                     if (result !== "yes") return;
                     access.throwIfAborted();
                     await vault.passkeys.remove(item.id, {expectedRegistration:item.registration, expectedRevision:item.revision});
                     await this.sync();
-                });
+                } catch (error) {
+                    if (!signal.aborted) state.error = accountError(error, "The Accounts Vault operation failed.");
+                } finally {
+                    if (!lifetime.signal.aborted) state.busy = false;
+                }
             },
 
-            resetVault() {
-                return this.runAction(async () => {
+            async resetVault() {
+                // Reopen the Vault after clearing its resources and authentication registrations.
+                if (signal.aborted || state.busy || state.resetProgress) return;
+                state.busy = true;
+                state.error = "";
+                try {
                     const result = await dialog.confirm({title:"Reset Accounts Vault?", variant:"yesno",
                         message:"Permanently remove all Account resources and Vault authentication registrations in this Profile? Published Account metadata will be preserved."});
                     if (result !== "yes") return;
@@ -257,18 +292,30 @@ export default {
                     await vault.reset({confirm:true});
                     if (!signal.aborted) await vault.ready();
                     await this.sync();
-                });
+                } catch (error) {
+                    if (!signal.aborted) state.error = accountError(error, "The Accounts Vault operation failed.");
+                } finally {
+                    if (!lifetime.signal.aborted) state.busy = false;
+                }
             },
 
-            resetAccounts() {
-                return this.runAction(async () => {
+            async resetAccounts() {
+                // A full reset retires the Accounts generation and requires an application reload.
+                if (signal.aborted || state.busy || state.resetProgress) return;
+                state.busy = true;
+                state.error = "";
+                try {
                     const result = await dialog.confirm({title:"Reset all Accounts?", variant:"yesno",
                         message:"Permanently delete the entire Accounts database in this Profile? All Accounts, resources and Vault registrations will be deleted."});
                     if (result !== "yes") return;
                     signal.throwIfAborted();
                     await accounts.reset({confirm:true});
                     if (!lifetime.signal.aborted) state.error = "Accounts reset completed. Reload the application to use the new Accounts database.";
-                });
+                } catch (error) {
+                    if (!signal.aborted) state.error = accountError(error, "The Accounts Vault operation failed.");
+                } finally {
+                    if (!lifetime.signal.aborted) state.busy = false;
+                }
             },
 
             unload() {

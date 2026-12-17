@@ -86,8 +86,7 @@ export default {
         configModes:[{value:"keep", label:"Keep current configuration"}, {value:"replace", label:"Replace entire configuration"}]
     },
 
-    controller({state, page, services, bus, events, dialog}) {
-        const accounts = services.resolve("accounts");
+    controller({state, page, accounts, bus, events, dialog}) {
         const accountId = state.accountId ?? null;
         let original, connections, write, ownerSignal, editorSignal;
         const resourceOptions = (fields = {}) => ({...fields, interactive:false});
