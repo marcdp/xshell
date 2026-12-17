@@ -7,7 +7,7 @@ async function verifyChallengeForm() {
     const [{createComponentClassFromJsDefinition}, {default: renderer}, {default: proxy}, {default: Events},
         {default: JsonValidator}, {default: LoginClient}] = await Promise.all([
         "xshell/loaders/component-js.js", "xshell/render-engines/x-client.js", "xshell/state-engines/proxy.js", "xshell/services/events.js",
-        "xshell/services/json-validator.js", "x-login/utils/login-client.js"
+        "xshell/services/json-validator.js", "x-accounts-login/utils/login-client.js"
     ].map(path => import("/resources/" + path)));
     const [componentSchema, contractSchema] = await Promise.all(["component", "contract"].map(async name =>
         (await fetch("/resources/xshell/schemas/" + name + ".schema.json")).json()));

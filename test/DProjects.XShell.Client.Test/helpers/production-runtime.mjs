@@ -959,7 +959,7 @@ function identityPreferencesControls(page) {
     };
     const pickManual = async () => {
         const scope = "pages/dialog-picker.js";
-        const radio = `(${field("Provider", scope)} ?? ${field("Add Identity", scope)})?.shadowRoot?.querySelector('input[type="radio"]')`;
+        const radio = `(${field("Provider", scope)} ?? ${field("Add Identity", scope)} ?? ${field("Account Provider", scope)})?.shadowRoot?.querySelector('input[type="radio"]')`;
         await timeout(`${radio}?.parentElement.textContent.includes("Manual") && ${radio}.parentElement.querySelector('x-icon[icon="x-profile"]')`,
             "The provider picker did not display Manual");
         await page.evaluate(`${radio}.click()`);
@@ -2052,7 +2052,7 @@ async function holdSecretEditorRead(page) {
 
 async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkUrl, verifyExpiration) {
     // Exercise rendered forms, menus and dialogs in both hosted environments.
-    const {match, field, button, click, set, expand, timeout, openMenu, menu, close, fillIdentityClaims} = identityPreferencesControls(page);
+    const {match, field, button, click, set, expand, timeout, openMenu, menu, close, fillIdentityClaims, pickManual} = identityPreferencesControls(page);
     const list = "preferences/accounts.js", detail = "preferences/accounts-detail.js", manager = "preferences/accounts-vault.js";
     const editor = kind => "preferences/accounts-vault-" + kind + ".js";
     const password = "native Accounts Preferences password", replacement = "replacement Accounts Preferences password";
@@ -2092,7 +2092,7 @@ async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkU
         ${service}.list = () => inventoryRead.promise;
     })()`);
     await openMenu("Accounts");
-    const vaultHost = match(`x-page[src*="/${list}"] > x-page[ref="vault"][layout="embed"]`);
+    const vaultHost = match(`x-page[src*="/${list}"] x-tab[label="Vault"] > x-page[ref="vault"][layout="embed"]`);
     const createVault = button("Create vault", manager);
     await timeout(`${vaultHost} && ${createVault} && ${match('x-notice[label="Loading Accounts"]', list)}`, "Vault waited for Account metadata");
     await page.evaluate(`globalThis.previousVaultHost = ${vaultHost}; inventoryRead.reject(new Error("Fixture inventory error")); delete ${service}.list`);
@@ -2111,14 +2111,26 @@ async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkU
     await timeout(match('x-listview[aria-label="Identities"]', "preferences/identities.js"), "Legacy Identities stopped rendering");
     await page.evaluate(`delete ${service}.vault`);
     await openMenu("Accounts");
-    await timeout(`${createVault} && ${field("Accounts", list)}?.nextElementSibling === ${vaultHost}`, "Vault did not render below the Accounts inventory");
+    const tabs = match('x-tabs:has(> x-tab[label="Accounts"]):has(> x-tab[label="Vault"])', list);
+    await timeout(`${createVault} && ${vaultHost}?.closest("x-tabs") === ${tabs}`, "Vault did not render in the Accounts tabs");
+    const selectTab = async label => {
+        const anchor = `[...(${tabs}?.shadowRoot?.querySelectorAll("nav a") ?? [])].find(item => item.textContent.trim() === ${JSON.stringify(label)})`;
+        await timeout(anchor, "Missing Accounts Preferences tab " + label);
+        await page.evaluate(`${anchor}.click()`);
+    };
     const inventory = match('x-listview[aria-label="Accounts"]', list);
     await page.evaluate(`globalThis.accountsInventory = ${inventory}`);
+    await selectTab("Vault");
     await click("Create vault", manager);
     await set("Master password", password, editor("unlock"));
     await set("Confirm master password", password, editor("unlock"));
     await click("Create vault", editor("unlock"));
     await status("unlocked");
+    const unlockDialog = match(`x-page[src*="/${editor("unlock")}"][layout="dialog"]`);
+    const skipPasskey = button("Not now", editor("unlock"));
+    await timeout(`!${unlockDialog} || ${skipPasskey}`, "The Vault setup dialog did not finish");
+    if (await page.evaluate(`Boolean(${skipPasskey})`)) await click("Not now", editor("unlock"));
+    await closed(editor("unlock"));
     await set("Session duration", "120", manager);
     await timeout(`${service}.vault.sessionMinutes === 120`, "The embedded Vault did not save session duration");
     await timeout(`${button("Lock", manager)}?.checkVisibility()`, "The embedded Vault toolbar was hidden");
@@ -2148,6 +2160,7 @@ async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkU
     await openMenu("Manage preferences");
     await openMenu("Accounts");
     await click("Add Account", list, 'x-listview-head x-button[tooltip="Add Account"]');
+    if (await page.evaluate(`${service}.listProviders().length > 1`)) await pickManual();
     await set("Name", "preferences-owner", detail);
     await set("Issuer", "Preferences fixture issuer", detail);
     await fillIdentityClaims(detail);
@@ -2415,6 +2428,7 @@ async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkU
 
     // Open the authentication editors, then confirm Vault reset preserves the inventory.
     await timeout(`Boolean(${vaultHost})`, "Accounts Vault did not remain embedded after closing the Account editor");
+    await selectTab("Vault");
     await page.send("WebAuthn.enable");
     const {authenticatorId} = await page.send("WebAuthn.addVirtualAuthenticator", {options:{protocol:"ctap2", ctap2Version:"ctap2_1",
         transport:"internal", hasResidentKey:true, hasUserVerification:true, isUserVerified:true, automaticPresenceSimulation:true, hasPrf:true}});
@@ -2566,6 +2580,7 @@ async function verifyAccountsProfileReuse(page, applicationUrl, frameworkUrl) {
     await createProfile();
     const original = await openProfile();
     await original.click("Add Account", inventory, 'x-listview-head x-button[tooltip="Add Account"]');
+    if (await original.tab.evaluate("accountsFixture.accounts.listProviders().length > 1")) await original.pickManual();
     await original.set("Name", "retired-profile-account", "preferences/accounts-detail.js");
     await original.click("Save", "preferences/accounts-detail.js");
     await original.timeout(original.match('x-listview-item[label="retired-profile-account"]', inventory), "Profile Account was not published");

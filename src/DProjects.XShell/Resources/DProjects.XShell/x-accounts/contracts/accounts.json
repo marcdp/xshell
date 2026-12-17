@@ -1448,7 +1448,10 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["id", "label"],
-            "properties": {"id": {"type": "string"}, "label": {"type": "string"}, "description": {"type": "string"}, "icon": {"type": "string"}}
+            "properties": {
+              "id": {"type": "string"}, "label": {"type": "string"}, "description": {"type": "string"}, "icon": {"type": "string"},
+              "page": {"type": "string", "description": "Optional document-side Account Provider Page reference."}
+            }
           }
         }
       }
@@ -1483,6 +1486,12 @@
           "type": "any",
           "required": false,
           "description": "Optional transient workflow input understood by the selected Provider."
+        },
+        {
+          "name": "options",
+          "type": "object",
+          "required": false,
+          "description": "Optional native AbortSignal (signal) that cancels the creation workflow."
         }
       ],
       "returns": {"ref": "account", "description": "Resolves to undefined on cancellation."}

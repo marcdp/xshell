@@ -197,6 +197,7 @@ export default {
 
             <x-button slot="footer" class="cancel" x-if="!state.readOnly" label="Cancel" command="cancel"></x-button>
             <x-button x-if="state.readOnly" slot="footer" class="cancel" label="Close" command="cancel"></x-button>
+            <x-button x-if="state.providerManage" slot="footer" label="Manage Account" x-on:click="manageProvider" x-attr:disabled="state.busy"></x-button>
             <x-button x-if="!state.readOnly" slot="footer" class="submit" label="Save" command="submit" x-attr:disabled="state.busy"></x-button>
         </x-form>
 
@@ -217,7 +218,7 @@ export default {
         createdDisplay:"",
         modifiedDisplay:"",
         revision:null,
-        readOnly:true, provider:"", providerNotice:"", vaultStatus:"", vaultError:"", resourceBusy:false, resourceError:"",
+        readOnly:true, provider:"", providerNotice:"", providerManage:false, vaultStatus:"", vaultError:"", resourceBusy:false, resourceError:"",
         connections:[], secrets:[], keys:[], certificates:[], inventoryErrors:{}, inventoryLoading:{}
     },
 
@@ -264,6 +265,7 @@ export default {
                 Object.assign(state, {ready:true, readOnly:info.provider !== manualProvider, error:"", persistedId:info.id,
                     provider:info.provider === manualProvider ? "Manual (built-in)" : available?.label ?? info.provider + " (unavailable)",
                     providerNotice:available ? "This Provider’s Accounts can be inspected here." : "The Account Provider is unavailable.",
+                    providerManage:Boolean(available && info.provider !== manualProvider),
                     name:info.name, label:info.label, description:info.description, issuer:info.issuer ?? "", subject:info.subject ?? "",
                     claims:info.claims.map(claim => ({...claim})), createdDisplay:displayDateTime(info.createdAt),
                     modifiedDisplay:displayDateTime(info.modifiedAt), revision:info.revision});
@@ -320,6 +322,29 @@ export default {
                 return page.close();
             },
 
+            async manageProvider() {
+                // Open the owning Provider's Page with only Account selectors and the caller lifetime.
+                if (signal.aborted || state.busy || !state.providerManage) return;
+                state.busy = true;
+                state.error = "";
+                try {
+                    const {info} = await getAccount(accounts, id, signal);
+                    const provider = accounts.listProviders().find(item => item.id === info.provider);
+                    if (!provider || provider.id === manualProvider) return;
+                    if (provider.page) {
+                        await dialog.open({href:provider.page, params:{provider:provider.id}, context:{providerId:provider.id, accountId:id, signal}});
+                    } else {
+                        await accounts.manage(id, undefined, {provider:provider.id, signal});
+                    }
+                    const {info:current} = await getAccount(accounts, id, signal);
+                    this.apply(current);
+                } catch (error) {
+                    if (!signal.aborted) state.error = accountError(error, "The Account workflow failed.");
+                } finally {
+                    if (!lifetime.signal.aborted) state.busy = false;
+                }
+            },
+
             unload() {
                 lifetime.abort();
             },
@@ -345,7 +370,7 @@ export default {
                 original = undefined;
                 this.clearInventories();
                 Object.assign(state, {ready:false, loading:false, persistedId:null, name:"", label:"", description:"",
-                    issuer:"", subject:"", claims:[], provider:"", revision:null, createdDisplay:"", modifiedDisplay:"", error:message});
+                    issuer:"", subject:"", claims:[], provider:"", providerManage:false, revision:null, createdDisplay:"", modifiedDisplay:"", error:message});
             },
 
             clearInventories() {

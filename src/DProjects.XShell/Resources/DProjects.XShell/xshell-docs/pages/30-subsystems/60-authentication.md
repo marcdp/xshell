@@ -129,13 +129,12 @@ Disposal prevents resume. If a commit or dispatch outcome is uncertain, the prox
 
 ## LoginEndpoint client
 
-`x-login` is an optional module for the [LoginEndpoint HTTP protocol](65-server-authentication.md#login-http-endpoint). An application
-that uses the client declares its own dependency on `module:x-login:latest`. The module depends on `x` and uses the conventional ESM
-resolver. `x-login` handles native LoginEndpoint authentication, and [`x-login-oidc`](../40-extensions/x-oidc.md) handles OpenID Connect.
-Each module depends on `x`. Applications can select either module, both, or neither.
+`x-accounts-login` is an optional module for the [LoginEndpoint HTTP protocol](65-server-authentication.md#login-http-endpoint).
+Declare a dependency on `module:x-accounts-login:latest` to use the client and the Login Account Provider. The module depends on `x` and
+`x-accounts`. For OpenID Connect, see [x-login-oidc](../40-extensions/x-oidc.md).
 
 ```js
-const LoginClient = await loader.load("esm:x-login:/utils/login-client.js");
+const LoginClient = await loader.load("esm:x-accounts-login:/utils/login-client.js");
 const client = new LoginClient({endpoint: "https://server.example/api/login"});
 const {signal} = new AbortController();
 const providers = await client.listProviders({signal});
@@ -177,40 +176,17 @@ how to recover, with no automatic replay by the client.
 `LoginClientError.code` distinguishes `invalid-endpoint`, `invalid-options`, `invalid-request`, `request-too-large`,
 `invalid-response`, `response-too-large`, `unsupported-challenge`, `http`, `network`, `timeout`, and `cancelled`.
 An `http` error adds the numeric `status`. Client diagnostics use fixed messages. Request and response data stays in memory for the
-operation and returned result. The [Login Identity Provider](#login-identity-provider) uses the validated result to discover the account and
-provision Vault resources. The server's renewal response uses the same opaque credential set shape as a successful exchange.
+operation and returned result. The server's renewal response uses the same opaque credential set shape as a successful exchange.
 
 ### Login dialog
 
-Start interactive LoginEndpoint authentication in Preferences or through `identities.createWithProvider(providerId)` and
-`identities.manage(identityId)`. Identities supplies the authoritative registration ID to the Login Identity Provider, which opens
-`page:x-login:/pages/login.js` as a native Navigation dialog over the current Page.
+In **Preferences → Accounts**, choose **Add Account** and select a configured Login Account Provider. To sign in again, open the existing
+Account and choose **Manage Account**. The account detail view displays metadata and keeps manual editing disabled for Provider-owned Accounts.
 
-The `provider` query parameter identifies the configured **client Identity Provider**. For example, the Page address
-`page:x-login:/pages/login.js?provider=company-login` selects the `company-login` registration. The Page requires a matching, live in-memory
-workflow and reads the label and HTTPS endpoint from that registration in effective configuration. Direct navigation shows an explanation
-without sending any authentication request. A server Login Provider ID such as `local` comes from LoginClient discovery and identifies
-the server-side sign-in method.
-
-The Login Identity Provider uses this Navigation invocation internally.
-
-```js
-const completed = await navigation.navigate({
-    href: "page:x-login:/pages/login.js",
-    params: {provider: providerId},
-    open: "dialog",
-    context: {providerId, signal, onAuthenticated}
-});
-```
-
-The invocation-scoped callback accepts one validated terminal LoginClient success. It receives `{providerId, response}`, where this
-`providerId` is the **server** provider selected in the dialog. The Page passes its own lifetime signal in the callback's second argument.
-Both the Identity workflow and the Page must be active at delivery.
-
-The callback carries the confidential response directly because the Page result is also published on the global Page-change bus. The
-dialog closes with `true` only after the callback explicitly accepts the result. Cancellation, dismissal, or a declined or failed callback
-closes without acknowledgment and releases the captured response. After acknowledged closure, the provider uses the outer workflow signal
-for MeEndpoint and Vault work. The Page lifetime ends on disposal, including after a successful delivery.
+The dialog opens the registration's `page:x-accounts-login:/pages/login.js` Page. The `provider` query parameter and the document-side
+context both identify the Account Provider registration. The context carries the caller's lifetime and, for reauthentication, the Account UUID.
+The Page reads the label and HTTPS endpoint from the selected registration. Direct navigation displays instructions for opening the dialog.
+A server Login Provider ID such as `local` comes from LoginClient discovery and identifies the server-side sign-in method.
 
 The Page discovers the catalog and preselects a sole provider. Multiple providers require a selection, and every initial exchange
 requires an explicit sign-in action. Provider labels and descriptions are plain text. The catalog order is preserved and IDs are matched
@@ -231,21 +207,21 @@ ordinary authentication failure, timeout, network or protocol errors, and HTTP a
 Cancel, Escape, the dialog's Close control, and structural navigation abort pending work. The Page checks that its dialog host still owns it
 before accepting asynchronous results. Closing, unmounting, or unloading releases the Page's editor model and continuation.
 
-### Login Identity Provider
+### Login Account Provider
 
-Select the optional `x-login` module and explicitly register its Identity Provider in the application's XShell contribution.
-An application can register several independently configured providers. Each local Identity belongs to the provider that created it.
+Register the provider and its Page in the application's XShell contribution. Each Account belongs to its creating Provider registration.
 
 ```jsonc
 {
     "xshell": {
         "services": {
-            "identities": {
+            "accounts": {
                 "options": {
                     "providers": {
                         "company-login": {
-                            "label": "Company account",
-                            "implementation": "esm:x-login:/providers/identity-login.js",
+                            "label": "Company sign-in",
+                            "implementation": "esm:x-accounts-login:/providers/account-login.js",
+                            "page": "page:x-accounts-login:/pages/login.js",
                             "options": {
                                 "endpoint": "https://server.example/api/login",
                                 "meEndpoint": "https://server.example/api/me",
@@ -260,43 +236,29 @@ An application can register several independently configured providers. Each loc
 }
 ```
 
-The three URLs must be unambiguous HTTPS destinations on the same origin. `resource` is the [Vault Connection realm](100-vault.md#connections).
-Its origin and path restrict where the Connection can send credentials. The provider opens the [Login dialog](#login-dialog) and requires an access
-credential before calling `MeClient.getIdentity(accessToken, {signal})` at the configured MeEndpoint. MeClient uses a bounded GET with Bearer
-authentication, no redirects, and no ambient credentials. The outer Identity workflow signal covers account discovery and subsequent writes.
+All three destinations must share one HTTPS origin. `resource` is the Connection realm. The Accounts worker uses the access credential
+to request MeEndpoint, requires a stable issuer and subject, and derives the label and display claims from that verified response.
 
-MeEndpoint supplies the authoritative issuer and subject. Both must be nonblank and are stored and compared exactly, including case and
-whitespace. The provider projects selected informational name and email claims. Local Identity names are independently generated. Local
-metadata does not establish authorization at the remote service.
+The document Page handles the interactive exchange. It submits the issued tokens directly through `accounts.createWithProvider()` or
+`accounts.manage()` and closes with a boolean success result after the workflow completes. The Page passes its cancellation signal to
+Accounts. Tokens stay out of Page results, navigation, application configuration, and events.
 
-Creation uses the [pending Identity provisioning lifecycle](70-identity.md#provisioning-and-recovery). The Identity owns a `login-bearer`
-Connection using the existing `httpBearer` provider. Its encrypted `authInfo` contains the access value and expiration and, when issued,
-the refresh value, expiration, and trusted endpoint. The provider derives that endpoint by appending `/refresh` to its configured LoginEndpoint
-mount. It can sit outside the Connection resource path and must share the resource realm's HTTPS origin. Passwords, challenge inputs,
-and transaction references stay in memory during the login workflow.
-Vault provisioning starts after successful authentication and account verification. Vault prompts for local authentication when needed.
-Sign-in cancellation ends creation, and failed provisioning keeps the pending Identity hidden while the existing rollback or recovery removes its resources.
+The worker reserves a unique `login-` Account name and provisions a confidential `login-bearer` Connection of type `httpBearer`.
+Accounts Vault stores the access token and expiration, plus the optional refresh credential with the LoginEndpoint's `/refresh` URL.
+Accounts publishes the Account after provisioning succeeds. The existing Vault unlock or initialization dialog applies when required.
 
-To reauthenticate, manage the Identity in Preferences and sign in with the original account. A different issuer or subject leaves its
-resources and metadata intact. One revision-checked Connection update replaces the complete credential set in the original Vault session.
-If Vault locks during sign-in, retry the management workflow. An interruption at the point of commit can leave the outcome unknown to the caller,
-while the stored configuration contains one complete set. Informational metadata updates follow the credential write and can be retried on a
-later sign-in. A metadata conflict leaves the committed credentials usable.
+During reauthentication, the Page captures the Account and Connection revisions before sign-in. The worker checks those preconditions,
+verifies the exact original issuer and subject through MeEndpoint, and replaces the Connection credentials against the observed UUID and
+revision. It refreshes changed display metadata. If completion is uncertain, check the current Account in Preferences before signing in again.
+Use the normal Account removal action and select cascade removal to delete its Connection.
 
-Identities created with an earlier version can reauthenticate through their existing Connection. Any older details Secrets remain encrypted
-and Identity-owned until explicitly removed or included in Identity cascade deletion. The provider uses the Connection's confidential configuration.
+Use the generated Account name in the Connection selector for [Accounts Auth Fetch](105-accounts.md#auth-fetch-service).
 
-Use the existing [Identity-scoped Connection API](70-identity.md#scoped-vault-resources) for authenticated requests. At the access expiration,
-the Vault worker can [renew the Bearer credentials](100-vault.md#bearer-expiration-and-renewal) before dispatching the requested operation.
-It commits the complete replacement in the same Connection without changing Identity metadata. Dispatched requests can finish after routine
-renewal. Interactive reauthentication still replaces the credentials explicitly and cancels admitted Connection operations.
-Reauthenticate when the refresh credential is missing, expired or rejected, or when an older Connection lacks a configured refresh endpoint.
-After a temporary renewal failure, a different request may attempt renewal. If a server invalidates the old refresh credential when rotating it
-and Vault cannot commit the replacement, interactive reauthentication may be required. An HTTP 401 or 403 from the protected resource is returned
-to the caller without replay. Connection tests check the saved or draft access credential without attempting renewal.
-
-The [server's stateless refresh limitations](65-server-authentication.md#stateless-refresh-credentials) still apply. The server provides no per-session revocation
-or refresh replay detection. A stolen refresh credential remains usable until expiration, subject to server eligibility and key checks.
+```js
+const response = await authFetch.fetch("https://server.example/api/me", {
+    connection: accountName + ":login-bearer"
+});
+```
 
 ### Form challenges
 

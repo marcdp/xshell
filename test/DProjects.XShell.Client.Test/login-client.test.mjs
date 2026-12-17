@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {setTimeout as delay} from "node:timers/promises";
 import test from "node:test";
-import LoginClient, {LoginClientError} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-login/utils/login-client.js";
+import LoginClient, {LoginClientError} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts-login/utils/login-client.js";
 import {passwordSchema, verificationSchema} from "./fixtures/login-challenge-schemas.mjs";
 
 const endpoint = "https://login.example.test:8443/apps/demo/Login";

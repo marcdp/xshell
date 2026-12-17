@@ -237,7 +237,7 @@ test("Connection discovery exposes shared metadata and Fetch accepts only scoped
     // Provider discovery exposes descriptive records while Fetch selects through the handle.
     const accountProvider = methods.listProviders.returns.schema.items;
     const connectionProvider = methods.listConnectionProviders.returns.schema.items;
-    assertKeys(accountProvider.properties, "id label description icon");
+    assertKeys(accountProvider.properties, "id label description icon page");
     assertKeys(connectionProvider.properties, "id label description icon optionsSchema");
     assert.equal(connectionProvider.additionalProperties, false);
 

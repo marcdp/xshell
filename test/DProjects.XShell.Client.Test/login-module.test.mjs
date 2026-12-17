@@ -3,7 +3,7 @@ import {createHash} from "node:crypto";
 import {readFile} from "node:fs/promises";
 import test from "node:test";
 import {composeModuleIndexes, fillModuleDefaults, fillResolverRules, normalizeConfiguration} from "./helpers/module-index-composition.mjs";
-import Identities from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/identities/identities.js";
+import {optionsSchema, providerInfo, resolveProviders} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/services/accounts/providers/registry.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 import EsmLoader from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/loaders/esm-js.js";
@@ -11,73 +11,72 @@ import ContractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShel
 import ModuleSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/module.schema.json" with {type:"json"};
 
 const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
-const reference = "esm:x-login:/utils/login-client.js";
-const providerReference = "esm:x-login:/providers/identity-login.js";
+const reference = "esm:x-accounts-login:/utils/login-client.js";
+const providerReference = "esm:x-accounts-login:/providers/account-login.js";
 
-test("the optional x-login module resolves its Page, clients and explicitly configured Identity Provider", async () => {
+test("the optional x-accounts-login module resolves its Page, clients and explicitly configured Account Provider", async t => {
+    globalThis.location = {href:"https://app.example.test/mount/"};
+    t.after(() => delete globalThis.location);
     const make = (id, index) => {
         const {version = "1.0.0", dependencies = {}} = index;
         const module = {name:id, version, dependencies, assetsPath:"/_assets/" + id + "/" + version + ".dev",
             indexUrl:"https://app.example.test/" + id + "/index.json", assetsUrl:"https://app.example.test/" + id + "/"};
         return {...module, manifest:normalizeConfiguration(index, module)};
     };
-    const [framework, core, oidc, login] = await Promise.all(["xshell", "x", "x-login-oidc", "x-login"].map(async id => {
+    const [framework, core, oidc, login, accounts] = await Promise.all(["xshell", "x", "x-login-oidc", "x-accounts-login", "x-accounts"].map(async id => {
         const source = await readFile(new URL(id + "/index.jsonc", root), "utf8");
         return make(id, JSON.parse(source.replace(/^\s*\/\/[^\r\n]*/gm, "")));
     }));
-    assert.deepEqual(login.dependencies, {x:"module:x:latest"});
+    assert.deepEqual(login.dependencies, {x:"module:x:latest", "x-accounts":"module:x-accounts:latest"});
     assert.deepEqual(oidc.dependencies, {x:"module:x:latest"});
-    assert.ok(![framework, core, oidc].some(module => Object.hasOwn(module.dependencies, "x-login")));
+    assert.ok(![framework, core, oidc].some(module => Object.hasOwn(module.dependencies, "x-accounts-login")));
     assert.ok(![framework, core, login].some(module => Object.hasOwn(module.dependencies, "x-login-oidc")));
     // Supply the virtual file paths that Bootstrap derives from the selected generation.
     login.manifest.files = await Promise.all([
-        "/pages/login.js", "/providers/identity-login.js", "/utils/me-client.js", "/utils/login-client.js"
+        "/pages/login.js", "/providers/account-login.js", "/utils/me-client.js", "/utils/login-client.js"
     ].map(async path => {
-        const content = await readFile(new URL("x-login" + path, root));
+        const content = await readFile(new URL("x-accounts-login" + path, root));
         return {path:login.assetsPath + path, size:content.length, hash:createHash("sha256").update(content).digest("hex")};
     }));
     const compose = (dependencies, applicationXShell) => {
         const app = make("demo-product", {type:"module", id:"demo-product", dependencies:{x:"module:x:latest", ...dependencies}});
-        const config = fillModuleDefaults(composeModuleIndexes([framework, core, oidc, login, app], app, applicationXShell));
+        const config = fillModuleDefaults(composeModuleIndexes([framework, core, oidc, login, accounts, app], app, applicationXShell));
         config.app = {baseUrl:"https://app.example.test/mount/", basePath:"/mount", environment:"Development"};
         fillResolverRules(config);
         return config;
     };
     const without = compose({"x-login-oidc":"module:x-login-oidc:latest"});
-    assert.equal(without.modules["x-login"], undefined);
+    assert.equal(without.modules["x-accounts-login"], undefined);
     assert.equal(without.xshell.services.login, undefined);
     assert.equal(without.xshell.resolver.contract.login, undefined);
-    assert.equal(without.xshell.resolver.esm["x-login:/{path}.js"], undefined);
+    assert.equal(without.xshell.resolver.esm["x-accounts-login:/{path}.js"], undefined);
     assert.ok(without.xshell.resolver.esm["x-login-oidc:identity-provider"]);
 
-    const withLogin = compose({"x-login":"module:x-login:latest"});
+    const withLogin = compose({"x-accounts-login":"module:x-accounts-login:latest"});
     assert.equal(withLogin.modules["x-login-oidc"], undefined);
-    assert.deepEqual(Object.keys(withLogin.xshell.services.identities.options.providers), ["manual"]);
+    assert.ok(withLogin.modules["x-accounts"]);
     const validator = new JsonValidator();
-    const result = validator.validate(withLogin.modules["x-login"], ModuleSchema, {[ContractSchema.$id]:ContractSchema});
+    const result = validator.validate(withLogin.modules["x-accounts-login"], ModuleSchema, {[ContractSchema.$id]:ContractSchema});
     assert.equal(result.valid, true, JSON.stringify(result.errors));
     const resolver = new Resolver({config:withLogin});
-    assert.equal(resolver.resolve("page:x-login:/pages/login.js").url, "https://app.example.test/mount/_assets/x-login/0.9.0.dev/pages/login.js");
+    assert.equal(resolver.resolve("page:x-accounts-login:/pages/login.js").url, "https://app.example.test/mount/_assets/x-accounts-login/0.9.0.dev/pages/login.js");
     const resolved = resolver.resolve(reference);
-    assert.equal(resolved.url, "https://app.example.test/mount/_assets/x-login/0.9.0.dev/utils/login-client.js");
+    assert.equal(resolved.url, "https://app.example.test/mount/_assets/x-accounts-login/0.9.0.dev/utils/login-client.js");
     assert.equal(resolved.definition.loader, "esm-js");
     const sourcePath = new URL(resolved.url).pathname.split("/0.9.0.dev/")[1];
-    const Client = await new EsmLoader().load(new URL("x-login/" + sourcePath, root).href);
+    const Client = await new EsmLoader().load(new URL("x-accounts-login/" + sourcePath, root).href);
     assert.equal(Client.name, "LoginClient");
 
-    const loginAssets = "https://app.example.test/mount/_assets/x-login/0.9.0.dev/";
+    const loginAssets = "https://app.example.test/mount/_assets/x-accounts-login/0.9.0.dev/";
     assert.equal(withLogin.xshell.services.login, undefined);
     assert.equal(withLogin.xshell.resolver.contract.login, undefined);
-    assert.equal(resolver.resolve(providerReference).url, loginAssets + "providers/identity-login.js");
-    assert.equal(resolver.resolve("esm:x-login:/utils/me-client.js").url, loginAssets + "utils/me-client.js");
-    assert.equal(resolver.resolve("esm:" + withLogin.xshell.assets.path + "/services/vault/connections/realm.js").url,
-        "https://app.example.test/mount/_assets/xshell/0.9.0.dev/services/vault/connections/realm.js");
-
-    const both = compose({"x-login":"module:x-login:latest", "x-login-oidc":"module:x-login-oidc:latest"});
+    assert.equal(resolver.resolve(providerReference).url, loginAssets + "providers/account-login.js");
+    assert.equal(resolver.resolve("esm:x-accounts-login:/utils/me-client.js").url, loginAssets + "utils/me-client.js");
+    const both = compose({"x-accounts-login":"module:x-accounts-login:latest", "x-login-oidc":"module:x-login-oidc:latest"});
     const bothResolver = new Resolver({config:both});
     assert.equal(both.xshell.services.login, undefined);
     assert.equal(bothResolver.resolve(reference).url, resolved.url);
-    assert.deepEqual(Object.keys(both.xshell.services.identities.options.providers), ["manual"]);
+    assert.ok(both.modules["x-accounts"]);
     const oidcAssets = "https://app.example.test/mount/_assets/x-login-oidc/0.9.0.dev/";
     for (const [locator, path] of [
         ["esm:x-login-oidc:identity-provider", "providers/identity-oidc.js"],
@@ -86,31 +85,26 @@ test("the optional x-login module resolves its Page, clients and explicitly conf
         ["esm:x-login-oidc:/callback/return.js", "callback/return.js"]
     ]) assert.equal(bothResolver.resolve(locator).url, oidcAssets + path);
 
-    // Load the provider through the real registry only after the application explicitly configures it.
-    const configured = compose({"x-login":"module:x-login:latest"}, {services:{identities:{options:{providers:{
-        remote:{label:"Remote account", implementation:providerReference, options:{
-            endpoint:"https://server.example.test/api/login", meEndpoint:"https://server.example.test/api/me", resource:"https://server.example.test/api/"
-        }}
-    }}}}});
-    const configuredResolver = new Resolver({config:configured});
-    const identityLoader = {async load(resource) {
-        const {url} = configuredResolver.resolve(resource);
-        const [, moduleId, relative] = /\/_assets\/([^/]+)\/[^/]+\.dev\/(.+)$/u.exec(new URL(url).pathname);
-        return new EsmLoader().load(new URL(moduleId + "/" + relative, root).href);
+    // Resolve the effective registration and keep Page metadata in document-side discovery.
+    const page = "page:x-accounts-login:/pages/login.js";
+    const remote = {label:"Remote account", implementation:providerReference, page, options:{
+        endpoint:"https://server.example.test/api/login", meEndpoint:"https://server.example.test/api/me", resource:"https://server.example.test/api/"
     }};
-    const remote = configured.xshell.services.identities.options.providers.remote;
-    assert.ok(remote);
-    const Provider = await identityLoader.load(remote.implementation);
+    const configured = compose({"x-accounts-login":"module:x-accounts-login:latest"}, {services:{accounts:{options:{providers:{remote}}}}});
+    const options = {providers:configured.xshell.services.accounts.options.providers};
+    const configuredResolver = new Resolver({config:configured});
+    const locator = {resolve:resource => ({url:new URL(configuredResolver.resolve(resource).url)})};
+    const registrations = resolveProviders(options, locator, validator);
+    assert.deepEqual(providerInfo(registrations).slice(1), [{id:"remote", label:remote.label, page}]);
+    assert.equal(registrations[0].url, loginAssets + "providers/account-login.js");
+    const Provider = await new EsmLoader().load(new URL("x-accounts-login/providers/account-login.js", root).href);
     assert.equal(validator.validate(remote.options, Provider.optionsSchema).valid, true);
-    const identities = new Identities({config:configured, loader:identityLoader, jsonValidator:validator, bus:{emit() {}}, services:{}},
-        configured.xshell.services.identities.options);
-    try {
-        const registrations = await identities.listProviders();
-        assert.deepEqual(registrations.map(({id}) => id), ["manual", "remote"]);
-    } finally { identities.dispose(); }
+    for (const invalid of ["https://elsewhere.test", "page:x-accounts-login:/pages/login.js?tokens=bad"]) {
+        assert.equal(validator.validate({providers:{remote:{...remote, page:invalid}}}, optionsSchema).valid, false);
+    }
 
     const neither = compose({});
-    assert.equal(neither.modules["x-login"], undefined);
+    assert.equal(neither.modules["x-accounts-login"], undefined);
     assert.equal(neither.modules["x-login-oidc"], undefined);
     assert.equal(neither.xshell.services.login, undefined);
 });

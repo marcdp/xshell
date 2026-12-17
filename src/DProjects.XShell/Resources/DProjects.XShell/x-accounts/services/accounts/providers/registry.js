@@ -2,12 +2,14 @@ import {checkAccountProvider, hasOnlyAccountFields} from "../metadata.js";
 import {accountsError} from "../protocol.js";
 import {isJsonValue} from "../resources/protocol.js";
 import ManualAccountProvider from "./manual.js";
+import normalizeRealm from "../connections/realm.js";
 
 const text = {type:"string", pattern:"\\S"};
 export const optionsSchema = {type:"object", additionalProperties:false, properties:{
     providers:{type:"object", propertyNames:{pattern:"^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", not:{const:"manual"}}, additionalProperties:{
         type:"object", additionalProperties:false, required:["label", "implementation"],
-        properties:{label:text, description:{type:"string"}, icon:text, implementation:text, options:{type:"object"}}
+        properties:{label:text, description:{type:"string"}, icon:text, implementation:text, options:{type:"object"},
+            page:{type:"string", pattern:"^page:[^:\\s]+:/[^?#\\s]+$(?![\\s\\S])"}}
     }}
 }};
 
@@ -25,8 +27,8 @@ export function resolveProviders(options, resolver, validator) {
 }
 
 export function providerInfo(registrations) {
-    return [structuredClone(manual), ...registrations.map(({id, label, description, icon}) =>
-        ({id, label, ...(description !== undefined && {description}), ...(icon !== undefined && {icon})}))];
+    return [structuredClone(manual), ...registrations.map(({id, label, description, icon, page}) =>
+        ({id, label, ...(description !== undefined && {description}), ...(icon !== undefined && {icon}), ...(page !== undefined && {page})}))];
 }
 
 export function workerProviders(registrations, frameworkUrl) {
@@ -52,9 +54,10 @@ export function workerProviders(registrations, frameworkUrl) {
             // Providers run in the worker and receive only worker-compatible dependencies.
             dependencies ??= import(new URL("services/json-validator.js", frameworkUrl)).then(({default:Validator}) => {
                 const validator = new Validator();
-                return Object.freeze({has:id => id === "jsonValidator", resolve(id) {
-                    if (id !== "jsonValidator") throw new Error("Account Provider dependency is unavailable in the worker.");
-                    return validator;
+                const dependencies = new Map([["jsonValidator", validator], ["normalizeRealm", normalizeRealm]]);
+                return Object.freeze({has:id => dependencies.has(id), resolve(id) {
+                    if (!dependencies.has(id)) throw new Error("Account Provider dependency is unavailable in the worker.");
+                    return dependencies.get(id);
                 }});
             });
             try {

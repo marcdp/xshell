@@ -360,19 +360,19 @@ test("the optional OIDC package preserves its native callback and pinned local b
     }
 });
 
-test("the optional Login package includes its Identity Provider, Page and utilities", t => {
+test("the optional Login package includes its Account Provider, Page and utilities", t => {
     const root = fixture(t), output = join(root, "repository");
-    const source = fileURLToPath(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-login/", import.meta.url));
+    const source = fileURLToPath(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts-login/", import.meta.url));
     const [path] = successfulPack(source, output);
-    assertCatalog(output, ["x-login"]);
-    const {published, archive} = assertPackage(path, "x-login", "0.9.0");
-    assert.deepEqual(published.dependencies, {x:"module:x:latest"});
+    assertCatalog(output, ["x-accounts-login"]);
+    const {published, archive} = assertPackage(path, "x-accounts-login", "0.9.0");
+    assert.deepEqual(published.dependencies, {x:"module:x:latest", "x-accounts":"module:x-accounts:latest"});
     assert.equal(published.xshell?.services, undefined);
     assert.ok(!archive.has("services/login.js") && !archive.has("contracts/login.json"));
     // Pack precompiles Page templates. The provider and clients keep their authored bytes.
     const page = archive.get("pages/login.js");
     assert.match(page.toString(), /templateRenderer:/u);
-    const authored = ["providers/identity-login.js", "utils/me-client.js", "utils/login-client.js"];
+    const authored = ["providers/account-login.js", "utils/me-client.js", "utils/login-client.js"];
     for (const resource of authored) {
         assert.ok(archive.get(resource).equals(readFileSync(join(source, resource))), resource);
     }

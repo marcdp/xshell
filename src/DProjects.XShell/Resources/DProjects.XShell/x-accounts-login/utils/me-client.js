@@ -28,7 +28,7 @@ export default class MeClient {
 
     // methods
     async getIdentity(accessToken, {signal} = {}) {
-        // Use the same credential syntax as Vault's static Bearer Connection.
+        // Use the credential syntax accepted by the Accounts Bearer Connection.
         if (!this.#boundedString(accessToken, 128 * 1024) || !bearerPattern.test(accessToken) ||
             (signal !== undefined && !(signal instanceof AbortSignal))) throw new TypeError("Invalid MeEndpoint request.");
         const deadline = AbortSignal.timeout(this.#timeoutMs);

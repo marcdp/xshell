@@ -9,7 +9,6 @@ the registry, validation, and deletion. An Identity carries informational metada
 resources and performs cryptographic operations. A Connection configures authenticated HTTP communication, and its Connection Provider
 authenticates individual requests independently of the Identity Provider.
 
-The optional [Login Identity Provider](60-authentication.md#login-identity-provider) associates a local Identity with a LoginEndpoint account.
 The optional [OpenID Connect module](../40-extensions/x-oidc.md) creates Identities associated with an external OIDC authority.
 The built-in Manual provider manages Identities entirely within XShell.
 
@@ -73,14 +72,7 @@ with the application's privileges. The management scope guards against accidenta
 
 ### LoginEndpoint integration
 
-An application selects `x-login` and registers `esm:x-login:/providers/identity-login.js` with its trusted LoginEndpoint,
-MeEndpoint, and Vault Connection realm. The provider opens its own [Login dialog](60-authentication.md#login-dialog) bound to that registration
-and associates MeEndpoint's exact issuer and subject. The pending Identity becomes visible after Vault provisions its Bearer Connection with
-the complete encrypted credential set. Local Vault unlock still applies.
-
-Manage the Identity to sign in again. The provider checks the original issuer and subject before replacing the Connection's complete
-confidential configuration with a revision-checked update. Requests through `identity.connections.fetch()` use the configured realm
-and keep the decrypted access value inside Vault. See [Login Identity Provider configuration and lifecycle](60-authentication.md#login-identity-provider).
+For LoginEndpoint sign-in, see the [Login Account Provider](60-authentication.md#login-account-provider) and [Accounts](105-accounts.md).
 
 ### OpenID Connect integration
 

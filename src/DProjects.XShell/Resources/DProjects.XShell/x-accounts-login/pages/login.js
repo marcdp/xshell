@@ -11,7 +11,7 @@ const errorMessages = {
 };
 
 export default {
-    contract: {description: "Complete interactive LoginEndpoint authentication for a configured Identity Provider."},
+    contract: {description: "Sign in through LoginEndpoint and provision credentials through the configured Account Provider."},
     meta: {title: "Sign in"},
     template: `
         <p x-if="state.label" x-text="state.label"></p>
@@ -20,6 +20,7 @@ export default {
 
         <x-form x-if="state.phase == 'discovering' || state.phase == 'exchanging'" loading loading-label="Signing in"
             x-attr:loading-message="state.phase == 'discovering' ? 'Finding sign-in providers…' : 'Contacting the sign-in service…'"></x-form>
+        <x-notice x-if="state.phase == 'preparing'" type="working" label="Preparing sign-in"></x-notice>
         <x-notice x-if="state.phase == 'completing'" type="working" label="Finishing sign-in"></x-notice>
 
         <x-form x-if="state.phase == 'select'">
@@ -57,10 +58,10 @@ export default {
         editorReady: false,
         message: ""
     },
-    controller({state, context, page, config}) {
+    controller({state, context, page, config, accounts}) {
         const lifetime = new AbortController();
-        const {providerId:identityProviderId} = context ?? {};
-        let {signal, onAuthenticated} = context ?? {};
+        const {providerId, accountId, signal:caller} = context ?? {};
+        let expected;
         let client, host, attempt;
         let revision = 0;
 
@@ -68,9 +69,10 @@ export default {
             load({query:{provider}}) {
                 // Match the admitted workflow before reading the registration's public configuration.
                 try {
-                    const registrations = config.xshell.services?.identities?.options?.providers;
-                    if (!provider || provider !== identityProviderId || typeof onAuthenticated !== "function" ||
-                        !(signal instanceof AbortSignal) || !registrations || !Object.hasOwn(registrations, provider)) throw new Error();
+                    const registrations = config.xshell.services?.accounts?.options?.providers;
+                    if (!provider || provider !== providerId || !(caller instanceof AbortSignal) ||
+                        !registrations || !Object.hasOwn(registrations, provider) ||
+                        !accounts.listProviders().some(item => item.id === provider && item.page)) throw new Error();
                     const {label, options:{endpoint}} = registrations[provider];
                     client = new LoginClient({endpoint});
                     state.label = label;
@@ -86,11 +88,39 @@ export default {
                 host.addEventListener("close", event => {
                     if (event.target === host) this.dispose();
                 }, {signal:lifetime.signal});
-                if (signal instanceof AbortSignal) {
-                    if (signal.aborted) return this.cancel();
-                    signal.addEventListener("abort", () => void this.cancel(), {once:true, signal:lifetime.signal});
+                if (caller?.aborted || accounts.generationSignal.aborted) return this.cancel();
+                if (client) void this.prepare();
+            },
+            async prepare() {
+                // Pin the Profile and the Vault context used to inspect any existing Account.
+                const vault = accounts.vault;
+                const signal = lifetime.signal;
+                const active = AbortSignal.any([caller, accounts.generationSignal, vault.generationSignal]);
+                if (active.aborted) return this.cancel();
+                active.addEventListener("abort", () => void this.cancel(), {once:true, signal});
+                state.phase = "preparing";
+                try {
+                    await vault.ready();
+                    if (!this.isCurrent()) return;
+                    const session = vault.status === "unlocked" ? vault.sessionSignal : undefined;
+                    session?.addEventListener("abort", () => void this.cancel(), {once:true, signal});
+                    if (accountId !== undefined) {
+                        const account = await accounts.get(accountId);
+                        const info = await account?.getInfo();
+                        if (!this.isCurrent()) return;
+                        if (info?.provider !== providerId) throw new Error();
+                        const connection = await account.connections.getInfo("login-bearer", {signal, interactive:!session});
+                        if (!this.isCurrent()) return;
+                        if (!connection) throw new Error();
+                        expected = {accountRevision:info.revision, connectionId:connection.id, connectionRevision:connection.revision};
+                        // If inspection unlocked the Vault, keep that new session for the sign-in.
+                        if (!session) vault.sessionSignal.addEventListener("abort", () => void this.cancel(), {once:true, signal});
+                    }
+                    state.phase = "initial";
+                    void this.discover();
+                } catch {
+                    if (this.isCurrent()) this.fail("unavailable", "Could not open the Account for sign-in.");
                 }
-                if (client) void this.discover();
             },
             unmount() {
                 // Stop work on history navigation and other Page replacements.
@@ -107,7 +137,7 @@ export default {
             },
             unavailable() {
                 // Keep direct or mismatched navigation free of authentication work.
-                Object.assign(state, {phase:"unavailable", label:"", message:"Open sign-in from Preferences → Identities."});
+                Object.assign(state, {phase:"unavailable", label:"", message:"Open sign-in from Preferences → Accounts."});
             },
             async discover() {
                 // Allow a discovery retry only after an explicit error or an empty catalog.
@@ -213,7 +243,7 @@ export default {
                     return;
                 }
                 if (attempt !== current || active.aborted || !this.isCurrent()) return;
-                if (response.status === "success") return this.complete(current.providerId, response);
+                if (response.status === "success") return this.complete(response.tokens);
                 if (response.status === "failure") return this.fail("failure", "Sign-in failed. You can start over.");
                 if (response.challenge.type !== "form") return this.fail("error", "This sign-in method requested an unsupported interaction.");
 
@@ -223,34 +253,40 @@ export default {
                 state.challenges = [{revision:++revision, schema:response.challenge.schema, data:{}}];
                 state.phase = "challenge";
             },
-            async complete(serverProviderId, response) {
-                // Page results are published on the Page-change bus. Deliver credentials only to the context callback.
+            async complete(tokens) {
+                // Hand off only the issued credentials and the observed revision preconditions to Accounts.
                 this.retireAttempt();
                 if (!this.isCurrent()) {
                     this.dispose();
                     return;
                 }
+                if (!tokens?.access) return this.fail("error", "Sign-in did not issue an access credential.");
                 state.phase = "completing";
 
-                // The Page lifetime outlives the retired attempt and lets this wait end even if the caller keeps working.
+                // The workflow runs under the Page lifetime after the interactive exchange has ended.
                 const signal = lifetime.signal;
                 const cancelled = Promise.withResolvers();
-                const stopWaiting = () => cancelled.resolve(false);
+                const stopWaiting = () => cancelled.resolve();
                 signal.addEventListener("abort", stopWaiting, {once:true});
-                let acknowledged = false;
                 try {
-                    const delivery = onAuthenticated({providerId:serverProviderId, response}, {signal});
-                    response = undefined;
-                    acknowledged = await Promise.race([Promise.resolve(delivery).then(accepted => accepted === true, () => false), cancelled.promise]);
-                } catch {
-                    // The caller handles application-specific completion errors.
+                    const pending = accountId === undefined
+                        ? accounts.createWithProvider(providerId, {tokens}, {signal})
+                        : accounts.manage(accountId, {tokens, expected}, {provider:providerId, signal});
+                    tokens = undefined;
+                    const completed = await Promise.race([pending, cancelled.promise]);
+                    if (!this.isCurrent()) return;
+                    if (!completed) throw new Error();
+                } catch (error) {
+                    if (this.isCurrent()) this.fail("completion-error", error?.code === "accounts-mutation-indeterminate"
+                        ? "Sign-in may have completed. Check the Account in Preferences before trying again."
+                        : "Could not save this sign-in. Check the Account in Preferences before trying again.");
+                    return;
                 } finally {
-                    response = undefined;
+                    tokens = undefined;
                     signal.removeEventListener("abort", stopWaiting);
                 }
-                const current = this.isCurrent();
                 this.dispose();
-                if (current) await page.close(acknowledged ? true : undefined);
+                await page.close(true);
             },
             fail(phase, message) {
                 // A failed attempt can only be restarted with a new initial exchange.
@@ -280,7 +316,7 @@ export default {
                 if (lifetime.signal.aborted) return;
                 lifetime.abort();
                 this.retireAttempt();
-                client = host = signal = onAuthenticated = undefined;
+                client = host = expected = undefined;
             },
             cancel() {
                 // Close without a result while the workflow still owns the dialog.

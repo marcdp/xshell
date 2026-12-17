@@ -45,10 +45,10 @@ A missing Account rejects with `account-not-found`. An equally specific match re
 Selecting `x-accounts` adds one **Accounts** entry to Preferences, with Account management at the top and Accounts Vault management below.
 The legacy **Identities** and **Vault** entries continue to use their own services and storage.
 
-**Accounts** lists published metadata even while Accounts Vault is locked. Use **Add Account** to create a manual Account. The name and UUID
+**Accounts** lists published metadata even while Accounts Vault is locked. Use **Add Account** to select a manual or configured Provider. The name and UUID
 are fixed at creation. Labels can be edited and shared by multiple Accounts. The detail page shows the Provider, dates, description, issuer,
 subject, and ordered claims. Accounts from configured Providers remain available for read-only inspection, including Accounts whose Provider
-registration has been removed. Interactive creation and management for custom Providers require a separately defined workflow.
+registration has been removed. Choose **Manage Account** to start the configured Provider’s workflow.
 
 After you unlock Accounts Vault, the detail page lists the selected Account's Connections, Secrets, Keys, and Certificates. Manual Accounts
 can create, edit, and remove their resources through the manual Provider. Connections have Account-local names. The Connection editor shows
@@ -67,7 +67,7 @@ authentication registrations while preserving published Account metadata. Vault 
 ## Service configuration
 
 Configure `xshell.services.accounts.options` on the application or in a module contribution. The optional `providers` object maps IDs to a
-`label`, an ESM `implementation` and optional `description`, `icon` and private `options`. The built-in Provider ID `manual` is reserved.
+`label`, an ESM `implementation` and optional `description`, `icon`, document-side `page`, and Provider `options`. The built-in Provider ID `manual` is reserved.
 Implementation paths resolve through the selected module generation using the same conventions as other configured services.
 
 ```json
@@ -76,6 +76,7 @@ Implementation paths resolve through the selected module generation using the sa
     "office": {
       "label": "Office",
       "implementation": "esm:office:/providers/account.js",
+      "page": "page:office:/pages/account.js",
       "options": {}
     }
   },
@@ -93,7 +94,16 @@ The `x-accounts` module sets these options to `page:x-accounts:/pages/preference
 
 `accounts.listProviders()` returns detached registration details. `accounts.create()` uses the manual Provider. To edit a manual Account, call
 `accounts.manage(id, {edit:{method:"update", args:[{label:"New label"}]}})`. To perform a resource mutation through that workflow, supply the
-`collection`, such as `"secrets"`, alongside its method and arguments. Use `createWithProvider(providerId, input)` for a configured Provider.
+`collection`, such as `"secrets"`, alongside its method and arguments. Use `createWithProvider(providerId, input, {signal})` for a configured
+Provider. The signal is optional.
+
+Accounts Preferences offers manual creation and the configured Providers. When a registration declares a Page, Preferences opens that Page
+as a dialog with the `provider` parameter and document context `{providerId, signal}`. For an existing Account it also includes `accountId`.
+The Page initiates the Provider operation. Providers without a Page are invoked directly from Preferences with no input. Provider-owned
+Accounts can be inspected and removed in Preferences. Management uses the owning Provider.
+
+The [Login Account Provider](60-authentication.md#login-account-provider) uses this flow for sign-in and reauthentication. It provisions the
+`login-bearer` Connection for authenticated requests through `authFetch`.
 
 ## Trust boundary
 
@@ -103,8 +113,8 @@ protocol protects workflow authority within that trust boundary.
 
 The worker loads configured Account Providers from same-origin generation-qualified module URLs resolved from the application's effective
 configuration. Each Provider is a worker-compatible ES module with a default-exported class, a static `optionsSchema`, and `create` and
-`manage` methods. The constructor receives a worker service resolver and validated options. The worker currently supplies the JSON Validator
-through that resolver. `create({input, providerId, signal})` may return `{metadata, provision}`. A provisioning callback receives the pending Account
+`manage` methods. The constructor receives a worker service resolver and validated options. The resolver exposes the JSON Validator
+and the Accounts Connection realm normalizer as `jsonValidator` and `normalizeRealm`. Provider Page references stay in the document. `create({input, providerId, signal})` may return `{metadata, provision}`. A provisioning callback receives the pending Account
 handle and `{signal}`. `manage(account, {input, providerId, signal})` receives the handle for the Provider recorded on the Account.
 
 The worker creates privileged handles inside these callbacks. Each handle is scoped to the originating port and workflow, Account UUID, Provider,

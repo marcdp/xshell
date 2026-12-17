@@ -110,15 +110,28 @@ export default {
             },
 
             async add() {
-                // The manual Provider is the supported creation workflow in Preferences.
+                // Select a configured Provider or use the existing manual editor.
                 if (state.busy || signal.aborted) return;
                 state.busy = true;
                 state.error = "";
                 try {
-                    const draft = await dialog.open({href:accountPage("accounts-detail"), context:{create:true}});
+                    const providers = accounts.listProviders();
+                    const selected = providers.length > 1 ? await dialog.picker({title:"Add Account", label:"Account Provider",
+                        inputType:"radios", domain:providers.map(({id, label, description, icon}) =>
+                            ({value:id, label, description, icon:icon ?? "x-profile"})), required:true})
+                        : manualProvider;
                     signal.throwIfAborted();
-                    if (!draft) return;
-                    await accounts.create(draft);
+                    const provider = providers.find(({id}) => id === selected);
+                    if (!provider) return;
+                    if (provider.id === manualProvider) {
+                        const draft = await dialog.open({href:accountPage("accounts-detail"), context:{create:true}});
+                        signal.throwIfAborted();
+                        if (draft) await accounts.create(draft);
+                    } else if (provider.page) {
+                        await dialog.open({href:provider.page, params:{provider:provider.id}, context:{providerId:provider.id, signal}});
+                    } else {
+                        await accounts.createWithProvider(provider.id, undefined, {signal});
+                    }
                     await this.refresh();
                 } catch (error) {
                     if (!signal.aborted) {

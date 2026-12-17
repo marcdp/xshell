@@ -13,11 +13,10 @@ async function verifyLoginPage() {
     const load = path => import("/resources/" + path);
     const [{default: Areas}, {default: Menus}, {default: Navigation}, {default: Events}, {createXPageClass},
         {createPageClassFromJsDefinition}, {createComponentClassFromJsDefinition}, {default: renderer}, {default: proxy},
-        {default: JsonValidator}, {default: SchemaLoader}, {default: login}, {default: Provider}, {default: normalizeRealm}] = await Promise.all([
+        {default: JsonValidator}, {default: SchemaLoader}, {default: login}] = await Promise.all([
         "xshell/services/areas.js", "xshell/services/menus.js", "xshell/services/navigation.js", "xshell/services/events.js",
         "xshell/x-page.js", "xshell/loaders/page-js.js", "xshell/loaders/component-js.js", "xshell/render-engines/x-client.js",
-        "xshell/state-engines/proxy.js", "xshell/services/json-validator.js", "xshell/loaders/schema-json.js", "x-login/pages/login.js",
-        "x-login/providers/identity-login.js", "xshell/services/vault/connections/realm.js"
+        "xshell/state-engines/proxy.js", "xshell/services/json-validator.js", "xshell/loaders/schema-json.js", "x-accounts-login/pages/login.js"
     ].map(load));
     const check = (condition, message) => { if (!condition) throw new Error(message); };
     const until = async (condition, message) => {
@@ -34,16 +33,12 @@ async function verifyLoginPage() {
     const token = {value:"sample-opaque-credential", expiresAt:"2026-12-15T12:15:00Z"};
     const catalog = [{id:"Local", label:"<strong>Test provider</strong>", description:"<em>Plain description</em>"}];
     const replies = [catalog, formResponse(passwordSchema, "fixture-transaction"), formResponse(verificationSchema), {status:"success", tokens:{access:token}}];
-    const wire = [], activity = [], me = [];
+    const wire = [], activity = [];
     const errors = [];
     addEventListener("error", event => errors.push(event.message));
     addEventListener("unhandledrejection", event => errors.push(String(event.reason)));
     const nativeFetch = window.fetch.bind(window);
     window.fetch = async (url, request) => {
-        if (String(url) === options.meEndpoint) {
-            me.push({authorization:request.headers.Authorization, signal:request.signal});
-            return Response.json({issuer:"https://login.example.test", subject:"fixture-account", claims:[], expiresAt:null});
-        }
         if (!String(url).startsWith(endpoint + "/")) return nativeFetch(url, request);
         wire.push({url:String(url), body:request.body && JSON.parse(request.body), signal:request.signal});
         check(replies.length, "Unexpected authentication request");
@@ -51,19 +46,19 @@ async function verifyLoginPage() {
     };
 
     // Load the shipped Page, native dialog layout and controls through Navigation.
-    const pagePath = "/_assets/x-login/0.9.0.dev/pages/login.js";
-    const href = "page:x-login:/pages/login.js";
+    const pagePath = "/_assets/x-accounts-login/0.9.0.dev/pages/login.js";
+    const href = "page:x-accounts-login:/pages/login.js";
     const defaults = {renderEngine:"x-client", stateEngine:"proxy"};
     const config = {
         app:{basePath:"/app", baseUrl:location.origin + "/app/", label:"Fixture"},
         xshell:{assets:{basePath:"/_assets", path:"/_assets/xshell/0.9.0.dev"},
             ui:{layouts:{main:"fixture-layout", dialog:"x-layout-dialog"}},
-            services:{identities:{options:{providers:{
-                [providerId]:{implementation:"esm:x-login:/providers/identity-login.js", label:"Configured account", options},
-                alternate:{implementation:"esm:x-login:/providers/identity-login.js", label:"Alternate account",
+            services:{accounts:{options:{providers:{
+                [providerId]:{page:href, label:"Configured account", options},
+                alternate:{page:href, label:"Alternate account",
                     options:{...options, endpoint:"https://elsewhere.example.test/account"}}
             }}}}},
-        modules:{x:{defaults:{component:defaults, page:defaults}}, "x-login":{defaults:{page:defaults}}}
+        modules:{x:{defaults:{component:defaults, page:defaults}}, "x-accounts-login":{defaults:{page:defaults}}}
     };
     const bus = new EventTarget();
     bus.emit = (type, detail) => {
@@ -80,12 +75,21 @@ async function verifyLoginPage() {
     const schemaLoader = new SchemaLoader();
     const pages = new Map();
     let dependencies, initialization, pageAdmission;
-    const services = {config, navigation, bus, logger, areas, menus, jsonValidator:new JsonValidator(),
-        modules:{resolveModuleId:path => path.startsWith("/_assets/x-login/") ? "x-login" : "x"}, timer:window, loader:{
+    let provision;
+    const accounts = {
+        generationSignal:new AbortController().signal,
+        vault:{status:"unlocked", ready:async () => {}, sessionSignal:new AbortController().signal, generationSignal:new AbortController().signal},
+        listProviders() { return Object.entries(config.xshell.services.accounts.options.providers).map(([id, {page}]) => ({id, page})); },
+        createWithProvider(id, input, {signal}) {
+            check(id === providerId, "Wrong Account Provider");
+            return provision(input, {signal});
+        }
+    };
+    const services = {accounts, config, navigation, bus, logger, areas, menus, jsonValidator:new JsonValidator(),
+        modules:{resolveModuleId:path => path.startsWith("/_assets/x-accounts-login/") ? "x-accounts-login" : "x"}, timer:window, loader:{
         async load(resource) {
             if (resource === "state-engine:proxy") return proxy;
             if (resource === "render-engine:x-client") return renderer;
-            if (resource === "esm:" + config.xshell.assets.path + "/services/vault/connections/realm.js") return normalizeRealm;
             if (resource === "schema:component" || resource === "schema:page") return schemaLoader.load("/resources/xshell/schemas/" + resource.slice(7) + ".schema.json");
             if (resource.startsWith?.("page:")) {
                 const path = new URL(resource.slice(5), location.origin).pathname;
@@ -136,7 +140,7 @@ async function verifyLoginPage() {
     pages.set("/home.js", await createPageClassFromJsDefinition("/home.js", context("home", "x", "/home.js"),
         {template:'<button id="previous">Home</button>'}));
     pages.set("/other.js", pages.get("/home.js"));
-    pages.set(pagePath, await createPageClassFromJsDefinition(pagePath, context("login", "x-login", pagePath), login));
+    pages.set(pagePath, await createPageClassFromJsDefinition(pagePath, context("login", "x-accounts-login", pagePath), login));
     history.replaceState(null, "", "/app/home.js");
     await navigation.init();
 
@@ -147,8 +151,11 @@ async function verifyLoginPage() {
     const originalInPlace = () => navigation.getXPage() === original && navigation.getXPages().length === 1 &&
         navigation.stack.length === 1 && location.href === initialUrl && history.length === historyLength &&
         JSON.stringify(history.state) === initialHistory;
-    const open = (context, params = {provider:providerId}) => navigation.navigate({href, open:"dialog", params,
-        context:context && {providerId, signal:new AbortController().signal, ...context}});
+    const open = (context, params = {provider:providerId}) => {
+        provision = context?.provision;
+        return navigation.navigate({href, open:"dialog", params,
+            context:context && {providerId, signal:context.signal ?? new AbortController().signal}});
+    };
     const host = () => Array.from(document.querySelectorAll("x-page[layout='dialog']")).at(-1);
     const layout = () => host()?.shadowRoot.querySelector("x-layout-dialog")?.shadowRoot;
     const nativeButton = label => [...(host()?.querySelectorAll("x-button") ?? [])]
@@ -181,7 +188,7 @@ async function verifyLoginPage() {
     await until(() => original.shadowRoot?.activeElement === previous || document.activeElement === previous,
         "Dismissal did not restore focus to the original interaction");
     for (const bad of ["unknown", "LOCAL LOGIN", "alternate"]) {
-        const rejected = open({onAuthenticated() { throw new Error("Unexpected result delivery"); }}, {provider:bad, endpoint});
+        const rejected = open({provision() { throw new Error("Unexpected result delivery"); }}, {provider:bad, endpoint});
         await until(() => nativeButton("Cancel"), "Invalid workflow did not open");
         check(host().querySelector("x-notice[type='error']") && wire.length === 0, "Invalid client provider triggered discovery");
         nativeButton("Cancel").click();
@@ -192,7 +199,7 @@ async function verifyLoginPage() {
     const delivered = [];
     const acknowledgement = Promise.withResolvers();
     let deliverySignal;
-    const closed = open({onAuthenticated(result, {signal}) {
+    const closed = open({provision(result, {signal}) {
         deliverySignal = signal;
         delivered.push(result);
         return acknowledgement.promise;
@@ -251,18 +258,18 @@ async function verifyLoginPage() {
     continueButton.scrollIntoView();
     const {x, y, width, height} = continueButton.getBoundingClientRect();
     globalThis.loginPointer = {x:x + width / 2, y:y + height / 2};
-    await until(() => deliverySignal && host()?.querySelector("x-notice[type='working']"),
+    await until(() => deliverySignal && !host()?.querySelector("x-schema") && nativeButton("Cancel") && host()?.querySelector("x-notice[type='working']"),
         "Pointer submission did not reach completion");
     check(!deliverySignal.aborted && !host().querySelector("x-schema") && nativeButton("Cancel")?.disabled === false,
         "The Page did not keep completion active and cancellable");
     let closedEarly = false;
     closed.then(() => { closedEarly = true; });
     await new Promise(resolve => requestAnimationFrame(resolve));
-    check(!closedEarly, "The Page closed before callback acknowledgment");
+    check(!closedEarly, "The Page closed before Account provisioning");
     acknowledgement.resolve(true);
     check(await closed === true && !host() && originalInPlace(), "Successful dialog close did not acknowledge completion");
     check(deliverySignal.aborted, "Completed Page disposal did not abort its delivery signal");
-    check(delivered.length === 1 && delivered[0].providerId === "Local" && delivered[0].response.tokens.access.value === token.value,
+    check(delivered.length === 1 && delivered[0].tokens.access.value === token.value,
         "The trusted callback did not receive the validated response");
     check(wire.length === 4 && wire[3].body.data.code === "001234" && !Object.hasOwn(wire[3].body, "transaction"),
         "The continuation-less reply carried stale data or lost leading zeroes");
@@ -275,10 +282,10 @@ async function verifyLoginPage() {
     // Close a busy workflow, then release a response from a Fetch fixture that ignored cancellation.
     const late = Promise.withResolvers();
     replies.push(catalog, late.promise);
-    const cancelled = open({onAuthenticated:result => delivered.push(result)});
+    const cancelled = open({provision:result => delivered.push(result)});
     await until(() => nativeButton("Sign in") && !nativeButton("Sign in").disabled, "The second workflow did not discover providers");
     nativeButton("Sign in").click();
-    await until(() => wire.length === 6 && host().querySelector("x-form[loading]"), "The second workflow was not busy");
+    await until(() => wire.length === 6 && host().querySelector("x-form[loading]") && nativeButton("Cancel"), "The second workflow was not busy");
     check(!nativeButton("Cancel").disabled, "The busy workflow disabled cancellation");
     nativeButton("Cancel").click();
     check(await cancelled == null && wire.at(-1).signal.aborted && originalInPlace(), "Cancel did not retire the dialog");
@@ -287,10 +294,10 @@ async function verifyLoginPage() {
     check(delivered.length === 1 && wire.length === 6, "A late response completed a cancelled workflow or caused another exchange");
 
     // Keep an older exchange pending while a second dialog is open.
-    const begin = async (reply, onAuthenticated, signal) => {
+    const begin = async (reply, provision, signal) => {
         const before = wire.length;
         replies.push(catalog, reply);
-        const result = open({onAuthenticated, ...(signal && {signal})});
+        const result = open({provision, ...(signal && {signal})});
         await until(() => layout()?.querySelector("dialog")?.open && nativeButton("Sign in") && !nativeButton("Sign in").disabled,
             "The next workflow did not discover providers");
         nativeButton("Sign in").click();
@@ -327,60 +334,37 @@ async function verifyLoginPage() {
     const rejected = await begin({status:"success", tokens:{access:token}}, async () => {
         throw new Error("sample private completion diagnostic");
     });
-    check(await rejected.result == null, "Callback rejection reported successful completion");
+    await until(() => host()?.querySelector("x-notice[type='error']") && nativeButton("Cancel"), "Provider failure was not displayed");
+    nativeButton("Cancel").click();
+    check(await rejected.result == null, "Provider failure reported successful completion");
     const finalExposure = JSON.stringify(activity) + location.href + JSON.stringify(history.state) + errors.join(" ");
     check(![token.value, "sample private completion diagnostic"].some(value => finalExposure.includes(value)),
         "Confidential completion data escaped the workflow");
     check(delivered.length === 1 && wire.length === 14 && replies.length === 0, "Cancellation or failure replayed authentication");
     check(localStorage.length === 0 && sessionStorage.length === 0, "Completion persisted credentials");
 
-    // Run the real provider against the same dialog and verify its account lookup and provisioning draft.
-    const provider = new Provider({resolve:name => services[name]}, options);
-    const providerTransaction = "sample-provider-continuation";
-    const providerPassword = "  Provider example  ";
-    const providerToken = {...token, value:"sample-provider-opaque-token"};
-    const providerResponse = {status:"success", tokens:{access:providerToken}};
-    const outer = new AbortController();
-    replies.push(catalog, formResponse(passwordSchema, providerTransaction), providerResponse);
-    const enrollment = provider.create({providerId, signal:outer.signal});
-    await until(() => nativeButton("Sign in") && !nativeButton("Sign in").disabled, "The provider did not open its dialog");
-    nativeButton("Sign in").click();
-    await until(() => editor()?.ready && inputs().length === 2 && inputs().every(Boolean), "The provider's challenge did not render");
-    commit(inputs()[0], "Sample.Provider");
-    inputs()[1].value = providerPassword;
-    enter(inputs()[1]);
-    const draft = await enrollment;
-    check(draft.metadata.subject === "fixture-account" && typeof draft.provision === "function" &&
-        me.length === 1 && me[0].authorization === "Bearer " + providerToken.value && !me[0].signal.aborted,
-        "The provider did not use the acknowledged credentials after Page disposal");
-    check(!host() && originalInPlace() && wire.at(-1).body.data.password === providerPassword &&
-        wire.at(-1).body.transaction === providerTransaction, "Provider sign-in changed the Page or submitted input");
-
     // Cancel after the host is appended but before its Page handles the caller signal.
     const earlyCaller = new AbortController();
     pageAdmission = Promise.withResolvers();
-    const early = provider.create({providerId, signal:earlyCaller.signal}).catch(error => error.name);
+    const early = open({signal:earlyCaller.signal, provision:unexpected});
     await until(() => host(), "The early-cancellation dialog did not open");
     earlyCaller.abort();
     pageAdmission.resolve();
-    check(await early === "AbortError" && !host(), "Early caller cancellation left a login Page open");
+    check(await early == null && !host(), "Early caller cancellation left a login Page open");
 
     // Structural navigation retires the dialog without publishing an obsolete result.
     const outgoing = Promise.withResolvers();
     const replaced = await begin(outgoing.promise, unexpected);
     await navigation.navigate({href:"/other.js", open:"top", replace:true});
     check(await replaced.result == null && replaced.signal.aborted && !host(), "Structural navigation did not retire the dialog");
-    outgoing.resolve(providerResponse);
+    outgoing.resolve({status:"success", tokens:{access:token}});
     await new Promise(resolve => requestAnimationFrame(resolve));
-    check(delivered.length === 1 && wire.length === 19 && replies.length === 0, "A retired workflow replayed authentication");
-    const providerExposure = JSON.stringify(activity) + location.href + JSON.stringify(history.state) + errors.join(" ");
-    check(![providerPassword, providerToken.value, providerTransaction].some(value => providerExposure.includes(value)),
-        "Confidential provider data escaped into Navigation or diagnostics");
+    check(delivered.length === 1 && wire.length === 16 && replies.length === 0, "A retired workflow replayed authentication");
     check(localStorage.length === 0 && sessionStorage.length === 0 && document.cookie === "" && (await indexedDB.databases()).length === 0,
         "Sign-in wrote to persistent browser storage");
 }
 
-test("the Login Identity Provider uses the native dialog and schema editors", chromiumOnly, async () => {
+test("the Login Account Page uses the native dialog and schema editors", chromiumOnly, async () => {
     const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
     const script = "globalThis.loginFixtures = " + JSON.stringify({passwordSchema, verificationSchema}) +
         "; await (" + verifyLoginPage + ")().then(() => { globalThis.loginResult = 'passed'; }, " +

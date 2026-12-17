@@ -101,8 +101,10 @@ export default class AccountsStorageClient {
     create(options) {
         return this.createWithProvider("manual", {metadata:accountMetadata(options, true)});
     }
-    async createWithProvider(provider, input) {
-        const account = await this.#mutate("create", [checkAccountProvider(provider), structuredClone(input)]);
+    async createWithProvider(provider, input, options = {}) {
+        if (!hasOnlyAccountFields(options, ["signal"]) ||
+            (options.signal !== undefined && !(options.signal instanceof AbortSignal))) throw new TypeError("Invalid Account creation options.");
+        const account = await this.#mutate("create", [checkAccountProvider(provider), structuredClone(input)], undefined, options.signal);
         if (account) return this.#handle(account.id);
     }
     manage(id, input, options = {}) {
@@ -138,7 +140,8 @@ export default class AccountsStorageClient {
         const generation = new AccountsGeneration(scope);
         const storage = new AccountsStorage(scope.name, generation);
         const worker = new AccountsWorkerClient(scope, workerUrl, generation.invalidate,
-            {...this.#vault, authentication:this.#authentication, unlock:signal => this.#admitResource(true, signal)}, this.#providers);
+            {...this.#vault, authentication:this.#authentication, unlock:signal => this.#admitResource(true, signal)},
+            this.#providers.map(({page, ...registration}) => registration));
         const channel = new BroadcastChannel(changeChannel(scope.name));
         channel.onmessage = ({data}) => {
             if (!this.generationSignal.aborted && validChange(data)) this.#notify(CHANGED, {id:data.id, action:data.action});

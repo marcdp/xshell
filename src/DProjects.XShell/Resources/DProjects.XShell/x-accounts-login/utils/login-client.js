@@ -65,6 +65,13 @@ export default class LoginClient {
         return this.#request("providers/" + encodeURIComponent(providerId), "POST", request, signal, exchangeLimit, this.#exchangeFrom);
     }
 
+    validateCredentials(tokens) {
+        // Apply the same token-set invariants at issuance and at the worker boundary.
+        if (!this.#hasOnlyKeys(tokens, ["access", "refresh"])) throw new LoginClientError("invalid-response");
+        const access = this.#credentialExpiry(tokens.access);
+        if (Object.hasOwn(tokens, "refresh") && access > this.#credentialExpiry(tokens.refresh)) throw new LoginClientError("invalid-response");
+    }
+
     // methods private
     async #request(path, method, request, signal, limit, validate) {
         // Bind TLS destination, anonymous Fetch policy, and a deadline to this operation.
@@ -282,13 +289,6 @@ export default class LoginClient {
         return this.#expiryKey(credential.expiresAt);
     }
 
-    #validateCredentials(tokens) {
-        // Apply the shared token-set invariants used for both issuance and renewal on the server.
-        if (!this.#hasOnlyKeys(tokens, ["access", "refresh"])) throw new LoginClientError("invalid-response");
-        const access = this.#credentialExpiry(tokens.access);
-        if (Object.hasOwn(tokens, "refresh") && access > this.#credentialExpiry(tokens.refresh)) throw new LoginClientError("invalid-response");
-    }
-
     #admitChallenge(challenge) {
         // Validate the generic challenge shape and admit form schemas before exposing them to a caller.
         if (!this.#hasOnlyKeys(challenge, ["type", "schema", "data"]) || !this.#isNonblank(challenge.type, 256) ||
@@ -373,7 +373,7 @@ export default class LoginClient {
             if (Object.hasOwn(data, "transaction") || Object.hasOwn(data, "challenge")) throw new LoginClientError("invalid-response");
             if (Object.hasOwn(data, "tokens")) {
                 if (data.status !== "success") throw new LoginClientError("invalid-response");
-                this.#validateCredentials(data.tokens);
+                this.validateCredentials(data.tokens);
             }
         }
         return data;

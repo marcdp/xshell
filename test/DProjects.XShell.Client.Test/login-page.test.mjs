@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import {setImmediate as tick, setTimeout as delay} from "node:timers/promises";
 import test from "node:test";
-import definition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-login/pages/login.js";
+import definition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts-login/pages/login.js";
 import {passwordSchema, verificationSchema} from "./fixtures/login-challenge-schemas.mjs";
 
 const endpoint = "https://login.example.test/account";
 const providerId = "local-login";
-const config = {xshell:{services:{identities:{options:{providers:{
+const config = {xshell:{services:{accounts:{options:{providers:{
     [providerId]:{label:"Configured Login", options:{endpoint}},
     alternate:{label:"Alternate Login", options:{endpoint:"https://other.example.test/sign-in"}},
     invalid:{label:"Invalid Login", options:{endpoint:"http://login.example.test/account"}}
@@ -33,9 +33,26 @@ function workflow(t, replies, options = {}, query = {provider:providerId}, layou
         results.push(value);
         host.dispatchEvent(new Event("close"));
     }};
-    const controller = definition.controller({state, page, config, context:{
-        providerId, signal:new AbortController().signal,
-        onAuthenticated(result) { delivered.push(result); return true; }, ...options
+    const {provision, vault, account, generationSignal = new AbortController().signal, ...context} = options;
+    const accounts = {
+        generationSignal,
+        vault:vault ?? {status:"unlocked", ready:async () => {}, generationSignal:new AbortController().signal, sessionSignal:new AbortController().signal},
+        listProviders:() => Object.keys(config.xshell.services.accounts.options.providers).map(id => ({id, page:"page:x-accounts-login:/pages/login.js"})),
+        async get() { return account; },
+        async createWithProvider(id, input, options) {
+            assert.equal(id, context.providerId ?? providerId);
+            delivered.push(input);
+            return provision ? provision(input, options) : true;
+        },
+        async manage(id, input, options) {
+            assert.equal(id, context.accountId);
+            assert.equal(options.provider, context.providerId ?? providerId);
+            delivered.push(input);
+            return provision ? provision(input, options) : true;
+        }
+    };
+    const controller = definition.controller({state, page, config, accounts, context:{
+        providerId, signal:new AbortController().signal, ...context
     }});
     controller.load({query});
     controller.mount();
@@ -64,7 +81,7 @@ test("resolves only the configured endpoint and label for the initiating client 
         assert.equal(calls[0].url, "https://other.example.test/sign-in/providers");
     });
     for (const [label, context, query, layout] of [
-        ["direct navigation", {onAuthenticated:undefined}, {provider:providerId, endpoint}],
+        ["direct navigation", {signal:undefined}, {provider:providerId, endpoint}],
         ["missing provider", {}, {endpoint}],
         ["malformed provider", {}, {provider:"local-login\n"}],
         ["unknown provider", {providerId:"missing"}, {provider:"missing"}],
@@ -75,7 +92,7 @@ test("resolves only the configured endpoint and label for the initiating client 
         const {state, calls} = workflow(sub, [], context, query, layout);
         await tick();
         assert.equal(state.phase, "unavailable");
-        assert.match(state.message, /Preferences → Identities/u);
+        assert.match(state.message, /Preferences → Accounts/u);
         assert.deepEqual(calls, []);
     });
 });
@@ -133,7 +150,7 @@ test("replaces identical challenges, gates stale editors and forwards the latest
     editor({code:"000043"});
     await controller.submit();
     assert.deepEqual(calls.at(-1).body, {data:{code:"000043"}});
-    assert.deepEqual(delivered, [{providerId:"Local", response:{status:"success", tokens:{access:token}}}]);
+    assert.deepEqual(delivered, [{tokens:{access:token}}]);
     assert.deepEqual(results, [true]);
     assert.deepEqual(state.challenges, []);
     assert.doesNotMatch(JSON.stringify(state), /fixture continuation|fixture opaque credential|000043/);
@@ -163,7 +180,8 @@ test("a pending exchange guards duplicates and an uncertain dispatch can only re
     assert.equal(calls.length, 3);
     await controller.start();
     assert.deepEqual(calls[3].body, {});
-    assert.deepEqual(delivered, [{providerId:"Local", response:{status:"success"}}]);
+    assert.deepEqual(delivered, []);
+    assert.match(state.message, /did not issue an access credential/);
 });
 
 test("unsupported challenges, invalid responses and transport errors stop without replay or remote diagnostics", async t => {
@@ -189,6 +207,7 @@ test("caller cancellation aborts pending discovery and late replies cannot reope
     const caller = new AbortController();
     const reply = Promise.withResolvers();
     const {state, calls, delivered, results} = workflow(t, [reply.promise], {signal:caller.signal});
+    await tick();
     caller.abort();
     assert.ok(calls[0].signal.aborted);
     reply.resolve(providers);
@@ -214,7 +233,7 @@ test("switching providers discards the old continuation and completes an indepen
     await controller.start();
     assert.equal(calls.at(-1).path, "/account/providers/other");
     assert.deepEqual(calls.at(-1).body, {});
-    assert.deepEqual(delivered, [{providerId:"other", response:{status:"success", tokens:{access:token, refresh}}}]);
+    assert.deepEqual(delivered, [{tokens:{access:token, refresh}}]);
 });
 
 test("a timeout ends the initial exchange and cancellation while editing clears the model", async t => {
@@ -267,12 +286,12 @@ test("closing, unloading and navigation away prevent a late successful handoff",
     }
 });
 
-test("successful result delivery uses the active Page lifetime and waits for acknowledgment", async t => {
+test("successful result delivery uses the active Page lifetime and waits for Account provisioning", async t => {
     for (const asynchronous of [false, true]) {
         await t.test(asynchronous ? "asynchronous" : "synchronous", async sub => {
             const entered = Promise.withResolvers(), delivery = Promise.withResolvers();
             const {controller, calls, results, state} = workflow(sub, [providers, {status:"success", tokens:{access:token}}], {
-                onAuthenticated(result, {signal}) {
+                provision(result, {signal}) {
                     entered.resolve({result, signal});
                     if (asynchronous) return delivery.promise;
                     return true;
@@ -281,7 +300,7 @@ test("successful result delivery uses the active Page lifetime and waits for ack
             await tick();
             const pending = controller.start();
             const {result, signal} = await entered.promise;
-            assert.deepEqual(result, {providerId:"Local", response:{status:"success", tokens:{access:token}}});
+            assert.deepEqual(result, {tokens:{access:token}});
             assert.ok(signal instanceof AbortSignal);
             assert.ok(calls.at(-1).signal.aborted);
             assert.equal(signal.aborted, false);
@@ -297,16 +316,16 @@ test("successful result delivery uses the active Page lifetime and waits for ack
     }
 });
 
-test("callback errors close silently and do not replay authentication or delivery", async t => {
+test("provider failures stay in the dialog and prevent replay", async t => {
     for (const mode of ["rejection", "exception", "declined"]) {
         await t.test(mode, async sub => {
             let deliveries = 0;
             let completionSignal;
             const {controller, results, calls, state} = workflow(sub, [providers, {status:"success", tokens:{access:token}}], {
-                onAuthenticated(result, {signal}) {
+                provision(result, {signal}) {
                     deliveries++;
                     completionSignal = signal;
-                    const error = new Error(result.response.tokens.access.value);
+                    const error = new Error(result.tokens.access.value);
                     if (mode === "declined") return false;
                     if (mode === "rejection") return Promise.reject(error);
                     throw error;
@@ -314,8 +333,10 @@ test("callback errors close silently and do not replay authentication or deliver
             });
             await tick();
             await controller.start();
-            assert.deepEqual(results, [undefined]);
-            assert.ok(completionSignal.aborted);
+            assert.deepEqual(results, []);
+            assert.equal(state.phase, "completion-error");
+            await controller.start();
+            assert.equal(completionSignal.aborted, false);
             assert.equal(deliveries, 1);
             assert.equal(calls.length, 2);
             assert.doesNotMatch(JSON.stringify(state), /fixture opaque credential/);
@@ -340,7 +361,7 @@ test("retirement releases the Page's wait even when result delivery ignores canc
             let deliveries = 0;
             const fixture = workflow(sub, [providers, {status:"success", tokens:{access:token}}], {
                 signal:caller.signal,
-                onAuthenticated(_, {signal}) {
+                provision(_, {signal}) {
                     deliveries++;
                     entered.resolve(signal);
                     return delivery.promise;
@@ -367,4 +388,50 @@ test("retirement releases the Page's wait even when result delivery ignores canc
             assert.equal(deliveries, 1);
         });
     }
+});
+
+test("reauthentication sends only tokens and the observed Account and Connection preconditions", async t => {
+    const session = new AbortController();
+    const account = {async getInfo() { return {provider:providerId, issuer:"ignored", subject:"ignored", revision:5}; },
+        connections:{async getInfo(name) { assert.equal(name, "login-bearer"); return {id:"connection-id", revision:3}; }}};
+    const {controller, delivered, results} = workflow(t, [providers, {status:"success", tokens:{access:token}}], {
+        account, accountId:"existing-id",
+        vault:{status:"unlocked", ready:async () => {}, generationSignal:new AbortController().signal, sessionSignal:session.signal}
+    });
+    await tick();
+    await controller.start();
+    assert.deepEqual(delivered, [{tokens:{access:token}, expected:{accountRevision:5, connectionId:"connection-id", connectionRevision:3}}]);
+    assert.deepEqual(results, [true]);
+});
+
+test("Profile retirement or Vault session loss cancels sign-in and discards late credentials", async t => {
+    for (const kind of ["Profile", "Vault session"]) await t.test(kind, async sub => {
+        const profile = new AbortController(), session = new AbortController();
+        const reply = Promise.withResolvers();
+        const {controller, calls, delivered, results} = workflow(sub, [providers, reply.promise], {
+            generationSignal:profile.signal,
+            vault:{status:"unlocked", ready:async () => {}, generationSignal:new AbortController().signal, sessionSignal:session.signal}
+        });
+        await tick();
+        const pending = controller.start();
+        (kind === "Profile" ? profile : session).abort();
+        assert.equal(calls.at(-1).signal.aborted, true);
+        reply.resolve({status:"success", tokens:{access:token}});
+        await pending;
+        assert.deepEqual(delivered, []);
+        assert.deepEqual(results, [undefined]);
+    });
+});
+
+test("an indeterminate mutation asks the user to check the Account and cannot be replayed", async t => {
+    const {controller, delivered, results, state} = workflow(t, [providers, {status:"success", tokens:{access:token}}], {
+        provision() { throw Object.assign(new Error(token.value), {code:"accounts-mutation-indeterminate"}); }
+    });
+    await tick();
+    await controller.start();
+    assert.match(state.message, /may have completed.*Check the Account/u);
+    assert.doesNotMatch(state.message, /fixture opaque credential/u);
+    await controller.start();
+    assert.equal(delivered.length, 1);
+    assert.deepEqual(results, []);
 });

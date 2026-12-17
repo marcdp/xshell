@@ -223,14 +223,15 @@
                 "repositories": ["/_repositories/xshell-dev/index.json"],
                 "xshell": {
                     "services": {
-                        "identities": {
+                        "accounts": {
                             "options": {
                                 "providers": {
                                     "local-login": {
                                         "label": "Local demo account",
                                         "description": "Sign in to the local XShell demo server.",
-                                        "icon": "x-login",
-                                        "implementation": "esm:x-login:/providers/identity-login.js",
+                                        "icon": "x-accounts-login",
+                                        "implementation": "esm:x-accounts-login:/providers/account-login.js",
+                                        "page": "page:x-accounts-login:/pages/login.js",
                                         "options": {
                                             "endpoint": "https://localhost:5000/api/login",
                                             "meEndpoint": "https://localhost:5000/api/me",
