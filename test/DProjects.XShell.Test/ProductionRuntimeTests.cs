@@ -52,6 +52,11 @@ namespace DProjects.XShell.Test {
             return RunProductionRuntimeAsync("production-temp");
         }
         [Fact]
+        public Task AccountsServiceWorksInDevelopmentAndProduction() {
+            // Exercise the configured Accounts singleton and Cookbook Page in live and packed applications.
+            return RunProductionRuntimeAsync("accounts");
+        }
+        [Fact]
         public Task PackedModuleIndexesUseNativeFetchIntegrity() {
             // Exercise native Fetch integrity when loading production module indexes.
             return RunProductionRuntimeAsync("module-index-integrity");
@@ -185,6 +190,7 @@ namespace DProjects.XShell.Test {
                         "development-temp" => "Verified named Temp providers in the development Cookbook",
                         "development-without-temp" => "Verified the x module starts and renders an interactive button without Temp",
                         "production-temp" => "Verified named Temp providers in the packed Cookbook",
+                        "accounts" => "Verified Accounts in Development and Production",
                         "profiles" => "Verified concurrent packed profile compositions",
                         _ => "Verified production browser scenarios"
                     }, output);

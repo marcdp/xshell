@@ -20,6 +20,7 @@ const spki = createHash("sha256").update(new X509Certificate(tls.cert).publicKey
 const withChromiumPage = (profile, run, flags = []) => openChromiumPage(profile, run, [`--ignore-certificate-errors-spki-list=${spki}`, ...flags]);
 const withFirefoxPage = (profile, url, run) => openFirefoxPage(profile, url, run, { acceptInsecureCerts: true });
 const repository = join(workspace, "www", "repository");
+const accountsSource = join(workspace, "accounts-source");
 const home = "Choose one focused, executable example.";
 const changedHome = "Production generation updated.";
 const htmlPage = "An HTML Page keeps its template and implementation";
@@ -244,6 +245,14 @@ async function verifyRepository() {
                 assert.ok(owner.files.some(file => file.path === path), path);
                 assert.equal((await worker.request(path.slice(1))).status, 200);
             }
+        }
+        if (id === "x-accounts") {
+            // Check every authored Accounts runtime module in addition to the generic ZIP size and digest checks.
+            assert.equal(owner.xshell.services.accounts.implementation, "/services/accounts/client.js");
+            const authored = await readdir(join(resources, id, "services"), {recursive:true});
+            const paths = ["/contracts/accounts.json", ...authored.filter(path => path.endsWith(".js"))
+                .map(path => "/services/" + path.replaceAll("\\", "/"))];
+            for (const path of paths) assert.ok(owner.files.some(file => file.path === path), path);
         }
         if (id === "xshell") {
             const response = await worker.request("index.json");
@@ -1838,16 +1847,94 @@ async function verifyResolverDefaults(page, address, config) {
     assert.deepEqual(result.result.value, {names:["statuses", "statuses", "statuses", "statuses"], attempts:[1, 2]});
 }
 
+async function verifyAccountsCookbook(page, address, config) {
+    // Resolve through the runtime that initialized the selected module indexes and Service Worker.
+    const assets = config.modules["x-accounts"].assets.path;
+    const xshell = config.xshell.assets.path;
+    assert.equal(config.xshell.services.accounts.implementation, assets + "/services/accounts/client.js");
+    assert.equal(config.xshell.resolver.contract.accounts.moduleId, "x-accounts");
+    const workerUrl = address + assets + "/services/accounts/worker.js";
+    const prototype = await page.send("Runtime.evaluate", {
+        expression:`import(${JSON.stringify(address + xshell + "/xshell.js")}).then(module => module.default.prototype)`, awaitPromise:true
+    });
+    const {objects} = await page.send("Runtime.queryObjects", {prototypeObjectId:prototype.result.objectId});
+    const result = await page.send("Runtime.callFunctionOn", {objectId:objects.objectId, awaitPromise:true, returnByValue:true,
+        functionDeclaration:`async function () {
+            const services = this.find(instance => instance._servicesInitialized)._services;
+            const accounts = services.resolve("accounts");
+            const {indexedDBName} = await import(${JSON.stringify(address + xshell + "/utils/storage-names.js")});
+            const database = indexedDBName("accounts", "", "default");
+            if (await services.initialize("accounts") !== accounts || services.resolve("accounts") !== accounts ||
+                (await accounts.list()).length || (await indexedDB.databases()).some(entry => entry.name === database)) {
+                throw new Error("Accounts singleton resolution or readonly access initialized storage.");
+            }
+            if (accounts.vault.options.pageManager !== "page:x-demo:/pages/90-advanced/11-accounts.js" ||
+                accounts.listProviders().map(entry => entry.id).join() !== "manual,deployed") throw new Error("Accounts options were not composed.");
+            globalThis.accountsFixture = {services, accounts, database};
+            await services.resolve("navigation").navigate({href:"page:x-demo:/pages/90-advanced/11-accounts.js"});
+            return true;
+        }`});
+    assert.equal(result.exceptionDetails, undefined, result.exceptionDetails?.exception?.description);
+    assert.equal(result.result.value, true);
+    assert.ok(!(await page.browserCommand("Target.getTargets")).targetInfos.some(target => target.url === workerUrl));
+
+    // Exercise the real Cookbook control and the ordinary Account handle it creates.
+    const button = `(${phase6Element})('x-button[label="Create cookbook-work"]')?.shadowRoot?.querySelector("button")`;
+    await waitFor(page, `Boolean(${button})`, "The Accounts example did not render");
+    await page.evaluate(`${button}.click(); true`);
+    await waitFor(page, 'accountsFixture.accounts.getByName("cookbook-work").then(Boolean)', "The Accounts example did not create its sample");
+    assert.ok((await page.browserCommand("Target.getTargets")).targetInfos.some(target => target.url === workerUrl && target.type === "shared_worker"));
+    const legacyRealm = localhostOrigin(repoServer) + "/authenticated-fetch/";
+    assert.deepEqual(await page.evaluate(`(async () => {
+        const {services, accounts, database} = accountsFixture;
+        const account = await accounts.getByName("cookbook-work");
+        const password = "native deployed Accounts fixture";
+        const legacyPassword = "separate legacy Vault fixture";
+        await accounts.vault.initialize({password});
+        const configured = await accounts.createWithProvider("deployed", {name:"configured"});
+        const provisioned = [(await configured.getInfo()).label, await configured.secrets.get("example")];
+        await accounts.manage(account.id, {edit:{collection:"secrets", method:"set", args:["fixture", true]}});
+        const localSecret = await account.secrets.get("fixture");
+        await accounts.vault.lock();
+        const locked = await account.getInfo();
+        const legacyVault = services.resolve("vault");
+        const before = await legacyVault.ready();
+        await legacyVault.initialize({password:legacyPassword});
+        const legacyIdentity = await services.resolve("identities").create({name:"cookbook-work"});
+        const manage = operation => (${manageManualFixture})(services, legacyIdentity.id, operation);
+        await manage(identity => identity.secrets.set("fixture", "legacy"));
+        const realm = ${JSON.stringify(legacyRealm)};
+        await manage(identity => identity.connections.create("service-test", {realm, authType:"httpBasic",
+            authInfo:{username:"package-test", password:"synthetic"}}));
+        const endpoint = realm + "items";
+        const legacy = await (await services.resolve("authenticatedFetch").fetch(endpoint, {connection:"cookbook-work:service-test",
+            interactive:false})).json();
+        await accounts.vault.unlock({password});
+        await accounts.manage(account.id, {edit:{collection:"connections", method:"create", args:["service-test", {realm, authType:"httpBasic",
+            authInfo:{username:"package-test", password:"synthetic"}}]}});
+        const scoped = await (await account.connections.fetch(endpoint)).json();
+        await accounts.vault.reset({confirm:true});
+        return {name:locked.name, provisioned, localSecret, legacy, scoped, legacyBefore:before, separate:legacyIdentity.id !== account.id,
+            kept:await accounts.has(account.id), legacySecret:await legacyIdentity.secrets.get("fixture", {interactive:false}),
+            localDatabase:(await indexedDB.databases()).some(entry => entry.name === database)};
+    })()`), {name:"cookbook-work", provisioned:["Deployed Provider", "private fixture value"], localSecret:true,
+        legacy:{items:["authenticated"]}, scoped:{items:["authenticated"]},
+        legacyBefore:"uninitialized", separate:true, kept:true, legacySecret:"legacy", localDatabase:true});
+    assert.ok(page.events.some(({method, params}) => method === "Network.responseReceived" &&
+        params.response.url === address + assets + "/services/accounts/client.js" && params.response.fromServiceWorker));
+}
+
 async function runHostedCookbook({packed = false} = {}) {
     // Serve live or packed assets with the native host, bootstrap and mapping registry.
     const configPath = join(workspace, "development.json"), prefix = "/apps/dev";
     const filesystemMount = "/api/filesystems/documents";
     const filesystemScenario = scenario === "development-filesystem";
     const tempScenario = scenario === "development-temp" || scenario === "production-temp";
+    const accountsScenario = scenario === "accounts";
     const withoutTemp = scenario === "development-without-temp";
     const tempMounts = {default: "/temp", large: "/temp-large"};
     const mixed = scenario === "module-index-integrity";
-    const directory = mixed || withoutTemp ? join(workspace, "development-resources") : resources;
+    const directory = accountsScenario ? accountsSource : mixed || withoutTemp ? join(workspace, "development-resources") : resources;
     const repositories = ["repository/index.json"];
     const productionOrigin = mixed ? origin(repoServer) : localhostOrigin(repoServer);
     if (mixed) {
@@ -1917,7 +2004,11 @@ async function runHostedCookbook({packed = false} = {}) {
     }
     const chartApp = {handler:"DProjects.XShell.Middlewares.AppMiddleware",
         options:{root:withoutTemp ? "module:app:1.0.0" : `module:x-demo:${expected.get("x-demo").Version}`, repositories,
-            params:{integration:"hosted + JSON"}, xshell:withoutTemp ? {} : {services:{logger:{options:{provider:"console"}}},
+            params:{integration:"hosted + JSON"}, xshell:withoutTemp ? {} : {services:{logger:{options:{provider:"console"}},
+                ...(accountsScenario && {accounts:{options:{
+                    vault:{pageManager:"page:x-demo:/pages/90-advanced/11-accounts.js"},
+                    providers:{deployed:{label:"Deployment fixture", implementation:"esm:x-demo:/providers/accounts-test.js", options:{label:"Deployed Provider"}}}
+                }}})},
                 resolver:{component:{"x:x-{name}":{cache:false}}, object:{"x-demo:/{path}":{cache:true}}}},
             contentSecurityPolicy:"default-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
                 "connect-src 'self' " + productionOrigin + "; object-src 'none'; base-uri 'self'; frame-src 'self' blob:"}};
@@ -2001,6 +2092,12 @@ async function runHostedCookbook({packed = false} = {}) {
                 await verifyTempProviders(page, address + config.xshell.assets.path + "/xshell.js", tempAssets, tempMounts);
                 assertBrowserHealthy(page);
                 console.log(packed ? "Verified named Temp providers in the packed Cookbook" : "Verified named Temp providers in the development Cookbook");
+                return;
+            }
+            if (accountsScenario) {
+                assert.match(config.modules["x-accounts"].assets.path, packed ? /\.[0-9a-f]{64}$/ : /\.dev$/);
+                await verifyAccountsCookbook(page, address, config);
+                assertBrowserHealthy(page);
                 return;
             }
             assert.match(config.xshell.assets.path, /\.dev$/);
@@ -3574,7 +3671,15 @@ try {
 async function runPackedScenarios() {
     // Verify packaging and the scenario's browser behavior through the same repository servers.
     const usesBootstrapArchives = scenario === "bootstrap" || scenario === "bootstrap-firefox";
-    const source = usesBootstrapArchives ? await prepareBootstrapSource() : resources;
+    const source = usesBootstrapArchives ? await prepareBootstrapSource() : scenario === "accounts" ? accountsSource : resources;
+    if (scenario === "accounts") {
+        // Install a fixture Provider in an independently versioned module without modifying the authored Cookbook.
+        await cp(resources, source, {recursive:true});
+        const providers = join(source, "x-demo", "providers");
+        await mkdir(providers, {recursive:true});
+        const fixture = await readFile(new URL("../fixtures/accounts-provider.mjs", import.meta.url));
+        await writeFile(join(providers, "accounts-test.js"), fixture);
+    }
     const first = await pack(source);
     const {files, packages} = await verifyRepository();
     assert.deepEqual(first, [...packages.keys()].sort().map(id => packages.get(id).moduleIndexPath));
@@ -3585,6 +3690,10 @@ async function runPackedScenarios() {
     if (usesBootstrapArchives) await extractBootstrapSites(packages.get("x-demo"));
     if (scenario === "production-temp") {
         await runHostedCookbook({packed: true});
+    } else if (scenario === "accounts") {
+        await runHostedCookbook();
+        await runHostedCookbook({packed:true});
+        console.log("Verified Accounts in Development and Production");
     } else if (scenario === "zip-integrity") {
         await verifyZipIntegrity(packages);
     } else if (scenario === "module-index-integrity") {

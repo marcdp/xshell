@@ -4,10 +4,12 @@ import {readFileSync} from "node:fs";
 import test from "node:test";
 import {composeModuleIndexes, fillModuleDefaults, fillResolverRules, normalizeConfiguration} from "./helpers/module-index-composition.mjs";
 import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/contracts.js";
+import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import contractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with {type:"json"};
 import serviceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/service.schema.json" with {type:"json"};
 import moduleSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/module.schema.json" with {type:"json"};
+import configSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with {type:"json"};
 import accounts from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/contracts/accounts.json" with {type:"json"};
 import AccountsClient from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/services/accounts/client.js";
 import {makeAccountHandle} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/services/accounts/resources/handle.js";
@@ -40,12 +42,12 @@ function assertKeys(value, expected) {
     assert.deepEqual(Object.keys(value).sort(), expected.split(" ").sort());
 }
 
-test("the internal Accounts client and frozen handles expose the contracted operations", () => {
-    // Validate the runtime surface without registering the service or opening browser storage.
+test("the Accounts implementation and frozen handles expose the contracted operations", () => {
+    // Validate the runtime surface without opening browser storage.
     const root = AccountsClient.prototype;
     for (const method of Object.keys(methods)) assert.equal(typeof root[method], "function", method);
     for (const property of Object.keys(properties)) assert.equal(typeof Object.getOwnPropertyDescriptor(root, property)?.get, "function", property);
-    for (const key of ["fetch", "secrets", "keys", "certificates", "connections", "update"]) assert.equal(key in root, false);
+    assert.deepEqual(Object.getOwnPropertyNames(root).sort(), ["constructor", "init", "dispose", ...Object.keys(methods), ...Object.keys(properties)].sort());
 
     const id = "00000000-0000-0000-0000-000000000001";
     const ordinary = makeAccountHandle(id, () => {}, () => {});
@@ -67,13 +69,14 @@ test("the internal Accounts client and frozen handles expose the contracted oper
     assert.ok(!pending.update && !pending.connections.fetch && !pending.connections.test);
 });
 
-test("the proposed Accounts contract resolves alongside legacy contracts without registering a Service", async () => {
+test("selecting x-accounts registers the Accounts singleton and preserves legacy Service registrations", async () => {
     const index = readIndex("x-accounts");
     assert.equal(index.type, "module");
     assert.equal(index.id, "x-accounts");
     assert.equal(index.label, "Accounts");
     assert.deepEqual(index.dependencies, {x:"module:x:latest"});
-    assert.equal(index.xshell?.services?.accounts, undefined);
+    const authored = index.xshell.services.accounts;
+    assert.deepEqual(authored, {contract:"accounts", implementation:"/services/accounts/client.js", lifetime:"singleton", options:{}});
 
     // Check the effective module against the resolved Module schema and compare both service configurations.
     const framework = selectModule("xshell", ["identities", "vault", "authenticated-fetch"]);
@@ -82,9 +85,13 @@ test("the proposed Accounts contract resolves alongside legacy contracts without
     const baseline = fillModuleDefaults(composeModuleIndexes([framework, core, selected], core));
     const config = fillModuleDefaults(composeModuleIndexes([framework, core, selected], selected));
     assert.equal(baseline.modules["x-accounts"], undefined);
-    assert.deepEqual(config.xshell.services, baseline.xshell.services);
-    assert.equal(config.xshell.services.accounts, undefined);
-    const result = new JsonValidator().validate(config.modules["x-accounts"], moduleSchema, {[contractSchema.$id]:contractSchema});
+    assert.equal(baseline.xshell.services.accounts, undefined);
+    const {accounts:registration, ...legacy} = config.xshell.services;
+    assert.deepEqual(legacy, baseline.xshell.services);
+    assert.deepEqual(registration, {...authored, implementation:selected.assetsPath + authored.implementation});
+    const validator = new JsonValidator();
+    assert.equal(validator.validate(registration, configSchema.$defs.xshellService).valid, true);
+    const result = validator.validate(config.modules["x-accounts"], moduleSchema, {[contractSchema.$id]:contractSchema});
     assert.equal(result.valid, true, JSON.stringify(result.errors));
 
     // Load the authored files through the inventory-backed resolver declarations and the real Contracts validator.
@@ -101,6 +108,23 @@ test("the proposed Accounts contract resolves alongside legacy contracts without
     assert.deepEqual(registry.getContractById("accounts"), accounts);
     assert.equal(registry.getContractItemById("accounts").moduleId, "x-accounts");
     for (const id of ["identities", "vault", "authenticated-fetch"]) assert.equal(registry.getContractItemById(id).moduleId, "xshell");
+
+    // Exercise the real Services options-schema validation before any Accounts instance can be constructed.
+    const provider = {label:"Fixture", implementation:"esm:x-accounts:/provider.js", options:{label:"private"}};
+    const valid = {providers:{fixture:provider}, vault:{pageUnlock:"page:x-accounts:/pages/unlock.js", pageManager:null}};
+    const register = options => new Services({
+        config:{...config, xshell:{...config.xshell, services:{accounts:{...registration, options}}}}, contracts:registry,
+        resolver:{resolve:() => ({definition:{moduleId:"x-accounts"}, path:registration.implementation})},
+        loader:{load:async () => AccountsClient}
+    });
+    const service = register(valid);
+    await service.init();
+    assert.equal(service.getServiceInfo("accounts").lifetime, "singleton");
+    for (const invalid of [{authentication:{}}, {vault:{pageUnlock:"invalid"}}, {vault:{unexpected:true}}, {providers:null},
+        {providers:{manual:provider}}, {providers:{"not a slug":provider}}, {providers:{fixture:{label:"missing implementation"}}},
+        {providers:{fixture:{...provider, options:[]}}}]) {
+        await assert.rejects(register(invalid).init(), /Invalid options.*accounts|accounts.*invalid options/i);
+    }
 });
 
 test("Accounts declares its root, nested facades and scoped management methods", () => {

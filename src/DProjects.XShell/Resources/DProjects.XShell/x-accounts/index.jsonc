@@ -9,5 +9,17 @@
     "icon": "",
     "dependencies": {
         "x": "module:x:latest"
+    },
+
+    // xshell
+    "xshell": {
+        "services": {
+            "accounts": {
+                "contract": "accounts",
+                "implementation": "/services/accounts/client.js",
+                "lifetime": "singleton",
+                "options": {}
+            }
+        }
     }
 }

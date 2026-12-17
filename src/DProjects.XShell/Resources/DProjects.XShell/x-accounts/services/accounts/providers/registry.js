@@ -19,7 +19,8 @@ export function resolveProviders(options, resolver, validator) {
     return Object.entries(options.providers ?? {}).map(([id, definition]) => {
         const {implementation, options = {}, ...metadata} = definition;
         const asset = resolver.resolve(implementation.startsWith("esm:") ? implementation : "esm:" + implementation);
-        return {id, ...metadata, url:new URL(asset.url, location.href).href, options};
+        const url = asset?.url ? new URL(asset.url, location.href).href : null;
+        return {id, ...metadata, url, options:structuredClone(options)};
     });
 }
 
@@ -37,9 +38,14 @@ export function workerProviders(registrations, frameworkUrl) {
     for (const registration of registrations) {
         if (!hasOnlyAccountFields(registration, ["id", "label", "description", "icon", "options", "url"])) throw new TypeError("Invalid Account Provider registration.");
         const id = checkAccountProvider(registration.id);
+        if (providers.has(id)) throw new TypeError("Duplicate Account Provider registration.");
+        if (registration.url === null) {
+            providers.set(id, () => { throw accountsError("account-provider-unavailable", "Account Provider asset could not be resolved."); });
+            continue;
+        }
         const url = new URL(registration.url);
         const path = url.pathname.slice(root.pathname.length);
-        if (providers.has(id) || url.origin !== root.origin || !url.pathname.startsWith(root.pathname) || url.search || url.hash ||
+        if (url.origin !== root.origin || !url.pathname.startsWith(root.pathname) || url.search || url.hash ||
             url.username || url.password || !/^[^/]+\/\d+\.\d+\.\d+\.(?:dev|[a-f0-9]{64})\/.+$/u.test(path)) throw new TypeError("Invalid Account Provider asset.");
         let loaded;
         providers.set(id, () => loaded ??= (async () => {

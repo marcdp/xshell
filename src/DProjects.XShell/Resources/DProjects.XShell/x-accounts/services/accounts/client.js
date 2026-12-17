@@ -8,14 +8,22 @@ import {accountsVault} from "./vault/facade.js";
 import {vaultAuthentication} from "./vault/authentication.js";
 import {checkReset, observeReset, resetStorage} from "./vault/reset.js";
 import {makeAccountHandle} from "./resources/handle.js";
-import {providerInfo, resolveProviders} from "./providers/registry.js";
+import {optionsSchema as providerOptionsSchema, providerInfo, resolveProviders} from "./providers/registry.js";
 import {listProviders as listConnectionProviders} from "./connections/registry.js";
 import {readResponse} from "./connections/transport.js";
 
 const workerUrl = new URL("./worker.js", import.meta.url);
+const vaultPage = {anyOf:[{type:"string", pattern:"^(?:page:[^:\\s]+:/\\S+|/\\S+|https?://\\S+)$(?![\\s\\S])"}, {type:"null"}]};
 
 // class
 export default class AccountsStorageClient {
+    // options schema
+    static optionsSchema = {
+        ...providerOptionsSchema,
+        properties:{...providerOptionsSchema.properties,
+            vault:{type:"object", additionalProperties:false, properties:{pageUnlock:vaultPage, pageManager:vaultPage}}}
+    };
+
     // fields
     #frameworkUrl;
     #profile;
@@ -30,19 +38,23 @@ export default class AccountsStorageClient {
     #unlock;
 
     // ctor
-    constructor({config, resolver, services, bus, authentication = vaultAuthentication, vaultOptions, options, jsonValidator}) {
+    constructor(dependencies, configuredOptions) {
         // The resolver supplies the framework generation independently of the Accounts module generation.
+        const {config, resolver, services, bus} = dependencies;
         const {url} = resolver.resolve("esm:" + config.xshell.assets.path + "/utils/storage-names.js");
         this.#frameworkUrl = new URL("../", url).href;
         this.#profile = services?.has?.("profiles") ? services.resolve("profiles").current : {id:"default"};
         this.#bus = bus;
-        this.#authentication = authentication;
         this.#services = services;
-        const settings = options ?? config.xshell.services?.accounts?.options;
+
+        // Configured services receive a lazy dependency proxy. Direct internal construction also supports browser fixtures.
+        const direct = configuredOptions === undefined ? dependencies : undefined;
+        const settings = configuredOptions ?? direct?.options ?? config.xshell.services?.accounts?.options;
+        this.#authentication = direct?.authentication ?? vaultAuthentication;
         this.#providers = settings && Object.hasOwn(settings, "providers") ? resolveProviders({providers:settings.providers}, resolver,
-            jsonValidator ?? (services?.has?.("jsonValidator") ? services.resolve("jsonValidator") : undefined)) : [];
+            direct?.jsonValidator ?? services?.resolve("jsonValidator")) : [];
         this.#vault = accountsVault((method, args, session) => this.#mutate(method, args, session),
-            (scope, options) => this.#reset(scope, options), (event, detail) => this.#notify(event, detail), vaultOptions);
+            (scope, options) => this.#reset(scope, options), (event, detail) => this.#notify(event, detail), settings?.vault ?? direct?.vaultOptions);
         globalThis.addEventListener("pagehide", () => this.dispose(), {signal:this.#activity.signal});
     }
 
@@ -51,6 +63,11 @@ export default class AccountsStorageClient {
     get vault() { return this.#vault.api; }
 
     // methods
+    async init() {
+        // Services initialization starts document observers without opening IndexedDB or connecting to the worker.
+        await this.#open();
+    }
+
     list() {
         // An uninitialized database has an empty Account inventory.
         return this.#read("list").then(accounts => accounts ?? []);
@@ -74,9 +91,11 @@ export default class AccountsStorageClient {
         if (account) return this.#handle(account.id);
     }
     listProviders() {
+        this.generationSignal.throwIfAborted();
         return providerInfo(this.#providers);
     }
     listConnectionProviders() {
+        this.generationSignal.throwIfAborted();
         return listConnectionProviders();
     }
     create(options) {

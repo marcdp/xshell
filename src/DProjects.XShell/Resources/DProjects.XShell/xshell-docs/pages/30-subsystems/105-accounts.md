@@ -1,7 +1,51 @@
 # Accounts worker and Provider workflows
 
-The internal `x-accounts` client keeps one Accounts database per application mount and Profile. Its SharedWorker holds the normal writer
-lease and the authenticated Vault key. This milestone leaves public Service registration and consumer cutover for later.
+Add `"x-accounts": "module:x-accounts:latest"` to the application's module dependencies to register the `accounts` singleton. Resolve it through
+XShell Services. The service keeps one browser-local Accounts database per application mount and Profile. Its SharedWorker holds the normal
+writer lease and the authenticated Vault key.
+
+```javascript
+const accounts = services.resolve("accounts");
+const account = await accounts.getByName("work") ?? await accounts.create({name: "work", label: "Work"});
+const info = await account.getInfo();
+```
+
+`list()`, `has()`, `get()`, `getByName()`, and `getInfo()` read Account metadata through IndexedDB. They work before the Vault is initialized and
+while it is locked. Service resolution and `services.initialize("accounts")` start no SharedWorker and create no database. XShell owns the
+instance's `init()` and `dispose()` lifecycle hooks. Disposal also retires its handles and the document cannot resume them after BFCache restoration.
+
+An Account handle binds `secrets`, `keys`, `certificates`, and `connections` to its UUID. Ordinary handles can read resources, sign or verify,
+and fetch or test Connections within the Account. Resource changes go through the owning Account Provider. `listConnectionProviders()` describes
+the available Connection authentication schemes. The Cookbook **Accounts** page demonstrates manual creation and readonly metadata.
+
+## Service configuration
+
+Configure `xshell.services.accounts.options` on the application or in a module contribution. The optional `providers` object maps IDs to a
+`label`, an ESM `implementation` and optional `description`, `icon` and private `options`. The built-in Provider ID `manual` is reserved.
+Implementation paths resolve through the selected module generation using the same conventions as other configured services.
+
+```json
+{
+  "providers": {
+    "office": {
+      "label": "Office",
+      "implementation": "esm:office:/providers/account.js",
+      "options": {}
+    }
+  },
+  "vault": {
+    "pageUnlock": "page:office:/pages/accounts-unlock.js",
+    "pageManager": null
+  }
+}
+```
+
+`accounts.vault.options` exposes the two effective Page references as a readonly snapshot. Both default to `null`. `pageUnlock` identifies the
+optional authentication dialog for protected operations. `pageManager` is an optional manager Page reference for application code.
+
+`accounts.listProviders()` returns detached registration details. `accounts.create()` uses the manual Provider. To edit a manual Account, call
+`accounts.manage(id, {edit:{method:"update", args:[{label:"New label"}]}})`. To perform a resource mutation through that workflow, supply the
+`collection`, such as `"secrets"`, alongside its method and arguments. Use `createWithProvider(providerId, input)` for a configured Provider.
 
 ## Trust boundary
 
@@ -32,6 +76,21 @@ Account deletion checks the current Account and its resource indexes in one tran
 Secrets, Keys, Certificates, and Connections in that transaction. Vault-only reset clears the resources and pending reservations while preserving
 published Account metadata.
 
+## Vault and events
+
+Use `accounts.vault.ready()` to learn the Vault status. Call `initialize({password})` once with a user-supplied password. Subsequent sessions use
+`unlock({password})` or `unlockWithPasskey({id})`. An unlocked Vault can enroll a Passkey with `vault.passkeys.add({id, password})`. The passkey
+collection also supports listing, editing the registration metadata, and removal. `lock()` revokes the Vault session and cancels protected work.
+Storage, Vault worker, and authenticated session signals describe separate lifetimes.
+
+`accounts.vault.reset({confirm:true})` clears the Vault and resources, preserving published Account metadata. `accounts.reset({confirm:true})`
+deletes the current Profile's complete Accounts database and invalidates its handles.
+
+Subscribe through the XShell Bus. `accounts:changed` reports committed Account changes. `accounts:resources-changed` includes `accountId` for
+Account-owned resources. Passkey events belong to the Vault and omit it. Use `accounts:vault-status-changed` and `accounts:vault-settings-changed`
+to refresh Vault state. `accounts:generation-invalidated` and `accounts:vault-generation-invalidated` retire the respective snapshots.
+`accounts:reset-changed` reports reset progress and follows native completion. Event payloads contain descriptive metadata and confer no authority.
+
 ## Profile admission and Connection outcomes
 
 The worker and document check the Profile incarnation at admission. Shared Profile locks cover native Accounts opens and transactions through
@@ -44,3 +103,8 @@ admission and active native transactions remain subject to the existing Profile 
 
 When a submitted Connection Fetch loses its reply, the caller receives `connection-outcome-indeterminate`. The server may already have processed
 the request. Each request is submitted once. Worker-reported errors and errors on a delivered response body retain their original semantics.
+
+## Legacy coexistence
+
+Legacy `identities`, `vault`, and `authenticatedFetch` continue to resolve independently and use their existing storage. Selecting
+`x-accounts` creates a separate store when the first Accounts write needs it. Existing data remains in its original subsystem.
