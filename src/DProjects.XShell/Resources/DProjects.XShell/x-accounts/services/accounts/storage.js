@@ -198,8 +198,13 @@ export async function clearVaultStorage(name, signal) {
         if (stores.some(store => !database.objectStoreNames.contains(store))) throw schemaError();
         await transact(database.transaction(stores), signal, transaction => checkLayout(database, transaction));
         const confidential = ["metadata", "passkeys", ...RESOURCE_STORES];
-        await transact(database.transaction(confidential, "readwrite"), signal, transaction => {
+        await transact(database.transaction([ACCOUNT_STORE, ...confidential], "readwrite"), signal, (transaction, observe) => {
             for (const store of confidential) transaction.objectStore(store).clear();
+            // Writer retirement has ended all workflows. Their hidden reservations can be removed with the resources.
+            const accounts = transaction.objectStore(ACCOUNT_STORE);
+            observe(accounts.getAll(), records => {
+                for (const record of records) if (record?.pending === true) observe(accounts.delete(record.id));
+            });
         });
     } finally { database.close(); }
 }

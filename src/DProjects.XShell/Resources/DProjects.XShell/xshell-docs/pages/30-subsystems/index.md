@@ -14,6 +14,7 @@ Implemented V0 runtime capabilities:
 - [Commands](90-commands.md) — Command resolution, argument validation, and Task-backed execution.
 - [Queries](95-queries.md) — Read-only operations with validated arguments and results.
 - [Vault](100-vault.md) — Browser-local storage for Secrets and Keys with password and Passkey authentication.
+- [Accounts worker and Provider workflows](105-accounts.md) — Internal Account-owned storage and authorization.
 - [Preferences](110-preferences.md) — Browser-local structured-clone settings persisted with IndexedDB.
 - [Stores](120-stores.md) — Provider-independent, schema-described JSON document collections.
 - [Filesystems](130-filesystems.md) — Filesystem actions, file editor selection, and declarative editor contributions.

@@ -9,6 +9,8 @@ import contractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShel
 import serviceSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/service.schema.json" with {type:"json"};
 import moduleSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/module.schema.json" with {type:"json"};
 import accounts from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/contracts/accounts.json" with {type:"json"};
+import AccountsClient from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/services/accounts/client.js";
+import {makeAccountHandle} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/services/accounts/resources/handle.js";
 
 const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
 const {types, methods, properties, events} = accounts;
@@ -37,6 +39,33 @@ function assertKeys(value, expected) {
     // Compare the public surface independently of declaration order.
     assert.deepEqual(Object.keys(value).sort(), expected.split(" ").sort());
 }
+
+test("the internal Accounts client and frozen handles expose the contracted operations", () => {
+    // Validate the runtime surface without registering the service or opening browser storage.
+    const root = AccountsClient.prototype;
+    for (const method of Object.keys(methods)) assert.equal(typeof root[method], "function", method);
+    for (const property of Object.keys(properties)) assert.equal(typeof Object.getOwnPropertyDescriptor(root, property)?.get, "function", property);
+    for (const key of ["fetch", "secrets", "keys", "certificates", "connections", "update"]) assert.equal(key in root, false);
+
+    const id = "00000000-0000-0000-0000-000000000001";
+    const ordinary = makeAccountHandle(id, () => {}, () => {});
+    const authorized = makeAccountHandle(id, () => {}, () => {}, {management:true, update:() => {}});
+    const pending = makeAccountHandle(id, () => {}, () => {}, {management:true, pending:true});
+    assertKeys(ordinary, "id getInfo secrets keys certificates connections");
+    assertKeys(authorized, "id getInfo secrets keys certificates connections update");
+    const consumption = {
+        secrets:"get getInfo has list", keys:"getInfo has list sign verify",
+        certificates:"getInfo has list", connections:"fetch getInfo has list test"
+    };
+    for (const [collection, available] of Object.entries(consumption)) {
+        assertKeys(ordinary[collection], available);
+        assert.deepEqual(Object.keys(authorized[collection]).sort(), Object.keys(types[collection === "connections"
+            ? "accountConnectionsApi" : collection + "Api"].methods).sort());
+        assert.ok(Object.isFrozen(ordinary[collection]) && Object.isFrozen(authorized[collection]) && Object.isFrozen(pending[collection]));
+    }
+    assert.ok(Object.isFrozen(ordinary) && Object.isFrozen(authorized) && Object.isFrozen(pending));
+    assert.ok(!pending.update && !pending.connections.fetch && !pending.connections.test);
+});
 
 test("the proposed Accounts contract resolves alongside legacy contracts without registering a Service", async () => {
     const index = readIndex("x-accounts");

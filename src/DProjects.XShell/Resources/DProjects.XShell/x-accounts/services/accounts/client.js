@@ -1,5 +1,5 @@
 import AccountsGeneration, {makeScope} from "./generation.js";
-import {accountMetadata, accountRemovalOptions, accountRevisionPreconditions, checkAccountName, checkAccountProvider} from "./metadata.js";
+import {accountMetadata, accountRemovalOptions, checkAccountName, checkAccountProvider, hasOnlyAccountFields} from "./metadata.js";
 import {accountsError, CHANGED, changeChannel, INVALIDATED, validChange} from "./protocol.js";
 import {checkAccountId, readAccounts} from "./registry.js";
 import AccountsStorage from "./storage.js";
@@ -7,6 +7,10 @@ import AccountsWorkerClient from "./worker-client.js";
 import {accountsVault} from "./vault/facade.js";
 import {vaultAuthentication} from "./vault/authentication.js";
 import {checkReset, observeReset, resetStorage} from "./vault/reset.js";
+import {makeAccountHandle} from "./resources/handle.js";
+import {providerInfo, resolveProviders} from "./providers/registry.js";
+import {listProviders as listConnectionProviders} from "./connections/registry.js";
+import {readResponse} from "./connections/transport.js";
 
 const workerUrl = new URL("./worker.js", import.meta.url);
 
@@ -21,15 +25,22 @@ export default class AccountsStorageClient {
     #activity = new AbortController();
     #vault;
     #authentication;
+    #providers;
+    #services;
+    #unlock;
 
     // ctor
-    constructor({config, resolver, services, bus, authentication = vaultAuthentication, vaultOptions}) {
+    constructor({config, resolver, services, bus, authentication = vaultAuthentication, vaultOptions, options, jsonValidator}) {
         // The resolver supplies the framework generation independently of the Accounts module generation.
         const {url} = resolver.resolve("esm:" + config.xshell.assets.path + "/utils/storage-names.js");
         this.#frameworkUrl = new URL("../", url).href;
         this.#profile = services?.has?.("profiles") ? services.resolve("profiles").current : {id:"default"};
         this.#bus = bus;
         this.#authentication = authentication;
+        this.#services = services;
+        const settings = options ?? config.xshell.services?.accounts?.options;
+        this.#providers = settings && Object.hasOwn(settings, "providers") ? resolveProviders({providers:settings.providers}, resolver,
+            jsonValidator ?? (services?.has?.("jsonValidator") ? services.resolve("jsonValidator") : undefined)) : [];
         this.#vault = accountsVault((method, args, session) => this.#mutate(method, args, session),
             (scope, options) => this.#reset(scope, options), (event, detail) => this.#notify(event, detail), vaultOptions);
         globalThis.addEventListener("pagehide", () => this.dispose(), {signal:this.#activity.signal});
@@ -62,14 +73,24 @@ export default class AccountsStorageClient {
         const account = await this.#read("name", checkAccountName(name));
         if (account) return this.#handle(account.id);
     }
-    create(provider, options) {
-        // The internal client submits validated creation metadata to the worker.
-        return this.#mutate("create", [checkAccountProvider(provider), accountMetadata(options, true)]);
+    listProviders() {
+        return providerInfo(this.#providers);
     }
-    update(id, provider, options, preconditions) {
-        // Internal Milestone A operation. A public management handle must obtain workflow-bound authority before invoking it.
-        return this.#mutate("update", [checkAccountId(id), checkAccountProvider(provider), accountMetadata(options, false),
-            accountRevisionPreconditions(preconditions)]);
+    listConnectionProviders() {
+        return listConnectionProviders();
+    }
+    create(options) {
+        return this.createWithProvider("manual", {metadata:accountMetadata(options, true)});
+    }
+    async createWithProvider(provider, input) {
+        const account = await this.#mutate("create", [checkAccountProvider(provider), structuredClone(input)]);
+        if (account) return this.#handle(account.id);
+    }
+    manage(id, input, options = {}) {
+        if (!hasOnlyAccountFields(options, ["provider", "signal"]) ||
+            (options.signal !== undefined && !(options.signal instanceof AbortSignal))) throw new TypeError("Invalid Account management options.");
+        const provider = options.provider === undefined ? undefined : checkAccountProvider(options.provider);
+        return this.#mutate("manage", [checkAccountId(id), structuredClone(input), provider], undefined, options.signal);
     }
     remove(id, options) {
         // Ownership and any revision precondition are checked again by the worker.
@@ -101,7 +122,8 @@ export default class AccountsStorageClient {
         this.generationSignal.throwIfAborted();
         const generation = new AccountsGeneration(scope);
         const storage = new AccountsStorage(scope.name, generation);
-        const worker = new AccountsWorkerClient(scope, workerUrl, generation.invalidate, {...this.#vault, authentication:this.#authentication});
+        const worker = new AccountsWorkerClient(scope, workerUrl, generation.invalidate,
+            {...this.#vault, authentication:this.#authentication, unlock:signal => this.#admitResource(true, signal)}, this.#providers);
         const channel = new BroadcastChannel(changeChannel(scope.name));
         channel.onmessage = ({data}) => {
             if (!this.generationSignal.aborted && validChange(data)) this.#notify(CHANGED, {id:data.id, action:data.action});
@@ -123,13 +145,14 @@ export default class AccountsStorageClient {
         this.generationSignal.throwIfAborted();
         return snapshot;
     }
-    async #mutate(method, args, session) {
+    async #mutate(method, args, session, signal, handoff) {
         // Retire stale document clients without holding a document Profile lock across the RPC.
+        signal?.throwIfAborted();
         const {generation, worker} = await this.#open();
-        await generation.run(() => undefined);
+        await generation.run(() => undefined, signal);
         this.generationSignal.throwIfAborted();
         // Reconcile indeterminate results with a fresh name lookup for creation or UUID/revision lookup for updates and removal.
-        return worker.request(method, args, session);
+        return worker.request(method, args, session, signal, handoff);
     }
     async #reset(kind, options) {
         // Validate intent before opening coordination. Physical maintenance may invalidate the caller during reset.
@@ -139,8 +162,37 @@ export default class AccountsStorageClient {
         return resetStorage(scope, kind, this.#activity.signal, this.#vault.progress, generation.invalidate);
     }
     #handle(id) {
-        // Only metadata is available on Milestone A's internal handle.
-        return Object.freeze({id, getInfo:() => this.getInfo(id)});
+        return makeAccountHandle(id, () => this.getInfo(id), async (method, args, signal, interactive, handoff) => {
+            const session = await this.#admitResource(interactive, signal);
+            const value = await this.#mutate("resource", [id, method, args], session, signal, handoff);
+            return handoff ? readResponse(value) : value;
+        });
+    }
+    async #admitResource(interactive, signal) {
+        // Share the configured prompt while retaining each caller's own cancellation and worker generation.
+        this.generationSignal.throwIfAborted();
+        signal?.throwIfAborted();
+        let session = await this.#vault.admission();
+        if (session.status === "unlocked") return session;
+        const href = this.vault.options.pageUnlock;
+        const dialog = href && this.#services?.has?.("dialog") && this.#services.resolve("dialog");
+        if (interactive === false || !dialog?.open) throw accountsError("authentication-required", "Vault is locked.");
+        const vaultGeneration = this.vault.generationSignal;
+        signal?.throwIfAborted();
+        this.#unlock ??= Promise.resolve().then(() => dialog.open({href, context:{vaultGeneration}})).finally(() => { this.#unlock = undefined; });
+        if (signal) {
+            const {promise, reject} = Promise.withResolvers();
+            const abort = () => reject(signal.reason);
+            signal.addEventListener("abort", abort, {once:true});
+            try { await Promise.race([this.#unlock, promise]); }
+            finally { signal.removeEventListener("abort", abort); }
+        } else await this.#unlock;
+        vaultGeneration.throwIfAborted();
+        this.generationSignal.throwIfAborted();
+        signal?.throwIfAborted();
+        session = await this.#vault.admission();
+        if (session.status !== "unlocked") throw accountsError("authentication-required", "Vault is locked.");
+        return session;
     }
     #notify(event, detail) {
         // Listener failures cannot change committed state or prevent disposal.

@@ -2,6 +2,7 @@ import {accountsError, accountsPeerLock, accountsWorkerName, TIMEOUT, VERSION} f
 import {hasPasswordCryptography, hasVaultInteraction, isVaultQuery} from "./vault/commands.js";
 import {AUTH_REQUEST_TIMEOUT, PASSWORD_REQUEST_TIMEOUT} from "./vault/protocol.js";
 import {documentInteraction} from "./vault/interactions.js";
+import {resourceOptionSpecs} from "./resources/protocol.js";
 
 // class
 export default class AccountsWorkerClient {
@@ -11,20 +12,23 @@ export default class AccountsWorkerClient {
     #url;
     #invalidate;
     #vault;
+    #providers;
 
     // ctor
-    constructor(scope, url, invalidate, vault) {
+    constructor(scope, url, invalidate, vault, providers = []) {
         this.#scope = scope;
         this.#url = url;
         this.#invalidate = invalidate;
         this.#vault = vault;
+        this.#providers = providers;
     }
 
     // methods
-    async request(method, args, session) {
+    async request(method, args, session, signal, handoff) {
         // Wait for worker admission before submitting a mutation.
         const connection = this.#connection ?? this.#connect();
         await connection.ready.promise;
+        signal?.throwIfAborted();
         if (this.#connection !== connection) throw this.#disconnected();
         const id = ++connection.sequence;
         return new Promise((resolve, reject) => {
@@ -33,8 +37,15 @@ export default class AccountsWorkerClient {
             catch (error) { reject(error); return; }
             const timer = setTimeout(() => this.#close(connection,
                 accountsError("accounts-worker-timeout", "The Accounts worker did not answer the request in time.")),
-                hasVaultInteraction(method) ? AUTH_REQUEST_TIMEOUT : hasPasswordCryptography(method) ? PASSWORD_REQUEST_TIMEOUT : TIMEOUT);
-            connection.pending.set(id, {resolve, reject, timer, method});
+                hasVaultInteraction(method) || method === "manage" || (method === "create" && args[0] !== "manual") ? AUTH_REQUEST_TIMEOUT :
+                    hasPasswordCryptography(method) ? PASSWORD_REQUEST_TIMEOUT :
+                    method === "resource" && (handoff || args[1] === "connections.test") ? AUTH_REQUEST_TIMEOUT : TIMEOUT);
+            const abort = () => {
+                try { connection.port.postMessage({type:"cancel", id}); } catch (error) { this.#close(connection, error); }
+            };
+            signal?.addEventListener("abort", abort, {once:true});
+            connection.pending.set(id, {resolve, reject, timer, method, signal, abort, handoff,
+                query:isVaultQuery(method) || (method === "resource" && args[1] !== "connections.test" && !resourceOptionSpecs[args[1]]?.[2])});
         });
     }
 
@@ -55,7 +66,7 @@ export default class AccountsWorkerClient {
         const worker = new SharedWorker(this.#url, {type:"module", name, extendedLifetime:true});
         const ended = Promise.withResolvers();
         const connection = {worker, port:worker.port, ready:Promise.withResolvers(), ended, sequence:0,
-            pending:new Map(), interactions:new Map(), lifetime:new AbortController()};
+            pending:new Map(), streams:new Map(), interactions:new Map(), lifetime:new AbortController()};
         this.#connection = connection;
         const {port, lifetime} = connection;
         const closed = () => this.#close(connection, this.#disconnected());
@@ -70,7 +81,7 @@ export default class AccountsWorkerClient {
         void navigator.locks.request(accountsPeerLock(name, peerId), {signal:lifetime.signal}, () => {
             lifetime.signal.throwIfAborted();
             const {frameworkUrl, profileId, incarnation} = this.#scope;
-            port.postMessage({type:"hello", version:VERSION, frameworkUrl, profileId, incarnation, peerId});
+            port.postMessage({type:"hello", version:VERSION, frameworkUrl, profileId, incarnation, peerId, providers:this.#providers});
             return ended.promise;
         }).catch(error => this.#close(connection, error));
         return connection;
@@ -86,7 +97,7 @@ export default class AccountsWorkerClient {
         } else if (message?.type === "vault-state") {
             this.#vault?.observe(message.vault, message.event, message.detail);
         } else if (message?.type === "vault-interaction") {
-            if (this.#vault) void documentInteraction(connection, message, this.#vault.authentication);
+            if (this.#vault) void documentInteraction(connection, message, this.#vault.authentication, this.#vault.unlock);
         } else if (message?.type === "vault-interaction-cancel") {
             const interaction = connection.interactions.get(message.id);
             if (interaction?.request === message.request) interaction.controller.abort();
@@ -95,11 +106,29 @@ export default class AccountsWorkerClient {
             this.#invalidate();
         } else if (message?.type === "closed") {
             this.#close(connection, Object.assign(new Error(message.error?.message), message.error));
+        } else if (message?.type === "resource-body-required") {
+            const pending = connection.pending.get(message.id);
+            if (!pending?.handoff) return;
+            const handoff = pending.handoff;
+            pending.handoff = undefined;
+            try {
+                pending.signal?.throwIfAborted();
+                const {body, transfer} = handoff();
+                connection.port.postMessage({type:"resource-body", id:message.id, body}, transfer);
+            } catch {
+                connection.port.postMessage({type:"resource-body", id:message.id, failed:true});
+            }
+        } else if (message?.type === "resource-stream-ended") {
+            const stream = connection.streams.get(message.id);
+            stream?.signal?.removeEventListener("abort", stream.abort);
+            connection.streams.delete(message.id);
         } else if (message?.type === "result") {
             const pending = connection.pending.get(message.id);
             if (!pending) return;
             connection.pending.delete(message.id);
             clearTimeout(pending.timer);
+            if (message.stream === true) connection.streams.set(message.id, pending);
+            else pending.signal?.removeEventListener("abort", pending.abort);
             for (const interaction of connection.interactions.values()) {
                 if (interaction.request === message.id) interaction.controller.abort();
             }
@@ -116,7 +145,8 @@ export default class AccountsWorkerClient {
         connection.ready.reject(error);
         for (const pending of connection.pending.values()) {
             clearTimeout(pending.timer);
-            if (isVaultQuery(pending.method)) { pending.reject(error); continue; }
+            pending.signal?.removeEventListener("abort", pending.abort);
+            if (pending.query) { pending.reject(error); continue; }
             const reconcile = typeof pending.method === "string" && pending.method.startsWith("vault.") ? "Refresh Vault state before issuing another operation."
                 : "Read current Account metadata before submitting another mutation.";
             const indeterminate = accountsError("accounts-mutation-indeterminate",
@@ -125,6 +155,8 @@ export default class AccountsWorkerClient {
             pending.reject(indeterminate);
         }
         connection.pending.clear();
+        for (const stream of connection.streams.values()) stream.signal?.removeEventListener("abort", stream.abort);
+        connection.streams.clear();
         for (const interaction of connection.interactions.values()) interaction.controller.abort();
         this.#vault?.invalidate();
         connection.lifetime.abort();

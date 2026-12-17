@@ -8,21 +8,24 @@ export function checkAccountId(id) {
     return id;
 }
 
-function readAccount(record) {
+function readAccount(record, includePending = false) {
     // Validate the complete record before excluding a pending Account from discovery.
     if (record === undefined) return;
     if (record?.pending === true) {
         const {pending, ...metadata} = record;
-        accountSnapshot(metadata);
-        return;
+        const account = accountSnapshot(metadata);
+        return includePending ? account : undefined;
     }
     return accountSnapshot(record);
 }
 
-function requireAccount(record, revision) {
+export function requireAccount(record, revision, workflow) {
     // Compare the revision against the authoritative record in the writing transaction.
-    const account = readAccount(record);
+    workflow?.check();
+    const account = readAccount(record, workflow?.pending === true);
     if (!account) throw accountsError("account-not-found", "Account not found.");
+    if (workflow && (account.id !== workflow.id || account.provider !== workflow.provider ||
+        (record.pending === true) !== workflow.pending)) throw accountsError("account-management-required", "Account Provider authority changed.");
     if (revision !== undefined && account.revision !== revision) {
         throw accountsError("account-conflict", "The Account changed. Refresh its metadata and retry.");
     }
@@ -42,65 +45,96 @@ export function readAccounts(storage, signal, lookup, key) {
     }, signal);
 }
 
-export async function createAccount(storage, signal, provider, options) {
+export async function createAccount(storage, signal, provider, options, workflow) {
     // Allocate UUID, revision and timestamps in the worker and leave name uniqueness to the database.
     const metadata = accountMetadata(options, true);
     const date = new Date().toISOString();
     const account = accountSnapshot({id:crypto.randomUUID(), ...metadata, provider:checkAccountProvider(provider),
         createdAt:date, modifiedAt:date, lastUsedAt:null, revision:1});
+    if (workflow) workflow.id = account.id;
     await storage.write(ACCOUNT_STORE, (transaction, observe) => {
+        workflow?.track(transaction);
         const store = transaction.objectStore(ACCOUNT_STORE);
         observe(store.get(account.id), current => {
+            workflow?.check();
             if (current !== undefined) throw accountsError("account-id-conflict", "Account UUID collision. Retry creation.");
-            observe(store.add(account), undefined, error => error.name === "ConstraintError"
+            observe(store.add(workflow?.pending ? {...account, pending:true} : account), workflow?.check, error => error.name === "ConstraintError"
                 ? accountsError("account-name-conflict", "The Account name is already in use.") : error);
         });
     }, signal);
     return {account, change:{id:account.id, action:"created"}};
 }
 
-export async function updateAccount(storage, signal, id, provider, options, preconditions) {
+export async function publishAccount(storage, signal, workflow) {
+    // Publish the reservation only while the original workflow is still admitted.
+    return storage.write(ACCOUNT_STORE, (transaction, observe, result) => {
+        workflow.track(transaction);
+        const store = transaction.objectStore(ACCOUNT_STORE);
+        observe(store.get(workflow.id), record => {
+            const account = requireAccount(record, undefined, workflow);
+            observe(store.put(account), workflow.check);
+            result({account, change:{id:account.id, action:"created"}});
+        });
+    }, signal);
+}
+
+export async function updateAccount(storage, signal, workflow, options, preconditions) {
     // Apply validated partial edits without accepting changes to the immutable fields.
-    checkAccountId(id);
-    checkAccountProvider(provider);
+    const {id} = workflow;
     const changes = accountMetadata(options, false);
     const revision = accountRevisionPreconditions(preconditions)?.expectedRevision;
     return storage.write(ACCOUNT_STORE, (transaction, observe, result) => {
+        workflow.track(transaction);
         const store = transaction.objectStore(ACCOUNT_STORE);
         observe(store.get(id), record => {
-            const current = requireAccount(record, revision);
-            // This equality check protects persisted ownership. Milestone C must authenticate the Provider workflow before dispatch.
-            if (current.provider !== provider) throw accountsError("account-provider-mismatch", "The Account belongs to a different provider.");
+            const current = requireAccount(record, revision, workflow);
             const changed = Object.entries(changes).some(([key, value]) => key === "claims"
                 ? JSON.stringify(value) !== JSON.stringify(current.claims) : value !== current[key]);
             if (!changed) return result({account:current});
             const modifiedAt = new Date(Math.max(Date.now(), Date.parse(current.modifiedAt) + 1)).toISOString();
             const account = accountSnapshot({...current, ...changes, modifiedAt, revision:current.revision + 1});
-            observe(store.put(account));
+            observe(store.put(account), workflow.check);
             result({account, change:{id, action:"updated"}});
         });
     }, signal);
 }
 
-export async function removeAccount(storage, signal, id, options) {
+export async function removeAccount(storage, signal, id, options, check, track, pending = false) {
     // Serialize the owning Account and all resource-store checks in one transaction.
     checkAccountId(id);
     const {cascade, expectedRevision} = accountRemovalOptions(options);
+    const removed = [];
     await storage.write([ACCOUNT_STORE, ...RESOURCE_STORES], (transaction, observe) => {
+        track(transaction);
         const store = transaction.objectStore(ACCOUNT_STORE);
         observe(store.get(id), record => {
-            requireAccount(record, expectedRevision);
+            check?.();
+            if (pending && record?.pending !== true) return;
+            if (pending) readAccount(record, true);
+            else requireAccount(record, expectedRevision);
             let remaining = RESOURCE_STORES.length;
             for (const name of RESOURCE_STORES) {
-                observe(transaction.objectStore(name).index(OWNER_INDEX).count(id), count => {
-                    // Authenticated cascade deletion is admitted only after the Vault and resource integration.
-                    if (count) throw cascade
-                        ? accountsError("accounts-cascade-unavailable", "Removing owned resources requires Accounts Vault integration.")
-                        : accountsError("account-has-resources", "The Account owns resources.");
-                    if (--remaining === 0) observe(store.delete(id));
+                const owned = transaction.objectStore(name);
+                const index = owned.index(OWNER_INDEX);
+                observe(cascade ? index.getAllKeys(id) : index.count(id), matches => {
+                    check?.();
+                    if (!cascade && matches) throw accountsError("account-has-resources", "The Account owns resources.");
+                    if (cascade && matches.length) {
+                        removed.push(name);
+                        for (const key of matches) observe(owned.delete(key), check);
+                    }
+                    if (--remaining === 0) observe(store.delete(id), check);
                 });
             }
         });
     }, signal);
-    return {change:{id, action:"removed"}};
+    return {change:{id, action:"removed"}, removed};
+}
+
+export function pendingAccounts(storage, signal) {
+    // Recovery only considers validated, hidden reservations.
+    return storage.read((transaction, observe, result) => {
+        observe(transaction.objectStore(ACCOUNT_STORE).getAll(), rows =>
+            result(rows.filter(row => row?.pending === true).map(row => readAccount(row, true).id)));
+    }, signal).then(ids => ids ?? []);
 }

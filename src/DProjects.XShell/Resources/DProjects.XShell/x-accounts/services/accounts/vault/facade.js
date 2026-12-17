@@ -1,5 +1,6 @@
 import {checkCredentials, checkPasskeyArguments, DEFAULT_SESSION_MINUTES, validSnapshot, STATUS_EVENT, SETTINGS_EVENT,
     RESOURCES_EVENT, GENERATION_EVENT, RESET_EVENT} from "./protocol.js";
+import {validAccountId} from "../metadata.js";
 
 const initial = Object.freeze({status:"unknown", sessionExpiresAt:null, sessionMinutes:DEFAULT_SESSION_MINUTES, epoch:0});
 
@@ -67,6 +68,11 @@ export function accountsVault(request, reset, notify, options) {
 
     return {
         api,
+        async admission() {
+            if (snapshot === initial || snapshot.status === "unknown") await call("ready", []);
+            const {instance, epoch, status} = snapshot;
+            return {instance, epoch, status};
+        },
         observe(value, event, detail) {
             // MessagePort ordering and worker epoch prevent old sessions from replacing newer state.
             if (!validSnapshot(value) || (snapshot.instance && value.instance !== snapshot.instance) || value.epoch < snapshot.epoch) return;
@@ -80,6 +86,10 @@ export function accountsVault(request, reset, notify, options) {
             if (event === SETTINGS_EVENT) notify(event, {sessionMinutes:snapshot.sessionMinutes});
             if (event === RESOURCES_EVENT && detail?.kind === "passkey" && ["saved", "removed"].includes(detail.action)) {
                 notify(event, {kind:"passkey", action:detail.action});
+            } else if (event === RESOURCES_EVENT && validAccountId(detail?.accountId) &&
+                ["secret", "key", "certificate", "connection"].includes(detail.kind) &&
+                (["saved", "removed"].includes(detail.action) || (detail.kind === "connection" && detail.action === "tested"))) {
+                notify(event, {kind:detail.kind, action:detail.action, accountId:detail.accountId});
             }
         },
         invalidate() {

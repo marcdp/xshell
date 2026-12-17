@@ -2,7 +2,7 @@ import {accountsError, wireError} from "../protocol.js";
 import {INTERACTION_TIMEOUT, validInteraction} from "./protocol.js";
 
 export function workerAuthentication(peer, request, signal, send) {
-    // Bind each WebAuthn round trip to the initiating port, request, session and one-time interaction ID.
+    // Bind each authentication round trip to the initiating port, request and one-time interaction ID.
     const interact = (operation, options) => {
         signal.throwIfAborted();
         const id = crypto.randomUUID();
@@ -17,19 +17,24 @@ export function workerAuthentication(peer, request, signal, send) {
                 } else resolve(value);
             };
             const cancel = () => finish(signal.reason);
-            const timer = setTimeout(() => finish(accountsError("vault-interaction-timeout", "Vault WebAuthn interaction timed out.")),
+            const timer = setTimeout(() => finish(accountsError("vault-interaction-timeout", "Vault authentication interaction timed out.")),
                 INTERACTION_TIMEOUT);
-            peer.interactions.set(id, {request, finish});
+            peer.interactions.set(id, {request, finish, operation});
             signal.addEventListener("abort", cancel, {once:true});
             send({type:"vault-interaction", id, request, operation, options});
         });
     };
-    return {create:options => interact("create", options), get:options => interact("get", options)};
+    return {create:options => interact("create", options), get:options => interact("get", options), unlock:() => interact("unlock")};
 }
 
 export function completeInteraction(peer, {id, request, value, error}) {
     // Only the original request can consume its response. Wipe PRF output from invalid or late responses.
     const interaction = peer.interactions.get(id);
+    if (interaction?.request === request && interaction.operation === "unlock") {
+        if (value === true && !error) interaction.finish(undefined, true);
+        else interaction.finish(accountsError("authentication-required", "Vault authentication did not complete."));
+        return;
+    }
     if (!interaction || interaction.request !== request || error || !validInteraction(value)) {
         if (value?.prfOutput instanceof Uint8Array) value.prfOutput.fill(0);
         if (interaction?.request === request) {
@@ -42,10 +47,10 @@ export function completeInteraction(peer, {id, request, value, error}) {
     interaction.finish(undefined, value);
 }
 
-export async function documentInteraction(connection, message, authentication) {
+export async function documentInteraction(connection, message, authentication, unlock) {
     // Keep browser credential objects in the document and return only the protocol's binary fields.
     const {id, request, operation, options} = message;
-    if (!connection.pending.has(request) || connection.interactions.has(id) || !["create", "get"].includes(operation) ||
+    if (!connection.pending.has(request) || connection.interactions.has(id) || !["create", "get", "unlock"].includes(operation) ||
         typeof id !== "string" || connection.lifetime.signal.aborted) return;
     const controller = new AbortController();
     connection.interactions.set(id, {request, controller});
@@ -56,8 +61,13 @@ export async function documentInteraction(connection, message, authentication) {
     };
     let value;
     try {
-        authentication.requireSupport(operation === "create");
-        value = await authentication[operation]({...options, signal:controller.signal});
+        if (operation === "unlock") {
+            await unlock(controller.signal);
+            value = true;
+        } else {
+            authentication.requireSupport(operation === "create");
+            value = await authentication[operation]({...options, signal:controller.signal});
+        }
         reply({value});
     } catch (error) {
         try { reply({error:wireError(error)}); } catch { /* The owning request has ended. */ }

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {mkdtemp, readFile, rm} from "node:fs/promises";
 import {createServer} from "node:http";
+import {createSecureServer} from "node:http2";
+import {createHash, X509Certificate} from "node:crypto";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import test from "node:test";
@@ -8,14 +10,14 @@ import {chromiumOnly, runInChromium, withChromiumPage} from "./helpers/chromium.
 
 const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
 
-function holdMetadataWrite(method, condition) {
+function holdVaultWrite(method, condition, store = "metadata") {
     // Keep a native write active until the test lets the cancellation reach IndexedDB.
     return `
         const lifecycle = new BroadcastChannel("accounts-vault-test-lifecycle");
         const originalWrite = IDBObjectStore.prototype.${method};
         IDBObjectStore.prototype.${method} = function(value, ...args) {
             const request = originalWrite.call(this, value, ...args);
-            if (this.name !== "metadata" || !(${condition})) return request;
+            if (this.name !== "${store}" || !(${condition})) return request;
             const transaction = this.transaction;
             const abort = transaction.abort.bind(transaction);
             let released = false;
@@ -35,11 +37,85 @@ function holdMetadataWrite(method, condition) {
 async function serveVaultAssets(request, response) {
     // Serve native modules through independently versioned framework and Accounts assets.
     const path = new URL(request.url, "http://localhost").pathname;
-    if (path === "/accounts-vault-sessions/frame" || path === "/accounts-vault-profile/page") {
+    if (path === "/accounts-vault-sessions/frame" || path === "/accounts-vault-profile/page" ||
+        path === "/accounts-vault-connections/page" || path === "/accounts-vault-providers/page") {
         response.writeHead(200, {"Content-Type":"text/html"}).end("<!doctype html>");
         return true;
     }
-    const match = /^\/accounts-vault(?:-[a-z]+)?\/_assets\/(xshell|x-accounts)\/0\.9\.0\.dev\/([\w/-]+\.js)$/u.exec(path);
+    if (path.startsWith("/accounts-connection-target/")) {
+        if (path.endsWith("/redirect")) {
+            response.writeHead(302, {Location:"/accounts-connection-target/unexpected"}).end();
+            return true;
+        }
+        if (path.endsWith("/stream")) {
+            response.writeHead(200, {"Content-Type":"text/plain"});
+            response.write("first\n");
+            const timer = setInterval(() => response.write("more\n"), 100);
+            response.on("close", () => clearInterval(timer));
+            return true;
+        }
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        response.writeHead(200, {"Content-Type":"application/json"}).end(JSON.stringify({
+            authorization:request.headers.authorization ?? null, cookie:request.headers.cookie ?? null,
+            referer:request.headers.referer ?? null, body:[...Buffer.concat(chunks)]
+        }));
+        return true;
+    }
+    if (path === "/accounts-vault-providers/_assets/x-accounts/0.9.0.dev/services/accounts/providers/scenario.js") {
+        response.writeHead(200, {"Content-Type":"text/javascript"}).end(`
+            export default class ScenarioProvider {
+                static optionsSchema = {type:"object", additionalProperties:false, required:["prefix"], properties:{prefix:{const:"Fixture"}}};
+                constructor(services, options) {
+                    if (!services.has("jsonValidator") || !services.resolve("jsonValidator")) throw new Error("Missing injected service");
+                    this.options = options;
+                }
+                async create({input}) {
+                    if (!input) return;
+                    return {metadata:{name:input.name, label:this.options.prefix}, provision:async account => {
+                        this.retired = account;
+                        if (account.update || account.connections.fetch || account.connections.test) throw new Error("Excess authority");
+                        if ((await account.getInfo()).id !== account.id) throw new Error("Pending metadata was unavailable");
+                        await account.secrets.set("first", input.mode);
+                        // The service must drain this write even when the callback never awaits it.
+                        void account.secrets.set("unawaited", {value:2});
+                        if (input.mode === "failure") throw new Error("synthetic-confidential-provider-diagnostic");
+                        if (input.mode === "unawaited-failure") {
+                            void account.secrets.set("unawaited", 3, {createOnly:true});
+                            void account.secrets.remove("missing", {expectedId:crypto.randomUUID(), expectedRevision:1});
+                        }
+                        if (input.mode === "pause") await this.pause(account.id);
+                    }};
+                }
+                async manage(account, {input}) {
+                    if (input === "use-retired") {
+                        try { await this.retired.secrets.set("stale", true); }
+                        catch (error) { return error.code; }
+                        throw new Error("Retired authority was accepted");
+                    }
+                    if (input === "pause") {
+                        await this.pause(account.id);
+                        try { await account.secrets.set("canceled", true); } catch {}
+                    }
+                    if (input === "fail") throw new Error("synthetic-confidential-provider-diagnostic");
+                    if (input === "edit") return account.secrets.set("managed", true);
+                }
+                pause(id) {
+                    const channel = new BroadcastChannel("accounts-provider-scenario");
+                    channel.postMessage(id);
+                    return new Promise(resolve => {
+                        channel.onmessage = ({data}) => {
+                            if (data !== id) return;
+                            channel.close();
+                            resolve();
+                        };
+                    });
+                }
+            }
+        `);
+        return true;
+    }
+    const match = /^\/accounts-vault(?:-[a-z]+)?\/_assets\/(xshell|x-accounts)\/0\.9\.0\.dev\/([\w./-]+\.js)$/u.exec(path);
     if (!match) return false;
     try {
         let source = await readFile(new URL(match[1] + "/" + match[2], resources), "utf8");
@@ -56,13 +132,14 @@ async function serveVaultAssets(request, response) {
         }
         if (mountFixture(path, match, "lost")) {
             source = source.replace("this.#send(peer, {type:\"result\", id, value});", `
-                if (method === "vault.changePassword") {
+                if (method === "vault.changePassword" || (method === "manage" && args[1]?.edit?.args?.[0] === "lost-resource")) {
                     this.#send(peer, {type:"closed", error:{code:"accounts-worker-disconnected", message:"Lost reply"}});
                 } else this.#send(peer, {type:"result", id, value});
             `);
         }
-        if (mountFixture(path, match, "before")) source = holdMetadataWrite("add", 'value.id === "vault"') + source;
-        if (mountFixture(path, match, "drain")) source = holdMetadataWrite("put", "value.sessionMinutes === 23") + source;
+        if (mountFixture(path, match, "before")) source = holdVaultWrite("add", 'value.id === "vault"') + source;
+        if (mountFixture(path, match, "drain")) source = holdVaultWrite("put", "value.sessionMinutes === 23") + source;
+        if (mountFixture(path, match, "resource")) source = holdVaultWrite("add", 'value.name === "hold"', "secrets") + source;
         if (path.startsWith("/accounts-vault-after/") && match[1] === "x-accounts" && match[2] === "services/accounts/vault/storage.js") {
             // Pause only after the Accounts storage promise confirms the native initialization commit.
             source = source.replace("return storage.write(names, batch(names, read, write, check, track), signal);", `
@@ -136,7 +213,8 @@ test("Accounts Vault initializes and authenticates in the Accounts database with
         try {
             check(client.vault.status === "unknown" && await client.vault.ready() === "uninitialized", "missing Vault status");
             check((await indexedDB.databases()).length === 0, "Vault discovery created storage");
-            const account = await client.create("manual", {name:"work"});
+            const account = await client.create({name:"work"});
+            const originalAccount = await account.getInfo();
             await client.vault.initialize({password});
             check(client.vault.status === "unlocked" && client.vault.sessionExpiresAt, "Vault did not unlock");
             const db = await request(indexedDB.open(name));
@@ -151,7 +229,7 @@ test("Accounts Vault initializes and authenticates in the Accounts database with
             check(await failed(() => client.vault.unlock({password:"incorrect"})), "wrong password accepted");
             await client.vault.unlock({password});
             check(client.vault.status === "unlocked", "correct password rejected");
-            check(JSON.stringify(await client.getInfo(account.id)) === JSON.stringify(account), "Vault changed Account metadata");
+            check(JSON.stringify(await client.getInfo(account.id)) === JSON.stringify(originalAccount), "Vault changed Account metadata");
             db.close();
             client.dispose();
             await navigator.locks.request(writer, {signal:AbortSignal.timeout(3000)}, () => {});
@@ -241,7 +319,7 @@ test("a lost Accounts password change reply reconciles through a fresh worker se
         const successor = new WorkerClient(scope, url, () => {}, {observe:value => { current = value; }, invalidate() {}});
         const oldPassword = "old Accounts master password", newPassword = "new Accounts master password";
         try {
-            await client.create("manual", {name:"work"});
+            await client.create({name:"work"});
             await client.vault.initialize({password:oldPassword});
             await observer.request("vault.ready", []);
             observer.dispose();
@@ -398,7 +476,8 @@ test("Accounts distinguishes Vault clearance from full deletion and serializes b
                 open.onupgradeneeded = () => open.result.createObjectStore("sentinel").put("untouched", 1);
                 (await request(open)).close();
             }
-            const account = await a.create("manual", {name:"preserved", claims:[{type:"test", value:"original"}]});
+            const account = await a.create({name:"preserved", claims:[{type:"test", value:"original"}]});
+            const originalAccount = await account.getInfo();
             const handle = await b.get(account.id);
             await b.vault.ready();
             await a.vault.initialize({password});
@@ -426,12 +505,12 @@ test("Accounts distinguishes Vault clearance from full deletion and serializes b
             await deleting.promise;
             check(a.vault.resetProgress === "deleting" && !generation.aborted, "Vault-only reset invalidated Accounts");
             check((await failed(() => b.reset({confirm:true}))).code === "vault-reset-busy", "concurrent reset bypassed admission");
-            check((await failed(() => b.create("manual", {name:"blocked"}))).code === "accounts-worker-busy", "mutation bypassed reset");
+            check((await failed(() => b.create({name:"blocked"}))).code === "accounts-worker-busy", "mutation bypassed reset");
             holding = false;
             await nativeDone;
             await clearing;
             check(worker.aborted && !b.generationSignal.aborted && !generation.aborted, "reset invalidated the wrong generations");
-            check(JSON.stringify(await handle.getInfo()) === JSON.stringify(account), "Vault clearance changed Account metadata");
+            check(JSON.stringify(await handle.getInfo()) === JSON.stringify(originalAccount), "Vault clearance changed Account metadata");
             for (const store of stores) check(await request(db.transaction(store).objectStore(store).count()) === 0, "Vault reset left " + store);
             check(db.version === 1 && await a.vault.ready() === "uninitialized", "Vault reset did not preserve the unified database");
             for (let i = 0; i < 50 && !peerProgress.some(progress => progress.scope === "vault" && progress.phase === "completed"); i++) {
@@ -480,7 +559,7 @@ test("Vault reset can recover damaged metadata through exclusive maintenance wit
         const Worker = globalThis.SharedWorker;
         let db;
         try {
-            const account = await a.create("manual", {name:"preserved"});
+            const account = await a.create({name:"preserved"});
             await a.vault.initialize({password:"valid credentials for damaged storage"});
             a.dispose();
             await navigator.locks.request(writerLock, {signal:AbortSignal.timeout(3000)}, () => {});
@@ -556,7 +635,7 @@ test("Chrome tabs share the Accounts Vault and Profile removal retires it before
             await a.evaluate(`(async () => {
                 window.profile = await profiles.create({id:"work", label:"Work"});
                 window.accounts = openAccounts(profile);
-                await accounts.create("manual", {name:"owned"});
+                await accounts.create({name:"owned"});
                 await accounts.vault.initialize({password:"native Profile master password"});
             })()`);
             assert.equal(await b.evaluate(`(async () => {
@@ -655,7 +734,7 @@ test("Vault lock revokes access immediately and concurrent locks await protected
         };
         const check = (condition, message) => { if (!condition) throw new Error(message); };
         try {
-            const account = await a.create("manual", {name:"still-readable"});
+            const account = await a.create({name:"still-readable"});
             await a.getInfo(account.id);
             await b.vault.ready();
             await a.vault.initialize({password:"native drain master password"});
@@ -729,7 +808,7 @@ test("password deadlines are bounded and ordinary Account mutations keep their s
             check(await client.vault.ready() === "locked", "slow password replacement did not globally lock");
 
             let start = performance.now();
-            const normal = await client.create("manual", {name:"lost-normal-reply"}).catch(error => error);
+            const normal = await client.create({name:"lost-normal-reply"}).catch(error => error);
             check(timedOut(normal) && performance.now() - start < 1700, "normal mutation used the password deadline");
             check(await client.getByName("lost-normal-reply"), "normal mutation did not reconcile after timeout");
             await navigator.locks.request(writer, {signal:AbortSignal.timeout(3000)}, () => {});
@@ -749,4 +828,459 @@ test("password deadlines are bounded and ordinary Account mutations keep their s
             check(await client.vault.ready() === "locked", "canceled unlock established a session later");
         } finally { timing.close(); client.dispose(); }
     }, [""], {realTime:true, handleRequest:serveVaultAssets});
+});
+
+test("Accounts isolate encrypted Secrets, Keys and Certificates by Account", {...chromiumOnly, timeout:35000}, async () => {
+    await runInChromium(async () => {
+        const mount = "/accounts-vault-named";
+        const framework = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
+        const {default:Client} = await import(mount + "/_assets/x-accounts/0.9.0.dev/services/accounts/client.js");
+        const {indexedDBName} = await import(framework + "utils/storage-names.js");
+        const events = [];
+        const client = new Client({config:{xshell:{assets:{path:"selected"}}},
+            resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}, bus:{emit:(event, detail) => events.push({event, detail})}});
+        const check = (condition, message) => { if (!condition) throw new Error(message); };
+        const failed = async work => { try { await work(); } catch (error) { return error; } throw new Error("Expected rejection"); };
+        const request = pending => new Promise((resolve, reject) => {
+            pending.onsuccess = () => resolve(pending.result);
+            pending.onerror = () => reject(pending.error);
+        });
+        try {
+            const work = await client.create({name:"work"}), other = await client.create({name:"other"});
+            const edit = (account, collection, method, ...args) => client.manage(account.id, {edit:{collection, method, args}});
+            await client.vault.initialize({password:"native Accounts resource password"});
+            check(!work.secrets.set && !work.keys.create && !work.certificates.import && !work.connections.create, "ordinary mutation");
+            await edit(work, "secrets", "set", "shared", {token:"private value"}, {createOnly:true});
+            await edit(other, "secrets", "set", "shared", null);
+            check((await work.secrets.get("shared")).token === "private value", "Secret value did not round-trip");
+            check(await other.secrets.get("shared") === null && await other.secrets.has("shared"), "stored null was lost");
+            check(await other.secrets.get("absent") === undefined, "missing Secret returned a value");
+            const info = await work.secrets.getInfo("shared");
+            check(info.accountId === work.id && info.revision === 1 && !("value" in info), "Secret metadata leaked or lost ownership");
+            check((await failed(() => work.secrets.get("shared", {accountId:other.id}))).name === "TypeError", "ownership override");
+            check((await failed(() => edit(work, "secrets", "set", "shared", 1, {
+                expectedId:info.id, expectedRevision:2}))).code === "vault-resource-conflict", "revision conflict lost");
+            const db = await request(indexedDB.open(indexedDBName("accounts", mount)));
+            const stored = await request(db.transaction("secrets").objectStore("secrets").get(info.id));
+            db.close();
+            check(stored.ciphertext instanceof ArrayBuffer && !JSON.stringify(stored).includes("private value"), "plaintext persisted");
+            const bytes = new Uint8Array([5, 6, 7, 8]);
+            for (const algorithm of ["ECDSA", "Ed25519", "RSA-PSS", "RSASSA-PKCS1-v1_5", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]) {
+                let key;
+                try {
+                    key = await edit(work, "keys", "create", "signing", {algorithm,
+                        ...(algorithm.startsWith("RSA") && {modulusLength:2048})});
+                } catch (error) {
+                    if (algorithm.startsWith("ML-DSA") && error.code === "vault-algorithm-unsupported") {
+                        check(!await work.keys.has("signing"), "unsupported algorithm committed a record");
+                        continue;
+                    }
+                    throw error;
+                }
+                const signature = await work.keys.sign("signing", bytes);
+                check(key.accountId === work.id && !("privateKey" in key) && await work.keys.verify("signing", bytes, signature), "signature failed");
+                check(!await work.keys.verify("signing", new Uint8Array([9]), signature), "invalid signature verified");
+                await failed(() => other.keys.sign("signing", bytes));
+                await edit(work, "keys", "remove", "signing");
+            }
+            const certificate = await edit(work, "certificates", "import", "certificate", bytes, {
+                type:"public", format:"der", fileName:"certificate.der"});
+            check(certificate.accountId === work.id && certificate.size === 4 && !("data" in certificate), "bad Certificate metadata");
+            await failed(() => edit(work, "certificates", "import", "invalid", bytes, {
+                type:"personal", format:"der", fileName:"../bad.der"}));
+            check(events.some(({event, detail}) => event === "accounts:resources-changed" &&
+                detail.accountId === work.id && detail.kind === "secret" && Object.keys(detail).length === 3), "resource event missing");
+            const cancel = new AbortController();
+            cancel.abort();
+            check((await failed(() => work.secrets.get("shared", {signal:cancel.signal}))).name === "AbortError", "canceled read");
+            await client.vault.lock();
+            check((await failed(() => work.secrets.get("shared", {interactive:false}))).code === "authentication-required", "locked resource admitted");
+        } finally { client.dispose(); }
+    }, [""], {realTime:true, handleRequest:serveVaultAssets});
+});
+
+
+test("Accounts Connections route, test, and stream within the bound Account", {...chromiumOnly, timeout:35000}, async () => {
+    await runInChromium(async () => {
+        const mount = "/accounts-vault-connections";
+        const framework = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
+        const {default:Client} = await import(mount + "/_assets/x-accounts/0.9.0.dev/services/accounts/client.js");
+        const client = new Client({config:{xshell:{assets:{path:"selected"}}},
+            resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}});
+        const check = (condition, message) => { if (!condition) throw new Error(message); };
+        const failed = async work => { try { await work(); } catch (error) { return error; } throw new Error("Expected rejection"); };
+        try {
+            const work = await client.create({name:"work"}), other = await client.create({name:"other"}), empty = await client.create({name:"empty"});
+            const list = client.listConnectionProviders();
+            check(list.length === 6 && list.every(provider => provider.optionsSchema && !provider.implementation), "provider discovery while locked");
+            list[0].optionsSchema.type = "local";
+            check(client.listConnectionProviders()[0].optionsSchema.type === "object", "provider schemas shared by reference");
+            await client.vault.initialize({password:"native Accounts connection password"});
+            const realm = location.origin + "/accounts-connection-target";
+            const save = (account, name, realm, token) => client.manage(account.id, {edit:{collection:"connections", method:"create",
+                args:[name, {realm, authType:"httpBearer", authInfo:{token}}]}});
+            const base = await save(work, "api", realm, "work-base");
+            await save(work, "deep", realm + "/deep", "work-deep");
+            await save(other, "api", realm, "other-credential");
+            check(!("authInfo" in base) && base.accountId === work.id, "confidential metadata");
+            await failed(() => save(work, "invalid", realm, "invalid token"));
+            const deep = await (await work.connections.fetch(realm + "/deep/echo")).json();
+            const parent = await (await work.connections.fetch(realm + "/deeper/echo")).json();
+            check(deep.authorization === "Bearer work-deep" && parent.authorization === "Bearer work-base", "wrong whole-path selection");
+            check((await (await other.connections.fetch(realm + "/deep/echo")).json()).authorization === "Bearer other-credential",
+                "wrong Account credential");
+            check((await failed(() => empty.connections.fetch(realm + "/echo"))).code === "connection-not-found", "crossed Account");
+            check((await failed(() => work.connections.fetch(realm + "/echo", {connection:"deep"}))).code === "connection-realm-mismatch", "realm mismatch");
+            await failed(() => work.connections.fetch(realm + "/echo", {connection:"work:api"}));
+            await failed(() => work.connections.fetch(realm + "/echo", {headers:{Authorization:"custom"}}));
+            await failed(() => work.connections.fetch(realm + "/redirect", {redirect:"follow"}));
+            document.cookie = "isolation=expected; Path=/";
+            const native = new Request(realm + "/echo", {method:"POST", credentials:"include", referrer:location.href});
+            const response = await work.connections.fetch(native, {connection:"api", body:new Uint8Array([0, 5, 255])});
+            const echoed = await response.json();
+            check(response instanceof Response && echoed.body.join() === "0,5,255" && echoed.cookie === null &&
+                echoed.referer === null && echoed.authorization === "Bearer work-base", "transport policy or binary upload failed");
+
+            const tested = await work.connections.test({name:"api", url:realm + "/echo", expectedId:base.id, expectedRevision:base.revision});
+            const info = await work.connections.getInfo("api");
+            check(tested.status === 200 && tested.statusText === "" && info.lastTestSucceeded && info.lastTestedAt &&
+                info.revision === base.revision, "saved diagnostic metadata");
+            const draft = await empty.connections.test({authType:"httpBearer", realm, authInfo:{token:"draft"}});
+            check(draft.status === 200 && (await empty.connections.list()).length === 0, "draft became persistent");
+            const stop = new AbortController();
+            const streamed = await work.connections.fetch(realm + "/stream", {signal:stop.signal});
+            const reader = streamed.body.getReader();
+            check(new TextDecoder().decode((await reader.read()).value).includes("first"), "stream was buffered or lost");
+            stop.abort();
+            await failed(async () => { while (!(await reader.read()).done) {} });
+            check((await work.connections.list()).length === 2, "canceled stream retired peer");
+        } finally { client.dispose(); }
+    }, [""], {realTime:true, handleRequest:serveVaultAssets});
+});
+
+test("Accounts Providers hide reservations, drain provisioning, and revoke stale management authority", {...chromiumOnly, timeout:35000}, async () => {
+    await runInChromium(async () => {
+        const mount = "/accounts-vault-providers";
+        const framework = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
+        const module = location.origin + mount + "/_assets/x-accounts/0.9.0.dev/services/accounts/";
+        const providerUrl = module + "providers/scenario.js";
+        const [{default:Client}, {default:WorkerClient}, {indexedDBName}, {default:Validator}] = await Promise.all([
+            import(module + "client.js"), import(module + "worker-client.js"),
+            import(framework + "utils/storage-names.js"), import(framework + "services/json-validator.js")
+        ]);
+        const definition = {label:"Fixture", description:"Synthetic Account Provider", implementation:providerUrl, options:{prefix:"Fixture"}};
+        const dependencies = {config:{xshell:{assets:{path:"selected"}, services:{accounts:{options:{providers:{fixture:definition}}}}}},
+            resolver:{resolve:ref => ({url:ref.endsWith("storage-names.js") ? framework + "utils/storage-names.js" : providerUrl})},
+            jsonValidator:new Validator()};
+        let prompts = 0, client;
+        const password = "native Accounts provider password";
+        const dialog = {async open({href}) {
+            if (href !== "page:x:/accounts-unlock") throw new Error("Wrong authentication Page");
+            prompts++;
+            await client.vault.unlock({password});
+        }};
+        client = new Client({...dependencies, vaultOptions:{pageUnlock:"page:x:/accounts-unlock"},
+            services:{has:name => name === "dialog", resolve:() => dialog}});
+        const peer = new Client(dependencies);
+        const database = indexedDBName("accounts", mount);
+        const port = new WorkerClient({name:database, frameworkUrl:framework, profileId:"default"}, new URL("worker.js", module), () => {}, undefined,
+            [{id:"fixture", label:definition.label, description:definition.description, url:providerUrl, options:definition.options}]);
+        const channel = new BroadcastChannel("accounts-provider-scenario");
+        const active = () => new Promise(resolve => { channel.onmessage = ({data}) => resolve(data); });
+        const check = (condition, message) => { if (!condition) throw new Error(message); };
+        const failed = async work => { try { await work(); } catch (error) { return error; } throw new Error("Expected rejection"); };
+        const request = pending => new Promise((resolve, reject) => {
+            pending.onsuccess = () => resolve(pending.result);
+            pending.onerror = () => reject(pending.error);
+        });
+        try {
+            check(client.listProviders().map(row => row.id).join() === "manual,fixture", "provider registrations absent");
+            check(!client.listProviders()[1].implementation && !await client.createWithProvider("fixture"), "discovery leaked implementation or canceled create succeeded");
+            await client.vault.initialize({password});
+            let ready = active();
+            const creating = client.createWithProvider("fixture", {name:"pending", mode:"pause"});
+            const pendingId = await ready;
+            check(!await peer.has(pendingId) && !await peer.get(pendingId) && !await peer.getByName("pending") &&
+                !await peer.getInfo(pendingId) && (await peer.list()).length === 0, "pending Account visible");
+            await peer.vault.ready();
+            check((await failed(() => peer.create({name:"pending"}))).code === "account-name-conflict", "live reservation was removed");
+            channel.postMessage(pendingId);
+            const account = await creating;
+            check(account.id === pendingId && (await account.getInfo()).label === "Fixture" &&
+                (await account.secrets.get("unawaited")).value === 2, "published before provisioning settled");
+            check(await client.manage(account.id, "use-retired") === "account-management-required", "retired provisioning handle worked");
+            check((await failed(() => client.manage(account.id, "edit", {provider:"manual"}))).code === "account-provider-mismatch", "wrong Provider admitted");
+            const denied = await failed(() => port.request("resource", [account.id, "secrets.set", ["forged", true, {}]],
+                {instance:"fabricated", epoch:1, providerId:"fixture", accountId:account.id, authorized:true}));
+            check(denied.code === "account-management-required", "raw worker mutation accepted forged authority");
+            check((await failed(() => port.request("update", [account.id, "fixture", {label:"forged"}]))).name === "TypeError", "old metadata command survived");
+            await client.manage(account.id, "edit");
+            check(await account.secrets.get("managed") === true, "registered management failed");
+
+            const canceled = new AbortController();
+            ready = active();
+            const management = failed(() => client.manage(account.id, "pause", {signal:canceled.signal}));
+            check(await ready === account.id, "management received wrong Account");
+            canceled.abort();
+            check((await management).name === "AbortError", "management cancellation ignored");
+            channel.postMessage(account.id);
+            check(!await account.secrets.has("canceled"), "canceled handle could mutate");
+
+            for (const mode of ["failure", "unawaited-failure"]) {
+                const error = await failed(() => client.createWithProvider("fixture", {name:mode, mode}));
+                check(error.code === "account-provisioning-failed" && !error.message.includes("synthetic-confidential"), "unsafe failure");
+                check(await client.create({name:mode}), "failed workflow left its name reserved");
+            }
+            const error = await failed(() => client.manage(account.id, "fail"));
+            check(error.code === "account-provider-failed" && !error.message.includes("synthetic-confidential"), "Provider exception was exposed");
+            await peer.vault.lock();
+            await client.manage(account.id, "edit");
+            check(prompts === 1 && await account.secrets.get("managed") === true, "Provider could not authenticate through the configured Page");
+
+            ready = active();
+            const interrupted = failed(() => client.createWithProvider("fixture", {name:"interrupted", mode:"pause"}));
+            const abandonedId = await ready;
+            await peer.vault.lock();
+            await interrupted;
+            const db = await request(indexedDB.open(database));
+            try {
+                check((await request(db.transaction("accounts").objectStore("accounts").get(abandonedId))).pending &&
+                    !await client.has(abandonedId), "locked abandonment became visible or lost its reservation");
+                check((await failed(() => client.create({name:"interrupted"}))).code === "account-name-conflict", "abandoned reservation was reused before recovery");
+                channel.postMessage(abandonedId);
+                await peer.vault.unlock({password});
+                const lookup = db.transaction(["accounts", "secrets"]);
+                const pending = request(lookup.objectStore("accounts").get(abandonedId));
+                const owned = request(lookup.objectStore("secrets").index("accountId").count(abandonedId));
+                check(!await pending && await owned === 0 && await client.create({name:"interrupted"}), "safe recovery did not remove all owned rows");
+            } finally { db.close(); }
+        } finally { port.dispose(); client.dispose(); peer.dispose(); channel.close(); }
+    }, [""], {realTime:true, handleRequest:serveVaultAssets});
+});
+
+test("Accounts cascade, resource commits, Vault lock and reset preserve native ownership", {...chromiumOnly, timeout:35000}, async () => {
+    await runInChromium(async () => {
+        const mount = "/accounts-vault-resource";
+        const framework = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
+        const module = mount + "/_assets/x-accounts/0.9.0.dev/services/accounts/";
+        const [{default:Client}, {indexedDBName}] = await Promise.all([import(module + "client.js"), import(framework + "utils/storage-names.js")]);
+        const deps = {config:{xshell:{assets:{path:"selected"}}}, resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}};
+        const client = new Client(deps), events = [];
+        const peer = new Client({...deps, bus:{emit:(event, detail) => events.push({event, detail})}});
+        const lifecycle = new BroadcastChannel("accounts-vault-test-lifecycle");
+        const active = Promise.withResolvers(), aborted = Promise.withResolvers();
+        lifecycle.onmessage = ({data}) => {
+            if (data === "write-active") active.resolve();
+            if (data === "abort-requested") aborted.resolve();
+        };
+        const password = "native Accounts cascade password";
+        const request = pending => new Promise((resolve, reject) => {
+            pending.onsuccess = () => resolve(pending.result);
+            pending.onerror = () => reject(pending.error);
+        });
+        const check = (condition, message) => { if (!condition) throw new Error(message); };
+        const failed = async work => { try { await work(); } catch (error) { return error; } throw new Error("Expected rejection"); };
+        const edit = (account, collection, method, ...args) => client.manage(account.id, {edit:{collection, method, args}});
+        const stores = ["secrets", "keys", "certificates", "connections"];
+        try {
+            await client.vault.initialize({password});
+            await peer.vault.ready();
+            const work = await client.create({name:"work"}), other = await client.create({name:"other"});
+            const waiting = failed(() => edit(work, "secrets", "set", "hold", "should roll back"));
+            await active.promise;
+            let locked = false;
+            const locking = peer.vault.lock().then(() => { locked = true; });
+            await aborted.promise;
+            check(!locked, "Vault lock returned before the resource transaction settled");
+            lifecycle.postMessage("release");
+            await Promise.all([waiting, locking]);
+            check((await failed(() => client.remove(work.id))).code === "account-removal-locked", "removal bypassed locked Vault");
+            await peer.vault.unlock({password});
+            check(!await work.secrets.has("hold"), "aborted resource committed");
+
+            await edit(work, "secrets", "set", "owned", {test:"data"});
+            await edit(work, "keys", "create", "owned", {});
+            await edit(work, "certificates", "import", "owned", Uint8Array.of(1, 2), {type:"public", format:"der", fileName:"fixture.der"});
+            await edit(work, "connections", "create", "owned", {realm:location.origin + "/owned", authType:"httpBearer", authInfo:{token:"fixture"}});
+            await edit(other, "secrets", "set", "owned", "other data");
+            check((await failed(() => peer.remove(work.id))).code === "account-has-resources", "restricted deletion removed resources");
+            check((await failed(() => peer.remove(work.id, {cascade:true, expectedRevision:2}))).code === "account-conflict", "cascade bypassed CAS");
+            const name = indexedDBName("accounts", mount);
+            const db = await request(indexedDB.open(name));
+            const counts = async id => {
+                const trx = db.transaction(["accounts", ...stores]);
+                return Promise.all([request(trx.objectStore("accounts").count(id)), ...stores.map(store =>
+                    request(trx.objectStore(store).index("accountId").count(id)))]);
+            };
+            try {
+                check((await counts(work.id)).join() === "1,1,1,1,1", "failed cascade changed storage");
+                // Authenticate the record name even if a same-origin writer changes the index entry directly.
+                const info = await work.secrets.getInfo("owned");
+                const damage = db.transaction("secrets", "readwrite").objectStore("secrets");
+                const record = await request(damage.get(info.id));
+                await request(damage.put({...record, name:"tampered"}));
+                await failed(() => work.secrets.has("tampered"));
+                await peer.remove(work.id, {cascade:true, expectedRevision:1});
+                check((await counts(work.id)).join() === "0,0,0,0,0" && await other.secrets.get("owned") === "other data", "cascade was partial or crossed Accounts");
+                for (let i = 0; i < 10; i++) {
+                    const owned = await client.create({name:"race-" + i});
+                    const outcomes = await Promise.allSettled([
+                        edit(owned, "secrets", "set", "race", i),
+                        peer.remove(owned.id, {cascade:true})
+                    ]);
+                    check(outcomes[1].status === "fulfilled" && (await counts(owned.id)).join() === "0,0,0,0,0", "racing insert created an orphan");
+                }
+            } finally { db.close(); }
+            check(events.some(({event, detail}) => event === "accounts:changed" && detail.id === work.id && detail.action === "removed") &&
+                stores.every(store => events.some(({event, detail}) => event === "accounts:resources-changed" &&
+                    detail.kind === store.slice(0, -1) && detail.action === "removed" && detail.accountId === work.id)), "peer missed committed cascade events");
+
+            const generation = other;
+            await peer.vault.reset({confirm:true});
+            check(await client.has(other.id) && await client.vault.ready() === "uninitialized", "Vault-only reset removed Account metadata");
+            await client.vault.initialize({password});
+            check(!await generation.secrets.has("owned"), "Vault-only reset left confidential resources");
+            await peer.reset({confirm:true});
+            await failed(() => generation.getInfo());
+            check(!(await indexedDB.databases()).some(entry => entry.name === name), "full reset left storage");
+        } finally { lifecycle.postMessage("release"); lifecycle.close(); client.dispose(); peer.dispose(); }
+    }, [""], {realTime:true, handleRequest:serveVaultAssets});
+});
+
+test("Accounts transfer a native streaming Request over HTTPS and do not consume a rejected upload", {...chromiumOnly, timeout:35000}, async () => {
+    const cert = await readFile(new URL("./fixtures/vault-loopback-cert.pem", import.meta.url));
+    const key = await readFile(new URL("./fixtures/vault-loopback-key.pem", import.meta.url));
+    const pin = createHash("sha256").update(new X509Certificate(cert).publicKey.export({type:"spki", format:"der"})).digest("base64");
+    const server = createSecureServer({cert, key, allowHTTP1:true}, async (request, response) => {
+        if (!await serveVaultAssets(request, response)) response.writeHead(404).end();
+    });
+    const temp = await mkdtemp(join(tmpdir(), "xshell-accounts-https-"));
+    try {
+        await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+        await withChromiumPage(join(temp, "profile"), async page => {
+            const mount = "/accounts-vault-connections";
+            const url = "https://127.0.0.1:" + server.address().port + mount + "/page";
+            await page.send("Page.navigate", {url});
+            const result = await page.evaluate(`(async () => {
+                const framework = location.origin + "${mount}/_assets/xshell/0.9.0.dev/";
+                const {default:Client} = await import("${mount}/_assets/x-accounts/0.9.0.dev/services/accounts/client.js");
+                const client = new Client({config:{xshell:{assets:{path:"selected"}}},
+                    resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}});
+                try {
+                    const account = await client.create({name:"upload"});
+                    await client.vault.initialize({password:"native Accounts HTTPS password"});
+                    const target = location.origin + "/accounts-connection-target/echo";
+                    const stream = new ReadableStream({start(controller) {
+                        controller.enqueue(Uint8Array.of(7, 8));
+                        controller.enqueue(Uint8Array.of(9));
+                        controller.close();
+                    }}, {highWaterMark:0});
+                    const request = new Request(target, {method:"POST", body:stream, duplex:"half"});
+                    const rejected = await account.connections.fetch(request).catch(error => error.code);
+                    const consumed = request.bodyUsed;
+                    await client.manage(account.id, {edit:{collection:"connections", method:"create", args:["upload", {
+                        realm:target, authType:"httpBearer", authInfo:{token:"fixture-stream"}
+                    }]}});
+                    const sent = await (await account.connections.fetch(request)).json();
+                    return {rejected, consumed, sent, bodyUsed:request.bodyUsed};
+                } finally { client.dispose(); }
+            })()`);
+            assert.deepEqual(result, {rejected:"connection-not-found", consumed:false, bodyUsed:true,
+                sent:{authorization:"Bearer fixture-stream", cookie:null, referer:null, body:[7, 8, 9]}});
+        }, ["--ignore-certificate-errors-spki-list=" + pin]);
+    } finally {
+        server.close();
+        await rm(temp, {recursive:true, force:true, maxRetries:3});
+    }
+});
+
+test("A lost Account resource acknowledgement is indeterminate and the committed revision is not replayed", {...chromiumOnly, timeout:35000}, async () => {
+    await runInChromium(async () => {
+        const mount = "/accounts-vault-lost";
+        const framework = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
+        const {default:Client} = await import(mount + "/_assets/x-accounts/0.9.0.dev/services/accounts/client.js");
+        const deps = {config:{xshell:{assets:{path:"selected"}}},
+            resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}};
+        const writer = new Client(deps), reader = new Client(deps);
+        try {
+            const account = await writer.create({name:"lost-resource-owner"});
+            await writer.vault.initialize({password:"native Accounts lost acknowledgement"});
+            await reader.vault.ready();
+            const failure = await writer.manage(account.id, {edit:{collection:"secrets", method:"set", args:["lost-resource", true]}})
+                .catch(error => error);
+            if (failure?.code !== "accounts-mutation-indeterminate") throw new Error("Committed mutation was classified as a rollback.");
+            const peer = await reader.get(account.id);
+            if (!await peer.secrets.get("lost-resource") || (await peer.secrets.getInfo("lost-resource")).revision !== 1) {
+                throw new Error("Lost acknowledgement caused a replay or lost the committed resource.");
+            }
+        } finally { writer.dispose(); reader.dispose(); }
+    }, [""], {realTime:true, handleRequest:serveVaultAssets});
+});
+
+test("Closing the provisioning tab abandons its reservation without retiring the surviving worker", {...chromiumOnly, timeout:35000}, async () => {
+    const server = createServer(async (request, response) => {
+        if (!await serveVaultAssets(request, response)) response.writeHead(404).end();
+    });
+    const temp = await mkdtemp(join(tmpdir(), "xshell-accounts-provider-tab-"));
+    try {
+        await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+        await withChromiumPage(join(temp, "profile"), async a => {
+            const b = await a.createPage();
+            const mount = "/accounts-vault-providers", origin = "http://127.0.0.1:" + server.address().port;
+            const setup = async page => {
+                await page.send("Page.navigate", {url:origin + mount + "/page"});
+                await page.evaluate(`(async () => {
+                    const framework = location.origin + "${mount}/_assets/xshell/0.9.0.dev/";
+                    const module = location.origin + "${mount}/_assets/x-accounts/0.9.0.dev/services/accounts/";
+                    const url = module + "providers/scenario.js";
+                    const [{default:Client}, {default:Validator}, {indexedDBName}] = await Promise.all([
+                        import(module + "client.js"), import(framework + "services/json-validator.js"), import(framework + "utils/storage-names.js")
+                    ]);
+                    window.databaseName = indexedDBName("accounts", "${mount}");
+                    window.accounts = new Client({config:{xshell:{assets:{path:"selected"}}},
+                        resolver:{resolve:reference => ({url:reference.endsWith("storage-names.js") ? framework + "utils/storage-names.js" : url})},
+                        options:{providers:{fixture:{label:"Fixture", implementation:url, options:{prefix:"Fixture"}}}},
+                        jsonValidator:new Validator()});
+                })()`);
+            };
+            await Promise.all([setup(a), setup(b)]);
+            await a.evaluate(`(async () => {
+                await accounts.vault.initialize({password:"native Accounts abandoned tab password"});
+                window.instance = accounts.vault.generationSignal;
+                const channel = new BroadcastChannel("accounts-provider-scenario");
+                window.pending = new Promise(resolve => channel.onmessage = ({data}) => { channel.close(); resolve(data); });
+            })()`);
+            await b.evaluate(`void accounts.createWithProvider("fixture", {name:"abandoned-tab", mode:"pause"}).catch(() => {})`);
+            const id = await a.evaluate("pending");
+            assert.equal(await a.evaluate(`accounts.has("${id}")`), false);
+            await a.browserCommand("Target.closeTarget", {targetId:b.targetId});
+            const recovered = await a.evaluate(`(async () => {
+                for (let attempt = 0; attempt < 80; attempt++) {
+                    const owner = await accounts.create({name:"abandoned-tab"}).catch(error => {
+                        if (error.code !== "account-name-conflict") throw error;
+                    });
+                    if (owner) {
+                        const db = await new Promise((resolve, reject) => {
+                            const request = indexedDB.open(databaseName);
+                            request.onsuccess = () => resolve(request.result);
+                            request.onerror = () => reject(request.error);
+                        });
+                        try {
+                            const count = await new Promise((resolve, reject) => {
+                                const request = db.transaction("secrets").objectStore("secrets").index("accountId").count("${id}");
+                                request.onsuccess = () => resolve(request.result);
+                                request.onerror = () => reject(request.error);
+                            });
+                            return {count, stable:instance === accounts.vault.generationSignal && !instance.aborted};
+                        } finally { db.close(); }
+                    }
+                    await new Promise(resolve => setTimeout(resolve, 20));
+                }
+            })()`);
+            assert.deepEqual(recovered, {count:0, stable:true});
+        });
+    } finally {
+        server.close();
+        await rm(temp, {recursive:true, force:true, maxRetries:3});
+    }
 });

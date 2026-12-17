@@ -1,16 +1,24 @@
 import AccountsGeneration, {makeScope} from "./generation.js";
 import AccountsStorage from "./storage.js";
-import {createAccount, updateAccount, removeAccount} from "./registry.js";
+import {checkAccountId} from "./registry.js";
 import {accountsError, accountsPeerLock, accountsWorkerName, changeChannel, TIMEOUT, VERSION, wireError, writerLockName} from "./protocol.js";
 import AccountsVaultCore from "./vault/core.js";
 import vaultStorage from "./vault/storage.js";
 import {vaultCommand} from "./vault/commands.js";
 import {completeInteraction, workerAuthentication} from "./vault/interactions.js";
+import {RESOURCES_EVENT} from "./vault/protocol.js";
+import NamedResources from "./resources/named.js";
+import {workerProviders} from "./providers/registry.js";
+import AccountWorkflows from "./providers/workflows.js";
+import Connections from "./connections/connections.js";
+import {awaitUpload, connectionOperation} from "./connections/operation.js";
+import {transferResponse} from "./connections/transport.js";
 
 const operations = {
-    create: [2, 2, createAccount],
-    update: [3, 4, updateAccount],
-    remove: [1, 2, removeAccount]
+    create:[2, 2],
+    manage:[3, 3],
+    remove:[1, 2],
+    resource:[3, 3]
 };
 
 // class
@@ -22,7 +30,7 @@ class AccountsWorker {
     // methods
     connect(port) {
         // Bound the entire handshake, including time spent waiting for storage admission.
-        const peer = {port, lifetime:new AbortController(), last:0, interactions:new Map()};
+        const peer = {port, lifetime:new AbortController(), last:0, interactions:new Map(), requests:new Map(), uploads:new Map()};
         peer.timer = setTimeout(() => this.#close(peer,
             accountsError("accounts-worker-timeout", "The Accounts port did not complete admission in time.")), TIMEOUT);
         port.onmessage = ({data}) => void this.#receive(peer, data);
@@ -35,6 +43,7 @@ class AccountsWorker {
     async #receive(peer, message) {
         // Keep the handshake and mutations explicit. This protocol is internal to the Accounts client.
         if (peer.lifetime.signal.aborted) return;
+        let cancellation, network, streaming = false;
         try {
             if (message?.type === "disconnect") return this.#disconnect(peer);
             if (!peer.context) {
@@ -44,14 +53,14 @@ class AccountsWorker {
                     throw accountsError("accounts-protocol-incompatible", "Invalid Accounts worker handshake.");
                 }
                 peer.starting = true;
-                const {frameworkUrl, profileId, incarnation, peerId} = message;
+                const {frameworkUrl, profileId, incarnation, peerId, providers = []} = message;
                 await this.#watchPeer(peer, accountsPeerLock(globalThis.name, peerId));
                 peer.lifetime.signal.throwIfAborted();
-                const context = await this.#admit(peer, frameworkUrl, profileId, incarnation);
+                const context = await this.#admit(peer, frameworkUrl, profileId, incarnation, providers);
                 peer.lifetime.signal.throwIfAborted();
                 context.generation.signal.throwIfAborted();
                 if (context.scope.frameworkUrl !== frameworkUrl || context.scope.profileId !== profileId ||
-                    context.scope.incarnation !== incarnation) {
+                    context.scope.incarnation !== incarnation || context.providerConfiguration !== JSON.stringify(providers)) {
                     throw accountsError("accounts-context-invalid", "The Accounts worker belongs to a different Profile or framework generation.");
                 }
                 // Only a fully admitted port keeps the active writer alive.
@@ -64,27 +73,62 @@ class AccountsWorker {
             }
 
             if (message?.type === "vault-interaction-result") return completeInteraction(peer, message);
+            if (message?.type === "cancel") return peer.requests.get(message.id)?.abort();
+            if (message?.type === "resource-body") {
+                const resolve = peer.uploads.get(message.id);
+                if (resolve) {
+                    peer.uploads.delete(message.id);
+                    resolve(message);
+                } else if (message.body?.value instanceof ReadableStream) void message.body.value.cancel().catch(() => {});
+                return;
+            }
 
-            // This internal protocol checks dispatch and consistency. Provider workflow authority belongs at the future public boundary.
+            // Mutation authority never crosses this protocol. A request may only invoke a registered workflow.
             const {id, method, args, session} = message ?? {};
             const spec = typeof method === "string" && Object.hasOwn(operations, method) && operations[method];
             const vaultOperation = vaultCommand(method, args?.length);
             if (message?.type !== "request" || !Number.isSafeInteger(id) || id <= peer.last || !Array.isArray(args) ||
                 !(vaultOperation || spec && spec[0] <= args.length && args.length <= spec[1])) throw new TypeError("Invalid Accounts worker request.");
             peer.last = id;
-            const {generation, storage, notifications, vault} = peer.context;
+            cancellation = new AbortController();
+            peer.requests.set(id, cancellation);
+            const {generation, vault, resources, workflows} = peer.context;
             const value = await generation.run(async signal => {
-                if (vaultOperation) return vaultOperation(vault, args, {epoch:session?.epoch, instance:session?.instance, signal,
-                    authentication:session => workerAuthentication(peer, id, session, reply => this.#send(peer, reply))});
-                const {account, change} = await spec[2](storage, signal, ...args);
-                // Commit notification is independent of whether the initiating document can still receive its reply.
-                if (change) try { notifications.postMessage(change); } catch { /* Notification failure cannot undo the write. */ }
-                return account;
-            }, peer.lifetime.signal);
+                const request = {epoch:session?.epoch, instance:session?.instance, signal};
+                const authentication = signal => workerAuthentication(peer, id, signal, reply => this.#send(peer, reply));
+                if (vaultOperation) {
+                    const result = await vaultOperation(vault, args, {...request, authentication});
+                    if (["vault.ready", "vault.initialize", "vault.unlock", "vault.unlockWithPasskey"].includes(method)) await workflows.recover(signal);
+                    return result;
+                }
+                if (method === "create") return workflows.create(args[0], args[1], signal, signal => authentication(signal).unlock());
+                if (method === "manage") return workflows.manage(args[0], args[1], args[2], signal, signal => authentication(signal).unlock());
+                if (method === "remove") return workflows.remove(args[0], args[1], signal);
+                const [owner, command, input] = args;
+                if (command === "connections.fetch" || command === "connections.test") {
+                    network = connectionOperation({...request, signal:vault.workflowContext(signal).signal});
+                    network.body = () => awaitUpload(peer, id, network, reply => this.#send(peer, reply));
+                }
+                return resources(checkAccountId(owner), command, input, network ?? request);
+            }, AbortSignal.any([peer.lifetime.signal, cancellation.signal]));
+            if (method === "resource" && args[1] === "connections.fetch") {
+                const finish = () => {
+                    network.finish();
+                    peer.requests.delete(id);
+                    this.#send(peer, {type:"resource-stream-ended", id});
+                };
+                const check = () => vault.assertSession(network);
+                if (network.signal.aborted) void value.body?.cancel().catch(() => {});
+                check();
+                const response = transferResponse(value, network.signal, check, finish, args[2][0].method === "HEAD");
+                streaming = Boolean(response.body);
+                this.#send(peer, {type:"result", id, value:response, stream:streaming}, streaming ? [response.body] : []);
+                return;
+            }
             this.#send(peer, {type:"result", id, value});
         } catch (error) {
             if (peer.context && message?.type === "request" && Number.isSafeInteger(message.id)) {
-                const diagnostic = wireError(error);
+                const diagnostic = error?.name === "AbortError" ? {name:"AbortError", message:"The operation was canceled."} : wireError(error);
                 if (typeof message.method === "string" && message.method.startsWith("vault.") &&
                     diagnostic.code === "accounts-operation-failed" && error instanceof Error) {
                     diagnostic.code = "vault-operation-failed";
@@ -93,6 +137,11 @@ class AccountsWorker {
                 this.#send(peer, {type:"result", id:message.id, error:diagnostic});
             } else {
                 this.#close(peer, error);
+            }
+        } finally {
+            if (cancellation && !streaming) {
+                network?.finish();
+                peer.requests.delete(message.id);
             }
         }
     }
@@ -108,7 +157,7 @@ class AccountsWorker {
             .catch(error => { if (!signal.aborted) this.#close(peer, error); });
     }
 
-    async #admit(peer, frameworkUrl, profileId, incarnation) {
+    async #admit(peer, frameworkUrl, profileId, incarnation, providers) {
         // A new connection can join an active lease or wait for the retiring lease to release its locks.
         while (this.#admission?.stop.signal.aborted) {
             await this.#admission.done;
@@ -119,7 +168,7 @@ class AccountsWorker {
             const admission = {stop:new AbortController(), ready:ready.promise, waiting:new Set()};
             this.#admission = admission;
             // Retire admission independently of the worker realm so a queued connection can still handshake.
-            admission.done = this.#own(frameworkUrl, profileId, incarnation, admission.stop, ready.resolve)
+            admission.done = this.#own(frameworkUrl, profileId, incarnation, providers, admission.stop, ready.resolve)
                 .catch(ready.reject).finally(() => { this.#admission = undefined; });
         }
         peer.admission = this.#admission;
@@ -127,13 +176,14 @@ class AccountsWorker {
         return peer.admission.ready;
     }
 
-    async #own(frameworkUrl, profileId, incarnation, stop, ready) {
+    async #own(frameworkUrl, profileId, incarnation, providers, stop, ready) {
         // Exclude other Accounts worker script generations for the same database.
         const scope = await makeScope(import.meta.url, frameworkUrl, {id:profileId, incarnation});
         stop.signal.throwIfAborted();
         if (accountsWorkerName(scope.name, import.meta.url) !== globalThis.name) {
             throw accountsError("accounts-context-invalid", "The Accounts worker name does not match the Profile and script generation.");
         }
+        const providerRegistry = workerProviders(providers, frameworkUrl);
         const writer = writerLockName(scope.name);
         await navigator.locks.request(writer, {ifAvailable:true}, async lock => {
             stop.signal.throwIfAborted();
@@ -141,11 +191,28 @@ class AccountsWorker {
             const generation = new AccountsGeneration(scope);
             const notifications = new BroadcastChannel(changeChannel(scope.name));
             const storage = new AccountsStorage(scope.name, generation);
-            const vault = new AccountsVaultCore(vaultStorage(storage), (event, detail) => {
+            const protectedStorage = vaultStorage(storage);
+            const notify = (event, detail) => {
                 for (const peer of this.#peers) {
                     if (peer.context?.generation === generation) this.#send(peer, {type:"vault-state", vault:vault.snapshot, event, detail});
                 }
-            });
+            };
+            const vault = new AccountsVaultCore(protectedStorage, notify);
+            const resourceEvent = (kind, action, accountId, workflow) => {
+                const detail = {kind, action, accountId};
+                if (workflow?.pending) workflow.changes.push(detail);
+                else notify(RESOURCES_EVENT, detail);
+            };
+            const named = new NamedResources(protectedStorage, vault, resourceEvent);
+            const connections = new Connections(protectedStorage, vault, frameworkUrl, scope.name, resourceEvent);
+            const resources = (owner, command, args, request, workflow) => {
+                if (typeof command !== "string" || !Array.isArray(args)) throw new TypeError("Invalid resource request.");
+                return (command.startsWith("connections.") ? connections : named).run(owner, command, args, request, workflow);
+            };
+            const workflows = new AccountWorkflows(storage, vault, providerRegistry, resources, change => {
+                if (change.action === "removed") connections.retireAccount(change.id);
+                try { notifications.postMessage(change); } catch { /* Notification failure cannot undo a write. */ }
+            }, generation, detail => notify(RESOURCES_EVENT, detail), protectedStorage.track);
             // Writer maintenance can drain the worker without interrupting readonly Account metadata.
             const unwatch = scope.maintenance.watchStorageMaintenance(writer, () => stop.abort());
             stop.signal.addEventListener("abort", generation.retireWorker, {once:true});
@@ -162,7 +229,7 @@ class AccountsWorker {
             try {
                 await generation.run(() => undefined);
                 generation.signal.throwIfAborted();
-                ready({scope, generation, storage, notifications, vault});
+                ready({scope, generation, vault, resources, workflows, providerConfiguration:JSON.stringify(providers)});
                 await generation.drained;
             } finally {
                 // The generation waits for each native transaction to settle before the writer lock can be released.
@@ -177,10 +244,10 @@ class AccountsWorker {
         });
     }
 
-    #send(peer, message) {
+    #send(peer, message, transfer = []) {
         // A disappearing port must never affect committed storage.
         if (peer.lifetime.signal.aborted) return;
-        try { peer.port.postMessage(message); } catch { this.#disconnect(peer); }
+        try { peer.port.postMessage(message, transfer); } catch { this.#disconnect(peer); }
     }
 
     #close(peer, error) {

@@ -104,17 +104,17 @@ test("Accounts storage uses native readonly access and one transaction-owning wo
             check((await reader.list()).length === 0, "missing catalog");
             check(!await reader.getByName("work") && !await reader.has(crypto.randomUUID()), "missing lookup");
             check(!(await indexedDB.databases()).some(entry => entry.name === database), "readonly created the database");
-            await rejects(() => reader.create("manual", {name:"offline"}), "accounts-worker-unavailable");
+            await rejects(() => reader.create({name:"offline"}), "accounts-worker-unavailable");
             globalThis.SharedWorker = Worker;
 
             // Race first creation with readonly lookup and a duplicate through a second client port.
             const [a, b, lookup] = await Promise.allSettled([
-                writer.create("manual", {name:"work", claims:[{type:"team", value:"original"}]}),
-                reader.create("manual", {name:"work"}),
+                writer.create({name:"work", claims:[{type:"team", value:"original"}]}),
+                reader.create({name:"work"}),
                 reader.getByName("work")
             ]);
             const outcomes = [a, b], account = outcomes.find(result => result.status === "fulfilled")?.value;
-            check(account?.revision === 1 && outcomes.find(result => result.status === "rejected")?.reason.code === "account-name-conflict", "duplicate name admission");
+            check((await account?.getInfo())?.revision === 1 && outcomes.find(result => result.status === "rejected")?.reason.code === "account-name-conflict", "duplicate name admission");
             check(lookup.status === "fulfilled" && (!lookup.value || lookup.value.id === account.id), "first-use read race");
             const handle = await reader.getByName("work");
             check(handle.id === account.id && Object.isFrozen(handle), "bound Account handle");
@@ -128,23 +128,24 @@ test("Accounts storage uses native readonly access and one transaction-owning wo
             const competing = new alternate.default(dependencies);
             try {
                 let denied = false;
-                try { await competing.create("manual", {name:"second-writer"}); }
+                try { await competing.create({name:"second-writer"}); }
                 catch (error) { denied = error.code === "accounts-worker-busy"; }
                 check(denied && (await competing.list()).length === 1, "another worker wrote or its absence blocked metadata");
             } finally { competing.dispose(); }
 
             // CAS admits one writer and preserves the immutable owner and name.
             const revisions = await Promise.allSettled([
-                writer.update(account.id, "manual", {label:"First"}, {expectedRevision:1}),
-                reader.update(account.id, "manual", {label:"Second"}, {expectedRevision:1})
+                writer.manage(account.id, {edit:{method:"update", args:[{label:"First"}, {expectedRevision:1}]}}),
+                reader.manage(account.id, {edit:{method:"update", args:[{label:"Second"}, {expectedRevision:1}]}})
             ]);
             check(revisions.filter(result => result.status === "fulfilled").length === 1, "concurrent revision writes");
             check(revisions.some(result => result.reason?.code === "account-conflict"), "missing revision conflict");
-            await rejects(() => writer.update(account.id, "other", {label:"Forbidden"}), "account-provider-mismatch");
-            await rejects(() => writer.update(account.id, "manual", {name:"changed"}), "TypeError");
+            await rejects(() => writer.manage(account.id, undefined, {provider:"other"}), "account-provider-mismatch");
+            await rejects(() => writer.manage(account.id, {edit:{method:"update", args:[{name:"changed"}]}}), "TypeError");
             check((await handle.getInfo()).revision === 2, "wrong final revision");
 
             // A linked-resource write queued first forces the Account deletion to roll back.
+            await writer.vault.initialize({password:"native Accounts storage test password"});
             const db = await request(indexedDB.open(database, 1));
             check([...db.objectStoreNames].join(",") === "accounts,certificates,connections,keys,metadata,passkeys,secrets", "wrong schema");
             const insert = db.transaction(["accounts","secrets"], "readwrite");
@@ -158,15 +159,15 @@ test("Accounts storage uses native readonly access and one transaction-owning wo
                 inserted,
                 rejects(() => writer.remove(account.id), "account-has-resources")
             ]);
-            await rejects(() => writer.remove(account.id, {cascade:true}), "accounts-cascade-unavailable");
             check(await reader.has(account.id) && await request(db.transaction("secrets").objectStore("secrets").get(resource.id)), "failed deletion modified storage");
 
             // Corrupt Account metadata rejects and a pending record remains invisible.
+            const persisted = await account.getInfo();
             const records = db.transaction("accounts", "readwrite");
             const recorded = complete(records);
             const store = records.objectStore("accounts");
-            const pending = {...account, id:crypto.randomUUID(), name:"pending", pending:true};
-            const damaged = {...account, id:crypto.randomUUID(), name:"damaged", revision:0};
+            const pending = {...persisted, id:crypto.randomUUID(), name:"pending", pending:true};
+            const damaged = {...persisted, id:crypto.randomUUID(), name:"damaged", revision:0};
             store.add(pending);
             store.add(damaged);
             await recorded;
@@ -196,7 +197,7 @@ test("Accounts storage uses native readonly access and one transaction-owning wo
             const fresh = new Client(dependencies);
             try {
                 await rejects(() => fresh.list(), "accounts-schema-incompatible");
-                await rejects(() => fresh.create("manual", {name:"repair"}), "accounts-schema-incompatible");
+                await rejects(() => fresh.create({name:"repair"}), "accounts-schema-incompatible");
                 check((await indexedDB.databases()).find(entry => entry.name === database)?.version === 2, "incompatible version was replaced");
             } finally { fresh.dispose(); }
 
@@ -241,8 +242,8 @@ test("Profile removal drains Accounts admission and stale incarnations cannot re
         const client = scoped(profile), stale = scoped(profile), other = new Client(dependencies);
         const database = indexedDBName("accounts", mount, profile.id);
         try {
-            const account = await client.create("manual", {name:"owned"});
-            await other.create("manual", {name:"separate"});
+            const account = await client.create({name:"owned"});
+            await other.create({name:"separate"});
             const handle = await client.get(account.id);
             check((await other.list())[0]?.name === "separate", "Profile isolation failed");
             check((await indexedDB.databases()).some(entry => entry.name === database), "Profile database missing");
@@ -251,7 +252,7 @@ test("Profile removal drains Accounts admission and stale incarnations cannot re
             await profiles.remove(profile.id);
             check(client.generationSignal.aborted && !(await indexedDB.databases()).some(entry => entry.name === database), "Profile cleanup left storage or admission");
             const replacement = await profiles.create({id:profile.id, label:"Replacement"});
-            for (const work of [() => handle.getInfo(), () => stale.list(), () => stale.create("manual", {name:"stale"})]) {
+            for (const work of [() => handle.getInfo(), () => stale.list(), () => stale.create({name:"stale"})]) {
                 let rejected = false;
                 try { await work(); } catch (error) { rejected = error.code === "accounts-context-invalid"; }
                 check(rejected, "stale Profile was admitted");
@@ -270,7 +271,7 @@ test("Profile removal drains Accounts admission and stale incarnations cannot re
             const current = scoped(replacement);
             try {
                 check((await current.list()).length === 0, "replacement Profile inherited Account metadata");
-                await current.create("manual", {name:"new"});
+                await current.create({name:"new"});
                 check((await other.list())[0]?.name === "separate", "cleanup affected Default");
             } finally { current.dispose(); }
             await profiles.remove(replacement.id);
@@ -303,14 +304,14 @@ test("the Accounts writer stays admitted until its last port and in-flight trans
         };
         try {
             // Disconnecting one port must leave the other port's writer admission intact.
-            await first.create("manual", {name:"first"});
-            await last.create("manual", {name:"last"});
+            await first.create({name:"first"});
+            await last.create({name:"last"});
             first.dispose();
             const held = (await navigator.locks.query()).held;
             check(held.filter(lock => lock.name === writerLock && lock.mode === "exclusive").length === 1, "wrong active writer count");
 
             // Hold the final port's native transaction through its cancellation request.
-            const outcome = last.create("manual", {name:"draining"}).catch(error => error);
+            const outcome = last.create({name:"draining"}).catch(error => error);
             await started.promise;
             last.dispose();
             await canceled.promise;
@@ -327,19 +328,19 @@ test("the Accounts writer stays admitted until its last port and in-flight trans
                 if (message.type === "hello") hello.resolve();
                 return result;
             };
-            const resumed = reconnecting.create("manual", {name:"resumed"});
+            const resumed = reconnecting.create({name:"resumed"});
             try {
                 await Promise.race([hello.promise, resumed]);
                 control.postMessage("release");
-                check((await resumed).name === "resumed", "startup during drain did not recover");
+                check((await (await resumed).getInfo()).name === "resumed", "startup during drain did not recover");
             } finally { MessagePort.prototype.postMessage = post; }
             reconnecting.dispose();
 
             // A different script generation can write after the old one releases ownership.
             await navigator.locks.request(writerLock, {signal:AbortSignal.timeout(3000)}, () => {});
-            const next = await replacement.create("manual", {name:"replacement"});
+            const next = await replacement.create({name:"replacement"});
             const list = await replacement.list();
-            check(next.name === "replacement" && list.map(account => account.name).join(",") === "first,last,replacement,resumed",
+            check((await next.getInfo()).name === "replacement" && list.map(account => account.name).join(",") === "first,last,replacement,resumed",
                 "replacement could not write after drain or the canceled transaction leaked");
         } finally {
             control.postMessage("release");
@@ -389,7 +390,7 @@ test("Accounts distinguishes pre-submission failures from committed mutations wi
 
             // Both a disconnect and an RPC timeout can conceal a successful commit.
             for (const [index, [slug, cause]] of [["lost", "accounts-worker-disconnected"], ["timed-out", "accounts-worker-timeout"]].entries()) {
-                const error = await failure(() => client.create("manual", {name:slug}));
+                const error = await failure(() => client.create({name:slug}));
                 check(error.code === "accounts-mutation-indeterminate" && error.cause?.code === cause,
                     "lost acknowledgement was misclassified for " + slug + ": " + error.code + " / " + error.cause?.code);
                 check(submissions === index + 1, "submitted mutation was replayed");
@@ -398,7 +399,7 @@ test("Accounts distinguishes pre-submission failures from committed mutations wi
             }
 
             // A subsequent explicit request may acquire a new port. A returned worker error remains a known failure.
-            const duplicate = await failure(() => client.create("manual", {name:"lost"}));
+            const duplicate = await failure(() => client.create({name:"lost"}));
             check(duplicate.code === "account-name-conflict" && submissions === 3 && (await client.list()).length === 2,
                 "known worker result or explicit retry was misclassified");
         } finally {
@@ -441,7 +442,7 @@ test("Accounts retires unadmitted ports without prolonging writer ownership", {.
             }};
         }
         try {
-            await owner.create("manual", {name:"initial"});
+            await owner.create({name:"initial"});
             const idle = connect(), malformed = connect(), noLease = connect();
             let expired = false;
             const idleReply = idle.reply();
@@ -456,7 +457,7 @@ test("Accounts retires unadmitted ports without prolonging writer ownership", {.
             owner.dispose();
             await navigator.locks.request(writerName, {signal:AbortSignal.timeout(1800)}, () => {});
             check(!expired, "writer release waited for the unadmitted port to time out");
-            await replacement.create("manual", {name:"replacement"});
+            await replacement.create({name:"replacement"});
             check((await idleReply).error?.code === "accounts-worker-timeout", "never-handshaken port did not time out");
             replacement.dispose();
             await navigator.locks.request(writerName, {signal:AbortSignal.timeout(1800)}, () => {});
@@ -520,14 +521,14 @@ test("Accounts retires a vanished document without timing out a healthy idle pee
         frame.srcdoc = "<!doctype html>";
         document.body.append(frame);
         try {
-            await healthy.create("manual", {name:"healthy"});
+            await healthy.create({name:"healthy"});
             const {held:before} = await navigator.locks.query();
             const healthyLock = before.find(lock => lock.name.startsWith(peerPrefix)).name;
             await frameLoaded;
 
             // The iframe uses the production RPC client without a pagehide handler and is removed without disposal.
             const connect = new frame.contentWindow.Function("module", "scope", "url",
-                "return import(module).then(({default:Client}) => new Client(scope, url, () => {}).request('create', ['manual', {name:'vanished'}]));");
+                "return import(module).then(({default:Client}) => new Client(scope, url, () => {}).request('create', ['manual', {metadata:{name:'vanished'}}]));");
             await connect(module + "worker-client.js", scope, url.href);
             const {held:connected} = await navigator.locks.query();
             const frameLock = connected.find(lock => lock.name.startsWith(peerPrefix) && lock.name !== healthyLock).name;
@@ -545,10 +546,10 @@ test("Accounts retires a vanished document without timing out a healthy idle pee
             const {held} = await navigator.locks.query();
             check(held.some(lock => lock.name === healthyLock) && held.some(lock => lock.name === writerName),
                 "idle peer lost its original admission");
-            await healthy.create("manual", {name:"still-healthy"});
+            await healthy.create({name:"still-healthy"});
             healthy.dispose();
             await navigator.locks.request(writerName, {signal:AbortSignal.timeout(3000)}, () => {});
-            await replacement.create("manual", {name:"replacement"});
+            await replacement.create({name:"replacement"});
             check((await replacement.list()).length === 4, "replacement worker could not use committed storage");
         } finally {
             frame.remove();

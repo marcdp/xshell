@@ -336,6 +336,18 @@ export default class AccountsVaultCore {
         return this.#epoch;
     }
 
+    async resourceSession(request) {
+        // The encryption key stays in the worker and is never part of a protocol result.
+        const session = await this.#session(request);
+        return {...session, key:this.#key};
+    }
+
+    workflowContext(signal) {
+        // Even a metadata-only workflow must retire if the Vault session changes.
+        this.#lockIfExpired();
+        return {...this.snapshot, signal:AbortSignal.any([signal, this.#ownershipSession.signal])};
+    }
+
     assertSession({epoch, signal}) {
         // Check the admitted epoch, deadline and request ownership together.
         signal?.throwIfAborted();
@@ -810,7 +822,7 @@ export default class AccountsVaultCore {
     async #session(request) {
         // Capture the active epoch for internal callers and retain the admitted epoch for worker requests.
         const context = request;
-        if (context.instance !== this.#instance) throw new Error("The Vault worker generation changed during the operation.");
+        if (context.instance !== this.#instance) throw storageError("stale-session", "The Vault worker generation changed during the operation.");
         if (context.epoch === null) throw new Error("Vault is locked.");
         this.assertSession(context);
         await this.#establish(context.signal);
