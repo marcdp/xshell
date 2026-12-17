@@ -2045,7 +2045,7 @@ async function holdSecretEditorRead(page) {
 
 async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkUrl, verifyExpiration) {
     // Exercise rendered forms, menus and dialogs in both hosted environments.
-    const {match, field, button, click, set, expand, timeout, openMenu, menu, fillIdentityClaims} = identityPreferencesControls(page);
+    const {match, field, button, click, set, expand, timeout, openMenu, menu, close, fillIdentityClaims} = identityPreferencesControls(page);
     const list = "preferences/accounts.js", detail = "preferences/accounts-detail.js", manager = "preferences/accounts-vault.js";
     const editor = kind => "preferences/accounts-vault-" + kind + ".js";
     const password = "native Accounts Preferences password", replacement = "replacement Accounts Preferences password";
@@ -2072,18 +2072,74 @@ async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkU
     await openMenu("Default");
     await openMenu("Manage preferences");
     await timeout(menu("Identities") + " && " + menu("Vault"), "Legacy Preferences entries disappeared");
-    await openMenu("Accounts Vault");
+    const accountsMenu = match('x-menuitem[label="Accounts"]');
+    await timeout(accountsMenu, "Accounts Preferences entry disappeared");
+    assert.equal(await page.evaluate(`${accountsMenu}.getRootNode().querySelectorAll('x-menuitem[label="Accounts"]').length`), 1);
+    assert.equal(await page.evaluate(`Boolean(${menu("Accounts Vault")})`), false);
+
+    // Let the Vault render while the metadata read is held, and keep it visible when that read fails.
+    await openMenu("Identities");
+    await timeout(match('x-listview[aria-label="Identities"]', "preferences/identities.js"), "Legacy Identities stopped rendering");
+    await page.evaluate(`(() => {
+        globalThis.inventoryRead = Promise.withResolvers();
+        ${service}.list = () => inventoryRead.promise;
+    })()`);
+    await openMenu("Accounts");
+    const vaultHost = match(`x-page[src*="/${list}"] > x-page[ref="vault"][layout="embed"]`);
+    const createVault = button("Create vault", manager);
+    await timeout(`${vaultHost} && ${createVault} && ${match('x-notice[label="Loading Accounts"]', list)}`, "Vault waited for Account metadata");
+    await page.evaluate(`globalThis.previousVaultHost = ${vaultHost}; inventoryRead.reject(new Error("Fixture inventory error")); delete ${service}.list`);
+    await timeout(`${match('x-notice[label="Unable to load Accounts"]', list)} && ${createVault}`, "The inventory error hid Vault management");
+    await openMenu("Identities");
+    await timeout("!previousVaultHost.isConnected && !previousVaultHost.page", "Leaving Accounts did not unload its embedded Vault Page");
+
+    // Fail the Vault connection on the next mount while reading the real Account inventory.
+    await page.evaluate(`Object.defineProperty(${service}, "vault", {configurable:true, value:Object.create(${service}.vault, {
+        ready:{value:async () => { throw new Error("Fixture Vault connection error"); }}
+    })})`);
+    await openMenu("Accounts");
+    await timeout(`${match('x-notice[type="error"][label="Accounts Vault"]', manager)} && ${match('x-listview-item[label="cookbook-work"]', list)}`,
+        "A Vault connection error hid Account metadata");
+    await openMenu("Identities");
+    await timeout(match('x-listview[aria-label="Identities"]', "preferences/identities.js"), "Legacy Identities stopped rendering");
+    await page.evaluate(`delete ${service}.vault`);
+    await openMenu("Accounts");
+    await timeout(`${createVault} && ${field("Accounts", list)}?.nextElementSibling === ${vaultHost}`, "Vault did not render below the Accounts inventory");
+    const inventory = match('x-listview[aria-label="Accounts"]', list);
+    await page.evaluate(`globalThis.accountsInventory = ${inventory}`);
     await click("Create vault", manager);
     await set("Master password", password, editor("unlock"));
     await set("Confirm master password", password, editor("unlock"));
     await click("Create vault", editor("unlock"));
     await status("unlocked");
+    await set("Session duration", "120", manager);
+    await timeout(`${service}.vault.sessionMinutes === 120`, "The embedded Vault did not save session duration");
+    await timeout(`${button("Lock", manager)}?.checkVisibility()`, "The embedded Vault toolbar was hidden");
     await click("Lock", manager);
     await status("locked");
 
     // Create a manual Account and edit its metadata without authenticating.
-    await openMenu("Accounts");
     await timeout(match('x-listview-item[label="cookbook-work"]', list), "Account inventory did not render while locked");
+    assert.equal(await page.evaluate(`accountsInventory === ${inventory}`), true, "Authentication replaced the Account inventory");
+    const workspace = match('x-page[layout="stack"][src*="/pages/workspace.js?menu-name=preferences"]');
+    await page.evaluate(`(${workspace}.close(), true)`);
+    await closed("pages/workspace.js");
+    assert.equal(await page.evaluate(`new Promise(resolve => {
+        const accounts = ${service}, bus = accountsFixture.services.resolve("bus");
+        const list = accounts.list.bind(accounts);
+        let reads = 0;
+        accounts.list = () => { reads++; return list(); };
+        const verify = () => {
+            bus.removeEventListener("accounts:changed", verify);
+            delete accounts.list;
+            resolve(reads);
+        };
+        bus.addEventListener("accounts:changed", verify);
+        bus.emit("accounts:changed", {});
+    })`), 0, "Closing Preferences left an Account inventory listener active");
+    await openMenu("Default");
+    await openMenu("Manage preferences");
+    await openMenu("Accounts");
     await click("Add Account", list, 'x-listview-head x-button[tooltip="Add Account"]');
     await set("Name", "preferences-owner", detail);
     await set("Issuer", "Preferences fixture issuer", detail);
@@ -2350,7 +2406,7 @@ async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkU
     await timeout(`${service}.has(${JSON.stringify(other)}).then(found => !found)`, "Cascade removal did not commit");
 
     // Open the authentication editors, then distinguish Vault-only and full reset.
-    await openMenu("Accounts Vault");
+    await timeout(`Boolean(${vaultHost})`, "Accounts Vault did not remain embedded after closing the Account editor");
     await page.send("WebAuthn.enable");
     const {authenticatorId} = await page.send("WebAuthn.addVirtualAuthenticator", {options:{protocol:"ctap2", ctap2Version:"ctap2_1",
         transport:"internal", hasResidentKey:true, hasUserVerification:true, isUserVerified:true, automaticPresenceSimulation:true, hasPrf:true}});
@@ -2465,8 +2521,14 @@ async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkU
     await yes();
     await timeout(`${service}.generationSignal.aborted`, "Full reset did not retire the generation");
     assert.equal(await page.evaluate('retiredAccount.getInfo().then(() => null, error => error.code)'), "accounts-context-invalid");
+    await timeout(`${match('x-notice[label="Unable to load Accounts"]', list)} && ${button("Reset all Accounts", manager)}?.disabled`,
+        "Profile invalidation did not disable both sections");
     await openMenu("Vault");
     await timeout(field("Status", "preferences/vault.js") + '?.textContent.includes("Unlocked")', "Resetting Accounts affected the legacy Vault");
+    await page.evaluate('accountsFixture.services.resolve("navigation").navigate({href:"page:x-accounts:/pages/preferences/accounts-vault.js", open:"stack"})');
+    await timeout(`Boolean(${match('body > x-page[layout="stack"][src*="/preferences/accounts-vault.js"]')})`, "The standalone Accounts Vault Page did not open");
+    await timeout(button("Reset all Accounts", manager) + '?.disabled', "The standalone Accounts Vault Page did not render");
+    await close("accounts-vault");
 }
 
 async function verifyAccountsProfileReuse(page, applicationUrl, frameworkUrl) {

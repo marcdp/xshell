@@ -154,7 +154,7 @@ export default {
         :host(.menuitem[disabled]) x-icon {color:var(--x-color-xxx-gray)}
         :host(.menuitem.pressed) .button {background:var(--x-color-background-x-gray);}
         
-        :host(.round) .button {padding-left:0; padding-right:0; width:100%; width:2.5em; justify-content: center;}
+        :host(.round) .button {padding-left:0; padding-right:0; width:100%; width:2.4em; justify-content: center;}
 
         :host(.light) .button {background:var(--x-button-background); border:var(--x-button-border-light); color:var(--x-color-text); }
         :host(.light) .button > div span.label {font-weight:500;}

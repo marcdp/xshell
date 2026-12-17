@@ -43,6 +43,8 @@ export default {
                 <x-button label="Add account" command="add" x-attr:disabled="state.busy"></x-button>
             </x-empty>
         </x-datafield>
+
+        <x-page ref="vault" src="x-accounts:/pages/preferences/accounts-vault.js" layout="embed"></x-page>
     `,
     state:{
         items:[],
@@ -52,27 +54,34 @@ export default {
         error:""
     },
 
-    controller({state, accounts, bus, events, navigation, page, dialog}) {
+    controller({state, accounts, bus, navigation, page, dialog}) {
         const lifetime = new AbortController();
         const signal = AbortSignal.any([lifetime.signal, accounts.generationSignal]);
+        let mount;
         let refreshVersion = 0;
 
         return {
-            async load() {
-                // Metadata refreshes work independently of the Vault connection.
-                events.on(bus, "accounts:changed", "refresh");
+            mount() {
+                // Observe metadata only while the Preferences outlet is mounted.
+                mount = new AbortController();
                 const invalidate = () => {
                     Object.assign(state, {items:[], loading:false, loadError:accountError(accounts.generationSignal.reason, "Accounts storage is unavailable.")});
                 };
                 if (accounts.generationSignal.aborted) return invalidate();
-                events.on(accounts.generationSignal, "abort", invalidate);
-                await this.refresh();
+                accounts.generationSignal.addEventListener("abort", invalidate, {signal:mount.signal});
+                const refresh = () => this.refresh();
+                bus.addEventListener("accounts:changed", refresh);
+                mount.signal.addEventListener("abort", () => bus.removeEventListener("accounts:changed", refresh), {once:true});
+                // Allow the Vault Page to mount while Account metadata is loading.
+                void this.refresh();
             },
 
             async refresh() {
                 // Replace the inventory with the latest snapshot, including Accounts of missing Providers.
+                const mounted = mount.signal;
+                if (mounted.aborted) return;
                 const version = ++refreshVersion;
-                const current = () => !signal.aborted && version === refreshVersion;
+                const current = () => !signal.aborted && !mounted.aborted && version === refreshVersion;
                 try {
                     const [items, providers] = await Promise.all([accounts.list(), accounts.listProviders()]);
                     if (!current()) return;
@@ -152,8 +161,15 @@ export default {
                 }
             },
 
+            unmount() {
+                // Release the inventory listeners and finalize the embedded Page before the host is discarded.
+                mount?.abort();
+                return page.host?.querySelector('x-page[ref="vault"]')?.removePage();
+            },
+
             unload() {
                 lifetime.abort();
+                return this.unmount();
             }
         };
     }

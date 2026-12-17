@@ -21,7 +21,7 @@
                 "options": {
                     "vault": {
                         "pageUnlock": "page:x-accounts:/pages/preferences/accounts-vault-unlock.js",
-                        "pageManager": "page:x-accounts:/pages/preferences/accounts-vault.js"
+                        "pageManager": "page:x-accounts:/pages/preferences/accounts.js"
                     }
                 }
             },
@@ -30,8 +30,7 @@
                     "definitions": {
                         "preferences": {
                             "items": [
-                                {"id": "accounts", "label": "Accounts", "href": "page:x-accounts:/pages/preferences/accounts.js", "order": 40},
-                                {"id": "accounts-vault", "label": "Accounts Vault", "href": "page:x-accounts:/pages/preferences/accounts-vault.js", "order": 41}
+                                {"id": "accounts", "label": "Accounts", "href": "page:x-accounts:/pages/preferences/accounts.js", "order": 40}
                             ]
                         }
                     }

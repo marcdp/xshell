@@ -77,7 +77,7 @@ test("selecting x-accounts registers the Accounts singleton and preserves legacy
     assert.equal(index.label, "Accounts");
     assert.deepEqual(index.dependencies, {x:"module:x:latest"});
     const authored = index.xshell.services.accounts;
-    const vault = {pageUnlock:"page:x-accounts:/pages/preferences/accounts-vault-unlock.js", pageManager:"page:x-accounts:/pages/preferences/accounts-vault.js"};
+    const vault = {pageUnlock:"page:x-accounts:/pages/preferences/accounts-vault-unlock.js", pageManager:"page:x-accounts:/pages/preferences/accounts.js"};
     assert.deepEqual(authored, {contract:"accounts", implementation:"/services/accounts/client.js", lifetime:"singleton", options:{vault}});
 
     // Check the effective module against the resolved Module schema and compare both service configurations.
@@ -95,8 +95,7 @@ test("selecting x-accounts registers the Accounts singleton and preserves legacy
     const legacyItems = legacyMenus.options.definitions.preferences.items;
     assert.deepEqual(menuItems.slice(0, legacyItems.length), legacyItems);
     assert.ok(legacyItems.some(item => item.id === "identities") && legacyItems.some(item => item.id === "vault"));
-    assert.deepEqual(menuItems.slice(legacyItems.length).map(item => [item.id, item.href]),
-        [["accounts", "page:x-accounts:/pages/preferences/accounts.js"], ["accounts-vault", vault.pageManager]]);
+    assert.deepEqual(menuItems.slice(legacyItems.length), [{id:"accounts", label:"Accounts", href:vault.pageManager, order:40}]);
     const ids = menuItems.flatMap(item => item.id ? [item.id] : []);
     assert.equal(new Set(ids).size, ids.length);
     const override = {services:{accounts:{options:{vault:{pageUnlock:null}}}}};
@@ -112,8 +111,8 @@ test("selecting x-accounts registers the Accounts singleton and preserves legacy
     config.app = {baseUrl:"https://example.test/", basePath:"/", environment:"Development"};
     fillResolverRules(config);
     const resolver = new Resolver({config}, config.xshell.resolver);
-    for (const [href, file] of [[vault.pageUnlock, "accounts-vault-unlock.js"], [vault.pageManager, "accounts-vault.js"],
-        [menuItems.at(-2).href, "accounts.js"]]) {
+    for (const [href, file] of [[vault.pageUnlock, "accounts-vault-unlock.js"], [vault.pageManager, "accounts.js"],
+        ["page:x-accounts:/pages/preferences/accounts-vault.js", "accounts-vault.js"]]) {
         assert.equal(resolver.resolve(href)?.path, selected.assetsPath + "/pages/preferences/" + file);
     }
     const loader = {async load(resource) {

@@ -655,7 +655,16 @@ export default class LoaderPageJs {
         if (typeof(definition) === "function"  && /^class\s/.test(Function.prototype.toString.call(definition))) {
             return definition;
         }
-        // else, asume its a implementation object
+        // The same module export can be loaded through both module-qualified and asset URLs.
+        // Copy the objects that receive defaults before freezing the prepared definition.
+        if (definition && isPlainObject(definition)) {
+            const { meta, contract } = definition;
+            definition = {
+                ...definition,
+                meta: meta && isPlainObject(meta) ? { ...meta } : meta,
+                contract: contract && isPlainObject(contract) ? { ...contract } : contract
+            };
+        }
         if (!definition.meta) definition.meta = {};
         if (!definition.meta.id) {
             let aux = src.split("?")[0];

@@ -20,8 +20,8 @@ the available Connection authentication schemes. The Cookbook **Accounts** page 
 
 ## Accounts Preferences
 
-Selecting `x-accounts` adds **Accounts** and **Accounts Vault** to Preferences. The legacy **Identities** and **Vault** entries continue to use
-their own services and storage.
+Selecting `x-accounts` adds one **Accounts** entry to Preferences, with Account management at the top and Accounts Vault management below.
+The legacy **Identities** and **Vault** entries continue to use their own services and storage.
 
 **Accounts** lists published metadata even while Accounts Vault is locked. Use **Add Account** to create a manual Account. The name and UUID
 are fixed at creation. Labels can be edited and shared by multiple Accounts. The detail page shows the Provider, dates, description, issuer,
@@ -36,7 +36,8 @@ filename and import metadata. The Account removal dialog offers restricted remov
 When another tab changes, removes, or replaces the selected record, the editor asks you to close it and reopen the current record to edit again.
 The Secret editor clears the decrypted value, and the Connection editor discards any credential draft.
 
-**Accounts Vault** initializes, unlocks, and locks the Vault, manages the session duration, and shows the expiration of the active session.
+The embedded **Accounts Vault** Page loads independently of the Account inventory and has its own controller, state, and lifecycle.
+It initializes, unlocks, and locks the Vault, manages the session duration, and shows the expiration of the active session.
 The master password remains available when the unlock dialog cannot load registered Passkeys. Use Accounts Vault to enroll, edit, or remove
 passkeys and change the master password. Choosing **Reset vault** clears confidential resources and
 authentication registrations while preserving published Account metadata. **Reset all Accounts** deletes the entire Accounts database
@@ -68,7 +69,7 @@ Implementation paths resolve through the selected module generation using the sa
 `accounts.vault.options` exposes the two effective Page references as a readonly snapshot. Both default to `null`. `pageUnlock` identifies the
 optional authentication dialog for protected operations. `pageManager` is an optional manager Page reference for application code.
 The `x-accounts` module sets these options to `page:x-accounts:/pages/preferences/accounts-vault-unlock.js` and
-`page:x-accounts:/pages/preferences/accounts-vault.js`, respectively.
+`page:x-accounts:/pages/preferences/accounts.js`, respectively.
 
 `accounts.listProviders()` returns detached registration details. `accounts.create()` uses the manual Provider. To edit a manual Account, call
 `accounts.manage(id, {edit:{method:"update", args:[{label:"New label"}]}})`. To perform a resource mutation through that workflow, supply the

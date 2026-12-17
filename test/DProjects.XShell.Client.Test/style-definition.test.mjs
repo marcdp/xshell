@@ -33,7 +33,7 @@ globalThis.document = { adoptedStyleSheets: [], baseURI: "https://example.test/"
 globalThis.requestAnimationFrame = () => 0;
 
 const { createComponentClassFromJsDefinition } = await import("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/loaders/component-js.js");
-const { createPageClassFromJsDefinition } = await import("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/loaders/page-js.js");
+const { default: LoaderPageJs, createPageClassFromJsDefinition } = await import("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/loaders/page-js.js");
 const { createXPageClass } = await import("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/x-page.js");
 
 let sharedShadowStyleSheets = [];
@@ -123,6 +123,19 @@ function setStylesheets(files, requests) {
         return { ok: true, async text() { return files.get(url); } };
     };
 }
+
+test("the Page loader can prepare the same definition through two resource locators", async () => {
+    configureDefinitionLoaders();
+    const src = "data:text/javascript,export default {}#/fixture.js";
+    const loader = new LoaderPageJs();
+    const embedded = await loader.load(src, { ...createContext(), resourcePath: "test:/fixture.js" });
+    const standalone = await loader.load(src, { ...createContext(), resourcePath: "/_assets/test/fixture.js" });
+
+    assert.equal(embedded.definition.meta.id, "fixture");
+    assert.equal(standalone.definition.meta.id, "fixture");
+    assert.equal(standalone.definition.style, "");
+    assert.deepEqual((await import(src)).default, {});
+});
 
 test("Component definitions accept CSS strings and reject style arrays", async () => {
     configureDefinitionLoaders();
