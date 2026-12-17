@@ -25,6 +25,11 @@
                     }
                 }
             },
+            "authFetch": {
+                "contract": "auth-fetch",
+                "implementation": "/services/auth-fetch.js",
+                "lifetime": "singleton"
+            },
             "menus": {
                 "options": {
                     "definitions": {

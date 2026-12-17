@@ -1,0 +1,28 @@
+{
+    "$schema": "../schemas/contract.schema.json",
+    "label": "Auth Fetch",
+    "description": "Performs authenticated HTTP requests through an explicitly named Connection in an Account.",
+    "methods": {
+        "fetch": {
+            "description": "Resolves the Account by name for each request and delegates to account.connections.fetch(). A missing Account rejects with account-not-found. Connection realm checks, Vault interaction, cancellation and request outcomes follow Accounts Connection Fetch.",
+            "parameters": [
+                {"name":"input", "type":"any", "required":true, "description":"Absolute HTTP or HTTPS URL string, native URL or native Request. The destination must match a realm supported by its provider."},
+                {
+                    "name": "init",
+                    "type": "object",
+                    "required": true,
+                    "description": "Explicit Account and Connection selection plus the options supported by Accounts Connection Fetch.",
+                    "schema": {
+                        "type": "object",
+                        "required": ["account", "connection"],
+                        "properties": {
+                            "account": {"type":"string", "pattern":"^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "description":"Name of the Account."},
+                            "connection": {"type":"string", "pattern":"^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])", "description":"Unqualified Connection name local to the selected Account."}
+                        }
+                    }
+                }
+            ],
+            "returns": {"type":"any", "description":"Promise of a native Response, including HTTP error responses and a streamed body when present."}
+        }
+    }
+}

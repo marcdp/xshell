@@ -18,6 +18,23 @@ An Account handle binds `secrets`, `keys`, `certificates`, and `connections` to 
 and fetch or test Connections within the Account. Resource changes go through the owning Account Provider. `listConnectionProviders()` describes
 the available Connection authentication schemes. The Cookbook **Accounts** page demonstrates manual creation and readonly metadata.
 
+## Auth Fetch Service
+
+Selecting `x-accounts` registers the `authFetch` singleton. Its `auth-fetch` contract ships with XShell. The Service resolves the Account by name
+for every request and delegates to `account.connections.fetch()`. Both `account` and `connection` are required lowercase slug names. The Connection
+name is local to the selected Account. Global Connection routing and qualified references such as `"work:api"` are unsupported.
+
+```javascript
+const authFetch = services.resolve("authFetch");
+const response = await authFetch.fetch("https://api.example.com/data", {
+    account: "work",
+    connection: "api"
+});
+```
+
+The remaining options follow Accounts Connection Fetch, including its supported Request options, Vault interaction, realm restrictions, and
+cancellation. The Service returns the native `Response` and propagates Connection errors. A missing Account rejects with `account-not-found`.
+
 ## Accounts Preferences
 
 Selecting `x-accounts` adds one **Accounts** entry to Preferences, with Account management at the top and Accounts Vault management below.

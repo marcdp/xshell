@@ -13,6 +13,7 @@ import moduleSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/
 import configSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/config.schema.json" with {type:"json"};
 import accounts from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/contracts/accounts.json" with {type:"json"};
 import AccountsClient from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/services/accounts/client.js";
+import AuthFetch from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/services/auth-fetch.js";
 import {makeAccountHandle} from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/services/accounts/resources/handle.js";
 
 const root = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
@@ -77,18 +78,21 @@ test("selecting x-accounts registers the Accounts singleton and preserves legacy
     assert.equal(index.label, "Accounts");
     assert.deepEqual(index.dependencies, {x:"module:x:latest"});
     const authored = index.xshell.services.accounts;
+    const authoredAuthFetch = index.xshell.services.authFetch;
     const vault = {pageUnlock:"page:x-accounts:/pages/preferences/accounts-vault-unlock.js", pageManager:"page:x-accounts:/pages/preferences/accounts.js"};
     assert.deepEqual(authored, {contract:"accounts", implementation:"/services/accounts/client.js", lifetime:"singleton", options:{vault}});
+    assert.deepEqual(authoredAuthFetch, {contract:"auth-fetch", implementation:"/services/auth-fetch.js", lifetime:"singleton"});
 
     // Check the effective module against the resolved Module schema and compare both service configurations.
-    const framework = selectModule("xshell", ["identities", "vault", "authenticated-fetch"]);
+    const framework = selectModule("xshell", ["identities", "vault", "authenticated-fetch", "auth-fetch"]);
     const core = selectModule("x");
     const selected = selectModule("x-accounts", ["accounts"]);
     const baseline = fillModuleDefaults(composeModuleIndexes([framework, core, selected], core));
     const config = fillModuleDefaults(composeModuleIndexes([framework, core, selected], selected));
     assert.equal(baseline.modules["x-accounts"], undefined);
     assert.equal(baseline.xshell.services.accounts, undefined);
-    const {accounts:registration, menus, ...legacy} = config.xshell.services;
+    assert.equal(baseline.xshell.services.authFetch, undefined);
+    const {accounts:registration, authFetch:authFetchRegistration, menus, ...legacy} = config.xshell.services;
     const {menus:legacyMenus, ...baselineServices} = baseline.xshell.services;
     assert.deepEqual(legacy, baselineServices);
     const menuItems = menus.options.definitions.preferences.items;
@@ -102,6 +106,7 @@ test("selecting x-accounts registers the Accounts singleton and preserves legacy
     const overridden = composeModuleIndexes([framework, core, selected], selected, override);
     assert.deepEqual(overridden.xshell.services.accounts.options.vault, {pageUnlock:null, pageManager:vault.pageManager});
     assert.deepEqual(registration, {...authored, implementation:selected.assetsPath + authored.implementation});
+    assert.deepEqual(authFetchRegistration, {...authoredAuthFetch, implementation:selected.assetsPath + authoredAuthFetch.implementation});
     const validator = new JsonValidator();
     assert.equal(validator.validate(registration, configSchema.$defs.xshellService).valid, true);
     const result = validator.validate(config.modules["x-accounts"], moduleSchema, {[contractSchema.$id]:contractSchema});
@@ -125,7 +130,29 @@ test("selecting x-accounts registers the Accounts singleton and preserves legacy
     await registry.init();
     assert.deepEqual(registry.getContractById("accounts"), accounts);
     assert.equal(registry.getContractItemById("accounts").moduleId, "x-accounts");
-    for (const id of ["identities", "vault", "authenticated-fetch"]) assert.equal(registry.getContractItemById(id).moduleId, "xshell");
+    for (const id of ["identities", "vault", "authenticated-fetch", "auth-fetch"]) assert.equal(registry.getContractItemById(id).moduleId, "xshell");
+    const {parameters} = registry.getContractById("auth-fetch").methods.fetch;
+    assert.deepEqual(parameters.map(({name, required}) => [name, required]), [["input", true], ["init", true]]);
+    assert.deepEqual(parameters[1].schema.required, ["account", "connection"]);
+
+    // Resolve the adapter through Services with an Accounts dependency that needs no browser storage.
+    const authServices = new Services({
+        config:{...config, xshell:{...config.xshell, services:{authFetch:authFetchRegistration}}}, contracts:registry, resolver,
+        loader:{load:async () => AuthFetch}
+    });
+    const response = new Response("OK");
+    authServices.register("accounts", {async getByName(name) {
+        assert.equal(name, "work");
+        return {connections:{async fetch(input, options) {
+            assert.equal(input, "https://example.test/data");
+            assert.deepEqual(options, {connection:"api"});
+            return response;
+        }}};
+    }});
+    await authServices.init();
+    const authFetch = authServices.resolve("authFetch");
+    assert.equal(authServices.resolve("authFetch", {type:"service", id:"fixture"}), authFetch);
+    assert.equal(await authFetch.fetch("https://example.test/data", {account:"work", connection:"api"}), response);
 
     // Exercise the real Services options-schema validation before any Accounts instance can be constructed.
     const provider = {label:"Fixture", implementation:"esm:x-accounts:/provider.js", options:{label:"private"}};
