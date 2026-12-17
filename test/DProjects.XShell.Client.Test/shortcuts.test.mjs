@@ -5,6 +5,7 @@ import test from "node:test";
 import Areas from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/areas.js";
 import Menus from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/menus.js";
 import Shortcuts from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/shortcuts.js";
+import { bindMenuPresenter } from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/utils/menu.js";
 import Contracts from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/contracts.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import shortcutsContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/contracts/shortcuts.json" with { type: "json" };
@@ -296,6 +297,44 @@ test("presenters take precedence, browser targets are retained, and disposal rel
     assert.equal(press("k"), false);
 });
 
+test("presenter shortcuts follow sorted depth-first indexes after source refresh", t => {
+    const {menus, document, shortcuts, init, press, commands} = createRuntime(t, {
+        global: {scope: "global", sources: [{source: "actions"}], items: [
+            {label: "Group", children: [
+                {label: "Save", command: "save", shortcut: "Ctrl+S"},
+                {label: "Close", command: "close", shortcut: "Ctrl+Q"}
+            ]}
+        ]}
+    });
+    let actions = [{label: "Tools"}];
+    const source = {resolve: () => actions};
+    menus.registerSource("actions", source);
+    init();
+    const menu = menus.getMenu("global");
+    const services = {has: () => true, resolve: () => shortcuts};
+    const activated = [];
+    const bind = (closeIndex, saveIndex) => {
+        const controls = [[closeIndex, "close"], [saveIndex, "save"]].map(([index, action]) => ({
+            localName: "x-menuitem", isConnected: true, ownerDocument: document, dataset: {menuIndex: String(index)},
+            activate() { activated.push(action); return true; }
+        }));
+        return bindMenuPresenter({querySelectorAll: () => controls}, menu.items, services);
+    };
+
+    // Both child shortcuts move one absolute index when the root contribution moves ahead of their parent.
+    const unbind = bind(1, 2);
+    assert.equal(press("s"), true);
+    assert.equal(press("q"), true);
+    actions = [{label: "Actions"}];
+    assert.equal(source.refresh(), true);
+    unbind();
+    t.after(bind(2, 3));
+    assert.equal(press("s"), true);
+    assert.equal(press("q"), true);
+    assert.deepEqual(activated, ["save", "close", "save", "close"]);
+    assert.deepEqual(commands, []);
+});
+
 test("menu snapshots reflect effective scope, hierarchy, alternatives, exclusions and collisions", t => {
     const runtime = createRuntime(t, {
         global: {scope: "global", label: "Actions", items: [
@@ -339,7 +378,8 @@ test("menu snapshots reflect effective scope, hierarchy, alternatives, exclusion
     snapshot.at(-2).label = "Changed";
     snapshot.pop();
     const activate = t.mock.fn(() => true);
-    const removePresenter = shortcuts.registerPresenter(menus.getMenu("global").items.at(-1), {isConnected: true, ownerDocument: document}, activate);
+    const expandable = menus.getMenu("global").items.find(item => item.label === "Expandable");
+    const removePresenter = shortcuts.registerPresenter(expandable, {isConnected: true, ownerDocument: document}, activate);
     const next = shortcuts.list();
     assert.equal(next.length, 8);
     assert.equal(next.at(-2).label, "Save");

@@ -35,7 +35,7 @@
           },
           "items": {
             "type": "array",
-            "description": "Ordered, normalized root menu items. Inline sources are expanded. Items preserve declared shortcut and presentation fields. Nested items are in children."
+            "description": "Normalized root menu items. Each sibling collection sorts by numeric order (default 0), then by effective label, preserving input order for identical keys. Inline source blocks and inventory roots retain their source positions within each priority. Items preserve shortcut and presentation fields. Nested items are in children."
           }
         },
         "required": [

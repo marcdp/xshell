@@ -63,8 +63,12 @@ configuration precedence. Identified items can omit a label supplied by an earli
 an empty effective label.
 
 Each definition can supply `scope`, `label`, `description`, `icon`, `items`, and `sources`. The default scope is `"area"`.
-Missing display metadata defaults to the definition name, an empty description, and a null icon. Menus sorts each sibling array by numeric
-`order`, using zero for omitted values. Ties retain their order in the merged array. Set explicit values to position entries across manifests.
+Missing display metadata defaults to the definition name, an empty description, and a null icon. The optional numeric `order` is a sorting
+priority within the containing menu. Lower values appear first, including negative values. The default is zero. Menus sorts each sibling
+collection independently. Items from different modules can share a priority. At equal priority, items sort by effective label using
+`localeCompare()`. Identical priorities and labels preserve relative order from the merged array.
+Separators use their literal label `"-"`, and unlabeled groups use an empty label. Give a separator an explicit priority when it needs
+to divide specific sets of items.
 
 Menus contextualizes each selected Area menu independently. It applies the Area prefix to local `path` and `href` and leaves external URLs intact.
 Use a bare relative string such as `"reports"` for an authored friendly path and `"/pages/report.js"` for a manifest-relative resource. The
@@ -119,8 +123,9 @@ its children. Use an inline `source` placeholder in `items` or `children` to pla
 ]
 ```
 
-A placeholder accepts a nonempty source name and optional numeric `order`. The sibling sort positions the entire group, and each generated
-item's `order` sorts within that group. Equal orders preserve input order at both levels. An empty source contributes zero items.
+A placeholder accepts a nonempty source name and optional numeric `order`. The sibling sort positions the entire block. Within the same
+priority, placeholders retain their positions while visible items sort alphabetically around them. The items inside each block sort by
+their own priorities and labels. An empty source contributes zero items.
 Generated items can contain nested placeholders and `childrenSource`. References back to an active source in the same expansion branch
 cause a circular-source error. Independent uses of the same source share its resolved items within a menu projection.
 
@@ -144,13 +149,15 @@ An inventory source accepts an optional Area-relative `path` prefix and boolean 
 example generates roots at `/main/customers` and `/main/inventory`, and descendants such as `/main/customers/help` and `/main/inventory/help`.
 Leading and trailing slashes on the prefix are optional. Use `"literal:/customers"` to author a leading slash in a manifest. The `source` resource
 path resolves against its module. An omitted or empty prefix uses the Area root. An omitted `default` keeps the root eligible for home selection,
-with the first eligible destination winning in menu order. Set `default: false` to skip the default search for that root. It remains
+with the first eligible destination winning in menu order. Generated inventory roots retain their positions at priority zero, including
+their relative order from the `sources` array. Set `default: false` to skip the default search for that root. It remains
 eligible for the ordinary home fallback. Registered source references accept `id` and `source`.
 
 An inventory source selects its module inventory by the normalized asset path. Menus generates entries for JavaScript, HTML, and Markdown
 Pages. HTML Page hrefs use `.js`, and Markdown keeps `.md`. Directory index Pages provide directory destinations. Numeric file and directory
-prefixes determine generated order and are removed from labels and friendly path segments. Page metadata can supply a title, description,
-and icon. The module label names the generated root item.
+prefixes determine generated priority and are removed from labels and friendly path segments. Entries without numeric prefixes follow
+numbered entries. Equal priorities sort by effective label, including titles supplied by Page metadata. Page metadata can also supply a
+description and icon. The module label names the generated root item.
 
 Module controllers call `menus.registerSource(name, source)` during initialization. The source's synchronous `resolve()` returns an array
 of menu definitions. A source can list Bus events in `dependsOn`, or call its installed `source.refresh()` after asynchronously preparing new

@@ -30,7 +30,7 @@
                     "definitions": {
                         "preferences": {
                             "items": [
-                                {"id": "accounts", "label": "Accounts", "href": "page:x-accounts:/pages/preferences/accounts.js", "order": 40}
+                                {"id": "accounts", "label": "Accounts", "href": "page:x-accounts:/pages/preferences/accounts.js"}
                             ]
                         }
                     }

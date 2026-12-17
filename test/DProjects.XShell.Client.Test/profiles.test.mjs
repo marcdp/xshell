@@ -117,8 +117,8 @@ test("the shared profile inventory preserves identity and survives a failed refr
     const snapshot = preferences.items;
     assert.deepEqual(global.items, snapshot);
     assert.deepEqual(snapshot.map(({ id, label, icon, suffix }) => [id, label, icon, suffix]),
-        [["profile-default", "Same", "x-profile", "✓"], ["profile-work", "Same", "x-settings", ""], ["profile-other", "Other", "x-profile", ""]]);
-    assert.deepEqual(snapshot.map(item => item.selected), [true, false, false]);
+        [["profile-other", "Other", "x-profile", ""], ["profile-default", "Same", "x-profile", "✓"], ["profile-work", "Same", "x-settings", ""]]);
+    assert.deepEqual(snapshot.map(item => item.selected), [false, true, false]);
 
     profiles.list = async () => { throw new Error("read failed"); };
     await ui.refreshProfiles();
@@ -134,7 +134,8 @@ test("profile menu commands allow separate confirmations and surface failures", 
     const { ui, menus, profiles, services, dialog, notices } = profileMenus();
     await ui.start();
     menus.init();
-    const [active, work, other] = menus.getMenu("preferences").items;
+    const items = menus.getMenu("preferences").items;
+    const [active, work, other] = ["default", "work", "other"].map(id => items.find(item => item.id === "profile-" + id));
     const activate = item => switchProfile(item.command, services);
     const canceled = Promise.withResolvers();
     let confirmations = 0;

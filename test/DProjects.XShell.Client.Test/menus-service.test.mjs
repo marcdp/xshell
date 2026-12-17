@@ -122,7 +122,7 @@ test("manifests extend nested named definitions and Areas contextualize reusable
     };
     const base = contribution("base", {
         tools: { label: "Tools", items: [{ id: "settings", label: "Settings", icon: "settings", children: [
-            { id: "about", label: "About", path: "about", href: "/pages/about.js", open: "embed", outlet: "self", loading: "eager" }
+            { id: "about", label: "Overview", path: "about", href: "/pages/about.js", open: "embed", outlet: "self", loading: "eager" }
         ] }] },
         shortcuts: { scope: "global", label: "Shortcuts", items: [{ label: "Help", href: "/pages/help.js" }, { source: "extra" }] }
     });
@@ -152,23 +152,23 @@ test("manifests extend nested named definitions and Areas contextualize reusable
 
     const main = menus.getMenu("navigation", "main");
     const lab = menus.getMenu("navigation", "lab");
-    const [about, diagnostics] = main.items[0].children;
+    const [diagnostics, about] = main.items[0].children;
     assert.equal(main.name, "navigation");
     assert.equal(main.label, "Tools");
     assert.equal(main.items[0].module, null);
     assert.deepEqual([about.module, about.description, about.href], ["base", "Updated", "/main/_assets/base/pages/about.js"]);
     assert.equal(about.loading, "eager");
-    assert.equal(lab.items[0].children[0].loading, "eager");
+    assert.equal(lab.items[0].children[1].loading, "eager");
     assert.equal(diagnostics.module, "app");
     assert.equal(diagnostics.path, "/main/diagnostics");
-    assert.equal(lab.items[0].children[1].path, "/lab/diagnostics");
-    assert.equal(lab.items[0].children[1].href, "/lab/_assets/app/pages/index.js");
+    assert.equal(lab.items[0].children[0].path, "/lab/diagnostics");
+    assert.equal(lab.items[0].children[0].href, "/lab/_assets/app/pages/index.js");
     assert.equal(areas.getArea("main").menus.navigation, "tools");
     assert.equal(areas.getArea("main").home, diagnostics.path);
     assert.equal(areas.getArea("lab").home, "/lab/diagnostics");
     assert.equal(areas.getArea("empty").home, null);
     assert.equal(menus.resolvePath("/main/diagnostics"), diagnostics);
-    assert.equal(menus.resolveHref("/_assets/app/pages/index.js?verbose", "lab"), lab.items[0].children[1]);
+    assert.equal(menus.resolveHref("/_assets/app/pages/index.js?verbose", "lab"), lab.items[0].children[0]);
     assert.deepEqual(menus.getMenuitemBreadcrumb(diagnostics.href).map(({ label, open, outlet }) => [label, open, outlet]),
         [["Settings", null, null], ["Diagnostics", "dock", "details"]]);
     assert.deepEqual(global.items.map(item => item.label), ["Help", "Extra", "Extra"]);
@@ -385,17 +385,27 @@ test("a child source collision preserves every previous snapshot and can be retr
     assert.equal(menus.resolvePath("/lab/help"), lab.items[0].children[0]);
 });
 
-test("Menus orders equal entries stably and derives a fallback Area home", () => {
-    const { areas, menus } = context({ local: { items: [
-        { label: "First equal", href: "/_assets/test/first.js" },
+test("global and Area menus sort priorities and effective labels with stable ties", () => {
+    const items = [
+        { label: "Second", order: 0, path: "second" },
         { label: "Last", order: 1, path: "last" },
-        { label: "Second equal", order: 0, path: "second" },
-        { label: "Heading", order: -1 }
-    ] } }, { main: { prefix: "main", menus: { navigation: "local" } } });
+        { id: "first", label: "First", href: "/_assets/test/first.js" },
+        { label: "-", order: 0 },
+        { id: "next", label: "First", order: 0 },
+        { label: "Heading", order: -1 },
+        { id: "group", children: [{ label: "Zebra" }, { label: "Ant" }] }
+    ];
+    const { areas, menus } = context({ local: { items }, global: { scope: "global", items } },
+        { main: { prefix: "main", menus: { navigation: "local" } } });
     menus.init();
     areas.init({ menus });
-    assert.deepEqual(menus.getMenu("navigation").items.map(({ label, order }) => [label, order]),
-        [["Heading", -1], ["First equal", 0], ["Second equal", 0], ["Last", 1]]);
+    for (const name of ["navigation", "global"]) {
+        const effective = menus.getMenu(name).items;
+        assert.deepEqual(effective.map(({ label, order, id }) => [label, order, id]),
+            [["Heading", -1, undefined], ["", 0, "group"], ["-", 0, undefined], ["First", 0, "first"],
+                ["First", 0, "next"], ["Second", 0, undefined], ["Last", 1, undefined]]);
+        assert.deepEqual(effective[1].children.map(item => item.label), ["Ant", "Zebra"]);
+    }
     assert.equal(areas.getDefaultArea().home, "/main/_assets/test/first.js");
 });
 
@@ -425,8 +435,8 @@ test("root and child sources refresh read-only projections and emit only on effe
     menus.init();
 
     const menu = menus.getMenu("navigation");
-    const [group, root, extra] = menu.items;
-    assert.deepEqual([root.label, extra.label], ["Root", "Extra"]);
+    const [extra, group, root] = menu.items;
+    assert.deepEqual([extra.label, group.label, root.label], ["Extra", "Group", "Root"]);
     assert.deepEqual(group.children.map(item => item.label), ["Nested", "Live"]);
     assert.equal(group.children[1].loading, "eager");
     assert.equal(group.children[0].children[0].label, "Nested child");
@@ -437,9 +447,9 @@ test("root and child sources refresh read-only projections and emit only on effe
     bus.emit("test:update", {});
     assert.equal(changes, 1);
     assert.equal(menus.getMenu("navigation"), menu);
-    assert.equal(menu.items[0].children[0].label, "Static");
-    assert.equal(menu.items[0].children[0].loading, "lazy");
-    assert.equal(menus.getMenu("navigation", "lab").items[0].children[0].href, "/lab/static.js");
+    assert.equal(menu.items[1].children[0].label, "Static");
+    assert.equal(menu.items[1].children[0].loading, "lazy");
+    assert.equal(menus.getMenu("navigation", "lab").items[1].children[0].href, "/lab/static.js");
     assert.equal(group.children[1].label, "Live");
     assert.equal(nested.refresh(), false);
 
@@ -451,7 +461,7 @@ test("root and child sources refresh read-only projections and emit only on effe
 
     roots = {};
     assert.throws(() => rootSource.refresh(), /must resolve to an array/);
-    assert.equal(menu.items[1].label, "New root");
+    assert.deepEqual(menu.items.map(item => item.label), ["Extra", "Group", "New root"]);
     assert.equal(changes, 2);
 });
 
@@ -470,11 +480,11 @@ test("inline source groups sort independently and refresh all uses atomically", 
     menus.registerSource("nested", { resolve: () => [{ label: "Nested" }] });
     menus.registerSource("bridge", { resolve: () => [{ source: "live" }] });
     const global = menus.getMenu("global");
-    assert.deepEqual(global.items.map(item => item.label), ["Before", "-", "Group", "After"]);
+    assert.deepEqual(global.items.map(item => item.label), ["Before", "-", "After", "Group"]);
     menus.init();
     assert.equal(liveCalls, 2);
     assert.deepEqual(global.items.map(item => item.label),
-        ["Before", "First", "Nested", "Late", "-", "Group", "First", "Nested", "Late", "After", "Other"]);
+        ["Before", "First", "Nested", "Late", "-", "After", "First", "Nested", "Late", "Group", "Other"]);
     assert.deepEqual(global.items.find(item => item.label === "Group").children.map(item => item.label), ["First", "Nested", "Late", "Other"]);
     assert.equal(menus.resolvePath("/main/report").href, "/main/report.js");
     assert.equal(global.items[1].href, "/report.js");
@@ -505,5 +515,5 @@ test("inline source groups sort independently and refresh all uses atomically", 
     assert.equal(menus.getMenu("navigation").items, contextual);
     entries = [];
     assert.equal(live.refresh(), true);
-    assert.deepEqual(global.items.map(item => item.label), ["Before", "-", "Group", "After", "Other"]);
+    assert.deepEqual(global.items.map(item => item.label), ["Before", "-", "After", "Group", "Other"]);
 });

@@ -49,7 +49,9 @@ test("inventory menu uses Page metadata for files and directory index Pages", ()
         { path: "/_assets/x-demo/pages/03-advanced/01-resolvers.js", resource: {
             type: "page", title: "Resource Resolution", description: "Resolve logical resources.", icon: "x-route"
         } },
-        { path: "/_assets/x-demo/pages/04-plain.js" }
+        { path: "/_assets/x-demo/pages/04-plain.js" },
+        { path: "/_assets/x-demo/pages/04-z-last.js", resource: { type: "page", title: "First at this priority" } },
+        { path: "/_assets/x-demo/pages/appendix.md" }
     ];
     const definitions = { demo: { sources: [{ source: "/_assets/x-demo/pages" }] } };
     const config = {
@@ -75,14 +77,14 @@ test("inventory menu uses Page metadata for files and directory index Pages", ()
     assert.equal(root.children[0].children[0].label, "Resource Resolution");
     assert.equal(root.children[0].children[0].description, "Resolve logical resources.");
     assert.equal(root.children[0].children[0].icon, "x-route");
-    assert.equal(root.children[1].label, "Plain");
-    assert.equal(Object.hasOwn(root.children[1], "description"), false);
+    assert.deepEqual(root.children.map(({ label }) => label), ["Advanced Topics", "First at this priority", "Plain", "Appendix"]);
+    assert.equal(Object.hasOwn(root.children[2], "description"), false);
 });
 
 const customerAssets = "/_assets/customers/1.0.0.dev";
 const inventoryAssets = "/_assets/inventory/1.0.0.dev";
 
-function createMultiInventory(sources, files = ["index.js", "02-settings.html", "01-help.md"], additionalAreas = {}) {
+function createMultiInventory(sources, files = ["index.js", "02-settings.html", "01-help.md"], additionalAreas = {}, items = []) {
     const owner = (path, label) => ({ label, assets: { path }, files: files.map(file => ({ path: path + "/pages/" + file })) });
     const config = {
         app: { basePath: "/app", baseUrl: "https://example.test/app/" },
@@ -96,7 +98,7 @@ function createMultiInventory(sources, files = ["index.js", "02-settings.html", 
         customers: { prefix: "customers", menus: { navigation: "management" } },
         ...additionalAreas
     } });
-    const menus = new Menus({ config, bus, areas }, { definitions: { management: { sources } } });
+    const menus = new Menus({ config, bus, areas }, { definitions: { management: { sources, items } } });
     return { config, bus, areas, menus };
 }
 
@@ -132,15 +134,19 @@ test("inventory prefixes separate equal root and nested aliases and preserve Are
     }
 });
 
-test("inventories without explicit defaults remain candidates in source order", () => {
+test("inventory roots preserve source order and home priority in a mixed menu", () => {
     const { areas, menus } = createMultiInventory([
-        { source: customerAssets + "/pages", path: "customers" },
-        { source: inventoryAssets + "/pages", path: "inventory" }
-    ]);
+        { source: inventoryAssets + "/pages", path: "inventory" },
+        { source: "links" },
+        { source: customerAssets + "/pages", path: "customers" }
+    ], undefined, {}, [{ label: "Zebra" }, { label: "Start", order: -1 }, { label: "End", order: 1 }]);
+    menus.registerSource("links", { resolve: () => [{ label: "Ant" }] });
     menus.init();
     areas.init({ menus });
-    assert.deepEqual(menus.getMenu("navigation").items.map(item => item.default), [true, true]);
-    assert.equal(areas.getDefaultArea().home, "/main/customers");
+    const items = menus.getMenu("navigation").items;
+    assert.deepEqual(items.map(item => item.label), ["Start", "Ant", "Inventory", "Zebra", "Customers", "End"]);
+    assert.deepEqual(items.filter(item => item.default).map(item => item.label), ["Inventory", "Customers"]);
+    assert.equal(areas.getDefaultArea().home, "/main/inventory");
 });
 
 test("inventories that expose the same root alias fail with both destinations", () => {

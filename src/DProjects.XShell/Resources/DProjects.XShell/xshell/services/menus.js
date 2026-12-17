@@ -45,7 +45,7 @@ export default class Menus {
                 type: "object", required: ["source"], additionalProperties: false,
                 properties: {
                     source: { type: "string", minLength: 1 },
-                    order: { type: "number" }
+                    order: { type: "number", description: "Optional sorting priority for the entire source block. Lower values appear first. Defaults to 0." }
                 }
             },
             visibleItem: {
@@ -55,7 +55,7 @@ export default class Menus {
                     id: {type: "string", description: "Optional merge key within the immediate sibling array. An empty string does not match other items."},
                     label: {type: "string", description: "Human-readable menu item label. Identified contributions may omit it during composition."},
                     description: {type: "string", description: "Human-readable description of the menu item."},
-                    order: {type: "number", description: "Optional ordering value within the containing menu array. Lower values appear first."},
+                    order: {type: "number", description: "Optional sorting priority within the containing menu. Lower values appear first. Items with the same order are sorted alphabetically by label. Defaults to 0."},
                     href: {type: ["string", "null"], description: "Canonical XShell navigation target associated with the menu item."},
                     path: {type: "string", description: "Optional public navigation path used as a friendly alias for href."},
                     icon: {type: ["string", "null"], description: "Optional icon associated with the menu item."},
@@ -266,14 +266,17 @@ export default class Menus {
 
         // Apply root sources to the merged static definition, then normalize the resulting tree.
         let items = definition.items || [];
+        const inventoryRoots = new Set();
         for (const sourceDefinition of definition.sources || []) {
             const { source } = sourceDefinition;
-            if (!area && source.startsWith("/")) throw new Error(`${context} cannot use inventory source '${source}'.`);
+            const isInventory = source.startsWith("/");
+            if (!area && isInventory) throw new Error(`${context} cannot use inventory source '${source}'.`);
             if (staticOnly) continue;
-            const entries = source.startsWith("/") ? this.#resolveInventory(sourceDefinition, name, area) : resolveSource(source);
+            const entries = isInventory ? this.#resolveInventory(sourceDefinition, name, area) : resolveSource(source);
+            if (isInventory) inventoryRoots.add(entries[0]);
             items = this.#mergeSourceItems(items, entries);
         }
-        items = this.#projectItems(items, area, context, resolveSource, staticOnly);
+        items = this.#projectItems(items, area, context, resolveSource, staticOnly, new Set(), inventoryRoots);
         return { items, sources, fingerprint: JSON.stringify(items) };
     }
     #refreshSource(name) {
@@ -336,15 +339,16 @@ export default class Menus {
         const prefix = segments?.length ? normalizeUrlPrefix("/" + segments.join("/")).slice(0, -1) : "";
         return this.#createMenuFromModuleFiles(owner.files, source, owner.label || moduleId, prefix ? area.prefix + prefix : "", isDefault);
     }
-    #projectItems(items, area, context, resolveSource, staticOnly, activeSources = new Set()) {
+    #projectItems(items, area, context, resolveSource, staticOnly, activeSources, inventoryRoots) {
         // Track the current branch so independent uses can share cached source results.
         const expand = name => {
             if (activeSources.has(name)) throw new Error(`${context} has a circular menu source '${name}'.`);
             return resolveSource(name);
         };
 
-        // Sort siblings before expanding each placeholder as a group.
-        return Object.freeze([...items].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).flatMap(item => {
+        // Resolve sources in priority order and normalize their entries as blocks.
+        const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0);
+        const entries = [...items].sort(byOrder).flatMap(item => {
             if (Object.hasOwn(item, "source")) {
                 const { source, order } = item;
                 if (typeof source !== "string" || !source.length || (order !== undefined && !Number.isFinite(order))
@@ -352,7 +356,8 @@ export default class Menus {
                     throw new Error(`${context} has an invalid inline source placeholder.`);
                 }
                 if (staticOnly) return [];
-                return this.#projectItems(expand(source), area, context, resolveSource, staticOnly, new Set([...activeSources, source]));
+                const block = this.#projectItems(expand(source), area, context, resolveSource, staticOnly, new Set([...activeSources, source]));
+                return block.length ? [{ order: order ?? 0, items: block }] : [];
             }
 
             const { id, description, disabled, target, loading, childrenSource, order = 0 } = item;
@@ -371,7 +376,7 @@ export default class Menus {
             const shortcut = Array.isArray(item.shortcut) ? Object.freeze([...item.shortcut]) : item.shortcut;
             const nestedSources = childrenSource && !staticOnly ? new Set([...activeSources, childrenSource]) : activeSources;
             const { selected, suffix } = item;
-            return Object.freeze({
+            const projected = Object.freeze({
                 ...(id !== undefined ? { id } : {}), label, ...(description !== undefined ? { description } : {}), order, href, path,
                 command: item.command ?? null,
                 ...(typeof selected === "boolean" ? { selected } : {}),
@@ -385,7 +390,14 @@ export default class Menus {
                 ...(area ? { area: area.id } : {}),
                 children: this.#projectItems(children, area, context, resolveSource, staticOnly, nestedSources)
             });
-        }));
+            return [{ order, label: inventoryRoots?.has(item) ? undefined : label, items: [projected] }];
+        });
+
+        // Keep source blocks in their priority slots and alphabetize the visible entries within each priority.
+        const visible = entries.filter(entry => entry.label !== undefined)
+            .sort((a, b) => byOrder(a, b) || a.label.localeCompare(b.label));
+        let index = 0;
+        return Object.freeze(entries.flatMap(entry => entry.label === undefined ? entry.items : visible[index++].items));
     }
     #buildAreaHref(href, area) {
         if (!href) return null;
@@ -436,7 +448,7 @@ export default class Menus {
             if (!node) {
                 node = {
                     _key: key,
-                    _order: getOrder(name),
+                    order: getOrder(name),
                     label: toTitle(name),
                     href: href ? key : null,
                     path: createPath(pathParts),
@@ -492,12 +504,11 @@ export default class Menus {
                 items = node.children;
             }
         }
-        const clean = (items) => items
-            .sort((a, b) => a._order - b._order || a.label.localeCompare(b.label))
-            .map(({ _key, _order, children, ...item }) => ({
-                ...item,
-                ...(children.length ? { children: clean(children) } : {})
-            }));
+        // Remove inventory construction keys before the common menu projection sorts the tree.
+        const clean = (items) => items.map(({ _key, children, ...item }) => ({
+            ...item,
+            ...(children.length ? { children: clean(children) } : {})
+        }));
 
         rootItem.children = clean(rootItem.children);
         return [rootItem];

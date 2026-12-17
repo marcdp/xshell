@@ -54,8 +54,8 @@
                         "cookbook": { "sources": [{ "source": "/pages" }] },
                         "global": {
                             "items":[
-                                {"label": "Home", "icon":"x-home", "href": "/pages/index.js?home=1", "order": -1},
-                                {"label": "-", "order": -1},
+                                {"label": "Home", "icon":"x-home", "href": "/pages/index.js?home=1", "order": -3},
+                                {"label": "-", "order": -2},
                                 {"label": "Demo", "order": -1, "icon":"x-demo", "href": "/pages/index.js"}
                             ]
                         }
