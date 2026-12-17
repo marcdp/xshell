@@ -215,7 +215,7 @@ test("Configured Accounts uses the XShell Services lifecycle, scoped Providers a
                 second.events.some(({type, detail}) => type === "accounts:vault-settings-changed" && detail.sessionMinutes === 9) &&
                 second.events.some(({type, detail}) => type === "accounts:resources-changed" && detail.accountId === provisioned.id), "resource and settings Bus events");
 
-            // Validate all observed detail fields against the real contract and retain the two reset lifetimes.
+            // Validate observed detail fields against the real contract and check the Vault and Accounts lifetimes.
             const validator = first.services.resolve("jsonValidator");
             const validateEvents = events => {
                 for (const {type, detail} of events) {
@@ -243,15 +243,13 @@ test("Configured Accounts uses the XShell Services lifecycle, scoped Providers a
                 check((await failed(() => unavailable.manage(provisioned.id, {label:"Unavailable"}))).code === "account-provider-unavailable",
                     "Account with unavailable Provider could be managed");
             } finally { await withoutProvider.services.dispose(); }
-            await firstAccounts.reset({confirm:true});
-            check(oldAccounts.aborted && (await failed(() => provisioned.getInfo())).code === "accounts-context-invalid" &&
-                !(await indexedDB.databases()).some(entry => entry.name === database), "full reset did not retire storage");
+            check(firstAccounts.reset === undefined, "Accounts still exposes a full reset");
             await wait(() => [
                 "accounts:changed", "accounts:resources-changed", "accounts:vault-status-changed", "accounts:vault-settings-changed",
-                "accounts:generation-invalidated", "accounts:vault-generation-invalidated", "accounts:reset-changed"
+                "accounts:vault-generation-invalidated", "accounts:reset-changed"
             ].every(type => first.events.some(event => event.type === type)) &&
-                second.events.some(({type, detail}) => type === "accounts:reset-changed" && detail.scope === "accounts" && detail.phase === "completed"),
-                "reset and invalidation events");
+                second.events.some(({type, detail}) => type === "accounts:reset-changed" && detail.scope === "vault" && detail.phase === "completed"),
+                "Vault reset and invalidation events");
             validateEvents(first.events);
             validateEvents(second.events);
 
@@ -262,6 +260,8 @@ test("Configured Accounts uses the XShell Services lifecycle, scoped Providers a
             const old = await scoped.services.resolve("accounts").create({name:"scoped"});
             await profiles.remove(profile.id);
             check((await failed(() => old.getInfo())).code === "accounts-context-invalid", "Profile retirement kept an old handle");
+            await wait(() => scoped.events.some(({type}) => type === "accounts:generation-invalidated"), "Profile retirement missed generation invalidation");
+            validateEvents(scoped.events);
             const fresh = await profiles.create({id:profile.id, label:"Fresh Profile"});
             replacement = await start(config, fresh);
             const freshAccounts = replacement.services.resolve("accounts");

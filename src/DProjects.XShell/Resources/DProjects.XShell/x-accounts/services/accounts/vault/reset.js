@@ -8,7 +8,7 @@ const lockName = database => "xshell:accounts-reset:" + database;
 export function checkReset(options) {
     // Require the single own enumerable data property specified by the contract.
     if (!hasOnlyAccountFields(options, ["confirm"]) || Object.keys(options).length !== 1 || options.confirm !== true) {
-        throw new TypeError("Accounts reset requires explicit {confirm:true}.");
+        throw new TypeError("Accounts Vault reset requires explicit {confirm:true}.");
     }
 }
 
@@ -18,12 +18,12 @@ export function observeReset(scope, signal, observe) {
     const channel = new BroadcastChannel(name);
     let active;
     channel.onmessage = ({data}) => {
-        if (!data || typeof data.id !== "string" || !["accounts", "vault"].includes(data.scope) || !RESET_PHASES.includes(data.phase)) return;
+        if (!data || typeof data.id !== "string" || data.scope !== "vault" || !RESET_PHASES.includes(data.phase)) return;
         const {id, scope, phase} = data;
         if (active && active.id !== id && phase !== "preparing") return;
         const detail = {scope, phase, ...(typeof data.code === "string" && {code:data.code})};
         observe(detail);
-        if (!["preparing", "deleting", "blocked"].includes(phase)) { active = undefined; return; }
+        if (!["preparing", "deleting"].includes(phase)) { active = undefined; return; }
         if (active?.id === id) return;
         const watch = active = {id};
         // An initiating tab can disappear without publishing a terminal progress notification.
@@ -37,8 +37,8 @@ export function observeReset(scope, signal, observe) {
     signal.addEventListener("abort", () => channel.close(), {once:true});
 }
 
-export async function resetStorage(scope, kind, signal, observe, invalidateAccounts) {
-    // Lock order: Profile, reset intent, worker writer, and then the document storage barrier for full reset.
+export async function resetStorage(scope, signal, observe) {
+    // Lock order: Profile, reset intent, and worker writer.
     const {name, maintenance} = scope;
     const failure = () => accountsError("vault-reset-preparation-failed", "Could not drain Accounts storage for reset.");
     if (!maintenance.storageMaintenanceAvailable()) throw failure();
@@ -49,21 +49,18 @@ export async function resetStorage(scope, kind, signal, observe, invalidateAccou
         const channel = new BroadcastChannel(reset);
         const id = crypto.randomUUID();
         const progress = (phase, code) => {
-            const detail = {scope:kind, phase, ...(code && {code})};
+            const detail = {scope:"vault", phase, ...(code && {code})};
             observe(detail);
             try { channel.postMessage({id, ...detail}); } catch { /* Notification failure cannot change the operation's outcome. */ }
         };
         progress("preparing");
         try {
-            const full = kind === "accounts";
-            await maintenance.maintainStorage(full ? [name] : [], signal, async () => {
+            await maintenance.maintainStorage([], signal, async () => {
                 // Once submitted, wait for the real native outcome and retain every maintenance lock.
                 signal.throwIfAborted();
-                if (full) invalidateAccounts();
                 progress("deleting");
                 const settled = new AbortController().signal;
-                if (full) await maintenance.deleteDatabase(name, () => progress("blocked", "vault-reset-blocked"));
-                else await clearVaultStorage(name, settled);
+                await clearVaultStorage(name, settled);
             }, failure, {vault:writerLockName(name)});
             progress("completed");
         } catch (error) {

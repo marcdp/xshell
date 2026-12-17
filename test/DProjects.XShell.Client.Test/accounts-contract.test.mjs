@@ -95,7 +95,7 @@ test("selecting x-accounts registers the Accounts singleton and preserves legacy
     const legacyItems = legacyMenus.options.definitions.preferences.items;
     assert.deepEqual(menuItems.slice(0, legacyItems.length), legacyItems);
     assert.ok(legacyItems.some(item => item.id === "identities") && legacyItems.some(item => item.id === "vault"));
-    assert.deepEqual(menuItems.slice(legacyItems.length), [{id:"accounts", label:"Accounts", href:vault.pageManager, order:40}]);
+    assert.deepEqual(menuItems.slice(legacyItems.length), [{id:"accounts", label:"Accounts", href:vault.pageManager}]);
     const ids = menuItems.flatMap(item => item.id ? [item.id] : []);
     assert.equal(new Set(ids).size, ids.length);
     const override = {services:{accounts:{options:{vault:{pageUnlock:null}}}}};
@@ -152,7 +152,7 @@ test("Accounts declares its root, nested facades and scoped management methods",
     const result = new JsonValidator().validate(accounts, schema);
     assert.equal(result.valid, true, JSON.stringify(result.errors));
     assertKeys(properties, "vault generationSignal");
-    assertKeys(methods, "list get getByName getInfo has listProviders listConnectionProviders create createWithProvider manage remove reset");
+    assertKeys(methods, "list get getByName getInfo has listProviders listConnectionProviders create createWithProvider manage remove");
     assert.equal(properties.vault.ref, "vaultApi");
     for (const property of Object.values(properties)) assert.equal(property.readonly, true);
 
@@ -230,15 +230,13 @@ test("resource change events identify the owning Account except for Vault passke
     assert.match(description, /kind passkey, omit accountId because Passkeys belong to the Vault/);
 });
 
-test("Accounts distinguishes reset scopes, metadata availability and generation lifetimes", () => {
-    // Both destructive operations require the same explicit confirmation and have different storage effects.
-    for (const reset of [methods.reset, types.vaultApi.methods.reset]) {
-        assert.deepEqual(reset.parameters, [{name:"options", ref:"resetOptions", required:true}]);
-        assert.match(reset.description, /coordinated maintenance/);
-    }
+test("Vault reset preserves Account metadata and requires explicit confirmation", () => {
+    const reset = types.vaultApi.methods.reset;
+    assert.deepEqual(reset.parameters, [{name:"options", ref:"resetOptions", required:true}]);
+    assert.match(reset.description, /coordinated maintenance/);
     assert.equal(types.resetOptions.schema.properties.confirm.const, true);
-    assert.match(methods.reset.description, /complete Accounts database.*current Profile/);
-    assert.match(types.vaultApi.methods.reset.description, /preserving Account metadata/);
+    assert.match(reset.description, /preserving Account metadata/);
+    assert.deepEqual(events["accounts:reset-changed"].detail.scope.schema.enum, ["vault"]);
     assert.match(accounts.description, /Profile-scoped local principal/);
     assert.match(accounts.description, /indexedDBName\("accounts", basePath, profileId\)/);
     assert.match(accounts.description, /primary entity object store is named "accounts"/);

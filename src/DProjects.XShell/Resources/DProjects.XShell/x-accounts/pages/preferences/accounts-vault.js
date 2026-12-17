@@ -86,9 +86,6 @@ export default {
             <x-datafield label="Reset Accounts Vault" class="no-padding" description="Delete confidential resources and authentication registrations in this Profile. Published Account metadata is preserved.">
                 <x-button class="light" label="Reset vault" icon="x-reset" command="resetVault" x-attr:disabled="state.busy || state.resetProgress || state.invalid"></x-button>
             </x-datafield>
-            <x-datafield label="Reset all Accounts" class="no-padding" description="Delete the entire Accounts database in this Profile, including Account metadata, resources and authentication registrations.">
-                <x-button class="light" label="Reset all Accounts" icon="x-reset" command="resetAccounts" x-attr:disabled="state.busy || state.resetProgress || state.invalid"></x-button>
-            </x-datafield>
         </x-datafields>
     `,
 
@@ -123,11 +120,10 @@ export default {
                 await this.reconnect();
             },
 
-            showReset({phase, scope}) {
-                // Keep both forms disabled while maintenance is active across tabs.
+            showReset({phase}) {
+                // Reflect Vault maintenance across tabs.
                 if (lifetime.signal.aborted) return;
-                state.resetProgress = phase === "blocked" ? "Reset is waiting for other Accounts connections to close."
-                    : ["preparing", "deleting"].includes(phase) ? "Resetting " + (scope === "vault" ? "Accounts Vault." : "all Accounts.") : "";
+                state.resetProgress = ["preparing", "deleting"].includes(phase) ? "Resetting Accounts Vault." : "";
                 if (phase === "failed") state.error = "The reset could not be confirmed. Check the current Accounts state before trying again.";
             },
 
@@ -292,25 +288,6 @@ export default {
                     await vault.reset({confirm:true});
                     if (!signal.aborted) await vault.ready();
                     await this.sync();
-                } catch (error) {
-                    if (!signal.aborted) state.error = accountError(error, "The Accounts Vault operation failed.");
-                } finally {
-                    if (!lifetime.signal.aborted) state.busy = false;
-                }
-            },
-
-            async resetAccounts() {
-                // A full reset retires the Accounts generation and requires an application reload.
-                if (signal.aborted || state.busy || state.resetProgress) return;
-                state.busy = true;
-                state.error = "";
-                try {
-                    const result = await dialog.confirm({title:"Reset all Accounts?", variant:"yesno",
-                        message:"Permanently delete the entire Accounts database in this Profile? All Accounts, resources and Vault registrations will be deleted."});
-                    if (result !== "yes") return;
-                    signal.throwIfAborted();
-                    await accounts.reset({confirm:true});
-                    if (!lifetime.signal.aborted) state.error = "Accounts reset completed. Reload the application to use the new Accounts database.";
                 } catch (error) {
                     if (!signal.aborted) state.error = accountError(error, "The Accounts Vault operation failed.");
                 } finally {

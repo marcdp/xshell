@@ -2405,7 +2405,7 @@ async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkU
     await click("Remove", removal);
     await timeout(`${service}.has(${JSON.stringify(other)}).then(found => !found)`, "Cascade removal did not commit");
 
-    // Open the authentication editors, then distinguish Vault-only and full reset.
+    // Open the authentication editors, then confirm Vault reset preserves the inventory.
     await timeout(`Boolean(${vaultHost})`, "Accounts Vault did not remain embedded after closing the Account editor");
     await page.send("WebAuthn.enable");
     const {authenticatorId} = await page.send("WebAuthn.addVirtualAuthenticator", {options:{protocol:"ctap2", ctap2Version:"ctap2_1",
@@ -2516,18 +2516,15 @@ async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkU
     await yes();
     await status("uninitialized");
     assert.equal(await page.evaluate(`${service}.has(${JSON.stringify(custom)})`), true);
-    await page.evaluate(`${service}.get(${JSON.stringify(custom)}).then(account => { globalThis.retiredAccount = account; return true; })`);
-    await click("Reset all Accounts", manager);
-    await yes();
-    await timeout(`${service}.generationSignal.aborted`, "Full reset did not retire the generation");
-    assert.equal(await page.evaluate('retiredAccount.getInfo().then(() => null, error => error.code)'), "accounts-context-invalid");
-    await timeout(`${match('x-notice[label="Unable to load Accounts"]', list)} && ${button("Reset all Accounts", manager)}?.disabled`,
-        "Profile invalidation did not disable both sections");
+    assert.equal(await page.evaluate(`Boolean(${button("Reset all Accounts", manager)})`), false);
+    assert.equal(await page.evaluate(`${service}.generationSignal.aborted`), false);
+    await timeout(`Boolean(${match('x-listview-item[label="configured"]', list)})`, "Vault reset hid the Account inventory");
     await openMenu("Vault");
     await timeout(field("Status", "preferences/vault.js") + '?.textContent.includes("Unlocked")', "Resetting Accounts affected the legacy Vault");
     await page.evaluate('accountsFixture.services.resolve("navigation").navigate({href:"page:x-accounts:/pages/preferences/accounts-vault.js", open:"stack"})');
     await timeout(`Boolean(${match('body > x-page[layout="stack"][src*="/preferences/accounts-vault.js"]')})`, "The standalone Accounts Vault Page did not open");
-    await timeout(button("Reset all Accounts", manager) + '?.disabled', "The standalone Accounts Vault Page did not render");
+    await timeout(`${button("Reset vault", manager)}?.checkVisibility()`, "The standalone Accounts Vault Page did not render");
+    assert.equal(await page.evaluate(`Boolean(${button("Reset all Accounts", manager)})`), false);
     await close("accounts-vault");
 }
 
@@ -2584,9 +2581,9 @@ async function verifyAccountsProfileReuse(page, applicationUrl, frameworkUrl) {
     await holdSecretEditorRead(original.tab);
     await original.tab.evaluate('writeProfileSecret("pulse", true)');
     await original.timeout("editorReads.gate.signal", "The Profile Secret metadata result was not held");
-    // The host holds Profile admission until the tab closes. Reset its Accounts generation while the editor is still mounted.
-    await original.tab.evaluate("accountsFixture.accounts.reset({confirm:true})");
-    await original.timeout("accountsFixture.accounts.generationSignal.aborted", "Reset did not retire the Profile's Accounts generation");
+    // Reset the Vault while the editor is mounted, then remove the Profile after its tab releases admission.
+    await original.tab.evaluate("accountsFixture.accounts.vault.reset({confirm:true})");
+    assert.equal(await original.tab.evaluate("accountsFixture.accounts.generationSignal.aborted"), false);
     await original.timeout("!" + original.field("Secret", secret), "The retired Profile Secret field did not disappear");
     await original.tab.evaluate("editorReads.gate.resolve()");
     await original.timeout("editorReads.gate.released", "The retired Profile metadata lookup did not finish");

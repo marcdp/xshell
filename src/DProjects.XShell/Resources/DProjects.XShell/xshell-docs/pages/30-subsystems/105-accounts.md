@@ -40,9 +40,7 @@ The embedded **Accounts Vault** Page loads independently of the Account inventor
 It initializes, unlocks, and locks the Vault, manages the session duration, and shows the expiration of the active session.
 The master password remains available when the unlock dialog cannot load registered Passkeys. Use Accounts Vault to enroll, edit, or remove
 passkeys and change the master password. Choosing **Reset vault** clears confidential resources and
-authentication registrations while preserving published Account metadata. **Reset all Accounts** deletes the entire Accounts database
-for the active Profile, invalidates existing handles, and requires reopening the application before managing Accounts again. Both actions
-require separate confirmation.
+authentication registrations while preserving published Account metadata. Vault reset requires explicit confirmation.
 
 ## Service configuration
 
@@ -111,13 +109,12 @@ Use `accounts.vault.ready()` to learn the Vault status. Call `initialize({passwo
 collection also supports listing, editing the registration metadata, and removal. `lock()` revokes the Vault session and cancels protected work.
 Storage, Vault worker, and authenticated session signals describe separate lifetimes.
 
-`accounts.vault.reset({confirm:true})` clears the Vault and resources, preserving published Account metadata. `accounts.reset({confirm:true})`
-deletes the current Profile's complete Accounts database and invalidates its handles.
+`accounts.vault.reset({confirm:true})` clears the Vault and resources, preserving published Account metadata.
 
 Subscribe through the XShell Bus. `accounts:changed` reports committed Account changes. `accounts:resources-changed` includes `accountId` for
 Account-owned resources. Passkey events belong to the Vault and omit it. Use `accounts:vault-status-changed` and `accounts:vault-settings-changed`
 to refresh Vault state. `accounts:generation-invalidated` and `accounts:vault-generation-invalidated` retire the respective snapshots.
-`accounts:reset-changed` reports reset progress and follows native completion. Event payloads contain descriptive metadata and confer no authority.
+`accounts:reset-changed` reports Vault reset progress and follows native completion. Event payloads contain descriptive metadata and confer no authority.
 
 ## Profile admission and Connection outcomes
 

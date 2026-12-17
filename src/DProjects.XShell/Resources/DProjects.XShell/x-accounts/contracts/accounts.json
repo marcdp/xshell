@@ -1115,7 +1115,7 @@
     "resetProgress": {
       "type": "any",
       "description": "Locally observed maintenance progress. Null means no reset is currently observed. Progress is separate from authentication status and is a notification, not a storage lock.",
-      "schema": {"enum": [null, "preparing", "deleting", "blocked"]}
+      "schema": {"enum": [null, "preparing", "deleting"]}
     },
     "resetOptions": {
       "type": "object",
@@ -1434,7 +1434,7 @@
     "generationSignal": {
       "type": "any",
       "readonly": true,
-      "description": "AbortSignal for the admitted Accounts storage and Profile generation. Storage replacement, full reset or Profile invalidation invalidates bound handles. Worker loss alone leaves healthy Account metadata reads available."
+      "description": "AbortSignal for the admitted Accounts storage and Profile generation. Storage replacement or Profile invalidation invalidates bound handles. Worker loss alone leaves healthy Account metadata reads available."
     }
   },
   "methods": {
@@ -1620,11 +1620,6 @@
       "description": "Restricted removal rejects an Account with owned resources. With cascade true, atomically delete the Account and all its Secrets, Keys, Certificates and Connections in one transaction. Verify ownership and any expectedRevision before commit. An initialized Vault must be unlocked. Removal never prompts automatically.",
       "parameters": [{"name": "id", "ref": "accountId", "required": true}, {"name": "options", "ref": "removalOptions", "required": false}],
       "returns": {"type": "void"}
-    },
-    "reset": {
-      "description": "Delete the complete Accounts database for the current Profile, including all Accounts and Vault resources. Invalidate the Accounts storage generation and its protected work. Requires explicit confirm:true and coordinated maintenance even when the worker or Vault authentication is unavailable. Invalid confirmation rejects with TypeError. Resolves after IndexedDB confirms database deletion.",
-      "parameters": [{"name": "options", "ref": "resetOptions", "required": true}],
-      "returns": {"type": "void"}
     }
   },
   "events": {
@@ -1663,11 +1658,11 @@
       "detail": {}
     },
     "accounts:reset-changed": {
-      "description": "Reports coordinated maintenance progress for the admitted Profile. Completed follows committed Vault clearance or confirmed Accounts database deletion. Blocked means maintenance is pending. Idle means local observation ended without confirmation.",
+      "description": "Reports coordinated Vault maintenance progress for the admitted Profile. Completed follows committed Vault clearance. Idle means local observation ended without confirmation.",
       "detail": {
-        "phase": {"type": "string", "required": true, "schema": {"enum": ["preparing", "deleting", "blocked", "completed", "failed", "idle"]}},
+        "phase": {"type": "string", "required": true, "schema": {"enum": ["preparing", "deleting", "completed", "failed", "idle"]}},
         "code": {"type": "string", "description": "Optional non-confidential diagnostic code."},
-        "scope": {"type": "string", "required": true, "schema": {"enum": ["accounts", "vault"]}}
+        "scope": {"type": "string", "required": true, "schema": {"enum": ["vault"]}}
       }
     }
   }

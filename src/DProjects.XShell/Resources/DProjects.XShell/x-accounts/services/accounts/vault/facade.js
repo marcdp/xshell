@@ -63,7 +63,7 @@ export function accountsVault(request, reset, notify, options) {
             return protect("changePassword", [options]);
         },
         setSessionMinutes(minutes) { return protect("setSessionMinutes", [minutes]); },
-        reset(options) { return reset("vault", options); }
+        reset(options) { return reset(options); }
     });
 
     return {
@@ -105,7 +105,7 @@ export function accountsVault(request, reset, notify, options) {
         },
         progress(detail) {
             // The Vault progress property follows Vault-only maintenance.
-            if (detail.scope === "vault") resetProgress = ["preparing", "deleting", "blocked"].includes(detail.phase) ? detail.phase : null;
+            resetProgress = ["preparing", "deleting"].includes(detail.phase) ? detail.phase : null;
             notify(RESET_EVENT, detail);
         }
     };

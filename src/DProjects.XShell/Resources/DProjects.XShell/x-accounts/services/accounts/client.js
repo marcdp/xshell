@@ -54,7 +54,7 @@ export default class AccountsStorageClient {
         this.#providers = settings && Object.hasOwn(settings, "providers") ? resolveProviders({providers:settings.providers}, resolver,
             direct?.jsonValidator ?? services?.resolve("jsonValidator")) : [];
         this.#vault = accountsVault((method, args, session) => this.#mutate(method, args, session),
-            (scope, options) => this.#reset(scope, options), (event, detail) => this.#notify(event, detail), settings?.vault ?? direct?.vaultOptions);
+            options => this.#resetVault(options), (event, detail) => this.#notify(event, detail), settings?.vault ?? direct?.vaultOptions);
         globalThis.addEventListener("pagehide", () => this.dispose(), {signal:this.#activity.signal});
     }
 
@@ -115,10 +115,6 @@ export default class AccountsStorageClient {
         // Ownership and any revision precondition are checked again by the worker.
         return this.#mutate("remove", [checkAccountId(id), accountRemovalOptions(options)]);
     }
-    reset(options) {
-        // Full reset retires the entire Accounts storage generation.
-        return this.#reset("accounts", options);
-    }
     dispose() {
         // A restored BFCache document cannot resume a disposed storage generation.
         this.#lifetime.abort(accountsError("accounts-context-invalid", "The Accounts storage context is no longer active."));
@@ -173,12 +169,12 @@ export default class AccountsStorageClient {
         // Reconcile indeterminate results with a fresh name lookup for creation or UUID/revision lookup for updates and removal.
         return worker.request(method, args, session, signal, handoff);
     }
-    async #reset(kind, options) {
-        // Validate intent before opening coordination. Physical maintenance may invalidate the caller during reset.
+    async #resetVault(options) {
+        // Validate explicit confirmation before coordinating Vault clearance.
         checkReset(options);
-        const {scope, generation} = await this.#open();
+        const {scope} = await this.#open();
         this.generationSignal.throwIfAborted();
-        return resetStorage(scope, kind, this.#activity.signal, this.#vault.progress, generation.invalidate);
+        return resetStorage(scope, this.#activity.signal, this.#vault.progress);
     }
     #handle(id) {
         return makeAccountHandle(id, () => this.getInfo(id), async (method, args, signal, interactive, handoff) => {

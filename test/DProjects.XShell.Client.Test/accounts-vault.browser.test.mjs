@@ -460,7 +460,7 @@ test("Accounts Vault binds WebAuthn PRF to Passkey registrations and preserves t
     }, [""], {realTime:true, handleRequest:serveVaultAssets});
 });
 
-test("Accounts distinguishes Vault clearance from full deletion and serializes both reset scopes", {...chromiumOnly, timeout:35000}, async () => {
+test("Vault clearance serializes reset requests and preserves Account metadata", {...chromiumOnly, timeout:35000}, async () => {
     await runInChromium(async () => {
         const mount = "/accounts-vault-reset", framework = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
         const module = mount + "/_assets/x-accounts/0.9.0.dev/services/accounts/";
@@ -468,10 +468,9 @@ test("Accounts distinguishes Vault clearance from full deletion and serializes b
         const {indexedDBName} = await import(framework + "utils/storage-names.js");
         const config = {xshell:{assets:{path:"/_assets/xshell/selected"}}};
         const resolver = {resolve:() => ({url:framework + "utils/storage-names.js"})};
-        const deleting = Promise.withResolvers(), blocked = Promise.withResolvers();
+        const deleting = Promise.withResolvers();
         const a = new Client({config, resolver, bus:{emit(event, detail) {
             if (event === "accounts:reset-changed" && detail.scope === "vault" && detail.phase === "deleting") deleting.resolve();
-            if (event === "accounts:reset-changed" && detail.scope === "accounts" && detail.phase === "blocked") blocked.resolve();
         }}});
         const peerProgress = [];
         const b = new Client({config, resolver, bus:{emit(event, detail) {
@@ -525,7 +524,7 @@ test("Accounts distinguishes Vault clearance from full deletion and serializes b
             const clearing = a.vault.reset({confirm:true});
             await deleting.promise;
             check(a.vault.resetProgress === "deleting" && !generation.aborted, "Vault-only reset invalidated Accounts");
-            check((await failed(() => b.reset({confirm:true}))).code === "vault-reset-busy", "concurrent reset bypassed admission");
+            check((await failed(() => b.vault.reset({confirm:true}))).code === "vault-reset-busy", "concurrent reset bypassed admission");
             check((await failed(() => b.create({name:"blocked"}))).code === "accounts-worker-busy", "mutation bypassed reset");
             holding = false;
             await nativeDone;
@@ -539,16 +538,9 @@ test("Accounts distinguishes Vault clearance from full deletion and serializes b
             }
             check(peerProgress.some(progress => progress.scope === "vault" && progress.phase === "completed"), "peer missed reset completion");
 
-            // A noncooperating IndexedDB client keeps full deletion pending and the old Account handle stale.
-            let completed = false;
-            const removing = a.reset({confirm:true}).then(() => { completed = true; });
-            await blocked.promise;
-            check(!completed && generation.aborted && b.generationSignal.aborted, "blocked deletion reported success or left metadata active");
-            check((await failed(() => handle.getInfo())).code === "accounts-context-invalid", "old handle survived full reset");
-            db.close();
-            await removing;
+            // Confirm all databases remain present and legacy contents survive Vault clearance.
             const names = (await indexedDB.databases()).map(item => item.name);
-            check(!names.includes(name) && legacyNames.every(legacy => names.includes(legacy)), "full reset removed foreign storage or kept Accounts");
+            check(names.includes(name) && legacyNames.every(legacy => names.includes(legacy)), "Vault clearance removed an entire database");
             for (const legacy of legacyNames) {
                 const connection = await request(indexedDB.open(legacy));
                 check(await request(connection.transaction("sentinel").objectStore("sentinel").get(1)) === "untouched", "legacy fixture changed");
@@ -576,7 +568,7 @@ test("Vault reset can recover damaged metadata through exclusive maintenance wit
             pending.onsuccess = () => resolve(pending.result);
             pending.onerror = () => reject(pending.error);
         });
-        const a = new Client({config, resolver}), b = new Client({config, resolver}), offline = new Client({config, resolver});
+        const a = new Client({config, resolver}), b = new Client({config, resolver});
         const Worker = globalThis.SharedWorker;
         let db;
         try {
@@ -604,24 +596,26 @@ test("Vault reset can recover damaged metadata through exclusive maintenance wit
             globalThis.SharedWorker = Worker;
             if (await b.vault.ready() !== "uninitialized") throw new Error("Maintenance reset did not clear damaged metadata.");
             globalThis.SharedWorker = undefined;
-            await offline.reset({confirm:true});
-            if ((await indexedDB.databases()).some(database => database.name === name)) throw new Error("Offline full reset left Accounts storage.");
 
-            const malformed = indexedDB.open(name, 1);
+            // Exercise the incompatible schema in a separate mount with its own database.
+            const malformedMount = "/accounts-vault-schema", malformedName = indexedDBName("accounts", malformedMount);
+            const malformedResolver = {resolve:() => ({url: location.origin + malformedMount + "/_assets/xshell/0.9.0.dev/utils/storage-names.js"})};
+            const {default: MalformedClient} = await import(malformedMount + "/_assets/x-accounts/0.9.0.dev/services/accounts/client.js");
+            const malformed = indexedDB.open(malformedName, 1);
             malformed.onupgradeneeded = () => malformed.result.createObjectStore("accounts", {keyPath:"id"}).put({id:"preserved"});
             (await request(malformed)).close();
-            const incompatible = new Client({config, resolver});
+            const incompatible = new MalformedClient({config, resolver:malformedResolver});
             try {
                 const error = await incompatible.vault.reset({confirm:true}).catch(error => error);
                 if (error?.code !== "accounts-schema-incompatible") throw new Error("Vault reset reported success on an incompatible layout.");
-                const original = await request(indexedDB.open(name));
+                const original = await request(indexedDB.open(malformedName));
                 try {
                     if (!await request(original.transaction("accounts").objectStore("accounts").get("preserved"))) {
                         throw new Error("Failed Vault reset changed incompatible storage.");
                     }
                 } finally { original.close(); }
             } finally { incompatible.dispose(); }
-        } finally { globalThis.SharedWorker = Worker; db?.close(); a.dispose(); b.dispose(); offline.dispose(); }
+        } finally { globalThis.SharedWorker = Worker; db?.close(); a.dispose(); b.dispose(); }
     }, [""], {realTime:true, handleRequest:serveVaultAssets});
 });
 
@@ -1199,9 +1193,8 @@ test("Accounts cascade, resource commits, Vault lock and reset preserve native o
             check(await client.has(other.id) && await client.vault.ready() === "uninitialized", "Vault-only reset removed Account metadata");
             await client.vault.initialize({password});
             check(!await generation.secrets.has("owned"), "Vault-only reset left confidential resources");
-            await peer.reset({confirm:true});
-            await failed(() => generation.getInfo());
-            check(!(await indexedDB.databases()).some(entry => entry.name === name), "full reset left storage");
+            check((await generation.getInfo()).id === other.id && (await indexedDB.databases()).some(entry => entry.name === name),
+                "Vault reset removed the Accounts registry or invalidated its handle");
         } finally { lifecycle.postMessage("release"); lifecycle.close(); client.dispose(); peer.dispose(); }
     }, [""], {realTime:true, handleRequest:serveVaultAssets});
 });
