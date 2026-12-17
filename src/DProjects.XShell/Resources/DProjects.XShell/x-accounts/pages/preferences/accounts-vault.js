@@ -13,7 +13,7 @@ export default {
     meta: {
         title:"Accounts Vault",
         description:"Manage Vault authentication, storage, and recovery.",
-        icon:"x-key"
+        classes: ["no-title"]
     },
 
     template: `
@@ -21,16 +21,20 @@ export default {
 
         <x-notice x-if="state.resetProgress" type="working" label="Accounts maintenance" x-attr:message="state.resetProgress"></x-notice>
 
-        <x-toolbar slot="header-actions" x-if="state.ready">
+        <!--<x-toolbar __slot="header-actions" x-if="state.ready">
             <x-button x-if="state.status == 'locked'" label="Unlock vault" icon="x-key" command="openUnlock" x-attr:disabled="state.busy"></x-button>
             <x-button x-if="state.status == 'unlocked'" label="Lock" icon="x-lock" command="lock" x-attr:disabled="state.busy"></x-button>
         </x-toolbar>
+        -->
 
         <x-datafields>
 
             <x-datafield x-if="state.ready" label="Status" description="Current status of the Vault">
                 <x-empty x-if="state.status == 'uninitialized'" icon="x-password" label="Vault not initialized" message="The vault has not been initialized yet.">
                     <x-button label="Create vault" icon="x-key" command="openUnlock" x-attr:disabled="state.busy"></x-button>
+                </x-empty>
+                <x-empty x-elseif="state.status == 'locked'" icon="x-lock" label="Vault locked" message="Unlock it to access associated resources.">
+                    <x-button label="Unlock vault" icon="x-key" command="openUnlock" x-attr:disabled="state.resourceBusy"></x-button>
                 </x-empty>
                 <x-empty x-elseif="state.status == 'unknown'" icon="x-lock" label="Vault unavailable">
                     <x-button label="Reconnect vault" command="reconnect" x-attr:disabled="state.busy"></x-button>

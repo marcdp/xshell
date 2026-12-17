@@ -29,8 +29,10 @@ export default {
             </x-datafields>
 
             <x-datafields>
-                <x-datafield type="list" label="Claims" description="Ordered informational attributes. Types may repeat, and values may be empty." collapsible
-                    x-model="state.claims" item-default='{"type":"","value":""}' x-attr:add="!state.busy && !state.readOnly"
+                <x-datafield type="list" label="Claims" description="Ordered informational attributes. Types may repeat, and values may be empty." 
+                    collapsible x-attr:collapsed="state.claims.length == 0"
+                    x-model="state.claims" item-default='{"type":"","value":""}' 
+                    x-attr:add="!state.busy && !state.readOnly"
                     x-attr:label-suffix="(state.claims.length > 0 ? state.claims.length : '')"
                     >
                     <x-datafields x-for="claim in state.claims" class="grid" columns="2" x-attr:move="!state.busy && !state.readOnly" x-attr:remove="!state.busy && !state.readOnly">

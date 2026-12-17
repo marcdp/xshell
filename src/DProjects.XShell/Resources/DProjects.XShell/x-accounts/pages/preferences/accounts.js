@@ -4,7 +4,8 @@ export default {
     contract:{description:"Manage independent Account metadata and informational claims."},
     meta:{
         title:"Accounts",
-        description:"Manage accounts."
+        description:"Manage accounts.",
+        classes: ["no-title"]
     },
     template:`
         <x-notice x-if="state.error" type="error" label="Account management" x-attr:message="state.error"></x-notice>
@@ -13,39 +14,42 @@ export default {
 
         <x-notice x-if="state.loading" type="working" label="Loading Accounts"></x-notice>
 
-        <x-datafields>
-            <x-datafield x-if="!state.loadError && !state.loading" label="Accounts" description="List of configured accounts." class="no-padding">
-                <x-listview view="details" aria-label="Accounts" x-on:activate="edit">
-                    <x-listview-head>
-                        <x-listview-column label="Account"></x-listview-column>
-                        <x-listview-column label="Provider"></x-listview-column>
-                        <x-listview-column label="Created" width="7em"></x-listview-column>
-                        <x-listview-column label="Last used" width="10em"></x-listview-column>
-                        <x-listview-column width="5em" style="text-align:right">
-                            <x-button class="anchor" icon="x-add" tooltip="Add Account" command="add" x-attr:disabled="state.busy"></x-button>
-                        </x-listview-column>
-                    </x-listview-head>
-                    <x-listview-body>
-                        <x-listview-item x-for="item in state.items" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
-                            x-attr:description="item.label != item.name ? item.label : ''" x-attr:icon="item.providerIcon">
-                            <span slot="bottom" x-if="item.summary" x-text="item.summary"></span>
-                            <span x-text="item.providerLabel"></span>
-                            <span x-text="item.createdDisplay"></span>
-                            <span x-text="item.lastUsedDisplay"></span>
-                            <div style="text-align:right">
-                                <x-button class="anchor" icon="x-edit" x-attr:tooltip="item.editable ? 'Manage Account' : 'Inspect Account'" x-attr:data-id="item.id" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
-                                <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="item.id" x-on:click="remove" x-attr:disabled="state.busy"></x-button>
-                            </div>
-                        </x-listview-item>
-                    </x-listview-body>
-                </x-listview>
-                <x-empty x-if="!state.items.length" icon="x-profile" label="No Accounts" message="Add an Account to organize metadata and confidential resources.">
-                    <x-button label="Add account" command="add" x-attr:disabled="state.busy"></x-button>
-                </x-empty>
-            </x-datafield>
-
-            <x-page ref="vault" src="x-accounts:/pages/preferences/accounts-vault.js" layout="embed"></x-page>
-        </x-datafields>
+        <x-tabs>
+            <x-tab label="Accounts">
+                <x-datafield label="Accounts" description="List of all accounts registered in the active profile" class="no-padding">
+                    <x-listview view="details" aria-label="Accounts" x-on:activate="edit" x-if="!state.loadError && !state.loading">
+                        <x-listview-head>
+                            <x-listview-column label="Account"></x-listview-column>
+                            <x-listview-column label="Provider"></x-listview-column>
+                            <x-listview-column label="Created" width="7em"></x-listview-column>
+                            <x-listview-column label="Last used" width="10em"></x-listview-column>
+                            <x-listview-column width="5em" style="text-align:right">
+                                <x-button class="anchor" icon="x-add" tooltip="Add Account" command="add" x-attr:disabled="state.busy"></x-button>
+                            </x-listview-column>
+                        </x-listview-head>
+                        <x-listview-body>
+                            <x-listview-item x-for="item in state.items" x-key="id" x-attr:value="item.id" x-attr:path="item.id" x-attr:label="item.name"
+                                x-attr:description="item.label != item.name ? item.label : ''" x-attr:icon="item.providerIcon">
+                                <span slot="bottom" x-if="item.summary" x-text="item.summary"></span>
+                                <span x-text="item.providerLabel"></span>
+                                <span x-text="item.createdDisplay"></span>
+                                <span x-text="item.lastUsedDisplay"></span>
+                                <div style="text-align:right">
+                                    <x-button class="anchor" icon="x-edit" x-attr:tooltip="item.editable ? 'Manage Account' : 'Inspect Account'" x-attr:data-id="item.id" x-on:click="edit" x-attr:disabled="state.busy"></x-button>
+                                    <x-button class="anchor" icon="x-close" tooltip="Remove" x-attr:data-id="item.id" x-on:click="remove" x-attr:disabled="state.busy"></x-button>
+                                </div>
+                            </x-listview-item>
+                        </x-listview-body>
+                    </x-listview>
+                    <x-empty x-if="!state.items.length" icon="x-profile" label="No Accounts" message="Add an Account to organize metadata and confidential resources.">
+                        <x-button label="Add account" command="add" x-attr:disabled="state.busy"></x-button>
+                    </x-empty>
+                </x-datafield>
+            </x-tab>
+            <x-tab label="Vault">
+                <x-page ref="vault" src="x-accounts:/pages/preferences/accounts-vault.js" layout="embed" loading="lazy"></x-page>
+            </x-tab>
+        </x-tabs>
     `,
     state:{
         items:[],

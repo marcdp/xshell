@@ -4,7 +4,7 @@ const passwordMethod = {value:"password", label:"Master password", description:"
 
 export default {
     meta: {
-        title:"Unlock Accounts Vault",
+        title:"Unlock Vault",
         icon:"x-key"
     },
 
@@ -33,7 +33,7 @@ export default {
         </x-form>
 
         <x-form x-if="state.ready && state.setupPasskey && !state.busy" command="enrollPasskey">
-            <h2>Vault created successfully</h2>
+            <x-notice type="success" label="Vault created successfully"></x-notice>
             <p>You can add a passkey to unlock your vault more easily next time. Your master password will remain available for recovery.</p>
             <x-button slot="footer" class="cancel" label="Not now" command="cancel" x-attr:disabled="state.busy"></x-button>
             <x-button slot="footer" class="submit" label="Create passkey" command="submit" x-attr:disabled="state.busy"></x-button>
@@ -59,7 +59,7 @@ export default {
         passwordPolicy: `Create a master password with at least ${MIN_PASSWORD_LENGTH} characters.`,
         passkeyEnrollmentSupported: false,
         setupPasskey: false,
-        createPasskey: false,
+        createPasskey: true,
         credential: "password",
         credentials: [],
         sessionDescription: ""
@@ -116,14 +116,14 @@ export default {
                 const minutes = vault.sessionMinutes;
                 state.sessionDescription = minutes === 0 ? "Automatic locking is disabled."
                     : "Vault will automatically lock after " + formatSessionDuration(minutes) + ".";
-                if (state.status === "uninitialized") page.label = "Create Accounts Vault";
+                if (state.status === "uninitialized") page.label = "Create Vault";
                 else if (state.status === "locked") {
-                    page.label = "Unlock Accounts Vault";
+                    page.label = "Unlock Vault";
                     state.credentials = [passwordMethod];
                     state.credential = passwordMethod.value;
                     if (globalThis.isSecureContext && typeof navigator.credentials?.get === "function") void this.discoverPasskeys(session);
                 } else {
-                    Object.assign(state, {ready:false, error:"Accounts Vault is unavailable."});
+                    Object.assign(state, {ready:false, error:"Vault is unavailable."});
                     return;
                 }
                 state.ready = true;
@@ -162,12 +162,12 @@ export default {
                         state.setupPasskey = true;
                         session.addEventListener("abort", () => {
                             this.clearCredentials();
-                            Object.assign(state, {ready:false, setupPasskey:false, error:"The Accounts Vault session ended. Reopen this dialog."});
+                            Object.assign(state, {ready:false, setupPasskey:false, error:"The Vault session ended. Reopen this dialog."});
                         }, {once:true, signal});
                     } else await this.closeUnlocked();
                 } catch (error) {
                     if (!signal.aborted) {
-                        state.error = accountError(error, "Unable to create Accounts Vault. Check its current status before trying again.");
+                        state.error = accountError(error, "Unable to create Vault. Check its current status before trying again.");
                         if (vault.status === "locked") this.sync();
                     }
                 } finally {
@@ -180,7 +180,7 @@ export default {
                 if (signal.aborted || state.busy || !state.setupPasskey || vault.status !== "unlocked") return;
                 Object.assign(state, {busy:true, error:"", message:"Registering passkey..."});
                 try {
-                    await vault.passkeys.add({id:"this-device", label:"This device", description:"Use this device to unlock Accounts Vault", password:enrollmentPassword});
+                    await vault.passkeys.add({id:"this-device", label:"This device", description:"Use this device to unlock Vault", password:enrollmentPassword});
                     if (!signal.aborted) await this.closeUnlocked();
                 } catch (error) {
                     if (!signal.aborted && state.setupPasskey) {
