@@ -84,7 +84,17 @@ async function serveVaultAssets(request, response) {
                             void account.secrets.set("unawaited", 3, {createOnly:true});
                             void account.secrets.remove("missing", {expectedId:crypto.randomUUID(), expectedRevision:1});
                         }
-                        if (input.mode === "pause") await this.pause(account.id);
+                        if (input.mode === "pause" || input.mode === "retire") await this.pause(account.id);
+                        if (input.mode === "retire") {
+                            // Deliberately ignore cancellation until the test releases this Provider.
+                            const channel = new BroadcastChannel("accounts-provider-scenario");
+                            try {
+                                await account.secrets.set("stale", true);
+                                channel.postMessage({id:account.id, outcome:"saved"});
+                            } catch (error) {
+                                channel.postMessage({id:account.id, outcome:error.code});
+                            } finally { channel.close(); }
+                        }
                     }};
                 }
                 async manage(account, {input}) {
@@ -137,9 +147,20 @@ async function serveVaultAssets(request, response) {
                 } else this.#send(peer, {type:"result", id, value});
             `);
         }
+        if (mountFixture(path, match, "outcome")) {
+            // Drop the reply only after the Accounts worker has obtained the real HTTP response.
+            const reply = 'this.#send(peer, {type:"result", id, value:response, stream:streaming}, streaming ? [response.body] : []);';
+            source = source.replace(reply, `
+                if (args[2][0].method === "POST") {
+                    this.#close(peer, accountsError("accounts-worker-disconnected", "Injected disconnect after HTTP response."));
+                } else ${reply}
+            `);
+        }
         if (mountFixture(path, match, "before")) source = holdVaultWrite("add", 'value.id === "vault"') + source;
         if (mountFixture(path, match, "drain")) source = holdVaultWrite("put", "value.sessionMinutes === 23") + source;
-        if (mountFixture(path, match, "resource")) source = holdVaultWrite("add", 'value.name === "hold"', "secrets") + source;
+        if (mountFixture(path, match, "resource") || mountFixture(path, match, "providers")) {
+            source = holdVaultWrite("add", 'value.name === "hold"', "secrets") + source;
+        }
         if (path.startsWith("/accounts-vault-after/") && match[1] === "x-accounts" && match[2] === "services/accounts/vault/storage.js") {
             // Pause only after the Accounts storage promise confirms the native initialization commit.
             source = source.replace("return storage.write(names, batch(names, read, write, check, track), signal);", `
@@ -1151,7 +1172,17 @@ test("Accounts transfer a native streaming Request over HTTPS and do not consume
     const cert = await readFile(new URL("./fixtures/vault-loopback-cert.pem", import.meta.url));
     const key = await readFile(new URL("./fixtures/vault-loopback-key.pem", import.meta.url));
     const pin = createHash("sha256").update(new X509Certificate(cert).publicKey.export({type:"spki", format:"der"})).digest("base64");
+    const renewals = [];
     const server = createSecureServer({cert, key, allowHTTP1:true}, async (request, response) => {
+        if (request.url === "/accounts-connection-target/renew-fixture") {
+            const body = [];
+            for await (const chunk of request) body.push(chunk);
+            renewals.push({method:request.method, authorization:request.headers.authorization ?? null, body:Buffer.concat(body).toString()});
+            response.writeHead(200, {"Content-Type":"application/json"}).end(JSON.stringify({
+                tokens:{access:{value:"renewed-fixture", expiresAt:"2099-01-01T00:00:00.000Z"}}
+            }));
+            return;
+        }
         if (!await serveVaultAssets(request, response)) response.writeHead(404).end();
     });
     const temp = await mkdtemp(join(tmpdir(), "xshell-accounts-https-"));
@@ -1182,11 +1213,20 @@ test("Accounts transfer a native streaming Request over HTTPS and do not consume
                         realm:target, authType:"httpBearer", authInfo:{token:"fixture-stream"}
                     }]}});
                     const sent = await (await account.connections.fetch(request)).json();
-                    return {rejected, consumed, sent, bodyUsed:request.bodyUsed};
+                    await client.manage(account.id, {edit:{collection:"connections", method:"update", args:["upload", {
+                        authInfo:{token:"expired-fixture", expiresAt:"2000-01-01T00:00:00.000Z", refresh:{
+                            value:"synthetic-refresh", expiresAt:"2099-01-01T00:00:00.000Z",
+                            endpoint:location.origin + "/accounts-connection-target/renew-fixture"
+                        }}
+                    }]}});
+                    const renewed = await (await account.connections.fetch(target)).json();
+                    return {rejected, consumed, sent, bodyUsed:request.bodyUsed, renewed:renewed.authorization,
+                        revision:(await account.connections.getInfo("upload")).revision};
                 } finally { client.dispose(); }
             })()`);
-            assert.deepEqual(result, {rejected:"connection-not-found", consumed:false, bodyUsed:true,
+            assert.deepEqual(result, {rejected:"connection-not-found", consumed:false, bodyUsed:true, renewed:"Bearer renewed-fixture", revision:3,
                 sent:{authorization:"Bearer fixture-stream", cookie:null, referer:null, body:[7, 8, 9]}});
+            assert.deepEqual(renewals, [{method:"POST", authorization:null, body:'{"refreshToken":"synthetic-refresh"}'}]);
         }, ["--ignore-certificate-errors-spki-list=" + pin]);
     } finally {
         server.close();
@@ -1283,4 +1323,229 @@ test("Closing the provisioning tab abandons its reservation without retiring the
         server.close();
         await rm(temp, {recursive:true, force:true, maxRetries:3});
     }
+});
+
+test("A lost authenticated POST acknowledgement reports an indeterminate remote outcome without replay", {...chromiumOnly, timeout:35000}, async () => {
+    const received = [], committed = [];
+    await runInChromium(async () => {
+        const mount = "/accounts-vault-outcome";
+        const framework = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
+        const {default:Client} = await import(mount + "/_assets/x-accounts/0.9.0.dev/services/accounts/client.js");
+        const client = new Client({config:{xshell:{assets:{path:"selected"}}},
+            resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}});
+        const rejected = async operation => {
+            try { await operation(); } catch (error) { return error; }
+            throw new Error("Expected failure");
+        };
+        const check = (condition, message) => { if (!condition) throw new Error(message); };
+        const realm = location.origin + "/accounts-outcome-test";
+        try {
+            const account = await client.create({name:"remote-outcome"});
+            await client.vault.initialize({password:"native Accounts remote outcome password"});
+            const connect = (name, realm, authInfo) => client.manage(account.id, {edit:{collection:"connections", method:"create",
+                args:[name, {realm, authType:"httpBearer", authInfo}]}});
+            await connect("valid", realm, {token:"synthetic-outcome-token"});
+            await connect("expired", realm + "/expired", {token:"expired-token", expiresAt:"2000-01-01T00:00:00.000Z"});
+
+            // Explicit worker failures and a native postMessage failure retain their known outcomes.
+            const routing = await rejected(() => account.connections.fetch(realm + "/missing", {connection:"missing", method:"POST"}));
+            check(routing.code === "connection-not-found", "Worker routing failure lost its code");
+            const authentication = await rejected(() => account.connections.fetch(realm + "/expired", {method:"POST"}));
+            check(authentication.code === "connection-authentication-required", "Worker authentication failure lost its code");
+            const post = MessagePort.prototype.postMessage;
+            MessagePort.prototype.postMessage = function(message, ...args) {
+                if (message.method === "resource" && message.args?.[2]?.[0]?.url.endsWith("/before")) {
+                    throw new DOMException("Fixture refused submission", "DataCloneError");
+                }
+                return post.call(this, message, ...args);
+            };
+            try {
+                const before = await rejected(() => account.connections.fetch(realm + "/before", {method:"POST"}));
+                check(before.name === "DataCloneError" && before.message === "Fixture refused submission", "Pre-submission failure was reclassified");
+            } finally { MessagePort.prototype.postMessage = post; }
+
+            const failure = await rejected(() => account.connections.fetch(realm + "/mutation", {method:"POST", body:"synthetic change"}));
+            check(failure.code === "connection-outcome-indeterminate" && failure.message.includes("may already have processed"),
+                "Lost Fetch reply did not report an indeterminate remote outcome");
+            check(!/synthetic|authorization/i.test(failure.message), "Fetch error leaked request data");
+            const state = await (await fetch(realm + "/state")).json();
+            check(state.length === 1 && state[0] === "synthetic change", "Server effect was lost or replayed");
+        } finally { client.dispose(); }
+    }, [""], {realTime:true, async handleRequest(request, response) {
+        const path = new URL(request.url, "http://localhost").pathname;
+        if (path === "/accounts-outcome-test/state") {
+            response.writeHead(200, {"Content-Type":"application/json"}).end(JSON.stringify(committed));
+            return true;
+        }
+        if (!path.startsWith("/accounts-outcome-test/")) return serveVaultAssets(request, response);
+        received.push({path, method:request.method, authorization:request.headers.authorization});
+        if (path !== "/accounts-outcome-test/mutation" || request.method !== "POST" ||
+            request.headers.authorization !== "Bearer synthetic-outcome-token") {
+            response.writeHead(400).end();
+            return true;
+        }
+        const body = [];
+        for await (const chunk of request) body.push(chunk);
+        committed.push(Buffer.concat(body).toString());
+        response.writeHead(204).end();
+        return true;
+    }});
+    assert.deepEqual(received, [{path:"/accounts-outcome-test/mutation", method:"POST", authorization:"Bearer synthetic-outcome-token"}]);
+    assert.deepEqual(committed, ["synthetic change"]);
+});
+
+test("Profile removal drains native Accounts writes and retires suspended Providers and Connections", {...chromiumOnly, timeout:35000}, async () => {
+    const state = {waiting:0, closed:0, streaming:0, streamClosed:0};
+    await runInChromium(async () => {
+        const mount = "/accounts-vault-providers";
+        const framework = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
+        const module = location.origin + mount + "/_assets/x-accounts/0.9.0.dev/services/accounts/";
+        const [{default:Client}, {default:Profiles}, {default:Validator}, names, protocol, registry] = await Promise.all([
+            import(module + "client.js"), import(framework + "services/profiles/profiles.js"), import(framework + "services/json-validator.js"),
+            import(framework + "utils/storage-names.js"), import(module + "protocol.js"), import(framework + "services/profiles/registry.js")
+        ]);
+        const providerUrl = module + "providers/scenario.js";
+        const deps = {config:{app:{basePath:mount}, xshell:{assets:{path:"selected"}}}, bus:{emit() {}},
+            resolver:{resolve:ref => ({url:ref.endsWith("storage-names.js") ? framework + "utils/storage-names.js" : providerUrl})}};
+        const profiles = new Profiles(deps);
+        await profiles.init();
+        const profile = await profiles.create({id:"work", label:"Work"});
+        const independent = await profiles.create({id:"independent", label:"Independent"});
+        const scoped = current => new Client({...deps, services:{has:name => name === "profiles", resolve:() => ({current})},
+            jsonValidator:new Validator(), options:{providers:{fixture:{label:"Fixture", implementation:providerUrl, options:{prefix:"Fixture"}}}}});
+        const client = scoped(profile), other = scoped(independent), defaults = scoped(profiles.current);
+        const database = names.indexedDBName("accounts", mount, profile.id);
+        const profileLock = names.profileLifecycleName(mount, profile.id);
+        const workerUrl = new URL("worker.js", module);
+        const lifecycle = new BroadcastChannel("accounts-vault-test-lifecycle");
+        const providers = new BroadcastChannel("accounts-provider-scenario");
+        const endpoint = location.origin + "/accounts-profile-network";
+        const check = (condition, message) => { if (!condition) throw new Error(message); };
+        const bounded = (promise, label) => new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error("Timed out waiting for " + label)), 4500);
+            promise.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
+        });
+        const wait = async (probe, label) => {
+            const deadline = AbortSignal.timeout(4500);
+            while (!await probe()) {
+                if (deadline.aborted) throw new Error("Timed out waiting for " + label);
+                await new Promise(resolve => setTimeout(resolve, 20));
+            }
+        };
+        const next = (channel, predicate) => new Promise(resolve => {
+            const receive = ({data}) => {
+                if (!predicate(data)) return;
+                channel.removeEventListener("message", receive);
+                resolve(data);
+            };
+            channel.addEventListener("message", receive);
+        });
+        const rejected = async operation => {
+            try { await operation(); } catch (error) { return error; }
+            throw new Error("Expected failure");
+        };
+        let spare, replacement;
+        try {
+            const account = await client.create({name:"network"});
+            await other.create({name:"independent"});
+            await defaults.create({name:"default"});
+            const password = "native Accounts Profile retirement password";
+            await client.vault.initialize({password});
+            await client.manage(account.id, {edit:{collection:"connections", method:"create", args:["remote",
+                {realm:endpoint, authType:"httpBearer", authInfo:{token:"fixture-profile"}}]}});
+
+            // The real Profile service must respect a native write, including while its abort is draining.
+            const active = next(lifecycle, data => data === "write-active");
+            const abort = new AbortController();
+            const write = rejected(() => client.manage(account.id, {edit:{collection:"secrets", method:"set", args:["hold", true]}},
+                {signal:abort.signal}));
+            await bounded(active, "native write");
+            const locked = () => navigator.locks.query().then(({held}) => held.some(lock => lock.name === profileLock && lock.mode === "shared"));
+            check(await locked(), "Native write ran without shared Profile admission");
+            check(/in use/.test((await rejected(() => profiles.remove(profile.id))).message), "Removal did not respect an active write");
+            const aborting = next(lifecycle, data => data === "abort-requested");
+            abort.abort();
+            await bounded(aborting, "native abort");
+            check(await locked(), "Cancellation released Profile admission before native settlement");
+            lifecycle.postMessage("release");
+            await bounded(write, "rolled-back write");
+            check(!await account.secrets.has("hold"), "Canceled write left a resource");
+
+            // Keep the worker realm alive without admitting another writer or Profile holder.
+            spare = new SharedWorker(workerUrl, {type:"module", name:protocol.accountsWorkerName(database, workerUrl), extendedLifetime:true});
+            const pendingId = next(providers, data => typeof data === "string");
+            const provision = rejected(() => client.createWithProvider("fixture", {name:"pending", mode:"retire"}));
+            const id = await bounded(pendingId, "suspended Provider");
+            check(!await client.has(id), "Suspended reservation became visible");
+            const response = await bounded(account.connections.fetch(endpoint + "/stream"), "stream headers");
+            const reader = response.body.getReader();
+            check(new TextDecoder().decode((await bounded(reader.read(), "stream chunk")).value) === "first", "Stream failed before retirement");
+            const stream = rejected(() => reader.read());
+            const request = rejected(() => account.connections.fetch(endpoint + "/wait", {method:"POST", body:"synthetic wait"}));
+            const remote = () => fetch(endpoint + "/state").then(response => response.json());
+            await wait(async () => (await remote()).waiting === 1, "suspended HTTP request");
+            check(!await locked(), "A Provider, request, or stream retained the Profile lifecycle lock");
+
+            // Complete real storage cleanup while the Provider and server are still waiting.
+            await bounded(profiles.remove(profile.id), "Profile removal");
+            check(client.generationSignal.aborted && !(await indexedDB.databases()).some(entry => entry.name === database),
+                "Profile removal left old Accounts admission or storage");
+            const [providerFailure, requestFailure, streamFailure] = await bounded(Promise.all([provision, request, stream]), "retired operations");
+            check(providerFailure.code && requestFailure.code === "connection-outcome-indeterminate" &&
+                streamFailure.name === "AbortError", "Profile retirement produced incorrect operation outcomes");
+            await wait(async () => {
+                const result = await remote();
+                return result.closed === 1 && result.streamClosed === 1;
+            }, "remote connection closure");
+
+            const current = await profiles.create({id:profile.id, label:"Fresh incarnation"});
+            check(registry.profileIncarnation(current) !== registry.profileIncarnation(profile), "Profile incarnation was reused");
+            const attempted = next(providers, data => data?.id === id);
+            providers.postMessage(id);
+            check((await bounded(attempted, "stale Provider handle")).outcome === "account-management-required",
+                "Stale Provider handle kept mutation authority");
+            check(!(await indexedDB.databases()).some(entry => entry.name === database), "Stale Provider reopened the deleted database");
+            replacement = scoped(current);
+            check((await replacement.list()).length === 0 && !await replacement.has(id), "Replacement inherited the pending Account");
+            await replacement.create({name:"pending"});
+            await replacement.vault.initialize({password});
+            const fresh = await replacement.getByName("pending");
+            check(fresh.id !== id && (await fresh.secrets.list()).length === 0, "Replacement inherited a stale resource");
+            check((await other.list())[0]?.name === "independent" && (await defaults.list())[0]?.name === "default",
+                "Accounts maintenance affected another Profile");
+        } finally {
+            lifecycle.postMessage("release");
+            lifecycle.close();
+            providers.close();
+            spare?.port.close();
+            replacement?.dispose();
+            client.dispose();
+            other.dispose();
+            defaults.dispose();
+            profiles.dispose();
+        }
+    }, [""], {realTime:true, async handleRequest(request, response) {
+        const path = new URL(request.url, "http://localhost").pathname;
+        if (path === "/accounts-profile-network/state") {
+            response.writeHead(200, {"Content-Type":"application/json"}).end(JSON.stringify(state));
+            return true;
+        }
+        if (!path.startsWith("/accounts-profile-network/")) return serveVaultAssets(request, response);
+        if (request.headers.authorization !== "Bearer fixture-profile") {
+            response.writeHead(401).end();
+            return true;
+        }
+        if (path.endsWith("/stream")) {
+            state.streaming++;
+            response.once("close", () => { state.streamClosed++; });
+            response.writeHead(200, {"Content-Type":"text/plain"});
+            response.write("first");
+        } else {
+            for await (const _chunk of request) { /* Receive the entire upload while withholding the response. */ }
+            state.waiting++;
+            response.once("close", () => { state.closed++; });
+        }
+        return true;
+    }});
+    assert.deepEqual(state, {waiting:1, closed:1, streaming:1, streamClosed:1});
 });

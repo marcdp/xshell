@@ -44,8 +44,10 @@ export default class AccountsWorkerClient {
                 try { connection.port.postMessage({type:"cancel", id}); } catch (error) { this.#close(connection, error); }
             };
             signal?.addEventListener("abort", abort, {once:true});
-            connection.pending.set(id, {resolve, reject, timer, method, signal, abort, handoff,
-                query:isVaultQuery(method) || (method === "resource" && args[1] !== "connections.test" && !resourceOptionSpecs[args[1]]?.[2])});
+            const fetch = method === "resource" && args[1] === "connections.fetch";
+            const query = !fetch &&
+                (isVaultQuery(method) || (method === "resource" && args[1] !== "connections.test" && !resourceOptionSpecs[args[1]]?.[2]));
+            connection.pending.set(id, {resolve, reject, timer, method, signal, abort, handoff, fetch, query});
         });
     }
 
@@ -138,7 +140,7 @@ export default class AccountsWorkerClient {
     }
 
     #close(connection, error) {
-        // Admission failure is known. Every submitted request without a reply has an uncertain outcome and is never replayed.
+        // Resolve lost replies by operation type. Admission failures and delivered responses are outside the pending map.
         if (this.#connection !== connection) return;
         this.#connection = undefined;
         clearTimeout(connection.timer);
@@ -146,6 +148,13 @@ export default class AccountsWorkerClient {
         for (const pending of connection.pending.values()) {
             clearTimeout(pending.timer);
             pending.signal?.removeEventListener("abort", pending.abort);
+            if (pending.fetch) {
+                const indeterminate = accountsError("connection-outcome-indeterminate",
+                    "The Connection response was lost. The remote server may already have processed the request.");
+                indeterminate.cause = error;
+                pending.reject(indeterminate);
+                continue;
+            }
             if (pending.query) { pending.reject(error); continue; }
             const reconcile = typeof pending.method === "string" && pending.method.startsWith("vault.") ? "Refresh Vault state before issuing another operation."
                 : "Read current Account metadata before submitting another mutation.";

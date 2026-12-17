@@ -125,17 +125,15 @@ function transact(transaction, signal, operation) {
 export default class AccountsStorage {
     // fields
     #name;
-    #signal;
-    #invalidate;
+    #generation;
     #database;
     #opening;
 
     // ctor
     constructor(name, generation) {
         this.#name = name;
-        this.#signal = generation.signal;
-        this.#invalidate = generation.invalidate;
-        this.#signal.addEventListener("abort", () => this.#database?.close(), {once:true});
+        this.#generation = generation;
+        generation.signal.addEventListener("abort", () => this.#database?.close(), {once:true});
     }
 
     // methods
@@ -144,19 +142,22 @@ export default class AccountsStorage {
         return this.inspect(ACCOUNT_STORE, operation, signal);
     }
 
-    async inspect(storeNames, operation, signal) {
+    inspect(storeNames, operation, signal) {
         // Read a transaction snapshot of the requested stores without creating storage.
-        const database = await this.#open(false);
-        signal.throwIfAborted();
-        if (database) return transact(database.transaction(storeNames), signal, operation);
+        return this.#generation.useStorage(async admitted => {
+            const database = await this.#open(false);
+            admitted.throwIfAborted();
+            if (database) return transact(database.transaction(storeNames), admitted, operation);
+        }, signal);
     }
 
-    async write(storeNames, operation, signal) {
+    write(storeNames, operation, signal) {
         // Only the admitted SharedWorker calls the write path.
-        signal.throwIfAborted();
-        const database = await this.#open(true);
-        signal.throwIfAborted();
-        return transact(database.transaction(storeNames, "readwrite"), signal, operation);
+        return this.#generation.useStorage(async admitted => {
+            const database = await this.#open(true);
+            admitted.throwIfAborted();
+            return transact(database.transaction(storeNames, "readwrite"), admitted, operation);
+        }, signal);
     }
 
     // methods private
@@ -171,15 +172,16 @@ export default class AccountsStorage {
 
     async #connect(create) {
         // Attach invalidation before checking the layout and publishing the connection.
-        const database = await openDatabase(this.#name, create, this.#signal);
+        const {signal, invalidate} = this.#generation;
+        const database = await openDatabase(this.#name, create, signal);
         if (!database) return;
         try {
-            this.#signal.throwIfAborted();
-            database.onversionchange = database.onclose = this.#invalidate;
+            signal.throwIfAborted();
+            database.onversionchange = database.onclose = invalidate;
             if (stores.some(name => !database.objectStoreNames.contains(name))) throw schemaError();
             const check = database.transaction(stores);
-            await transact(check, this.#signal, transaction => checkLayout(database, transaction));
-            this.#signal.throwIfAborted();
+            await transact(check, signal, transaction => checkLayout(database, transaction));
+            signal.throwIfAborted();
             this.#database = database;
             return database;
         } catch (error) {

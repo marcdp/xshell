@@ -1,6 +1,6 @@
 import {record, routingError} from "../../resources/protocol.js";
 import {normalizeRealm, requestTarget} from "../realm.js";
-import {guardedFetch, makeRequest} from "../transport.js";
+import {makeRequest} from "../transport.js";
 
 const utcTimestamp = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,7}))?Z$(?![\s\S])/u;
 const expiresAtSchema = {type:"string", title:"Expiration (UTC)", pattern:utcTimestamp.source};
@@ -48,7 +48,7 @@ export default class HttpBearerProvider {
         if (HttpBearerProvider.accessExpired(data)) throw routingError("connection-authentication-required");
     }
 
-    static async renew({refresh}, {realm, signal, check}) {
+    static async renew({refresh}, {realm, signal, check, fetch}) {
         // Only the configured endpoint receives the refresh value, in the JSON body.
         check();
         if (!refresh?.endpoint || refresh.value === undefined || HttpBearerProvider.#expired(refresh.expiresAt)) {
@@ -64,7 +64,7 @@ export default class HttpBearerProvider {
                 headers:{"Content-Type":"application/json", Accept:"application/json"}},
                 JSON.stringify({refreshToken:refresh.value}), active);
             if (request.url !== endpoint.href) throw new Error();
-            response = await guardedFetch(request, normalizeRealm(endpoint.href), active, checkRefresh);
+            response = await fetch(request, normalizeRealm(endpoint.href), active, checkRefresh);
         } catch {
             check();
             throw routingError(deadline.aborted ? "connection-refresh-timeout" : "connection-refresh-unavailable");

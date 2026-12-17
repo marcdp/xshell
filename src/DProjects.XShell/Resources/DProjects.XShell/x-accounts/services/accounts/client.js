@@ -141,7 +141,7 @@ export default class AccountsStorageClient {
     async #read(lookup, key) {
         // Only the readonly connection participates in metadata reads.
         const {storage, generation} = await this.#open();
-        const snapshot = await generation.run(signal => readAccounts(storage, signal, lookup, key));
+        const snapshot = await readAccounts(storage, generation.signal, lookup, key);
         this.generationSignal.throwIfAborted();
         return snapshot;
     }

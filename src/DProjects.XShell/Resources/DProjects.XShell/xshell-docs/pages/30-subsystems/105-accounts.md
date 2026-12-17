@@ -31,3 +31,16 @@ retired reservations. The writer lease and the worker's active workflows protect
 Account deletion checks the current Account and its resource indexes in one transaction. When requested, cascade deletion removes the owned
 Secrets, Keys, Certificates, and Connections in that transaction. Vault-only reset clears the resources and pending reservations while preserving
 published Account metadata.
+
+## Profile admission and Connection outcomes
+
+The worker and document check the Profile incarnation at admission. Shared Profile locks cover native Accounts opens and transactions through
+commit or rollback. The worker also takes short shared admission when dispatching authenticated requests. Provider callbacks, cryptography,
+authentication prompts, remote responses, and response bodies use generation and session cancellation across their asynchronous waits.
+
+Profile removal takes exclusive Profile admission, marks the Profile deleting, and drains the Accounts database generation before deleting its
+storage. The deleting state retires workflows and streams. A reused Profile ID has a new incarnation. Tabs with normal document-level Profile
+admission and active native transactions remain subject to the existing Profile removal rules.
+
+When a submitted Connection Fetch loses its reply, the caller receives `connection-outcome-indeterminate`. The server may already have processed
+the request. Each request is submitted once. Worker-reported errors and errors on a delivered response body retain their original semantics.

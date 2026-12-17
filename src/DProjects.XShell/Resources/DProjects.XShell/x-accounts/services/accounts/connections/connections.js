@@ -36,6 +36,7 @@ export default class Connections {
     #notify;
     #framework;
     #database;
+    #generation;
     #validator;
     #connectionOperations = new Map();
     #digestNonceCounts = new Map();
@@ -43,12 +44,13 @@ export default class Connections {
     #check = session => this.#vault.assertSession(session);
 
     // ctor
-    constructor(storage, vault, framework, database, notify) {
+    constructor(storage, vault, framework, database, generation, notify) {
         this.#storage = storage;
         this.#vault = vault;
         this.#notify = notify;
         this.#framework = new URL(framework);
         this.#database = database;
+        this.#generation = generation;
     }
 
     // methods
@@ -94,6 +96,16 @@ export default class Connections {
         return this.#storage.writeOwned(store, read, write, () => this.#check(session), session, usedAt);
     }
     #changed(action, session) { this.#notify("connection", action, session.accountId, session.workflow); }
+
+    #dispatch(request, realm, signal, check, before) {
+        // Start Fetch under Profile admission and release it before awaiting the remote response.
+        return this.#generation.useProfile(() => {
+            before?.();
+            const pending = guardedFetch(request, realm, signal, check);
+            void pending.catch(() => {});
+            return {pending};
+        }, signal);
+    }
 
     async #select(target, name, session) {
         // Every candidate comes from the same authoritative owner index.
@@ -153,9 +165,9 @@ export default class Connections {
                 allocateDigestNonceCount:(realm, nonce) => this.#allocateDigestNonceCount(record, session, realm, nonce),
                 fetch:async outbound => {
                     usedRecord = await current();
-                    provider.assertAccess?.(data);
+                    const {pending} = await this.#dispatch(outbound, record.realm, session.signal, check, () => provider.assertAccess?.(data));
                     dispatched = true;
-                    outboundResponse = await guardedFetch(outbound, record.realm, session.signal, check);
+                    outboundResponse = await pending;
                     usedAt = Date.now();
                     return outboundResponse;
                 }}));
@@ -169,10 +181,14 @@ export default class Connections {
                 void response?.body?.cancel().catch(() => {});
                 throw new TypeError("Unsupported Connection response.");
             }
-            await this.#recordConnectionUsage(usedRecord, usedAt, session);
-            if (session.signal.aborted) void response.body?.cancel().catch(() => {});
-            check();
-            return response;
+            try {
+                await this.#recordConnectionUsage(usedRecord, usedAt, session);
+                await this.#generation.useProfile(check, session.signal);
+                return response;
+            } catch (error) {
+                void response.body?.cancel().catch(() => {});
+                throw error;
+            }
         } finally {
             // Release an upload stream when Fetch did not take ownership.
             if (body instanceof ReadableStream && !body.locked) void body.cancel().catch(() => {});
@@ -195,7 +211,11 @@ export default class Connections {
                 this.#assertConnectionSnapshot(candidate, latest);
             };
             await verify();
-            const replacement = await provider.renew(data, Object.freeze({realm:latest.realm, signal:session.signal, check}));
+            const replacement = await provider.renew(data, Object.freeze({realm:latest.realm, signal:session.signal, check,
+                fetch:async (request, realm, signal, check) => {
+                    const {pending} = await this.#dispatch(request, realm, signal, check);
+                    return pending;
+                }}));
             await verify();
             provider.assertAccess(replacement);
             try {
@@ -489,11 +509,11 @@ export default class Connections {
                             } else await this.#readOwnedConnections(accountId, admitted, "");
                             check();
                             if (outbound?.method !== "GET" || outbound.body !== null) throw new TypeError("Invalid Connection test request.");
-                            provider.assertAccess?.(data);
-                            started ??= now();
-                            const pending = guardedFetch(outbound, realm, session.signal, check);
+                            const {pending} = await this.#dispatch(outbound, realm, session.signal, check, () => {
+                                provider.assertAccess?.(data);
+                                started ??= now();
+                            });
                             dispatched = true;
-                            void pending.catch(() => {});
                             return {pending, current};
                         });
                     } catch (error) { preflightError = error; throw error; }
@@ -522,7 +542,7 @@ export default class Connections {
             throw preflightError ?? new TypeError("Unable to complete the connection test.");
         }
         if (usedRecord) await this.#recordConnectionUsage(usedRecord, usedAt, session, {completedAt:Date.now(), succeeded:response.ok});
-        check();
+        await this.#generation.useProfile(check, session.signal);
         return {status:response.status, statusText:"", duration};
     }
 

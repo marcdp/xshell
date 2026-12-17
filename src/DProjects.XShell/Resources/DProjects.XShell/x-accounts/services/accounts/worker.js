@@ -204,7 +204,7 @@ class AccountsWorker {
                 else notify(RESOURCES_EVENT, detail);
             };
             const named = new NamedResources(protectedStorage, vault, resourceEvent);
-            const connections = new Connections(protectedStorage, vault, frameworkUrl, scope.name, resourceEvent);
+            const connections = new Connections(protectedStorage, vault, frameworkUrl, scope.name, generation, resourceEvent);
             const resources = (owner, command, args, request, workflow) => {
                 if (typeof command !== "string" || !Array.isArray(args)) throw new TypeError("Invalid resource request.");
                 return (command.startsWith("connections.") ? connections : named).run(owner, command, args, request, workflow);
@@ -218,7 +218,7 @@ class AccountsWorker {
             stop.signal.addEventListener("abort", generation.retireWorker, {once:true});
             generation.signal.addEventListener("abort", () => {
                 stop.abort(generation.signal.reason);
-                // Generation shutdown already drains all admitted operations.
+                // Generation shutdown drains storage while revocation cancels externally waiting operations.
                 vault.revoke();
                 for (const peer of this.#peers) {
                     if (peer.context?.generation !== generation) continue;

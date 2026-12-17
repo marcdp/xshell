@@ -29,18 +29,33 @@ export async function makeScope(workerUrl, frameworkUrl, profile) {
     if (profileId === ids.DEFAULT_PROFILE && incarnation !== undefined) throw invalidContext();
     const profileLock = names.profileLifecycleName(basePath, profileId);
     const profiles = new registry.default(basePath);
+    const requireCurrent = async () => {
+        const current = await profiles.get(profileId, {existingOnly:true});
+        if (!current || current.status || current.incarnation !== incarnation) throw invalidContext();
+    };
     const inProfile = async (operation, signal) => {
         signal.throwIfAborted();
         if (profileId === ids.DEFAULT_PROFILE) return operation();
         return navigator.locks.request(profileLock, {mode:"shared", ifAvailable:true}, async lock => {
             if (!lock) throw invalidContext();
-            const current = await profiles.get(profileId, {existingOnly:true});
-            if (!current || current.status || current.incarnation !== incarnation) throw invalidContext();
+            signal.throwIfAborted();
+            await requireCurrent();
             signal.throwIfAborted();
             return operation();
         });
     };
-    return {name, profileId, incarnation, frameworkUrl:framework.href, maintenance, inProfile};
+    const watchProfile = (signal, invalidate) => {
+        // A Profile change prompts an authoritative check even when no storage operation is active.
+        if (profileId === ids.DEFAULT_PROFILE) return () => {};
+        const channel = new BroadcastChannel("xshell:profiles:" + names.tabProfileKey(basePath));
+        channel.onmessage = ({data}) => {
+            if (data === "profiles:changed" && !signal.aborted) void requireCurrent().catch(error => {
+                if (!signal.aborted && error?.code === "accounts-context-invalid") invalidate();
+            });
+        };
+        return () => channel.close();
+    };
+    return {name, profileId, incarnation, frameworkUrl:framework.href, maintenance, inProfile, watchProfile};
 }
 
 function invalidContext() {
@@ -81,19 +96,32 @@ export default class AccountsGeneration {
     };
 
     async run(operation, requestSignal) {
-        // Hold both generation and Profile admission until the IndexedDB work settles.
+        // Validate the Profile at request entry, then run external work under generation cancellation.
+        const signal = await this.useProfile(signal => signal, requestSignal);
+        signal.throwIfAborted();
+        return operation(signal);
+    }
+
+    async useProfile(operation, requestSignal) {
+        // Consult the authoritative incarnation under a short shared admission.
         const {signal} = this;
         const request = requestSignal ? AbortSignal.any([signal, requestSignal]) : signal;
         request.throwIfAborted();
         await this.#admit();
         request.throwIfAborted();
-        const work = this.#context.inProfile(() => operation(request), request);
+        try { return await this.#context.inProfile(() => operation(request), request); }
+        catch (error) {
+            if (error?.code === "accounts-context-invalid") this.invalidate();
+            throw error;
+        }
+    }
+
+    async useStorage(operation, signal) {
+        // Keep the generation barrier through native open and transaction settlement only.
+        const work = this.useProfile(operation, signal);
         this.#pending.add(work);
         try { return await work; }
-        catch (error) {
-            if (error.code === "accounts-context-invalid") this.invalidate();
-            throw error;
-        } finally { this.#pending.delete(work); }
+        finally { this.#pending.delete(work); }
     }
 
     // methods private
@@ -108,11 +136,13 @@ export default class AccountsGeneration {
             this.#drained = navigator.locks.request(name, {mode:"shared", signal}, async () => {
                 this.signal.throwIfAborted();
                 const unwatch = maintenance.watchStorageMaintenance(name, this.invalidate);
+                let unwatchProfile;
                 try {
+                    unwatchProfile = this.#context.watchProfile(this.signal, this.invalidate);
                     ready.resolve();
                     await this.#ended.promise;
                     await Promise.allSettled(this.#pending);
-                } finally { unwatch(); }
+                } finally { unwatch(); unwatchProfile?.(); }
             }).catch(error => {
                 this.#ready = undefined;
                 ready.reject(error);
