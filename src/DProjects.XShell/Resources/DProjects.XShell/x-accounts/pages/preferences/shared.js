@@ -189,7 +189,7 @@ export async function vaultEditorAccess(accounts, collection, id, lifetime, inva
     const signal = watchVaultSession(accounts, lifetime, invalidate);
     const {account, info} = await getAccount(accounts, id, signal);
     if (info.provider !== manualProvider) throw new Error("This Account is read-only in Preferences.");
-    return {resources:account[collection], accountDisplay:info.label === info.name ? info.name : info.name + " · " + info.label, signal,
+    return {resources:account[collection], signal,
         write:(method, ...args) => editManualAccount(accounts, id, {collection, method, args}, signal)};
 }
 

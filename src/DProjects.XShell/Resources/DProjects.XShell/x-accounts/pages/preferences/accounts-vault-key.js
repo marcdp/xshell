@@ -25,7 +25,6 @@ export default {
         <x-form x-if="state.ready" command="save">
             <x-datafields columns="2">
                 <x-datafield type="slug" label="Name" columns="2" required autofocus x-model="state.name" x-attr:disabled="state.busy" x-attr:readonly="state.editing"></x-datafield>
-                <x-datafield type="text" label="Account" readonly columns="2" x-prop:value="state.accountDisplay"></x-datafield>
                 <x-datafield x-if="!state.editing" type="select" label="Algorithm" x-prop:domain="state.algorithms" x-model="state.algorithm" columns="2" required x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-if="!state.editing && state.algorithm == 'ECDSA'" type="select" label="Named curve" x-prop:domain="state.curves" x-model="state.namedCurve" required x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-if="!state.editing && (state.algorithm == 'RSA-PSS' || state.algorithm == 'RSASSA-PKCS1-v1_5')" type="select" label="Key size" x-prop:domain="state.modulusLengths" x-model="state.modulusLength" required x-attr:disabled="state.busy"></x-datafield>
@@ -55,7 +54,7 @@ export default {
     `,
 
     state: {
-        accountDisplay:"", uuid:"",
+        uuid:"",
         ready: false,
         busy: false,
         editing: false,
@@ -108,7 +107,6 @@ export default {
                     ownerSignal = access.signal;
                     editorSignal = AbortSignal.any([ownerSignal, retirement.signal]);
                     write = access.write;
-                    state.accountDisplay = access.accountDisplay;
                     if (state.editing) {
                         original = await watchVaultResource(bus, {accountId, kind:"key", resources:keys, id, signal:editorSignal},
                             message => this.invalidate(message));

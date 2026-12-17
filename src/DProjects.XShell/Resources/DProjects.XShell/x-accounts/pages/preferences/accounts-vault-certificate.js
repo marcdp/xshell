@@ -27,7 +27,6 @@ export default {
         <x-form x-if="state.ready" command="save">
             <x-datafields columns="2">
                 <x-datafield type="slug" label="Name" columns="2" required autofocus x-model="state.name" x-attr:disabled="state.busy" x-attr:readonly="state.editing"></x-datafield>
-                <x-datafield type="text" label="Account" readonly columns="2" x-prop:value="state.accountDisplay"></x-datafield>
                 <x-datafield x-if="!state.editing" type="select" label="Certificate type" x-prop:domain="state.types" x-model="state.type" required x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-if="!state.editing && state.type == 'public'" type="select" label="File format" x-prop:domain="state.formats" x-model="state.format" required x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-if="!state.editing && state.type == 'personal'" type="text" label="File format" value="PKCS#12" readonly></x-datafield>
@@ -60,7 +59,7 @@ export default {
     `,
 
     state: {
-        accountDisplay:"", uuid:"",
+        uuid:"",
         ready:false,
         busy:false,
         editing:false,
@@ -96,7 +95,6 @@ export default {
                     ownerSignal = access.signal;
                     editorSignal = AbortSignal.any([ownerSignal, retirement.signal]);
                     write = access.write;
-                    state.accountDisplay = access.accountDisplay;
                     if (state.editing) {
                         original = await watchVaultResource(bus, {accountId, kind:"certificate", resources:certificates, id, signal:editorSignal},
                             message => this.invalidate(message));

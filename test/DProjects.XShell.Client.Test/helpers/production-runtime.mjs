@@ -2194,8 +2194,8 @@ async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkU
     for (const [kind, name, collection] of resources) {
         const scope = editor(kind), record = resource(collection, name);
         await click("Add " + kind, detail, `x-button[tooltip="Add ${kind}"]`);
-        await timeout(field("Account", scope) + '?.value === "preferences-owner · Preferences label"', "The editor did not bind the selected Account");
         await set("Name", name, scope);
+        assert.equal(await page.evaluate(`Boolean(${field("Account", scope)})`), false, "The create form displayed the Account field");
         if (kind === "secret") {
             await set("Type", "json", scope);
             await set("JSON value", "null", scope);
@@ -2232,6 +2232,7 @@ async function verifyAccountsPreferences(page, realm, applicationUrl, frameworkU
         if (kind === "secret") await timeout(field("JSON value", scope) + '?.value === "null"', "The saved JSON null was not rendered");
         await expand("Advanced", scope);
         await set("Label", "Updated " + kind, scope);
+        assert.equal(await page.evaluate(`Boolean(${field("Account", scope)})`), false, "The edit form displayed the Account field");
         if (kind === "secret") await set("JSON value", '{"changed":true}', scope);
         if (kind === "connection") {
             assert.equal(await page.evaluate(`Boolean(${field("Password", scope)})`), false);

@@ -25,7 +25,6 @@ export default {
         <x-form x-if="state.ready" command="save">
             <x-datafields>
                 <x-datafield type="slug" label="Name" required x-model="state.name" autofocus x-attr:disabled="state.busy" x-attr:readonly="state.editing"></x-datafield>
-                <x-datafield type="text" label="Account" readonly x-prop:value="state.accountDisplay"></x-datafield>
                 <x-datafield type="select" label="Type" x-prop:domain="state.valueTypes" x-model="state.valueType" required x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-if="state.valueType == 'text'" type="password" ref="secretValue" label="Secret" autocomplete="off" x-model="state.editorValue" x-attr:required="!state.editing" x-attr:disabled="state.busy"></x-datafield>
                 <x-datafield x-if="state.valueType == 'json'" type="textarea" ref="jsonValue" label="JSON value" spellcheck="false" x-model="state.editorValue" required x-attr:disabled="state.busy"></x-datafield>
@@ -48,7 +47,7 @@ export default {
     `,
 
     state: {
-        accountDisplay:"", uuid:"",
+        uuid:"",
         ready: false,
         busy: false,
         editing: false,
@@ -91,7 +90,6 @@ export default {
                     ownerSignal = access.signal;
                     editorSignal = AbortSignal.any([ownerSignal, retirement.signal]);
                     write = access.write;
-                    state.accountDisplay = access.accountDisplay;
                     if (state.editing) {
                         original = await watchVaultResource(bus, {accountId, kind:"secret", resources:secrets, id, signal:editorSignal},
                             message => this.invalidate(message));

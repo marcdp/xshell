@@ -31,7 +31,6 @@ export default {
             <x-datafields>
                 <x-datafield x-if="!state.editing" type="slug" label="Name" required autofocus x-model="state.name" x-attr:disabled="state.busy || state.testing || state.editing"></x-datafield>
                 <x-datafield x-if="state.editing" type="text" label="Name" readonly x-prop:value="state.name"></x-datafield>
-                <x-datafield type="text" label="Account" readonly x-prop:value="state.accountDisplay"></x-datafield>
                 <x-datafield x-if="!state.editing" type="select" class="rich-options" label="Provider" placeholder="Select a provider" required
                     x-prop:domain="state.providerDomain" x-model="state.type" x-on:change="providerChanged"
                     x-attr:disabled="state.busy || state.testing || state.editing"></x-datafield>
@@ -78,7 +77,7 @@ export default {
     `,
 
     state: {
-        accountDisplay:"", uuid:"",
+        uuid:"",
         ready:false, busy:false, editing:false, error:"", name:"", label:"", description:"", realm:"", type:"",
         createdDisplay:"", modifiedDisplay:"", lastUsedDisplay:"", revision:null,
         lastTested:"Never", lastTestSucceeded:null, lastTestResult:"Not tested",
@@ -112,7 +111,6 @@ export default {
                     ownerSignal = access.signal;
                     editorSignal = AbortSignal.any([ownerSignal, retirement.signal]);
                     write = access.write;
-                    state.accountDisplay = access.accountDisplay;
                     providers = await accounts.listConnectionProviders();
                     ownerSignal.throwIfAborted();
                     state.providerDomain = providers.map(({id, label, icon, description}) => ({value:id, label, icon, description}));
