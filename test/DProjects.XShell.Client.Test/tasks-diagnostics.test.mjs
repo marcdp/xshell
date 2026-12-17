@@ -8,7 +8,7 @@ import { createPageClassFromJsDefinition } from "../../src/DProjects.XShell/Reso
 import createStateEngine from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/state-engines/proxy.js";
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
 import Events from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/events.js";
-import Timer from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/timer.js";
+import Timer from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/timer.js";
 import Navigation from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/navigation.js";
 import Tasks from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/tasks.js";
 import PageSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/page.schema.json" with { type: "json" };

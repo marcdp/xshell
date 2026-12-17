@@ -54,7 +54,7 @@ globalThis.requestAnimationFrame = callback => { callback(); return 1; };
 
 const { createComponentClassFromJsDefinition: createComponentClass } = await import("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/loaders/component-js.js");
 const { default: Events } = await import("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/events.js");
-const { default: Timer } = await import("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/timer.js");
+const { default: Timer } = await import("../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/timer.js");
 
 class StateEngineFactory {
     constructor(state) { this.state = state; }

@@ -4,7 +4,7 @@ import test from "node:test";
 import Logger from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/logger.js";
 import Commands from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/commands.js";
 import Events from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/events.js";
-import Timer from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/timer.js";
+import Timer from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/timer.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import LoaderCommandJs from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/loaders/command-js.js";
 import Services, {serviceForConsumer} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
@@ -101,7 +101,7 @@ test("each concurrent Command invocation owns an independent direct-root lifetim
         controller(provider) {
             const session = provider.session;
             provider.hooks.invocations.push({task: provider.task, services: provider.services, rootServices: provider.services.resolve("services"), singleton: provider.singleton, session,
-                repeated: provider.session, identity: provider.identity, transients: [provider.formatter, provider.formatter]});
+                repeated: provider.session, identity: provider.identity, timer: provider.timer, transients: [provider.formatter, provider.formatter]});
             return {execute(value) { return value; }};
         }
     };`;
@@ -122,6 +122,8 @@ test("each concurrent Command invocation owns an independent direct-root lifetim
     assert.strictEqual(invocations[0].session, invocations[0].repeated);
     assert.notStrictEqual(invocations[0].session, invocations[1].session);
     assert.ok(invocations.every(invocation => invocation.transients[0] !== invocation.transients[1]));
+    assert.ok(invocations.every(invocation => invocation.timer instanceof Timer));
+    assert.notStrictEqual(invocations[0].timer, invocations[1].timer);
     assert.strictEqual(invocations[0].task.signal, foreground._signal);
     assert.equal(foreground.background, false);
     assert.equal(background.background, true);
@@ -278,7 +280,8 @@ test("cancellation keeps a non-cooperative Command scope alive until execution s
     assert.equal(disposed.length, 1);
 });
 
-test("Command scopes own transient Events and Timer helpers without implicit controller dispatch", async () => {
+test("Command scopes own transient Events and Timer helpers without implicit controller dispatch", async t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
     const target = new EventTarget();
     let calls = 0;
     let helpers;
@@ -298,6 +301,7 @@ test("Command scopes own transient Events and Timer helpers without implicit con
 
     assert.equal(await task.getResult(), 1);
     target.dispatchEvent(new Event("run"));
+    t.mock.timers.tick(100);
     assert.equal(calls, 1);
     assert.throws(() => helpers.events.on(target, "after-dispose", "refresh"), /require a Services scope controller context/);
     assert.throws(() => helpers.timer.setTimeout("refresh", 0), /require a Services scope controller context/);

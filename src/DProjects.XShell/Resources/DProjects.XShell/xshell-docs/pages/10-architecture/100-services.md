@@ -101,8 +101,11 @@ try {
 After successful construction and contract validation, the container automatically takes ownership of a service instance with a callable
 `dispose()` method, whether synchronous or asynchronous. The root owns singletons even when a child resolves them, the scope that caches a scoped
 service owns it, and the resolving scope owns a transient. Disposable services do not register themselves. Services without disposable resources
-do not need a `dispose()` method, and non-disposable transients are not retained. The framework registers `events` and `timer` as disposable
-transient services, so every resolution creates a new scope-owned helper.
+do not need a `dispose()` method, and non-disposable transients are not retained.
+
+The framework registers `events` and the optional `x` module registers `timer`. Both are disposable transient services, so every resolution
+creates a new helper owned by the resolving scope. Applications without `x` have no Timer registration or contract. Core Commands and Events
+work independently of Timer.
 
 Preconstructed instances registered with `register(name, instance)` remain externally owned. Use `scope.addDisposable(resource)` to explicitly
 transfer ownership of an external instance or another disposable resource. Each object is registered at most once per scope.

@@ -97,9 +97,9 @@ lifecycle automatically. Framework code that directly constructs a Command must 
 Tasks remains the owner of scheduling, status, progress, output, cooperative cancellation, errors, and results. Cancellation aborts the existing
 Task signal but does not dispose a running Command's scope immediately. Cooperative and non-cooperative Commands retain their scope until execution
 settles, after which cleanup completes before the Task becomes `canceled`. Foreground cancellation therefore does not tie Command resources to the
-initiating Page lifetime, while background Commands remain equally independent. Command scopes can resolve the transient `events` and `timer`
-services for function callbacks, and scope disposal cleans them up. Command scopes do not provide Page/Component controller dispatch, so string
-callbacks are rejected clearly rather than bound implicitly.
+initiating Page lifetime, while background Commands remain equally independent. Command scopes can resolve Core `events` and, when the
+application selects `x`, `timer`. Both services accept function callbacks and are disposed with the resolving scope. String callbacks require
+a controller context, so Command scopes reject them.
 
 The generic invocation Page resolves the Command itself to present its label, description, parameters, return metadata, and generated `x-schema`
 editor. Its existing Task handler constructs and executes the Command directly, then awaits `Command.dispose()` before settling. Foreground Tasks

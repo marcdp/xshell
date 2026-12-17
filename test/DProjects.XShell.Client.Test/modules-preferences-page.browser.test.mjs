@@ -8,7 +8,7 @@ async function verifyModulesPreferences() {
         { default: renderer }, { default: proxy }, { default: Events }, { default: Timer }
     ] = await Promise.all([
         "xshell/loaders/page-js.js", "xshell/loaders/component-js.js", "xshell/render-engines/x-client.js",
-        "xshell/state-engines/proxy.js", "xshell/services/events.js", "xshell/services/timer.js"
+        "xshell/state-engines/proxy.js", "xshell/services/events.js", "x/services/timer.js"
     ].map(load));
     const check = (condition, message) => { if (!condition) throw new Error(message); };
     const errors = [];

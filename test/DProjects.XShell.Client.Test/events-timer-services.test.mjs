@@ -5,9 +5,9 @@ import test from "node:test";
 import contractSchema from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/schemas/contract.schema.json" with {type: "json"};
 import eventsContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/events.json" with {type: "json"};
 import servicesContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/services.json" with {type: "json"};
-import timerContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/timer.json" with {type: "json"};
+import timerContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/contracts/timer.json" with {type: "json"};
 import Events from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/events.js";
-import Timer from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/timer.js";
+import Timer from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/timer.js";
 import JsonValidator from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/json-validator.js";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 
@@ -36,10 +36,12 @@ class CountingTarget extends EventTarget {
     }
 }
 
-test("framework registration and helper contracts declare transient Services", () => {
+test("the framework owns transient Events and x owns transient Timer", () => {
     const manifest = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/index.jsonc", import.meta.url), "utf8");
+    const uiManifest = readFileSync(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x/index.jsonc", import.meta.url), "utf8");
     assert.match(manifest, /"events"\s*:\s*\{[\s\S]*?"implementation"\s*:\s*"\/services\/events\.js"[\s\S]*?"lifetime"\s*:\s*"transient"/);
-    assert.match(manifest, /"timer"\s*:\s*\{[\s\S]*?"implementation"\s*:\s*"\/services\/timer\.js"[\s\S]*?"lifetime"\s*:\s*"transient"/);
+    assert.doesNotMatch(manifest, /"timer"\s*:/);
+    assert.match(uiManifest, /"timer"\s*:\s*\{[\s\S]*?"implementation"\s*:\s*"\/services\/timer\.js"[\s\S]*?"lifetime"\s*:\s*"transient"/);
 
     const validator = new JsonValidator();
     assert.equal(validator.validate(eventsContract, contractSchema).valid, true);
@@ -129,34 +131,46 @@ test("Events without owner context support functions and reject string listeners
     await scope.dispose();
 });
 
-test("Timer resolutions preserve function and controller callbacks and cancel owned work on disposal", async () => {
+test("Timer resolutions preserve function and controller callbacks and cancel owned work on disposal", async t => {
+    t.mock.timers.enable({apis: ["setTimeout", "setInterval"]});
     const root = createServices();
     const controller = {
         calls: 0,
         tick() { assert.strictEqual(this, controller); this.calls++; }
     };
     const scope = root.beginScope({context: {invokeController(command, ...args) { return controller[command](...args); }}});
+    const sibling = root.beginScope();
     const first = scope.resolve("timer");
     const second = scope.resolve("timer");
     let functionCalls = 0;
+    let intervalCalls = 0;
     let canceledCalls = 0;
+    let siblingCalls = 0;
 
     assert.notStrictEqual(first, second);
     first.setTimeout(() => functionCalls++, 0);
+    first.setInterval(() => intervalCalls++, 5);
     second.setInterval("tick", 5);
     first.setTimeout(() => canceledCalls++, 100);
-    await delay(20);
+    sibling.resolve("timer").setTimeout(() => siblingCalls++, 100);
+    t.mock.timers.tick(20);
     assert.equal(functionCalls, 1);
+    assert.ok(intervalCalls > 0);
     assert.ok(controller.calls > 0);
 
     await scope.dispose();
     const callsAfterDispose = controller.calls;
-    await delay(20);
+    const intervalsAfterDispose = intervalCalls;
+    first.dispose();
+    t.mock.timers.tick(100);
     assert.equal(controller.calls, callsAfterDispose);
+    assert.equal(intervalCalls, intervalsAfterDispose);
     assert.equal(canceledCalls, 0);
+    assert.equal(siblingCalls, 1);
     assert.throws(() => first.setTimeout("tick", 0), /require a Services scope controller context/);
     assert.throws(() => second.setInterval("tick", 0), /require a Services scope controller context/);
     await scope.dispose();
+    await sibling.dispose();
 });
 
 test("Timer without owner context supports functions and rejects command strings clearly", async () => {

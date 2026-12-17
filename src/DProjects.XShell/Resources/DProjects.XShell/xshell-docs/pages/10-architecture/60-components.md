@@ -77,8 +77,8 @@ controller factory runs and without requiring DOM attachment. Ordinary controlle
 are constructed per resolution. Parent, child, and sibling Components never infer or inherit scopes from the DOM.
 
 The scope survives disconnect/reconnect and state-preserving DOM moves. Final `unload()` invokes controller unload, performs existing render,
-and observer cleanup, then awaits scope disposal. `events` and `timer` are transient services resolved through this scope; each access creates a new
-helper using the Component's explicit controller-dispatch context. Scope disposal removes their listeners and cancels their timers. A
+and observer cleanup, then awaits scope disposal. Core `events` and the optional `x` module's `timer` are transient services. Each resolution
+creates a helper that uses the Component's controller context for string callbacks. Scope disposal removes listeners and cancels timers. A
 default-exported Web Component class is returned unchanged and does not receive the definition-based scope integration.
 
 ## Declarative dependencies

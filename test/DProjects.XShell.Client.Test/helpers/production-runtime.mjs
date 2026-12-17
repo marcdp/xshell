@@ -223,6 +223,7 @@ async function verifyRepository() {
             assert.equal(owner.resolver.esm.xshell.src, "/xshell.js");
             assert.equal(owner.services.temp, undefined);
             assert.equal(owner.services.dialog, undefined);
+            assert.equal(owner.services.timer, undefined);
             assert.ok(!owner.files.some(file => ["/contracts/temp.json", "/services/temp.js", "/providers/temp-http.js"].includes(file.path)));
             assert.ok(!owner.files.some(file => ["/contracts/dialog.json", "/services/dialog.js"].includes(file.path)));
             assert.ok(owner.ui.components);
@@ -232,6 +233,16 @@ async function verifyRepository() {
         assert.deepEqual(Object.entries(owner.dependencies ?? {}), dependencies);
         const worker = createZipWorker({archive});
         assert.equal((await worker.register()).type, "registered");
+        if (id === "xshell" || id === "x") {
+            // Verify Timer ownership in both the canonical inventory and the archive itself.
+            if (id === "x") assert.deepEqual(owner.xshell.services.timer, {
+                contract: "timer", implementation: "/services/timer.js", lifetime: "transient"
+            });
+            for (const path of ["/contracts/timer.json", "/services/timer.js"]) {
+                assert.equal(owner.files.some(file => file.path === path), id === "x", path);
+                assert.equal((await worker.request(path.slice(1))).status, id === "x" ? 200 : 404, path);
+            }
+        }
         if (id === "x") {
             assert.equal(owner.xshell.services.dialog.implementation, "/services/dialog.js");
             for (const path of ["/contracts/dialog.json", "/services/dialog.js"]) {
@@ -817,6 +828,44 @@ async function verifyDialog(page, config) {
         return {value: await dialogResult, removed: !host.isConnected};
     })()`);
     assert.deepEqual(result, {value: "no", removed: true});
+}
+
+async function verifyTimer(page, config) {
+    // Resolve the Timer through the live registry and run it using the browser's scheduler.
+    const xAssets = config.modules.x.assets.path;
+    assert.deepEqual(config.xshell.services.timer, {
+        contract: "timer", implementation: xAssets + "/services/timer.js", lifetime: "transient"
+    });
+    const url = new URL(config.xshell.assets.path.slice(1) + "/xshell.js", config.app.baseUrl).href;
+    const prototype = await page.send("Runtime.evaluate", {
+        expression: `import(${JSON.stringify(url)}).then(module => module.default.prototype)`, awaitPromise: true
+    });
+    const {objects} = await page.send("Runtime.queryObjects", {prototypeObjectId: prototype.result.objectId});
+    const resolved = await page.send("Runtime.callFunctionOn", {
+        objectId: objects.objectId, returnByValue: true, awaitPromise: true, functionDeclaration: `async function () {
+            const services = this.find(instance => instance._servicesInitialized)._services;
+            const scope = services.beginScope();
+            try {
+                const timer = scope.resolve("timer");
+                const distinct = scope.resolve("timer") !== timer;
+                let id;
+                await new Promise(resolve => { id = timer.setTimeout(resolve, 0); });
+                return {
+                    distinct, idType: typeof id,
+                    registrations: services.registry.filter(item => item.id === "timer").map(({moduleId, lifetime, url}) => ({moduleId, lifetime, url})),
+                    contract: services.resolve("contracts").getContractItemById("timer").moduleId
+                };
+            } finally {
+                await scope.dispose();
+            }
+        }`
+    });
+    assert.equal(resolved.exceptionDetails, undefined, resolved.exceptionDetails?.exception?.description);
+    assert.deepEqual(resolved.result.value, {
+        distinct: true, idType: "number", contract: "x", registrations: [{
+            moduleId: "x", lifetime: "transient", url: new URL(xAssets.slice(1) + "/services/timer.js", config.app.baseUrl).href
+        }]
+    });
 }
 
 async function installPhase6Services(page, xshellUrl, withFilesystems = false) {
@@ -2065,6 +2114,7 @@ async function runHostedCookbook({packed = false} = {}) {
                 assert.equal(config.xshell.services.shortcuts.implementation, xAssets + "/services/shortcuts.js");
                 assert.equal(config.xshell.resolver.contract.shortcuts.moduleId, "x");
                 assert.equal(config.xshell.services.dialog.implementation, xAssets + "/services/dialog.js");
+                await verifyTimer(page, config);
                 await verifyDialog(page, config);
                 await waitFor(page, `(${domMatches})("p", "Temp is absent")`, "The runtime registered Temp or discovered its contract");
                 const button = `(${phase6Element})('x-button[label="Continue"]')?.shadowRoot?.querySelector("button")`;
@@ -3516,6 +3566,11 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
         assert.ok(virtualRequests().some(response => response.url.includes("/render-engines/")));
         assert.ok(virtualRequests().some(response => response.url.includes("/services/navigation.js")));
         const xPath = config.modules.x.assets.path;
+        await verifyTimer(page, config);
+        for (const path of ["/contracts/timer.json", "/services/timer.js"]) {
+            assert.ok(config.modules.x.files.some(file => file.path === xPath + path), path);
+            assert.ok(virtualRequests().some(response => response.url === base + xPath + path && response.fromServiceWorker), path);
+        }
         const shortcuts = config.xshell.services.shortcuts;
         assert.deepEqual(shortcuts, {contract: "shortcuts", implementation: xPath + "/services/shortcuts.js", lifetime: "singleton"});
         assert.equal(config.xshell.resolver.contract.shortcuts.moduleId, "x");

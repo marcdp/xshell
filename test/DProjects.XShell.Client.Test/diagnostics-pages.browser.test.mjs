@@ -8,7 +8,7 @@ async function verifyDiagnostics() {
         { createXPageClass }, { createPageClassFromJsDefinition }, { createComponentClassFromJsDefinition },
         { default: renderer }, { default: stateEngine }
     ] = await Promise.all([
-        "xshell/services/areas.js", "xshell/services/menus.js", "xshell/services/logger.js", "xshell/services/events.js", "xshell/services/timer.js",
+        "xshell/services/areas.js", "xshell/services/menus.js", "xshell/services/logger.js", "xshell/services/events.js", "x/services/timer.js",
         "xshell/x-page.js", "xshell/loaders/page-js.js", "xshell/loaders/component-js.js", "xshell/render-engines/x-client.js",
         "xshell/state-engines/proxy.js"
     ].map(load));

@@ -130,6 +130,11 @@
                 "implementation": "/services/theme.js",
                 "lifetime": "singleton"
             },
+            "timer": {
+                "contract": "timer",
+                "implementation": "/services/timer.js",
+                "lifetime": "transient"
+            },
             "toast": {
                 "contract": "toast",
                 "implementation": "/services/toast.js",

@@ -7,7 +7,7 @@ import Services, {serviceForConsumer} from "../../src/DProjects.XShell/Resources
 import Loader from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/loader.js";
 import Resolver from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/resolver.js";
 import Events from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/events.js";
-import Timer from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/timer.js";
+import Timer from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/timer.js";
 import {createThrowingLogger} from "./fixtures/throwing-logger.mjs";
 
 function assertScopeDisposed(scope) {
@@ -131,7 +131,8 @@ test("module controllers receive singleton services and module-specific metadata
     assert.deepEqual(injected.moduleConfig, { id: "orders", ...config.modules.orders });
 });
 
-test("module controllers own independent direct-root scopes with scoped dispatch and lifetime semantics", async () => {
+test("module controllers own independent direct-root scopes with scoped dispatch and lifetime semantics", async t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
     const root = createRootServices();
     const singleton = {id: "singleton"};
     const captures = new Map();
@@ -187,13 +188,13 @@ test("module controllers own independent direct-root scopes with scoped dispatch
                         moduleConfig: provider.moduleConfig
                     });
                 }
-                async start() {
+                start() {
                     const capture = captures.get(id);
                     capture.events.on(capture.target, "module-event", "onScopedEvent");
                     capture.target.dispatchEvent(new Event("module-event"));
                     capture.timer.setTimeout("onScopedTimer", 0);
                     capture.timer.setTimeout("onLateTimer", 1000);
-                    await new Promise(resolve => setTimeout(resolve, 5));
+                    t.mock.timers.tick(1);
                 }
                 onScopedEvent() { dispatches.push(`${id}:events`); }
                 onScopedTimer() { dispatches.push(`${id}:timer`); }
@@ -233,6 +234,7 @@ test("module controllers own independent direct-root scopes with scoped dispatch
     assert.throws(() => first.events.on(first.target, "after-dispose", "onScopedEvent"), /require a Services scope controller context/);
     assert.throws(() => first.timer.setTimeout("onScopedTimer", 0), /require a Services scope controller context/);
     first.target.dispatchEvent(new Event("module-event"));
+    t.mock.timers.tick(1000);
     assert.deepEqual(dispatches, ["first:events", "first:timer", "second:events", "second:timer"]);
 });
 

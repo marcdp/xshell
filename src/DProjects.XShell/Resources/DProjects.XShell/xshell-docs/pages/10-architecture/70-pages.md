@@ -236,10 +236,9 @@ initialization, and configured services are registered from `xshell.services`; c
 `controller({ navigation, bus, loader })`. A missing name fails service resolution; Page injection does not manufacture unknown services.
 `navigation` is the shared service for navigation operations; it is not the current Page's `query` object.
 
-`events` and `timer` are registered transient services. Every access creates a different helper owned by the Page scope. That scope supplies an
-explicit controller-dispatch context so string callbacks still invoke the correct controller method, while function callbacks remain ordinary
-functions. Helpers survive unmount/remount and are disposed with the scope during final unload; Events removes listeners and Timer cancels pending
-work.
+Core `events` and the optional `x` module's `timer` are transient services. Every resolution creates a new helper owned by the Page scope.
+String callbacks use that scope's controller context to invoke the correct method. Function callbacks run directly. Helpers survive unmount
+and remount. During final unload, scope disposal removes Events listeners and cancels outstanding Timer callbacks.
 
 Each definition-based Page instance creates an independent Services scope directly from the application root during construction, before its
 controller factory runs. Ordinary controller service names resolve through that scope, and `controller({ services })` returns the same scope.

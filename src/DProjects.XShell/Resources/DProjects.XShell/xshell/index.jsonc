@@ -173,11 +173,6 @@
             "contract": "tasks",
             "implementation": "/services/tasks.js",
             "lifetime": "singleton"
-        },
-        "timer": {
-            "contract": "timer",
-            "implementation": "/services/timer.js",
-            "lifetime": "transient"
         }
     },
 

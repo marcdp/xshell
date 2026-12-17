@@ -5,7 +5,7 @@ import AuthenticatedFetch from "../../src/DProjects.XShell/Resources/DProjects.X
 
 import Services, {serviceForConsumer} from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
 import Events from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/events.js";
-import Timer from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/timer.js";
+import Timer from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/services/timer.js";
 import {createThrowingLogger} from "./fixtures/throwing-logger.mjs";
 
 class FakeNode {
@@ -270,7 +270,7 @@ test("Page and Component scopes are independent even when the Component is rende
     await component.unload();
 });
 
-test("Page and Component controllers resolve transient Events and Timer services with independent owner contexts", async () => {
+test("Page and Component controllers resolve transient Events and Timer services with independent owner contexts", async t => {
     const { context } = createRuntime();
     const pageTarget = new EventTarget();
     const componentTarget = new EventTarget();
@@ -327,12 +327,17 @@ test("Page and Component controllers resolve transient Events and Timer services
     assert.strictEqual(page._servicesScope, pageScope);
     assert.strictEqual(component._servicesScope, componentScope);
 
+    // Advance past pending callbacks after both scopes have unloaded.
+    t.mock.timers.enable({apis: ["setTimeout", "setInterval"]});
+    pageController.timer.setTimeout("refresh", 10);
+    componentController.timer.setInterval("refresh", 10);
     await page.unload();
     await component.unload();
     const pageCalls = pageController.calls;
     const componentCalls = componentController.calls;
     pageTarget.dispatchEvent(new Event("run"));
     componentTarget.dispatchEvent(new Event("run"));
+    t.mock.timers.tick(20);
     assert.equal(pageController.calls, pageCalls);
     assert.equal(componentController.calls, componentCalls);
     assert.throws(() => pageController.events.on(pageTarget, "after-dispose", "run"), /require a Services scope controller context/);

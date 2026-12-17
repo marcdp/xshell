@@ -915,7 +915,7 @@ function validateEffectiveConfig(config) {
     });
 }
 
-test("bootstrap hands off an application without x, Dialog, Search, Shortcuts, or Temp", async () => {
+test("bootstrap hands off an application without x, Dialog, Search, Shortcuts, Temp, or Timer", async () => {
     // Load the authored framework index through startup without selecting the UI module.
     const docs = application(moduleMetadata);
     const { config, errors, imported } = await start(docs);
@@ -923,13 +923,14 @@ test("bootstrap hands off an application without x, Dialog, Search, Shortcuts, o
     assert.deepEqual(errors, []);
     assert.ok(imported);
     assert.deepEqual(Object.keys(config.modules), ["app"]);
-    for (const service of ["dialog", "search", "shortcuts", "temp"]) {
+    for (const service of ["dialog", "search", "shortcuts", "temp", "timer"]) {
         assert.equal(Object.hasOwn(config.xshell.services, service), false);
         assert.equal(Object.hasOwn(config.xshell.resolver.contract, service), false);
     }
+    for (const service of ["commands", "events"]) assert.ok(config.xshell.services[service]);
     assert.equal(config.xshell.ui.layouts.dialog, null);
     for (const resource of ["contracts/dialog.json", "services/dialog.js", "contracts/search.json", "services/search.js", "contracts/shortcuts.json", "services/shortcuts",
-        "contracts/temp.json", "services/temp.js", "providers/temp-http.js"]) {
+        "contracts/temp.json", "services/temp.js", "providers/temp-http.js", "contracts/timer.json", "services/timer.js"]) {
         assert.equal(existsSync(new URL("xshell/" + resource, resources)), false);
     }
     const validation = validateEffectiveConfig(plain(config));
@@ -937,8 +938,14 @@ test("bootstrap hands off an application without x, Dialog, Search, Shortcuts, o
 });
 
 test("the browser runtime initializes without optional services and diagnoses a Temp provider contribution without its registration", chromiumOnly, async () => {
-    // Give the minimal application its own home Page and layout.
-    const docs = application({ ...moduleMetadata, xshell: {
+    // Give the minimal application its own home Page, layout, and Command.
+    const commandSource = `export default {
+        contract: {execute: {parameters: [{name: "value", type: "integer", required: true}]}},
+        controller({events}) { return {execute(value) { return typeof events.on === "function" ? value + 1 : null; }}; }
+    };`;
+    const commandPath = "/commands/increment.js";
+    const commandFile = {path: commandPath, size: Buffer.byteLength(commandSource), hash: createHash("sha256").update(commandSource).digest("hex")};
+    const docs = application({ ...moduleMetadata, files: [commandFile], xshell: {
         services: {
             areas: { options: { definitions: { main: { menus: { navigation: "home" } } } } },
             menus: { options: { definitions: { home: { scope: "area", items: [{ label: "Home", href: "/pages/home.js" }] } } } }
@@ -966,6 +973,14 @@ test("the browser runtime initializes without optional services and diagnoses a 
         if (shell._services.has("search") || shell._contracts.getContractById("search")) throw new Error("Search is available without x");
         if (shell._services.has("shortcuts") || shell._contracts.getContractById("shortcuts")) throw new Error("Shortcuts is available without x");
         if (shell._services.has("temp") || shell._contracts.getContractById("temp")) throw new Error("Temp is available without x-temp");
+        if (shell._services.has("timer") || shell._contracts.getContractById("timer")) throw new Error("Timer is available without x");
+
+        // Discover and run a Command that uses Core Events through its own scope.
+        if (!shell._services.has("events") || !shell._contracts.getContractById("events")) throw new Error("Core Events is missing");
+        const commands = shell._services.resolve("commands");
+        if (commands.getInfo("increment")?.moduleId !== "app") throw new Error("Command discovery failed without x");
+        const task = await commands.run({id: "increment", args: {value: 41}});
+        if (await task.getResult() !== 42) throw new Error("Command execution failed without x");
 
         // A server can publish a provider fragment even when the browser app omitted x-temp.
         config.xshell.services.temp = { options: { providers: {
@@ -993,7 +1008,8 @@ test("the browser runtime initializes without optional services and diagnoses a 
         const appPath = "/app" + config.modules.app.assets.path;
         const files = {
             [appPath + "/pages/home.js"]: 'export default { label: "Home" };',
-            [appPath + "/layouts/app-layout-main.js"]: "export default class extends HTMLElement {};"
+            [appPath + "/layouts/app-layout-main.js"]: "export default class extends HTMLElement {};",
+            [appPath + commandPath]: commandSource
         };
         if (!Object.hasOwn(files, path)) return false;
         response.writeHead(200, { "Content-Type": "text/javascript" }).end(files[path]);
@@ -1114,6 +1130,37 @@ test("bootstrap resolves Shortcuts from the selected x inventory in Development 
             assert.deepEqual(plain(registration), {...definition, implementation: modulePath + definition.implementation});
             const resolver = new Resolver({config});
             for (const [resource, path] of [["contract:shortcuts", contractPath], ["esm:" + registration.implementation, definition.implementation]]) {
+                const resolved = resolver.resolve(resource);
+                assert.equal(resolved.definition.moduleId, "x");
+                assert.equal(resolved.url, origin + "/app" + modulePath + path);
+                assert.ok(config.modules.x.files.some(file => file.path === resolved.path));
+            }
+        });
+    }
+});
+
+test("bootstrap resolves Timer from the selected x inventory in Development and Production", async t => {
+    const definition = {contract: "timer", implementation: "/services/timer.js", lifetime: "transient"};
+    const contractPath = "/contracts/timer.json";
+    for (const environment of ["Development", "Production"]) {
+        await t.test(environment, async () => {
+            // Select the authored registration and inventory both canonical Timer resources.
+            const moduleIndex = readModuleIndex("x");
+            assert.deepEqual(moduleIndex.xshell.services.timer, definition);
+            const {version, dependencies} = moduleIndex;
+            const hash = environment === "Development" ? "dev" : generationHash("x", version);
+            moduleIndex.files = [contractPath, definition.implementation].map(path => inventoryFile("x", path));
+            const docs = application({...moduleMetadata, dependencies: {x: "module:x:latest"}}, {
+                x: {[version]: {moduleIndex, dependencies, hash}}
+            });
+            const {config, errors} = await start(docs, {environment});
+            assert.deepEqual(errors, []);
+
+            const modulePath = assetPath("x", version, hash);
+            const registration = config.xshell.services.timer;
+            assert.deepEqual(plain(registration), {...definition, implementation: modulePath + definition.implementation});
+            const resolver = new Resolver({config});
+            for (const [resource, path] of [["contract:timer", contractPath], ["esm:" + registration.implementation, definition.implementation]]) {
                 const resolved = resolver.resolve(resource);
                 assert.equal(resolved.definition.moduleId, "x");
                 assert.equal(resolved.url, origin + "/app" + modulePath + path);
