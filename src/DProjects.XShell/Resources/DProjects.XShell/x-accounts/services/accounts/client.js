@@ -27,6 +27,7 @@ export default class AccountsStorageClient {
 
     // fields
     #frameworkUrl;
+    #development;
     #profile;
     #bus;
     #context;
@@ -43,6 +44,7 @@ export default class AccountsStorageClient {
         const {config, resolver, services, bus} = dependencies;
         const {url} = resolver.resolve("esm:" + config.xshell.assets.path + "/utils/storage-names.js");
         this.#frameworkUrl = new URL("../", url).href;
+        this.#development = config.app?.environment?.toLowerCase() === "development";
         this.#profile = services?.has?.("profiles") ? services.resolve("profiles").current : {id:"default"};
         this.#bus = bus;
         this.#services = services;
@@ -139,7 +141,7 @@ export default class AccountsStorageClient {
         this.generationSignal.throwIfAborted();
         const generation = new AccountsGeneration(scope);
         const storage = new AccountsStorage(scope.name, generation);
-        const worker = new AccountsWorkerClient(scope, workerUrl, generation.invalidate,
+        const worker = new AccountsWorkerClient({...scope, development:this.#development}, workerUrl, generation.invalidate,
             {...this.#vault, authentication:this.#authentication, unlock:signal => this.#admitResource(true, signal)},
             this.#providers.map(({page, ...registration}) => registration));
         const channel = new BroadcastChannel(changeChannel(scope.name));

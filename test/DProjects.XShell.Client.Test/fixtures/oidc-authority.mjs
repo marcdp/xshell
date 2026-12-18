@@ -1,8 +1,9 @@
 import {createHash, generateKeyPairSync, randomUUID, sign} from "node:crypto";
 import {once} from "node:events";
 import {createServer} from "node:http";
+import {createServer as createTlsServer} from "node:https";
 
-export async function oidcAuthority() {
+export async function oidcAuthority({tls} = {}) {
     // Simulate an independent, signed OIDC authority with the browser's real cross-origin transport.
     const {privateKey, publicKey} = generateKeyPairSync("rsa", {modulusLength:2048});
     const jwk = {...publicKey.export({format:"jwk"}), kid:"fixture", use:"sig", alg:"RS256"};
@@ -10,7 +11,13 @@ export async function oidcAuthority() {
     const fixture = {mode:"valid", subject:"account-123", name:"Alex Fixture", requests,
         access:"fixture-access-confidential", refresh:"fixture-refresh-confidential", secret:"fixture-provisioned-confidential",
         connection:"fixture-connection-confidential"};
-    const server = createServer(async (request, response) => {
+    const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
+    fixture.signToken = (claims, valid = true) => {
+        const input = encode({alg:"RS256", kid:jwk.kid}) + "." + encode(claims);
+        const signature = valid ? sign("sha256", Buffer.from(input), privateKey) : Buffer.alloc(256);
+        return input + "." + signature.toString("base64url");
+    };
+    const handle = async (request, response) => {
         const url = new URL(request.url, fixture.origin);
         const [, realm, ...parts] = url.pathname.split("/");
         const route = parts.join("/"), issuer = fixture.origin + "/" + realm;
@@ -20,10 +27,16 @@ export async function oidcAuthority() {
         if (request.method === "OPTIONS") return response.writeHead(204, headers).end();
         requests.push({route, realm});
         if (route === ".well-known/openid-configuration") {
-            return json({issuer, authorization_endpoint:issuer + "/authorize", token_endpoint:issuer + "/token",
-                jwks_uri:issuer + "/jwks", id_token_signing_alg_values_supported:["RS256"]});
+            const metadata = {issuer:mode === "discovery-issuer" ? issuer + "/different" : issuer,
+                authorization_endpoint:issuer + "/authorize", token_endpoint:mode === "missing-endpoint" ? undefined : issuer + "/token",
+                jwks_uri:mode === "insecure-jwks" ? "http://example.test/keys" : issuer + "/jwks",
+                id_token_signing_alg_values_supported:[mode === "unsupported-algorithm" ? "HS256" : "RS256"]};
+            if (mode === "discovery-content-type") {
+                return response.writeHead(200, {...headers, "Content-Type":"text/plain"}).end(JSON.stringify(metadata));
+            }
+            return json(metadata);
         }
-        if (route === "jwks") return json({keys:[jwk]});
+        if (route === "jwks") return json({keys:mode === "malformed-jwks" ? {} : [jwk]});
         if (route === "authorize") {
             // Validate the request at the authority and issue a one-use code bound to client, redirect, and PKCE.
             const p = url.searchParams;
@@ -35,7 +48,7 @@ export async function oidcAuthority() {
                 !/^\/mount(?:-two)?\//u.test(redirect.pathname) || !["public-one", "public-two"].includes(p.get("client_id"))) {
                 return json({error:"invalid_request"}, 400);
             }
-            Object.assign(requests.at(-1), {client:p.get("client_id"), prompt:p.get("prompt"), resource});
+            Object.assign(requests.at(-1), {client:p.get("client_id"), prompt:p.get("prompt"), resource, callback:redirect.pathname});
             if (mode === "close") return response.writeHead(200, {"Content-Type":"text/html"}).end("<script>window.close()</script>");
             if (mode === "wait") return response.writeHead(200, {"Content-Type":"text/html"}).end("Waiting");
             const code = randomUUID();
@@ -61,13 +74,12 @@ export async function oidcAuthority() {
                 aud:mode === "bad-audience" ? "another-client" : body.get("client_id"), iat:now, exp:mode === "expired" ? now - 60 : now + 300,
                 nonce:mode === "bad-nonce" ? "wrong" : grant.p.get("nonce"), name, email:"profile@example.test", email_verified:false,
                 confidential:"fixture private claim"};
-            const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
-            const input = encode({alg:"RS256", kid:jwk.kid}) + "." + encode(token);
-            const signature = sign("sha256", Buffer.from(input), privateKey).toString("base64url");
+            if (mode === "invalid-azp") Object.assign(token, {aud:[token.aud, "second-client"], azp:"second-client"});
+            if (mode === "missing-iat") delete token.iat;
             const access_token = fixture.access + "-" + code;
             if (grant.resource === fixture.origin + "/api") accessTokens.add(access_token);
             return json({token_type:"Bearer", access_token, refresh_token:fixture.refresh, expires_in:300,
-                ...(mode !== "missing-token" && {id_token:input + "." + (mode === "bad-signature" ? Buffer.alloc(256).toString("base64url") : signature)})});
+                ...(mode !== "missing-token" && {id_token:fixture.signToken(token, mode !== "bad-signature")})});
         }
         if (route === "provision") {
             const authorization = request.headers.authorization;
@@ -80,6 +92,7 @@ export async function oidcAuthority() {
             const resources = {version:1, secrets:[{name:"provisioned", value:fixture.secret}], connections:[{name:"service",
                 realm:mode === "partial-failure" ? "invalid" : "https://api.example.test/service/", authType:"httpBasic",
                 authInfo:{username:"fixture", password:fixture.connection}}]};
+            if (mode === "duplicate-resources") resources.secrets.push(resources.secrets[0]);
             if (mode === "provisioning-wait") {
                 fixture.releaseProvisioning = () => { if (!response.destroyed) json(resources); };
                 return;
@@ -87,10 +100,11 @@ export async function oidcAuthority() {
             return json(resources);
         }
         response.writeHead(404, headers).end();
-    });
+    };
+    const server = tls ? createTlsServer(tls, handle) : createServer(handle);
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
-    fixture.origin = "http://127.0.0.1:" + server.address().port;
+    fixture.origin = (tls ? "https" : "http") + "://127.0.0.1:" + server.address().port;
     fixture.close = () => {
         server.close();
         server.closeAllConnections();

@@ -194,7 +194,7 @@ test("Configured Accounts uses the XShell Services lifecycle, scoped Providers a
                 return {id, label, url:first.services.resolve("resolver").resolve(implementation).url,
                     options:id === "fixture" ? {label:"Private configuration"} : options};
             });
-            raw = new WorkerClient({name:database, frameworkUrl:location.origin + framework, profileId:"default"},
+            raw = new WorkerClient({name:database, frameworkUrl:location.origin + framework, profileId:"default", development:true},
                 new URL(accountsPath + "worker.js", location.href), () => {}, undefined, registrars);
             check((await failed(() => raw.request("resource", [provisioned.id, "secrets.set", ["forged", true, {}]],
                 {providerId:"fixture", accountId:provisioned.id}))).code === "account-management-required", "direct mutation bypassed Provider");

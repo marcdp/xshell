@@ -131,7 +131,7 @@ Disposal prevents resume. If a commit or dispatch outcome is uncertain, the prox
 
 `x-accounts-login` is an optional module for the [LoginEndpoint HTTP protocol](65-server-authentication.md#login-http-endpoint).
 Declare a dependency on `module:x-accounts-login:latest` to use the client and the Login Account Provider. The module depends on `x` and
-`x-accounts`. For OpenID Connect, see [x-login-oidc](../40-extensions/x-oidc.md).
+`x-accounts`. For popup sign-in with an external OpenID Connect authority, see the [OIDC Account Provider](../40-extensions/x-oidc.md).
 
 ```js
 const LoginClient = await loader.load("esm:x-accounts-login:/utils/login-client.js");

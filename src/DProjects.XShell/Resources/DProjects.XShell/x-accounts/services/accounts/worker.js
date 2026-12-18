@@ -51,16 +51,18 @@ class AccountsWorker {
             if (!peer.context) {
                 if (peer.starting || message?.type !== "hello" || message.version !== VERSION ||
                     typeof message.frameworkUrl !== "string" || typeof message.profileId !== "string" ||
+                    (message.development !== undefined && typeof message.development !== "boolean") ||
                     (message.incarnation !== undefined && typeof message.incarnation !== "string")) {
                     throw accountsError("accounts-protocol-incompatible", "Invalid Accounts worker handshake.");
                 }
                 peer.starting = true;
-                const {frameworkUrl, profileId, incarnation, peerId, providers = []} = message;
+                const {frameworkUrl, profileId, incarnation, peerId, providers = [], development = false} = message;
                 await this.#watchPeer(peer, accountsPeerLock(globalThis.name, peerId));
                 peer.lifetime.signal.throwIfAborted();
-                const context = await this.#admit(peer, frameworkUrl, profileId, incarnation, providers);
+                const context = await this.#admit(peer, frameworkUrl, profileId, incarnation, providers, development);
                 if (context.scope.frameworkUrl !== frameworkUrl || context.scope.profileId !== profileId ||
-                    context.scope.incarnation !== incarnation || context.providerConfiguration !== JSON.stringify(providers)) {
+                    context.scope.incarnation !== incarnation || context.development !== development ||
+                    context.providerConfiguration !== JSON.stringify(providers)) {
                     throw accountsError("accounts-context-invalid", "The Accounts worker belongs to a different Profile or framework generation.");
                 }
                 // Recheck the Profile before reusing a lease, then commit admission without yielding to retirement.
@@ -166,7 +168,7 @@ class AccountsWorker {
             .catch(error => { if (!signal.aborted) this.#close(peer, error); });
     }
 
-    async #admit(peer, frameworkUrl, profileId, incarnation, providers) {
+    async #admit(peer, frameworkUrl, profileId, incarnation, providers, development) {
         // A new connection can join an active lease or wait for the retiring lease to release its locks.
         while (this.#admission?.stop.signal.aborted) {
             await this.#admission.done;
@@ -178,7 +180,7 @@ class AccountsWorker {
             this.#admission = admission;
             admission.stop.signal.addEventListener("abort", () => clearTimeout(admission.idleTimer), {once:true});
             // Retire admission independently of the worker realm so a queued connection can still handshake.
-            admission.done = this.#own(frameworkUrl, profileId, incarnation, providers, admission.stop, ready.resolve)
+            admission.done = this.#own(frameworkUrl, profileId, incarnation, providers, development, admission.stop, ready.resolve)
                 .catch(ready.reject).finally(() => { this.#admission = undefined; });
         }
         peer.admission = this.#admission;
@@ -186,14 +188,14 @@ class AccountsWorker {
         return peer.admission.ready;
     }
 
-    async #own(frameworkUrl, profileId, incarnation, providers, stop, ready) {
+    async #own(frameworkUrl, profileId, incarnation, providers, development, stop, ready) {
         // Exclude other Accounts worker script generations for the same database.
         const scope = await makeScope(import.meta.url, frameworkUrl, {id:profileId, incarnation});
         stop.signal.throwIfAborted();
         if (accountsWorkerName(scope.name, import.meta.url) !== globalThis.name) {
             throw accountsError("accounts-context-invalid", "The Accounts worker name does not match the Profile and script generation.");
         }
-        const providerRegistry = workerProviders(providers, frameworkUrl);
+        const providerRegistry = workerProviders(providers, frameworkUrl, development);
         const writer = writerLockName(scope.name);
         await navigator.locks.request(writer, {ifAvailable:true}, async lock => {
             stop.signal.throwIfAborted();
@@ -240,7 +242,7 @@ class AccountsWorker {
             try {
                 await generation.run(() => undefined);
                 generation.signal.throwIfAborted();
-                ready({scope, generation, vault, resources, workflows, providerConfiguration:JSON.stringify(providers)});
+                ready({scope, generation, vault, resources, workflows, development, providerConfiguration:JSON.stringify(providers)});
                 await generation.drained;
             } finally {
                 // The generation waits for each native transaction to settle before the writer lock can be released.

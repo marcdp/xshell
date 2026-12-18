@@ -31,10 +31,11 @@ export function providerInfo(registrations) {
         ({id, label, ...(description !== undefined && {description}), ...(icon !== undefined && {icon}), ...(page !== undefined && {page})}))];
 }
 
-export function workerProviders(registrations, frameworkUrl) {
+export function workerProviders(registrations, frameworkUrl, development = false) {
     // Admit only resolved same-origin module assets within the selected application mount.
     if (!Array.isArray(registrations) || !isJsonValue(registrations)) throw new TypeError("Invalid Account Provider registrations.");
     const root = new URL("../../", frameworkUrl);
+    const deployment = Object.freeze({baseUrl:new URL("../", root).href, development});
     const providers = new Map([["manual", () => new ManualAccountProvider()]]);
     let dependencies;
     for (const registration of registrations) {
@@ -54,7 +55,7 @@ export function workerProviders(registrations, frameworkUrl) {
             // Providers run in the worker and receive only worker-compatible dependencies.
             dependencies ??= import(new URL("services/json-validator.js", frameworkUrl)).then(({default:Validator}) => {
                 const validator = new Validator();
-                const dependencies = new Map([["jsonValidator", validator], ["normalizeRealm", normalizeRealm]]);
+                const dependencies = new Map([["jsonValidator", validator], ["normalizeRealm", normalizeRealm], ["deployment", deployment]]);
                 return Object.freeze({has:id => dependencies.has(id), resolve(id) {
                     if (!dependencies.has(id)) throw new Error("Account Provider dependency is unavailable in the worker.");
                     return dependencies.get(id);

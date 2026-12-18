@@ -34,7 +34,9 @@ Local inspection, removal, and valid resource consumption remain available when 
 ownership under its existing registration identifier. Local metadata and claims remain informational and unencrypted.
 
 Interactive sign-in, authentication factors, protocol state, token handling, and remote sessions belong to each provider and its authentication
-protocol. The optional [OpenID Connect module](../40-extensions/x-oidc.md) uses an independent client and maps selected validated claims into
-a local draft. Its implementation can serve multiple independently configured authorities. The core `x` module supplies the Manual provider.
+protocol. The original OpenID Connect module used an independent client and mapped selected validated claims into a local draft. Its
+implementation could serve multiple independently configured authorities. The core `x` module supplies the Manual provider.
+
+The current [OpenID Connect module](../40-extensions/x-oidc.md) uses the Accounts Provider workflow.
 
 See [Identity](../30-subsystems/70-identity.md) for the contract, configuration, and lifecycle.

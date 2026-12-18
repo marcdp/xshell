@@ -1,0 +1,14 @@
+{
+    // module
+    "type": "module",
+    "id": "x-accounts-login-oidc",
+    "label": "OpenID Connect",
+    "description": "Create XShell Accounts using a configured OpenID Connect authority.",
+    "version": "0.9.0",
+    "copyright": "",
+    "icon": "x-profile",
+    "dependencies": {
+        "x": "module:x:latest",
+        "x-accounts": "module:x-accounts:latest"
+    }
+}

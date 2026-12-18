@@ -82,8 +82,8 @@ export default class AccountsWorkerClient {
         // The browser releases this lock on document teardown, even if neither pagehide nor port close is delivered.
         void navigator.locks.request(accountsPeerLock(name, peerId), {signal:lifetime.signal}, () => {
             lifetime.signal.throwIfAborted();
-            const {frameworkUrl, profileId, incarnation} = this.#scope;
-            port.postMessage({type:"hello", version:VERSION, frameworkUrl, profileId, incarnation, peerId, providers:this.#providers});
+            const {frameworkUrl, profileId, incarnation, development = false} = this.#scope;
+            port.postMessage({type:"hello", version:VERSION, frameworkUrl, profileId, incarnation, development, peerId, providers:this.#providers});
             return ended.promise;
         }).catch(error => this.#close(connection, error));
         return connection;

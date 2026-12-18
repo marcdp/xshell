@@ -9,7 +9,6 @@ the registry, validation, and deletion. An Identity carries informational metada
 resources and performs cryptographic operations. A Connection configures authenticated HTTP communication, and its Connection Provider
 authenticates individual requests independently of the Identity Provider.
 
-The optional [OpenID Connect module](../40-extensions/x-oidc.md) creates Identities associated with an external OIDC authority.
 The built-in Manual provider manages Identities entirely within XShell.
 
 ## Provider registration
@@ -76,10 +75,8 @@ For LoginEndpoint sign-in, see the [Login Account Provider](60-authentication.md
 
 ### OpenID Connect integration
 
-The [optional `x-login-oidc` module](../40-extensions/x-oidc.md) uses its own Page and Authorization Code Flow with PKCE in a popup, through
-the same Identities lifecycle. Deployments register an issuer and public client ID for each available provider. The module maps selected
-informational claims after validating the external account and can provision Vault resources from a configured endpoint. Local Identity UUIDs
-continue to identify Vault owners.
+Sign in to an external OIDC authority through the [OpenID Connect Account Provider](../40-extensions/x-oidc.md) in Preferences → Accounts.
+Existing Identities keep their original UUIDs and Vault ownership.
 
 ## Metadata and handles
 

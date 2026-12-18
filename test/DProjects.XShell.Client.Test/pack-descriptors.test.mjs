@@ -338,15 +338,15 @@ test("immutable generations reject missing, changed, and unexpected files before
 
 test("the optional OIDC package preserves its native callback and pinned local browser modules", t => {
     const root = fixture(t), output = join(root, "repository");
-    const source = fileURLToPath(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-login-oidc/", import.meta.url));
+    const source = fileURLToPath(new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts-login-oidc/", import.meta.url));
     const [path] = successfulPack(source, output);
-    assertCatalog(output, ["x-login-oidc"]);
-    const {published, archive} = assertPackage(path, "x-login-oidc", "0.9.0");
-    assert.deepEqual(published.dependencies, {x:"module:x:latest"});
-    assert.equal(published.xshell.resolver.esm["x-login-oidc:identity-provider"].src, "/providers/identity-oidc.js");
-    assert.equal(published.xshell.services?.identities, undefined);
-    assert.equal(published.xshell.services?.login, undefined);
-    assert.ok(archive.has("pages/identity-oidc.js"));
+    assertCatalog(output, ["x-accounts-login-oidc"]);
+    const {published, archive} = assertPackage(path, "x-accounts-login-oidc", "0.9.0");
+    assert.deepEqual(published.dependencies, {x:"module:x:latest", "x-accounts":"module:x-accounts:latest"});
+    assert.equal(published.xshell, undefined);
+    for (const file of ["pages/account-oidc.js", "providers/account-oidc.js", "providers/provisioning.js", "utils/oidc.js"]) {
+        assert.ok(archive.has(file));
+    }
     assert.match(archive.get("callback/return.htm").toString(), /script-src 'self'.*\n(?:.*\n)*.*src="\.\/return\.js"/u);
     assert.ok(archive.has("callback/return.js"));
     for (const [file, hash] of Object.entries({

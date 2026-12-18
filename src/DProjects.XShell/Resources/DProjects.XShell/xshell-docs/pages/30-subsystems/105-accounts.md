@@ -104,6 +104,8 @@ Accounts can be inspected and removed in Preferences. Management uses the owning
 
 The [Login Account Provider](60-authentication.md#login-account-provider) uses this flow for sign-in and reauthentication. It provisions the
 `login-bearer` Connection for authenticated requests through `authFetch`.
+The [OpenID Connect Account Provider](../40-extensions/x-oidc.md) opens a popup in the document and verifies the signed ID token in the worker.
+It can provision Secrets and Connections at enrollment. Reauthentication updates the existing Account's display metadata.
 
 ## Trust boundary
 
@@ -114,7 +116,9 @@ protocol protects workflow authority within that trust boundary.
 The worker loads configured Account Providers from same-origin generation-qualified module URLs resolved from the application's effective
 configuration. Each Provider is a worker-compatible ES module with a default-exported class, a static `optionsSchema`, and `create` and
 `manage` methods. The constructor receives a worker service resolver and validated options. The resolver exposes the JSON Validator
-and the Accounts Connection realm normalizer as `jsonValidator` and `normalizeRealm`. Provider Page references stay in the document. `create({input, providerId, signal})` may return `{metadata, provision}`. A provisioning callback receives the pending Account
+and the Accounts Connection realm normalizer as `jsonValidator` and `normalizeRealm`. The readonly `deployment` dependency exposes the application
+mount URL as `baseUrl` and the Development flag as `development`. Provider Page references stay in the document.
+`create({input, providerId, signal})` may return `{metadata, provision}`. A provisioning callback receives the pending Account
 handle and `{signal}`. `manage(account, {input, providerId, signal})` receives the handle for the Provider recorded on the Account.
 
 The worker creates privileged handles inside these callbacks. Each handle is scoped to the originating port and workflow, Account UUID, Provider,
