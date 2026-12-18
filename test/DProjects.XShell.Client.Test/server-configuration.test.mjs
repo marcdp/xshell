@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { after, before, test } from "node:test";
 
@@ -70,7 +71,7 @@ function startServer(path, environment = env) {
         }, 15_000);
         const inspect = chunk => {
             output += chunk;
-            const match = output.match(/Now listening on:\s+(http:\/\/[^\s]+)/);
+            const match = output.match(/Now listening on:\s+(https?:\/\/[^\s]+)/);
             if (match) {
                 clearTimeout(timeout);
                 resolve({ child, url: match[1] });
@@ -576,19 +577,30 @@ test("the optional authentication demo validates and starts with independently p
 test("the checked-in demo starts with its repository and API mounts", async () => {
     // Keep the checked-in demo's routing and run its write tests against isolated storage.
     const demo = new URL("../../config/server.demo.jsonc", import.meta.url);
-    const config = join(directory, "checked-in-demo.jsonc");
-    const demoConfiguration = readFileSync(demo, "utf8")
-        .replace(/("filesystemUrl"\s*:\s*)"[^"]+"/, '$1"mem:"')
-        .replace(/"\.\.\/obj\/demo-temp"/, () => JSON.stringify(join(directory, "demo-temp")))
-        .replace(/"\.\.\/src\/DProjects.XShell\/Resources\/DProjects.XShell"/, path =>
-            JSON.stringify(fileURLToPath(new URL(JSON.parse(path), demo))));
-    writeFileSync(config, demoConfiguration);
-    const { child, url } = await startServer(config, {
-        ...env,
-        XSHELL_DEMO_ORIGIN: "https://localhost:7443",
-        TEST_USER_PASSWORD_HASH: passwordVerifier
-    });
+    const config = JSON.parse(readFileSync(demo, "utf8").replace(/^\s*\/\/[^\r\n]*/gm, ""));
+    const endpoint = path => config.endpoints.find(endpoint => endpoint.path === path);
+    endpoint("/api/filesystems/documents").options.filesystemUrl = "mem:";
+    endpoint("/api/temp").options.directory = join(directory, "demo-temp");
+    const repository = config.middlewares.find(item => item.path === "/_repositories/xshell-dev");
+    repository.options.directory = fileURLToPath(new URL(repository.options.directory, demo));
+    const apiKey = randomBytes(32).toString("hex");
+    config.auth.identityStore.options.identities["admin-user"].credentials.apiKeys[0].hash = createHash("sha256").update(apiKey).digest("hex");
+
+    // The configured schemes accept credentials only over HTTPS. Trust the loopback fixture certificate for this test.
+    const cert = fileURLToPath(new URL("./fixtures/vault-loopback-cert.pem", import.meta.url));
+    const key = fileURLToPath(new URL("./fixtures/vault-loopback-key.pem", import.meta.url));
+    const trust = getCACertificates("default");
+    let child;
     try {
+        setDefaultCACertificates([...trust, readFileSync(cert, "utf8")]);
+        const host = await startServer(writeConfig("checked-in-demo.json", config), {
+            ...env, ASPNETCORE_URLS: "https://127.0.0.1:0",
+            Kestrel__Certificates__Default__Path: cert, Kestrel__Certificates__Default__KeyPath: key
+        });
+        child = host.child;
+        const { url } = host;
+        const authenticated = { "X-API-Key": apiKey };
+
         // Validate the catalog and follow the selected manifests for the demo and framework.
         const catalogUrl = url + "/_repositories/xshell-dev/index.json";
         const catalog = await (await fetch(catalogUrl)).json();
@@ -636,26 +648,37 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         assert.equal(startup.root, "module:x-demo:0.9.0");
         assert.deepEqual(startup.repositories, ["/_repositories/xshell-dev/index.json"]);
         assert.equal(startup.xshell.services.temp.options.providers.default.options.url, "/api/temp");
-        assert.equal((await fetch(url + "/api/temp/missing.txt")).status, 404);
-        const document = await (await fetch(url + "/api/temp/openapi.json")).json();
+        // The Temp catch-all belongs to the protected route group, as does a valid but missing download.
+        for (const path of ["/api/temp/missing.txt", "/api/temp/" + randomUUID() + "/missing.txt"]) {
+            const denied = await fetch(url + path);
+            assert.equal(denied.status, 401);
+            assert.match(denied.headers.get("cache-control"), /private, no-store/);
+            assert.equal((await fetch(url + path, { headers: authenticated })).status, 404);
+        }
+        assert.equal((await fetch(url + "/api/temp/openapi.json")).status, 401);
+        const document = await (await fetch(url + "/api/temp/openapi.json", { headers: authenticated })).json();
         assert.deepEqual(document.servers, [{ url: "/api/temp" }]);
         assert.deepEqual(Object.keys(document.paths).sort(), ["/capabilities", "/uploads", "/uploads/complete", "/uploads/parts/{number}", "/{id}/{filename}"]);
-        for (const path of ["/api/auth/me", "/api/auth/basic/me", "/api/auth/signature/me"]) {
-            for (const suffix of ["", "/openapi.json"]) {
-                const denied = await fetch(url + path + suffix);
-                assert.equal(denied.status, 401);
-                assert.match(denied.headers.get("cache-control"), /private, no-store/);
-                assert.equal(await denied.text(), "");
-            }
+        for (const path of ["/api/me", "/api/me/openapi.json"]) {
+            const denied = await fetch(url + path);
+            assert.equal(denied.status, 401);
+            assert.match(denied.headers.get("cache-control"), /private, no-store/);
+            assert.equal(await denied.text(), "");
         }
         const filesystemUrl = url + "/api/filesystems/documents";
-        const filesystemDocument = await (await fetch(filesystemUrl + "/openapi.json")).json();
+        assert.equal((await fetch(filesystemUrl + "/openapi.json")).status, 401);
+        const filesystemDocument = await (await fetch(filesystemUrl + "/openapi.json", { headers: authenticated })).json();
         assert.deepEqual(filesystemDocument.servers, [{ url: "/api/filesystems/documents" }]);
         assert.deepEqual(Object.keys(filesystemDocument.paths), ["/{filesystemPath}"]);
         assert.deepEqual(Object.keys(filesystemDocument.paths["/{filesystemPath}"]).sort(), ["delete", "get", "head", "options", "patch", "put"]);
 
         // Use the ordinary JavaScript provider against the configured server and exercise its Fetch streaming transport.
-        const filesystem = new FilesystemHttp({authFetch:new AuthFetch({})}, FilesystemHttp.optionsDefinition.parseUrl(filesystemUrl));
+        const authFetch = new AuthFetch({});
+        const filesystem = new FilesystemHttp({ authFetch: { fetch(input, init) {
+            const headers = new Headers(init?.headers ?? input.headers);
+            headers.set("X-API-Key", apiKey);
+            return authFetch.fetch(input, { ...init, headers });
+        } } }, FilesystemHttp.optionsDefinition.parseUrl(filesystemUrl));
         await filesystem.createDirectory("/reports");
         const entries = [];
         for await (const entry of filesystem.getEntries("/")) entries.push(entry.path);
@@ -676,7 +699,8 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         await filesystem.deleteDirectory("/reports");
         assert.equal(await filesystem.getEntry(file), null);
     } finally {
-        await stopServer(child);
+        if (child) await stopServer(child);
+        setDefaultCACertificates(trust);
     }
 });
 

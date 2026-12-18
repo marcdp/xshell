@@ -77,3 +77,52 @@ test("reauthentication rejects mismatched identity and any Account revision chan
     duringVerification = () => { info.revision++; };
     await assert.rejects(manage(), /Account changed/u);
 });
+
+test("reauthentication completes according to the revision-checked credential write", async t => {
+    const claims = [{type:"name", value:"Updated label"}];
+    t.mock.method(globalThis, "fetch", async () => Response.json({...identity, claims}));
+    const provider = new Provider(services, options);
+    const info = {...identity, label:"Original label", revision:3};
+    const connection = {id:"connection-id", revision:2, realm:origin + "/api/", authType:"httpBearer"};
+    const conflict = Object.assign(new Error("Stale Connection"), {code:"vault-resource-conflict"});
+    const unknown = Object.assign(new Error("Commit outcome unknown"), {code:"accounts-mutation-indeterminate"});
+    const canceled = new DOMException("Canceled", "AbortError");
+    const metadataFailure = new Error("Private storage diagnostic");
+    const cases = [
+        {name:"both writes succeed"},
+        {name:"metadata failure after credentials commit", metadataFailure},
+        {name:"cancellation after credentials commit", abortAfterCommit:true},
+        {name:"stale Connection revision", credentialFailure:conflict},
+        {name:"canceled credential write", credentialFailure:canceled},
+        {name:"indeterminate credential write", credentialFailure:unknown}
+    ];
+    for (const {name, abortAfterCommit, credentialFailure, metadataFailure} of cases) await t.test(name, async () => {
+        const controller = new AbortController();
+        const signal = controller.signal;
+        const writes = [];
+        const account = {
+            async getInfo() { return info; },
+            connections:{
+                async getInfo() { return connection; },
+                async update(...args) {
+                    writes.push(args);
+                    if (credentialFailure) throw credentialFailure;
+                    if (abortAfterCommit) controller.abort();
+                }
+            },
+            async update(...args) {
+                writes.push(args);
+                if (metadataFailure) throw metadataFailure;
+            }
+        };
+        const expected = {accountRevision:info.revision, connectionId:connection.id, connectionRevision:connection.revision};
+        const result = provider.manage(account, {input:{tokens:{access}, expected}, signal});
+        if (credentialFailure) await assert.rejects(result, error => error === credentialFailure);
+        else assert.equal(await result, true);
+        // Require one credential write, followed by at most one metadata write.
+        const credentialWrite = ["login-bearer", {authInfo:{token:access.value, expiresAt:access.expiresAt}},
+            {expectedId:connection.id, expectedRevision:connection.revision, signal, interactive:false}];
+        const metadataWrite = [{label:"Updated label", claims}, {expectedRevision:info.revision}];
+        assert.deepEqual(writes, credentialFailure || abortAfterCommit ? [credentialWrite] : [credentialWrite, metadataWrite]);
+    });
+});

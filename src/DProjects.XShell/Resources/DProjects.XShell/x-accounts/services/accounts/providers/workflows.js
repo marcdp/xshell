@@ -157,10 +157,10 @@ export default class AccountWorkflows {
                 }
                 return caller ? untilCanceled(authenticating, caller) : authenticating;
             },
-            run(operation) {
+            run(operation, required = true) {
                 if (!accepting || signal.aborted) return Promise.reject(accountsError("account-management-required", "Account Provider workflow has ended."));
                 const result = Promise.resolve().then(operation);
-                const tracked = result.catch(error => { failure ??= error; });
+                const tracked = result.catch(error => { if (required) failure ??= error; });
                 active.add(tracked);
                 void tracked.then(() => active.delete(tracked));
                 return result;
@@ -190,8 +190,9 @@ export default class AccountWorkflows {
             finally { if (!handoff) network.finish(); }
         }), {
             management:true, pending:run.pending,
+            // A managing Provider can handle a descriptive update failure after committing a resource.
             update:(options, preconditions) => run.run(async () =>
-                this.#result(await updateAccount(this.#storage, run.signal, run, options, preconditions)))
+                this.#result(await updateAccount(this.#storage, run.signal, run, options, preconditions)), run.pending)
         });
     }
 

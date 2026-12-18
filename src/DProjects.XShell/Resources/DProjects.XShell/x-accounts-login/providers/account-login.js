@@ -74,11 +74,11 @@ export default class LoginAccountProvider {
         await account.connections.update(connectionName, {authInfo},
             {expectedId:connection.id, expectedRevision:connection.revision, signal, interactive:false});
 
-        // Refresh display metadata only when it changed, using the original revision.
+        // Refresh display metadata when possible. The committed credentials determine success.
         const {label, claims} = metadata;
-        if (label !== info.label || JSON.stringify(claims) !== JSON.stringify(info.claims)) {
-            signal.throwIfAborted();
-            await account.update({label, claims}, {expectedRevision:info.revision});
+        if (!signal.aborted && (label !== info.label || JSON.stringify(claims) !== JSON.stringify(info.claims))) {
+            try { await account.update({label, claims}, {expectedRevision:info.revision}); }
+            catch { /* Display metadata can be refreshed on a later sign-in. */ }
         }
         return true;
     }

@@ -249,7 +249,8 @@ Accounts publishes the Account after provisioning succeeds. The existing Vault u
 
 During reauthentication, the Page captures the Account and Connection revisions before sign-in. The worker checks those preconditions,
 verifies the exact original issuer and subject through MeEndpoint, and replaces the Connection credentials against the observed UUID and
-revision. It refreshes changed display metadata. If completion is uncertain, check the current Account in Preferences before signing in again.
+revision. Once credentials are replaced, sign-in succeeds even if changed display metadata cannot be saved.
+If credential replacement is uncertain, check the current Account in Preferences before signing in again.
 Use the normal Account removal action and select cascade removal to delete its Connection.
 
 Use the generated Account name in the Connection selector for [Accounts Auth Fetch](105-accounts.md#auth-fetch-service).
