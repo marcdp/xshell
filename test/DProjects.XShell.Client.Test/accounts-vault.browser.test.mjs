@@ -1431,70 +1431,567 @@ test("Accounts cascade, resource commits, Vault lock and reset preserve native o
     }, [""], {realTime:true, handleRequest:serveVaultAssets});
 });
 
-test("Accounts transfer a native streaming Request over HTTPS and do not consume a rejected upload", {...chromiumOnly, timeout:35000}, async () => {
+async function withAccountsHttps(run, handleRequest) {
+    // Reuse the pinned HTTP/2 origin for guarded uploads, renewal and diagnostic exchanges.
     const cert = await readFile(new URL("./fixtures/vault-loopback-cert.pem", import.meta.url));
     const key = await readFile(new URL("./fixtures/vault-loopback-key.pem", import.meta.url));
     const pin = createHash("sha256").update(new X509Certificate(cert).publicKey.export({type:"spki", format:"der"})).digest("base64");
-    const renewals = [];
     const server = createSecureServer({cert, key, allowHTTP1:true}, async (request, response) => {
-        if (request.url === "/accounts-connection-target/renew-fixture") {
-            const body = [];
-            for await (const chunk of request) body.push(chunk);
-            renewals.push({method:request.method, authorization:request.headers.authorization ?? null, body:Buffer.concat(body).toString()});
-            response.writeHead(200, {"Content-Type":"application/json"}).end(JSON.stringify({
-                tokens:{access:{value:"renewed-fixture", expiresAt:"2099-01-01T00:00:00.000Z"}}
-            }));
-            return;
-        }
-        if (!await serveVaultAssets(request, response)) response.writeHead(404).end();
+        if (!await handleRequest?.(request, response) && !await serveVaultAssets(request, response)) response.writeHead(404).end();
     });
     const temp = await mkdtemp(join(tmpdir(), "xshell-accounts-https-"));
     try {
         await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
         await withChromiumPage(join(temp, "profile"), async page => {
-            const mount = "/accounts-vault-connections";
-            const url = "https://127.0.0.1:" + server.address().port + mount + "/page";
-            await page.send("Page.navigate", {url});
-            const result = await page.evaluate(`(async () => {
-                const framework = location.origin + "${mount}/_assets/xshell/0.9.0.dev/";
-                const {default:Client} = await import("${mount}/_assets/x-accounts/0.9.0.dev/services/accounts/client.js");
-                const client = new Client({config:{xshell:{assets:{path:"selected"}}},
-                    resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}});
-                try {
-                    const account = await client.create({name:"upload"});
-                    await client.vault.initialize({password:"native Accounts HTTPS password"});
-                    const target = location.origin + "/accounts-connection-target/echo";
-                    const stream = new ReadableStream({start(controller) {
-                        controller.enqueue(Uint8Array.of(7, 8));
-                        controller.enqueue(Uint8Array.of(9));
-                        controller.close();
-                    }}, {highWaterMark:0});
-                    const request = new Request(target, {method:"POST", body:stream, duplex:"half"});
-                    const rejected = await account.connections.fetch(request).catch(error => error.code);
-                    const consumed = request.bodyUsed;
-                    await client.manage(account.id, {edit:{collection:"connections", method:"create", args:["upload", {
-                        realm:target, authType:"httpBearer", authInfo:{token:"fixture-stream"}
-                    }]}});
-                    const sent = await (await account.connections.fetch(request)).json();
-                    await client.manage(account.id, {edit:{collection:"connections", method:"update", args:["upload", {
-                        authInfo:{token:"expired-fixture", expiresAt:"2000-01-01T00:00:00.000Z", refresh:{
-                            value:"synthetic-refresh", expiresAt:"2099-01-01T00:00:00.000Z",
-                            endpoint:location.origin + "/accounts-connection-target/renew-fixture"
-                        }}
-                    }]}});
-                    const renewed = await (await account.connections.fetch(target)).json();
-                    return {rejected, consumed, sent, bodyUsed:request.bodyUsed, renewed:renewed.authorization,
-                        revision:(await account.connections.getInfo("upload")).revision};
-                } finally { client.dispose(); }
-            })()`);
-            assert.deepEqual(result, {rejected:"connection-not-found", consumed:false, bodyUsed:true, renewed:"Bearer renewed-fixture", revision:3,
-                sent:{authorization:"Bearer fixture-stream", cookie:null, referer:null, body:[7, 8, 9]}});
-            assert.deepEqual(renewals, [{method:"POST", authorization:null, body:'{"refreshToken":"synthetic-refresh"}'}]);
+            const origin = "https://127.0.0.1:" + server.address().port;
+            await page.send("Page.navigate", {url:origin + "/accounts-vault-connections/page"});
+            await run(page, origin);
         }, ["--ignore-certificate-errors-spki-list=" + pin]);
     } finally {
         server.close();
         await rm(temp, {recursive:true, force:true, maxRetries:3});
     }
+}
+
+test("Accounts Connections transfer a native streaming Request over HTTPS and do not consume a rejected upload", {...chromiumOnly, timeout:35000}, async () => {
+    const renewals = [];
+    await withAccountsHttps(async page => {
+        const mount = "/accounts-vault-connections";
+        const result = await page.evaluate(`(async () => {
+            const framework = location.origin + "${mount}/_assets/xshell/0.9.0.dev/";
+            const {default:Client} = await import("${mount}/_assets/x-accounts/0.9.0.dev/services/accounts/client.js");
+            const client = new Client({config:{xshell:{assets:{path:"selected"}}},
+                resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}});
+            try {
+                const account = await client.create({name:"upload"});
+                await client.vault.initialize({password:"native Accounts HTTPS password"});
+                const target = location.origin + "/accounts-connection-target/echo";
+                const stream = new ReadableStream({start(controller) {
+                    controller.enqueue(Uint8Array.of(7, 8));
+                    controller.enqueue(Uint8Array.of(9));
+                    controller.close();
+                }}, {highWaterMark:0});
+                const request = new Request(target, {method:"POST", body:stream, duplex:"half"});
+                const rejected = await account.connections.fetch(request).catch(error => error.code);
+                const consumed = request.bodyUsed;
+                await client.manage(account.id, {edit:{collection:"connections", method:"create", args:["upload", {
+                    realm:target, authType:"httpBearer", authInfo:{token:"fixture-stream"}
+                }]}});
+                const sent = await (await account.connections.fetch(request)).json();
+                await client.manage(account.id, {edit:{collection:"connections", method:"update", args:["upload", {
+                    authInfo:{token:"expired-fixture", expiresAt:"2000-01-01T00:00:00.000Z", refresh:{
+                        value:"synthetic-refresh", expiresAt:"2099-01-01T00:00:00.000Z",
+                        endpoint:location.origin + "/accounts-connection-target/renew-fixture"
+                    }}
+                }]}});
+                const renewed = await (await account.connections.fetch(target)).json();
+                return {rejected, consumed, sent, bodyUsed:request.bodyUsed, renewed:renewed.authorization,
+                    revision:(await account.connections.getInfo("upload")).revision};
+            } finally { client.dispose(); }
+        })()`);
+        assert.deepEqual(result, {rejected:"connection-not-found", consumed:false, bodyUsed:true, renewed:"Bearer renewed-fixture", revision:3,
+            sent:{authorization:"Bearer fixture-stream", cookie:null, referer:null, body:[7, 8, 9]}});
+        assert.deepEqual(renewals, [{method:"POST", authorization:null, body:'{"refreshToken":"synthetic-refresh"}'}]);
+    }, async (request, response) => {
+        if (request.url !== "/accounts-connection-target/renew-fixture") return false;
+        const body = [];
+        for await (const chunk of request) body.push(chunk);
+        renewals.push({method:request.method, authorization:request.headers.authorization ?? null, body:Buffer.concat(body).toString()});
+        response.writeHead(200, {"Content-Type":"application/json"}).end(JSON.stringify({
+            tokens:{access:{value:"renewed-fixture", expiresAt:"2099-01-01T00:00:00.000Z"}}
+        }));
+        return true;
+    });
+});
+
+async function configureConnectionScenario() {
+    // Use public resource handles and the real worker's default Vault and IndexedDB stores.
+    const root = "/accounts-vault-connections/_assets/";
+    const framework = location.origin + root + "xshell/0.9.0.dev/";
+    const {default:Client} = await import(root + "x-accounts/0.9.0.dev/services/accounts/client.js");
+    const client = new Client({config:{xshell:{assets:{path:"selected"}}}, resolver:{resolve:() => ({url:framework + "utils/storage-names.js"})}});
+    const password = "native Accounts Connection security fixture";
+    const account = await client.create({name:"network"});
+    await client.vault.initialize({password});
+    const target = path => location.origin + "/accounts-connection-target/" + path;
+    const edit = (method, ...args) => client.manage(account.id, {edit:{collection:"connections", method, args}});
+    const expected = ({id, revision}) => ({expectedId:id, expectedRevision:revision});
+    const operations = new Map();
+    globalThis.scenario = {client, password, account, target, edit, expected,
+        save:(name, path, authType, authInfo) => edit("create", name, {realm:target(path), authType, authInfo}),
+        info:name => account.connections.getInfo(name),
+        fetch:async (name, path, init) => {
+            const response = await account.connections.fetch(target(path), {...init, connection:name});
+            return response.status === 204 ? response.status : response.json();
+        },
+        test:(name, path, record, signal) => account.connections.test({name, url:target(path), ...expected(record)}, signal && {signal}),
+        start(path, run) {
+            const stop = new AbortController();
+            const result = run(stop.signal).then(value => ({value}), error => ({error:{name:error.name, code:error.code, message:error.message}}));
+            operations.set(path, {stop, result});
+        },
+        stop:path => operations.get(path).stop.abort(),
+        result:path => operations.get(path).result
+    };
+}
+
+async function observeConnectionScenario(module) {
+    // Pause native responses or writes while leaving admission, credentials and persistence in the real worker.
+    const [{default:Connections}, {default:Storage}] = await Promise.all([import(module + "connections/connections.js"), import(module + "storage.js")]);
+    const responses = new Map(), finished = new Map();
+    const key = url => new URL(url).pathname.split("/").at(-1);
+    const event = (map, name) => {
+        if (!map.has(name)) map.set(name, Promise.withResolvers());
+        return map.get(name);
+    };
+    const barrier = () => ({entered:Promise.withResolvers(), release:Promise.withResolvers()});
+    const probe = globalThis.probe = {
+        calls:[], puts:0, writes:0, holdResponse:path => responses.set(path, barrier()),
+        response:path => responses.get(path).entered.promise, release:path => responses.get(path).release.resolve(),
+        responseSignal:path => responses.get(path).signal,
+        finished:path => event(finished, path).promise,
+        holdWrite:() => { probe.write = barrier(); },
+        holdDigest:() => { probe.digest = barrier(); },
+        holdCommit:() => { probe.commit = Promise.withResolvers(); }
+    };
+    const native = globalThis.fetch;
+    globalThis.fetch = async (request, ...args) => {
+        const path = request instanceof Request && key(request.url);
+        const hold = responses.get(path);
+        if (path) probe.calls.push({path, authorization:request.headers.get("authorization")});
+        const response = await native(request, ...args);
+        if (hold) {
+            hold.signal = request.signal;
+            hold.entered.resolve(response.status);
+            await hold.release.promise;
+            responses.delete(path);
+        }
+        return response;
+    };
+    const run = Connections.prototype.run;
+    Connections.prototype.run = async function(accountId, method, args, ...rest) {
+        const path = method === "connections.fetch" || method === "connections.test" ? key(args[0].url) : undefined;
+        try { return await run.call(this, accountId, method, args, ...rest); }
+        finally { if (path) event(finished, path).resolve(true); }
+    };
+    const write = Storage.prototype.write;
+    Storage.prototype.write = async function(stores, operation, signal) {
+        // Delay issuance of one metadata write so another operation can commit first.
+        const hold = probe.write;
+        if (stores[0] === "connections") probe.writes++;
+        if (hold && stores[0] === "connections") {
+            probe.write = undefined;
+            probe.heldWrite = hold;
+            hold.entered.resolve();
+            await hold.release.promise;
+            probe.writeResumed = !signal.aborted;
+        }
+        return write.call(this, stores, operation, signal);
+    };
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function(value, ...args) {
+        const result = put.call(this, value, ...args);
+        if (this.name === "connections") {
+            probe.puts++;
+            if (probe.commit && !probe.commit.settled) {
+                // Keep one real transaction active until cancellation or lock aborts it.
+                const hold = probe.commit;
+                hold.settled = Promise.withResolvers();
+                this.transaction.addEventListener("abort", () => hold.settled.resolve("aborted"), {once:true});
+                this.transaction.addEventListener("complete", () => hold.settled.resolve("committed"), {once:true});
+                const keepAlive = () => { this.get(value.id).onsuccess = keepAlive; };
+                keepAlive();
+                hold.resolve();
+            }
+        }
+        return result;
+    };
+    const digest = SubtleCrypto.prototype.digest;
+    SubtleCrypto.prototype.digest = async function(algorithm, bytes) {
+        const hold = probe.digest;
+        if (hold && new TextDecoder().decode(bytes).startsWith("digest-user:fixture:")) {
+            probe.digest = undefined;
+            probe.heldDigest = hold;
+            hold.entered.resolve();
+            await hold.release.promise;
+        }
+        return digest.call(this, algorithm, bytes);
+    };
+}
+
+async function withConnectionScenario(run, handleRequest) {
+    // Attach to the worker owning the same resource handles used by the page.
+    await withAccountsHttps(async (page, origin) => {
+        const invoke = (target, fn, ...args) => target.evaluate("(" + fn + ")(..." + JSON.stringify(args) + ")");
+        await invoke(page, configureConnectionScenario);
+        const module = origin + "/accounts-vault-connections/_assets/x-accounts/0.9.0.dev/services/accounts/";
+        const {targetInfos} = await page.browserCommand("Target.getTargets");
+        const target = targetInfos.find(item => item.type === "shared_worker" && item.url === module + "worker.js");
+        assert.ok(target, "Accounts SharedWorker was not started");
+        const worker = await page.attach(target.targetId);
+        await invoke(worker, observeConnectionScenario, module);
+        await run((fn, ...args) => invoke(page, fn, ...args), (fn, ...args) => invoke(worker, fn, ...args));
+    }, handleRequest);
+}
+
+test("Accounts Connection custom Authorization is confined to the guarded transport", {...chromiumOnly, timeout:35000}, async () => {
+    const uploadStarted = Promise.withResolvers();
+    let redirected = 0;
+    await withConnectionScenario(async (page, worker) => {
+        await page(() => scenario.save("custom", "custom", "httpAuthorization", {scheme:"PrivateTokenV2", token:"fixture with spaces"}));
+        const result = await page(async () => {
+            // Confirm ambient credentials really exist on the target origin before testing the upload.
+            document.cookie = "ambient=present; Path=/";
+            const ambient = await (await fetch(scenario.target("custom/echo"))).json();
+            let tail;
+            const stream = new ReadableStream({start(controller) {
+                tail = controller;
+                controller.enqueue(Uint8Array.of(3, 5));
+            }}, {highWaterMark:0});
+            const request = new Request(scenario.target("custom/echo"), {method:"POST", body:stream, duplex:"half", credentials:"include"});
+            const sending = scenario.account.connections.fetch(request, {connection:"custom"});
+            void sending.catch(() => {});
+            await fetch(scenario.target("custom/upload-ready"));
+            tail.enqueue(Uint8Array.of(8));
+            tail.close();
+            const uploaded = await (await sending).json();
+            return {ambient:ambient.cookie, uploaded, consumed:request.bodyUsed};
+        });
+        assert.deepEqual(result, {ambient:"ambient=present", consumed:true,
+            uploaded:{authorization:"PrivateTokenV2 fixture with spaces", cookie:null, referer:null, body:[3, 5, 8]}});
+
+        // Explicit realm and protected-header rejections must occur before any guarded dispatch.
+        const failures = await page(async () => {
+            const failed = run => run().then(() => null, error => error.code ?? error.message);
+            return Promise.all([
+                failed(() => scenario.fetch("custom", "custom-other/echo")),
+                failed(() => scenario.fetch("custom", "custom/blocked", {headers:{Authorization:"Other fixture"}})),
+                failed(() => scenario.fetch("custom", "custom/redirect", {redirect:"follow"})),
+                failed(() => scenario.fetch("custom", "custom/already-cancelled", {signal:AbortSignal.abort()}))
+            ]);
+        });
+        assert.equal(failures[0], "connection-realm-mismatch");
+        assert.match(failures[1], /authentication or routing headers/);
+        assert.ok(failures[2] && failures[3], "Redirect and cancellation must reject");
+
+        // Cancel after native response headers and verify that the retired request cannot persist usage.
+        await page(() => scenario.save("cancel-custom", "cancel-custom", "httpAuthorization", {scheme:"PrivateTokenV2", token:"cancel-fixture"}));
+        await worker(() => probe.holdResponse("cancel-headers"));
+        await page(() => scenario.start("cancel-custom", signal => scenario.fetch("cancel-custom", "cancel-custom/cancel-headers", {signal})));
+        assert.equal(await worker(() => probe.response("cancel-headers")), 200);
+        await page(() => scenario.stop("cancel-custom"));
+        await worker(async () => {
+            const signal = probe.responseSignal("cancel-headers");
+            if (!signal.aborted) await new Promise(resolve => signal.addEventListener("abort", resolve, {once:true}));
+            probe.release("cancel-headers");
+        });
+        assert.equal((await page(() => scenario.result("cancel-custom"))).error.name, "AbortError");
+        await worker(() => probe.finished("cancel-headers"));
+        assert.equal((await page(() => scenario.info("cancel-custom"))).lastUsedAt, null);
+        assert.deepEqual(await worker(() => probe.calls), [
+            {path:"echo", authorization:"PrivateTokenV2 fixture with spaces"},
+            {path:"redirect", authorization:"PrivateTokenV2 fixture with spaces"},
+            {path:"cancel-headers", authorization:"PrivateTokenV2 cancel-fixture"}
+        ]);
+    }, async (request, response) => {
+        // The document only closes its upload after the server receives the first bytes.
+        if (request.url === "/accounts-connection-target/custom/echo" && request.method === "POST") {
+            request.once("data", () => uploadStarted.resolve());
+        }
+        if (request.url === "/accounts-connection-target/custom/upload-ready") {
+            await uploadStarted.promise;
+            response.writeHead(204).end();
+            return true;
+        }
+        if (request.url !== "/accounts-connection-target/unexpected") return false;
+        redirected++;
+        response.writeHead(204).end();
+        return true;
+    });
+    assert.equal(redirected, 0);
+});
+
+test("Accounts Connections serialize Bearer renewal, isolate waiters, and retry after a failed predecessor", {...chromiumOnly, timeout:35000}, async () => {
+    const now = Date.now() + 60_000, renewalRequests = [];
+    const firstExpiry = new Date(now + 60_000).toISOString();
+    await withConnectionScenario(async (page, worker) => {
+        const primary = await page(async () => {
+            const save = name => scenario.save(name, name, "httpBearer", {token:"expired-" + name, expiresAt:"2000-01-01T00:00:00Z",
+                refresh:{endpoint:scenario.target("renew-" + name), value:"initial-" + name, expiresAt:"2099-01-01T00:00:00Z"}});
+            const first = await save("primary");
+            await save("independent");
+            return first;
+        });
+        await worker(now => { Date.now = () => now; probe.holdResponse("renew-primary"); }, now);
+        await page(() => scenario.start("first", signal => scenario.fetch("primary", "primary/first", {signal})));
+        assert.equal(await worker(() => probe.response("renew-primary")), 401);
+        await page(() => {
+            for (const path of ["second", "third", "cancelled"]) {
+                scenario.start(path, signal => scenario.fetch("primary", "primary/" + path, {signal}));
+            }
+        });
+        // Establish that all three requests reached the same renewal lock before canceling one of them.
+        await worker(async id => {
+            const deadline = AbortSignal.timeout(5000);
+            while ((await navigator.locks.query()).pending.filter(lock => lock.name.endsWith(":" + id)).length !== 3) {
+                deadline.throwIfAborted();
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+        }, primary.id);
+        await page(() => scenario.stop("cancelled"));
+        assert.equal((await page(() => scenario.result("cancelled"))).error.name, "AbortError");
+        await worker(() => probe.finished("cancelled"));
+        assert.equal((await page(() => scenario.fetch("independent", "independent/echo"))).authorization, "Bearer independent-renewed");
+        assert.deepEqual(renewalRequests, [
+            {path:"renew-primary", authorization:null, body:{refreshToken:"initial-primary"}},
+            {path:"renew-independent", authorization:null, body:{refreshToken:"initial-independent"}}
+        ]);
+
+        // A failed renewal releases its lock. Both surviving waiters use one committed replacement.
+        await worker(() => probe.release("renew-primary"));
+        assert.equal((await page(() => scenario.result("first"))).error.code, "connection-authentication-required");
+        for (const path of ["second", "third"]) {
+            const result = await page(path => scenario.result(path), path);
+            assert.equal(result.value?.authorization, "Bearer primary-renewed", JSON.stringify(result.error));
+        }
+        const saved = await page(() => scenario.info("primary"));
+        assert.equal(saved.revision, primary.revision + 1);
+        assert.equal(saved.id, primary.id);
+        assert.deepEqual((await worker(() => probe.calls)).filter(call => ["first", "second", "third", "cancelled"].includes(call.path))
+            .sort((a, b) => a.path.localeCompare(b.path)), [
+            {path:"second", authorization:"Bearer primary-renewed"}, {path:"third", authorization:"Bearer primary-renewed"}
+        ]);
+
+        // Expire the new access token and prove the replacement refresh value and endpoint were persisted together.
+        await worker(now => { Date.now = () => now; }, now + 60_001);
+        assert.equal((await page(() => scenario.fetch("primary", "primary/after-rotation"))).authorization, "Bearer primary-rotated");
+        assert.equal((await page(() => scenario.info("primary"))).revision, primary.revision + 2);
+        assert.deepEqual(renewalRequests.slice(2), [
+            {path:"renew-primary", authorization:null, body:{refreshToken:"initial-primary"}},
+            {path:"renew-primary", authorization:null, body:{refreshToken:"rotated-refresh"}}
+        ]);
+    }, async (request, response) => {
+        const match = /^\/accounts-connection-target\/(renew-(primary|independent))$/.exec(request.url);
+        if (!match) return false;
+        const [, path, name] = match;
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const body = JSON.parse(Buffer.concat(chunks).toString());
+        const count = renewalRequests.filter(entry => entry.path === path).length;
+        renewalRequests.push({path, authorization:request.headers.authorization ?? null, body});
+        if (name === "primary" && count === 0) response.writeHead(401).end();
+        else {
+            const rotating = name === "primary" && count === 1;
+            const access = {value:name + (count > 1 ? "-rotated" : "-renewed"), expiresAt:rotating ? firstExpiry : "2099-01-01T00:00:00Z"};
+            const refresh = {value:"rotated-refresh", expiresAt:"2099-01-01T00:00:00Z"};
+            response.writeHead(200, {"Content-Type":"application/json"}).end(JSON.stringify({tokens:{access, ...(rotating && {refresh})}}));
+        }
+        return true;
+    });
+});
+
+test("Accounts Connection Bearer renewal cannot commit or dispatch after a revision change or retirement", {...chromiumOnly, timeout:35000}, async () => {
+    await withConnectionScenario(async (page, worker) => {
+        for (const action of ["revise", "replace", "remove", "lock", "account"]) {
+            const record = await page(action => scenario.save(action, action, "httpBearer", {token:"expired-" + action,
+                expiresAt:"2000-01-01T00:00:00Z", refresh:{endpoint:scenario.target("renew-" + action), value:"refresh-" + action,
+                    expiresAt:"2099-01-01T00:00:00Z"}}), action);
+            await worker(action => probe.holdResponse("renew-" + action), action);
+            await page(action => scenario.start(action, signal => scenario.fetch(action, action + "/interrupted-" + action, {signal})), action);
+            assert.equal(await worker(action => probe.response("renew-" + action), action), 200);
+            await page(async (action, record) => {
+                if (action === "revise") await scenario.edit("update", action, {description:"Edited during renewal"}, scenario.expected(record));
+                if (action === "replace") await scenario.edit("update", action, {authInfo:{token:"edited"}}, scenario.expected(record));
+                if (action === "remove") await scenario.edit("remove", action, scenario.expected(record));
+                if (action === "lock") await scenario.client.vault.lock();
+                if (action === "account") await scenario.client.remove(scenario.account.id, {cascade:true});
+            }, action, record);
+            await worker(action => probe.release("renew-" + action), action);
+            const {error} = await page(action => scenario.result(action), action);
+            if (action === "revise") assert.equal(error.code, "vault-resource-conflict");
+            else if (action === "lock") assert.equal(error.code, "accounts-operation-failed");
+            else assert.equal(error.name, "AbortError", action);
+            await worker(action => probe.finished("interrupted-" + action), action);
+            assert.deepEqual(await worker(() => probe.calls.filter(call => call.path.startsWith("interrupted-"))), []);
+            if (action === "lock") await page(() => scenario.client.vault.unlock({password:scenario.password}));
+            if (["revise", "replace", "lock"].includes(action)) {
+                const current = await page(action => scenario.info(action), action);
+                assert.equal(current.revision, record.revision + (action === "lock" ? 0 : 1));
+                assert.equal(current.lastUsedAt, null);
+                if (action === "replace") assert.equal((await page(() => scenario.fetch("replace", "replace/echo"))).authorization, "Bearer edited");
+            }
+            if (action === "remove") assert.equal(await page(() => scenario.account.connections.has("remove")), false);
+            if (action === "account") assert.equal(await page(() => scenario.client.has(scenario.account.id)), false);
+        }
+    }, (request, response) => {
+        if (!request.url.startsWith("/accounts-connection-target/renew-")) return false;
+        request.resume();
+        response.writeHead(200, {"Content-Type":"application/json"}).end(JSON.stringify({
+            tokens:{access:{value:"late-renewal", expiresAt:"2099-01-01T00:00:00Z"}}
+        }));
+        return true;
+    });
+});
+
+test("Accounts Connection Digest rechecks admission between a real challenge and its authenticated retry", {...chromiumOnly, timeout:35000}, async () => {
+    await withConnectionScenario(async (page, worker) => {
+        for (const action of ["success", "cancel", "replace", "remove", "lock"]) {
+            const record = await page(action => scenario.save(action, "digest-" + action, "httpDigest",
+                {username:"digest-user", password:"fixture-secret"}), action);
+            if (action === "success") {
+                assert.equal(await page(() => scenario.fetch("success", "digest-success")), 204);
+                const calls = await worker(() => probe.calls.filter(call => call.path === "digest-success"));
+                assert.equal(calls.length, 2);
+                assert.equal(calls[0].authorization, null);
+                assert.match(calls[1].authorization, /^Digest username="digest-user".*algorithm=SHA-256/);
+                assert.ok((await page(() => scenario.info("success"))).lastUsedAt);
+                continue;
+            }
+            // Hold the real HA1 digest after the challenge has been accepted but before it can authorize the follow-up.
+            await worker(() => probe.holdDigest());
+            await page(action => scenario.start(action, signal => scenario.fetch(action, "digest-" + action, {signal})), action);
+            await worker(() => (probe.heldDigest ?? probe.digest).entered.promise);
+            await page(async (action, record) => {
+                if (action === "cancel") scenario.stop(action);
+                if (action === "replace") await scenario.edit("update", action, {authInfo:{username:"fresh", password:"fresh-secret"}}, scenario.expected(record));
+                if (action === "remove") await scenario.edit("remove", action, scenario.expected(record));
+                if (action === "lock") await scenario.client.vault.lock();
+            }, action, record);
+            await worker(() => { probe.heldDigest.release.resolve(); probe.heldDigest = undefined; });
+            const {error} = await page(action => scenario.result(action), action);
+            assert.equal(action === "lock" ? error.code : error.name, action === "lock" ? "accounts-operation-failed" : "AbortError", action);
+            await worker(action => probe.finished("digest-" + action), action);
+            assert.deepEqual(await worker(action => probe.calls.filter(call => call.path === "digest-" + action), action),
+                [{path:"digest-" + action, authorization:null}]);
+            if (action === "lock") await page(() => scenario.client.vault.unlock({password:scenario.password}));
+            if (action === "remove") assert.equal(await page(() => scenario.account.connections.has("remove")), false);
+            else assert.equal((await page(action => scenario.info(action), action)).lastUsedAt, null);
+        }
+    }, (request, response) => {
+        if (!request.url.startsWith("/accounts-connection-target/digest-")) return false;
+        if (request.headers.authorization) response.writeHead(204).end();
+        else response.writeHead(401, {"WWW-Authenticate":'Digest realm="fixture", nonce="fixture-nonce", algorithm=SHA-256, qop="auth"'}).end();
+        return true;
+    });
+});
+
+test("Accounts Connection diagnostics keep the latest completion and reject retired writes", {...chromiumOnly, timeout:35000}, async () => {
+    const now = Math.floor(Date.now() / 60_000) * 60_000 + 120_000;
+    await withConnectionScenario(async (page, worker) => {
+        const saved = await page(() => scenario.save("diagnostic", "diagnostic", "httpBearer", {token:"private-diagnostic-token"}));
+        await worker(now => { Date.now = () => now; }, now - 1);
+        assert.equal((await page(saved => scenario.test("diagnostic", "diagnostic/seed", saved), saved)).status, 204);
+        await worker(now => { Date.now = () => now; probe.holdWrite(); }, now);
+        await page(saved => scenario.start("older", signal => scenario.test("diagnostic", "diagnostic/older", saved, signal)), saved);
+        await worker(() => (probe.heldWrite ?? probe.write).entered.promise);
+        const edited = await page(async saved => {
+            await scenario.edit("update", "diagnostic", {description:"Retain this edit"}, scenario.expected(saved));
+            return scenario.info("diagnostic");
+        }, saved);
+        assert.equal(edited.lastTestedAt, new Date(now - 1).toISOString());
+        assert.equal(edited.lastTestSucceeded, true);
+        await worker(now => { Date.now = () => now; }, now + 1);
+        const failed = await page(edited => scenario.test("diagnostic", "diagnostic/newer", edited), edited);
+        assert.deepEqual(failed, {status:403, statusText:"", duration:failed.duration});
+        assert.ok(Number.isSafeInteger(failed.duration) && failed.duration >= 0);
+        await worker(() => probe.heldWrite.release.resolve());
+        assert.equal((await page(() => scenario.result("older"))).value.status, 204);
+        assert.equal(await worker(() => probe.writeResumed), true, "Older diagnostic must attempt its write within the deadline");
+        const current = await page(() => scenario.info("diagnostic"));
+        assert.deepEqual(current, {...edited, revision:saved.revision + 1, description:"Retain this edit",
+            lastUsedAt:new Date(now + 1).toISOString(), lastTestedAt:new Date(now + 1).toISOString(), lastTestSucceeded:false});
+
+        // A diagnostic already at the server cannot overwrite a result recorded for replacement credentials.
+        await worker(() => probe.holdResponse("stale"));
+        await page(current => scenario.start("stale", signal => scenario.test("diagnostic", "diagnostic/stale", current, signal)), current);
+        assert.equal(await worker(() => probe.response("stale")), 204);
+        const replacement = await page(async current => {
+            await scenario.edit("update", "diagnostic", {authInfo:{token:"replacement-diagnostic"}}, scenario.expected(current));
+            return scenario.info("diagnostic");
+        }, current);
+        assert.equal(replacement.lastTestedAt, null);
+        const stale = await page(current => scenario.test("diagnostic", "diagnostic/precondition", current).catch(error => error.code), current);
+        assert.equal(stale, "vault-resource-conflict");
+        assert.equal((await page(replacement => scenario.test("diagnostic", "diagnostic/newer", replacement), replacement)).status, 403);
+        const latest = await page(() => scenario.info("diagnostic"));
+        assert.equal(latest.revision, current.revision + 1);
+        assert.equal(latest.lastTestSucceeded, false);
+        await worker(() => probe.release("stale"));
+        assert.equal((await page(() => scenario.result("stale"))).error.name, "AbortError");
+        await worker(() => probe.finished("stale"));
+        assert.deepEqual(await page(() => scenario.info("diagnostic")), latest);
+        assert.deepEqual(await worker(() => probe.calls.filter(call => call.path === "stale" || call.path === "precondition")), [
+            {path:"stale", authorization:"Bearer private-diagnostic-token"}
+        ]);
+
+        // Cancel after the native write has submitted a newer successful result, before it commits.
+        await worker(now => { Date.now = () => now; probe.holdCommit(); }, now + 2);
+        await page(latest => scenario.start("cancel-test", signal => scenario.test("diagnostic", "diagnostic/cancel-test", latest, signal)), latest);
+        await worker(() => probe.commit.promise);
+        await page(() => scenario.stop("cancel-test"));
+        assert.equal((await page(() => scenario.result("cancel-test"))).error.name, "AbortError");
+        assert.equal(await worker(() => probe.commit.settled.promise), "aborted");
+        await worker(() => probe.finished("cancel-test"));
+        assert.deepEqual(await page(() => scenario.info("diagnostic")), latest);
+    }, (request, response) => {
+        if (!request.url.startsWith("/accounts-connection-target/diagnostic/")) return false;
+        if (request.url.endsWith("/newer")) {
+            response.writeHead(403, {"X-Private-Detail":"confidential-fixture-header"}).end("confidential-fixture-body");
+        } else response.writeHead(204).end();
+        return true;
+    });
+});
+
+test("Accounts Connection usage coalesces concurrent writes and rolls back a pending write on Vault lock", {...chromiumOnly, timeout:35000}, async () => {
+    const now = Math.floor(Date.now() / 60_000) * 60_000 + 120_000;
+    await withConnectionScenario(async (page, worker) => {
+        const saved = await page(() => scenario.save("usage", "usage", "httpBearer", {token:"usage-fixture"}));
+        const initialWrites = await worker(() => probe.puts);
+        await worker(now => { Date.now = () => now; probe.holdWrite(); }, now);
+        await page(() => scenario.start("usage-first", signal => scenario.fetch("usage", "usage/usage-first", {signal})));
+        await worker(() => (probe.heldWrite ?? probe.write).entered.promise);
+        await worker(now => { Date.now = () => now; }, now + 1);
+        assert.equal(await page(() => scenario.fetch("usage", "usage/usage-second")), 204);
+        await worker(() => probe.heldWrite.release.resolve());
+        assert.equal((await page(() => scenario.result("usage-first"))).value, 204);
+        assert.equal(await worker(() => probe.writeResumed), true, "Both usage operations must reach the native write path");
+        const recorded = await page(() => scenario.info("usage"));
+        assert.deepEqual(recorded, {...saved, lastUsedAt:new Date(now + 1).toISOString()});
+        const writes = await worker(now => { Date.now = () => now; return probe.writes; }, now + 2);
+        assert.equal(await page(() => scenario.fetch("usage", "usage/same-minute")), 204);
+        assert.equal(await worker(() => probe.writes), writes);
+        assert.equal(await worker(() => probe.puts), initialWrites + 1);
+
+        // Cancel a transferred response after usage has committed and confirm that the commit survives.
+        await worker(now => { Date.now = () => now; }, now + 60_000);
+        const stopped = await page(async () => {
+            const stop = new AbortController();
+            const response = await scenario.account.connections.fetch(scenario.target("usage/stream"), {connection:"usage", signal:stop.signal});
+            const reader = response.body.getReader();
+            const first = new TextDecoder().decode((await reader.read()).value);
+            stop.abort();
+            try { while (!(await reader.read()).done) {} }
+            catch (error) { return {first, error:error.name}; }
+        });
+        assert.match(stopped.first, /^first/);
+        assert.equal(stopped.error, "AbortError");
+        const streamed = {...recorded, lastUsedAt:new Date(now + 60_000).toISOString()};
+        assert.deepEqual(await page(() => scenario.info("usage")), streamed);
+
+        // Locking the Vault must roll back an active usage transaction in the next minute.
+        await worker(now => { Date.now = () => now; probe.holdCommit(); }, now + 120_000);
+        await page(() => scenario.start("usage-lock", signal => scenario.fetch("usage", "usage/usage-lock", {signal})));
+        await worker(() => probe.commit.promise);
+        await page(() => scenario.client.vault.lock());
+        assert.equal((await page(() => scenario.result("usage-lock"))).error.code, "accounts-operation-failed");
+        assert.equal(await worker(() => probe.commit.settled.promise), "aborted");
+        await page(() => scenario.client.vault.unlock({password:scenario.password}));
+        assert.deepEqual(await page(() => scenario.info("usage")), streamed);
+    }, (request, response) => {
+        if (!request.url.startsWith("/accounts-connection-target/usage/") || request.url.endsWith("/stream")) return false;
+        response.writeHead(204).end();
+        return true;
+    });
 });
 
 test("A lost Account resource acknowledgement is indeterminate and the committed revision is not replayed", {...chromiumOnly, timeout:35000}, async () => {

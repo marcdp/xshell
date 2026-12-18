@@ -12,6 +12,9 @@ const origin = process.argv[2];
 const credentials = JSON.parse(readFileSync(0, "utf8"));
 const certificate = new X509Certificate(readFileSync(process.env.XSHELL_INTEROP_CERTIFICATE));
 const pin = createHash("sha256").update(certificate.publicKey.export({type:"spki", format:"der"})).digest("base64");
+const flags = ["--ignore-certificate-errors-spki-list=" + pin];
+// GitHub-hosted Ubuntu requires an explicit sandbox opt-out for this fixture.
+if (process.platform === "linux" && process.env.XSHELL_HTTPS_INTEROP_NO_SANDBOX === "1") flags.push("--no-sandbox");
 const profile = await mkdtemp(join(tmpdir(), "xshell-https-interop-"));
 
 async function configureAccounts({apiKey, token, hmac, ecdsa, useIdentityStore}) {
@@ -112,7 +115,7 @@ try {
         assert.equal((await request(path("hmac"), "hmac", {...init, headers:{}})).status, 401);
         assert.equal((await request(path("hmac"), "hmac", {...init, body:"x".repeat(257)})).status, 401);
         assert.equal((await request(path("hmac"), "hmac", init)).status, 200);
-    }, ["--ignore-certificate-errors-spki-list=" + pin]);
+    }, flags);
 } finally {
     await rm(profile, {recursive:true, force:true, maxRetries:3});
 }

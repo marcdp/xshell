@@ -11,6 +11,7 @@ permissions:
 jobs:
   authentication:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -32,6 +33,7 @@ jobs:
         with:
           global-json-file: xshell/global.json
       - uses: actions/setup-node@v6
+        id: node
         with:
           node-version: '24.x'
       - uses: browser-actions/setup-chrome@v2
@@ -45,10 +47,12 @@ jobs:
           & $nodeExecutable --version
           dotnet --version
       - name: Build server and tests
+        id: build
         run: dotnet build test/DProjects.XShell.Test/DProjects.XShell.Test.csproj --configuration Release
       - name: Run authentication, endpoint and key command tests
         env:
           XSHELL_TEST_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
+          XSHELL_HTTPS_INTEROP_NO_SANDBOX: ${{ runner.os == 'Linux' && '1' || '' }}
         run: >
           dotnet test/DProjects.XShell.Test/bin/Release/net10.0/DProjects.XShell.Test.dll
           --filter-class '*.ServerSecurityTests'
@@ -58,12 +62,23 @@ jobs:
           --filter-class '*.GenerateKeyPairTests'
           --filter-class '*.PublicApiTests'
       - name: Run Accounts Connection and password security vectors
+        if: ${{ !cancelled() && steps.node.outcome == 'success' }}
         run: >
           node --test
           test/DProjects.XShell.Client.Test/accounts-connections.test.mjs
           test/DProjects.XShell.Client.Test/accounts-password-kdf.test.mjs
+      - name: Run Accounts SharedWorker Connection security tests
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.chrome.outcome == 'success' }}
+        env:
+          XSHELL_TEST_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
+        shell: pwsh
+        run: |
+          if (-not $env:XSHELL_TEST_BROWSER -or -not (Test-Path -LiteralPath $env:XSHELL_TEST_BROWSER -PathType Leaf)) {
+            throw 'Chromium executable is required'
+          }
+          node --test --test-name-pattern='Accounts Connection' test/DProjects.XShell.Client.Test/accounts-vault.browser.test.mjs
       - name: Run server configuration schema and host tests
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.build.outcome == 'success' }}
         env:
           XSHELL_TEST_ASSEMBLY: ${{ github.workspace }}/xshell/src/DProjects.XShell/bin/Release/net10.0/DProjects.XShell.dll
         run: node --test test/DProjects.XShell.Client.Test/server-configuration.test.mjs
