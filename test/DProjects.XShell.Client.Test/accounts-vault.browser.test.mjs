@@ -5,6 +5,7 @@ import {createSecureServer} from "node:http2";
 import {createHash, X509Certificate} from "node:crypto";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
+import {setTimeout as delay} from "node:timers/promises";
 import test from "node:test";
 import {chromiumOnly, runInChromium, withChromiumPage} from "./helpers/chromium.mjs";
 
@@ -1444,7 +1445,12 @@ async function withAccountsHttps(run, handleRequest) {
         await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
         await withChromiumPage(join(temp, "profile"), async page => {
             const origin = "https://127.0.0.1:" + server.address().port;
-            await page.send("Page.navigate", {url:origin + "/accounts-vault-connections/page"});
+            // Wait for the loopback document before resolving its module imports.
+            const url = origin + "/accounts-vault-connections/page";
+            const {errorText} = await page.send("Page.navigate", {url});
+            assert.equal(errorText, undefined, "Accounts HTTPS fixture navigation failed");
+            for (let i = 0; i < 80 && await page.evaluate("location.href") !== url; i++) await delay(50);
+            assert.equal(await page.evaluate("location.href"), url);
             await run(page, origin);
         }, ["--ignore-certificate-errors-spki-list=" + pin]);
     } finally {

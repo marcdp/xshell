@@ -37,13 +37,27 @@ jobs:
         with:
           node-version: '24.x'
       - uses: browser-actions/setup-chrome@v2
+        if: runner.os == 'Linux'
         id: chrome
       - name: Select and report test runtimes
+        id: runtimes
         shell: pwsh
+        env:
+          LINUX_CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
         run: |
           $nodeExecutable = node -p "process.execPath"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $browserExecutable = $env:LINUX_CHROME_PATH
+          if ($env:RUNNER_OS -eq 'Windows') {
+            # Use the installed browser so its sandbox can access the executable.
+            $browserExecutable = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe').'(default)'
+          }
+          if (-not $browserExecutable -or -not (Test-Path -LiteralPath $browserExecutable -PathType Leaf)) {
+            throw 'Chromium executable is required'
+          }
+          "XSHELL_TEST_BROWSER=$browserExecutable" >> $env:GITHUB_ENV
           "XSHELL_NODE_EXE=$nodeExecutable" >> $env:GITHUB_ENV
+          Write-Host "Chromium executable $browserExecutable"
           & $nodeExecutable --version
           dotnet --version
       - name: Build server and tests
@@ -51,7 +65,6 @@ jobs:
         run: dotnet build test/DProjects.XShell.Test/DProjects.XShell.Test.csproj --configuration Release
       - name: Run authentication, endpoint and key command tests
         env:
-          XSHELL_TEST_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
           XSHELL_HTTPS_INTEROP_NO_SANDBOX: ${{ runner.os == 'Linux' && '1' || '' }}
         run: >
           dotnet test/DProjects.XShell.Test/bin/Release/net10.0/DProjects.XShell.Test.dll
@@ -68,15 +81,9 @@ jobs:
           test/DProjects.XShell.Client.Test/accounts-connections.test.mjs
           test/DProjects.XShell.Client.Test/accounts-password-kdf.test.mjs
       - name: Run Accounts SharedWorker Connection security tests
-        if: ${{ !cancelled() && runner.os == 'Windows' && steps.chrome.outcome == 'success' }}
-        env:
-          XSHELL_TEST_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
+        if: ${{ !cancelled() && runner.os == 'Windows' && steps.runtimes.outcome == 'success' }}
         shell: pwsh
-        run: |
-          if (-not $env:XSHELL_TEST_BROWSER -or -not (Test-Path -LiteralPath $env:XSHELL_TEST_BROWSER -PathType Leaf)) {
-            throw 'Chromium executable is required'
-          }
-          node --test --test-name-pattern='Accounts Connection' test/DProjects.XShell.Client.Test/accounts-vault.browser.test.mjs
+        run: node --test --test-name-pattern='Accounts Connection' test/DProjects.XShell.Client.Test/accounts-vault.browser.test.mjs
       - name: Run server configuration schema and host tests
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.build.outcome == 'success' }}
         env:
