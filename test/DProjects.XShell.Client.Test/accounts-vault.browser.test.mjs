@@ -98,6 +98,28 @@ async function serveVaultAssets(request, response) {
                     }};
                 }
                 async manage(account, {input}) {
+                    if (input?.update) {
+                        const {label, revision, behavior, catchError, detached} = input.update;
+                        const update = account.update({label}, {expectedRevision:revision}, behavior);
+                        if (detached) {
+                            void update.catch(() => {});
+                            return "submitted";
+                        }
+                        if (!catchError) return update;
+                        try { await update; } catch (error) { return error.code; }
+                        throw new Error("Expected the metadata update to fail");
+                    }
+                    if (input === "create-connection") {
+                        return account.connections.create("required", {realm:"https://example.test/", authType:"httpBearer", authInfo:{token:"fixture"}});
+                    }
+                    if (input === "catch-connection-conflict") {
+                        const connection = await account.connections.getInfo("required");
+                        try {
+                            await account.connections.update("required", {label:"Changed"},
+                                {expectedId:connection.id, expectedRevision:connection.revision + 1});
+                        } catch (error) { return error.code; }
+                        throw new Error("Expected the Connection update to fail");
+                    }
                     if (input === "use-retired") {
                         try { await this.retired.secrets.set("stale", true); }
                         catch (error) { return error.code; }
@@ -160,6 +182,9 @@ async function serveVaultAssets(request, response) {
         if (mountFixture(path, match, "drain")) source = holdVaultWrite("put", "value.sessionMinutes === 23") + source;
         if (mountFixture(path, match, "resource") || mountFixture(path, match, "providers")) {
             source = holdVaultWrite("add", 'value.name === "hold"', "secrets") + source;
+        }
+        if (mountFixture(path, match, "providers")) {
+            source = "{\n" + holdVaultWrite("put", 'value.label === "Held metadata"', "accounts") + "\n}\n" + source;
         }
         if (path.startsWith("/accounts-vault-after/") && match[1] === "x-accounts" && match[2] === "services/accounts/vault/storage.js") {
             // Pause only after the Accounts storage promise confirms the native initialization commit.
@@ -1196,6 +1221,7 @@ test("Accounts Providers hide reservations, drain provisioning, and revoke stale
         const port = new WorkerClient({name:database, frameworkUrl:framework, profileId:"default"}, new URL("worker.js", module), () => {}, undefined,
             [{id:"fixture", label:definition.label, description:definition.description, url:providerUrl, options:definition.options}]);
         const channel = new BroadcastChannel("accounts-provider-scenario");
+        const lifecycle = new BroadcastChannel("accounts-vault-test-lifecycle");
         const active = () => new Promise(resolve => { channel.onmessage = ({data}) => resolve(data); });
         const check = (condition, message) => { if (!condition) throw new Error(message); };
         const failed = async work => { try { await work(); } catch (error) { return error; } throw new Error("Expected rejection"); };
@@ -1226,6 +1252,37 @@ test("Accounts Providers hide reservations, drain provisioning, and revoke stale
             check((await failed(() => port.request("update", [account.id, "fixture", {label:"forged"}]))).name === "TypeError", "old metadata command survived");
             await client.manage(account.id, "edit");
             check(await account.secrets.get("managed") === true, "registered management failed");
+
+            // Track all admitted metadata writes and opt out of failure tracking only for the selected write.
+            const update = options => client.manage(account.id, {update:options});
+            const updated = await update({label:"Changed metadata", revision:1});
+            check(updated.label === "Changed metadata" && updated.revision === 2, "required metadata update did not persist");
+            const stale = {label:"Stale metadata", revision:1};
+            check((await failed(() => update(stale))).code === "account-provider-failed", "uncaught required update failure was ignored");
+            check((await failed(() => update({...stale, catchError:true}))).code === "account-conflict", "caught required update failure was ignored");
+            const behavior = {bestEffort:true};
+            check(await update({...stale, behavior, catchError:true}) === "account-conflict", "explicit best-effort failure ended the workflow");
+            for (const invalid of [{bestEffort:"true"}, {...behavior, unknown:true}]) {
+                check((await failed(() => update({label:"Invalid behavior", revision:2, behavior:invalid}))).code === "account-provider-failed",
+                    "invalid metadata update behavior was accepted");
+            }
+            const manual = await client.create({name:"manual-metadata"});
+            check((await failed(() => client.manage(manual.id, {edit:{method:"update", args:[{label:"Manual edit"}, undefined, behavior]}}))).name === "TypeError",
+                "public manual Provider input opted out of required error tracking");
+
+            const held = new Promise(resolve => { lifecycle.onmessage = ({data}) => { if (data === "write-active") resolve(); }; });
+            const optional = update({label:"Held metadata", revision:2, detached:true, behavior});
+            try {
+                await held;
+                const early = await Promise.race([optional.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), 50))]);
+                check(!early, "workflow returned before a best-effort update settled");
+            } finally { lifecycle.postMessage("release"); }
+            check(await optional === "submitted" && (await account.getInfo()).label === "Changed metadata",
+                "the held and rolled-back best-effort update prevented workflow success");
+
+            await client.manage(account.id, "create-connection");
+            check((await failed(() => client.manage(account.id, "catch-connection-conflict"))).code === "vault-resource-conflict",
+                "caught Connection update failure was ignored");
 
             const canceled = new AbortController();
             ready = active();
@@ -1264,7 +1321,7 @@ test("Accounts Providers hide reservations, drain provisioning, and revoke stale
                 const owned = request(lookup.objectStore("secrets").index("accountId").count(abandonedId));
                 check(!await pending && await owned === 0 && await client.create({name:"interrupted"}), "safe recovery did not remove all owned rows");
             } finally { db.close(); }
-        } finally { port.dispose(); client.dispose(); peer.dispose(); channel.close(); }
+        } finally { port.dispose(); client.dispose(); peer.dispose(); channel.close(); lifecycle.close(); }
     }, [""], {realTime:true, handleRequest:serveVaultAssets});
 });
 

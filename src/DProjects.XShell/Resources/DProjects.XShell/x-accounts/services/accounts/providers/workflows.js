@@ -190,9 +190,15 @@ export default class AccountWorkflows {
             finally { if (!handoff) network.finish(); }
         }), {
             management:true, pending:run.pending,
-            // A managing Provider can handle a descriptive update failure after committing a resource.
-            update:(options, preconditions) => run.run(async () =>
-                this.#result(await updateAccount(this.#storage, run.signal, run, options, preconditions)), run.pending)
+            update:(options, preconditions, behavior) => {
+                // Require a Provider opt-in. The manual Provider forwards arguments from the document.
+                const bestEffort = run.provider !== "manual" && hasOnlyAccountFields(behavior, ["bestEffort"]) &&
+                    Object.hasOwn(behavior, "bestEffort") && behavior.bestEffort === true;
+                return run.run(async () => {
+                    if (behavior !== undefined && !bestEffort) throw new TypeError("Invalid Account metadata update behavior.");
+                    return this.#result(await updateAccount(this.#storage, run.signal, run, options, preconditions));
+                }, !bestEffort);
+            }
         });
     }
 

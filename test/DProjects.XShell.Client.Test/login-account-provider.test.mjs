@@ -122,7 +122,7 @@ test("reauthentication completes according to the revision-checked credential wr
         // Require one credential write, followed by at most one metadata write.
         const credentialWrite = ["login-bearer", {authInfo:{token:access.value, expiresAt:access.expiresAt}},
             {expectedId:connection.id, expectedRevision:connection.revision, signal, interactive:false}];
-        const metadataWrite = [{label:"Updated label", claims}, {expectedRevision:info.revision}];
+        const metadataWrite = [{label:"Updated label", claims}, {expectedRevision:info.revision}, {bestEffort:true}];
         assert.deepEqual(writes, credentialFailure || abortAfterCommit ? [credentialWrite] : [credentialWrite, metadataWrite]);
     });
 });

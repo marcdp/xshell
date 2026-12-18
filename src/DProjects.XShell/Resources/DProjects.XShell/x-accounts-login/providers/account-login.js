@@ -77,7 +77,7 @@ export default class LoginAccountProvider {
         // Refresh display metadata when possible. The committed credentials determine success.
         const {label, claims} = metadata;
         if (!signal.aborted && (label !== info.label || JSON.stringify(claims) !== JSON.stringify(info.claims))) {
-            try { await account.update({label, claims}, {expectedRevision:info.revision}); }
+            try { await account.update({label, claims}, {expectedRevision:info.revision}, {bestEffort:true}); }
             catch { /* Display metadata can be refreshed on a later sign-in. */ }
         }
         return true;
