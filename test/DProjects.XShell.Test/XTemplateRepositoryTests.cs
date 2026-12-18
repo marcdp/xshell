@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using DProjects.XShell.Services;
 using DProjects.XShell.Services.Compilation;
 using DProjects.XShell.Services.Modules;
 using DProjects.XShell.Services.XTemplate;
@@ -15,10 +16,12 @@ namespace DProjects.XShell.Test {
         public async Task StaticResourceTemplatesCompile() {
             // Compile authored static resource templates to catch definition or render errors.
             var resourceDirectory = GetResourceDirectory();
+            var bootstrapDocument = Path.Combine(BootstrapFilesBuilder.GetTemplatePath(development: true), "index.html");
             var errors = new List<string>();
 
             foreach (var path in Directory.EnumerateFiles(resourceDirectory, "*.html", SearchOption.AllDirectories)) {
-                // compile authored HTML modules through the same SFC path used by pack and development hosting
+                // The Bootstrap host document is rendered by BootstrapFilesBuilder. Compile authored HTML modules here.
+                if (string.Equals(path, bootstrapDocument, StringComparison.Ordinal)) continue;
                 var moduleDirectory = Path.Combine(resourceDirectory, Path.GetRelativePath(resourceDirectory, path).Split(Path.DirectorySeparatorChar)[0]);
                 var descriptor = File.Exists(Path.Combine(moduleDirectory, "index.json")) ? Path.Combine(moduleDirectory, "index.json") :
                     Path.Combine(moduleDirectory, "index.jsonc");
@@ -73,17 +76,19 @@ namespace DProjects.XShell.Test {
             Assert.Contains("/js/editor-session.js", files);
         }
         [Fact]
-        public async Task VaultPageTemplatesCompile() {
-            // Compile each Preferences Vault Page through the module file pipeline.
-            var directory = Path.Combine(GetResourceDirectory(), "x");
+        public async Task AccountsPreferencesTemplatesCompileAndAppearInModuleInventory() {
+            // Compile Accounts and Accounts Vault Preferences Pages through the module file pipeline.
+            var directory = Path.Combine(GetResourceDirectory(), "x-accounts");
             var compiler = new ModuleFileCompiler();
-            var pages = new[] { "vault.js", "vault-secret.js", "vault-passkey.js", "vault-key.js", "vault-certificate.js", "vault-unlock.js", "vault-connection.js" };
+            string[] pages = ["accounts.js", "accounts-detail.js", "accounts-remove.js", "accounts-vault.js", "accounts-vault-unlock.js",
+                "accounts-vault-secret.js", "accounts-vault-key.js", "accounts-vault-certificate.js", "accounts-vault-connection.js",
+                "accounts-vault-passkey.js", "accounts-vault-password.js"];
             foreach (var file in pages) {
                 var result = await compiler.CompileAsync(Path.Combine(directory, "index.jsonc"),
                     Path.Combine(directory, "pages", "preferences", file), TestContext.Current.CancellationToken);
                 Assert.Contains("templateRenderer:", result.Content, StringComparison.Ordinal);
             }
-            // Confirm every Preferences Vault Page is discoverable in the generated x module inventory.
+            // Confirm every Accounts Preferences Page is discoverable in the generated module inventory.
             var manifest = Path.Combine(directory, "index.jsonc");
             var descriptor = await new DescriptorInventory().CreateJsonAsync(manifest,  TestContext.Current.CancellationToken);
             using var document = JsonDocument.Parse(descriptor);

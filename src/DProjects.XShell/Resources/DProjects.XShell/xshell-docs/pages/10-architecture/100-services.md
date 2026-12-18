@@ -29,8 +29,8 @@ validates configured contract references and loads implementations concurrently.
 constructible, validates the effective configured options against its required static `optionsSchema` object, and then registers it without
 constructing an instance. An invalid configured service fails startup even if no startup code would have resolved it.
 
-After registry initialization, XShell explicitly initializes [Profiles](../30-subsystems/170-profiles.md) to establish storage admission,
-resolves Identities when registered to set up notifications, then initializes [Logger](../30-subsystems/150-logging.md) before module controllers run.
+After registry initialization, XShell initializes [Profiles](../30-subsystems/170-profiles.md) to establish storage admission, then initializes
+[Logger](../30-subsystems/150-logging.md) before module controllers run.
 It resolves Areas and Menus to prepare routing and expose global menus, then initializes Modules and starts their controllers. After Modules,
 Menus contextualizes the registered definitions and `areas.init({ menus })` derives Area homes. XShell registers the XPage element, initializes
 Navigation, then initializes Shortcuts if registered. This sequence is explicit; Services does not initialize every registered service.
@@ -180,41 +180,24 @@ the hook is returned directly. Ordinary `resolve(name)` calls, including explici
 Service. Initialization and inspection use the actual Service. Its existing owner handles caching and disposal. The hook result has no
 container-managed lifecycle and can be created again on each resolution.
 
-#### Identities and Vault
+#### Accounts and Auth Fetch
 
-`identities` and `vault` are peer Services. The public Identity registry works without Vault; protected resource methods on the frozen
-[Identity handle](../30-subsystems/70-identity.md#scoped-vault-resources) lazily resolve the existing Vault singleton, never a parallel store
-or session. Vault owns confidential operations, authentication, and [orphan administration](../30-subsystems/100-vault.md#verified-orphan-administration).
-The worker derives ownership from the admitted Profile and authenticates it before using the resource.
-
-#### Authenticated Fetch
-
-The framework registers `authenticatedFetch` as a lazy singleton. It delegates to [`vault.connections.fetch()`](../30-subsystems/100-vault.md#connections)
-using the existing Vault singleton. Use `{connection:"work"}` to restrict routing to an Identity or `{connection:"work:company-files"}` to
-choose one of its Connections. Consumers can inject the callable capability without depending on Vault.
-The `authenticated-fetch` instance contract declares `fetch(input, init?)`; Service validation checks
-that instance, not the facade.
+Selecting `x-accounts` registers the `accounts` and `authFetch` singletons. Account handles scope protected resources to a single Account
+in the admitted Profile. Consumers can inject `authFetch` through normal Service resolution and call its `fetch(input, init?)` method.
 
 ```js
-controller({state, authenticatedFetch}) {
+controller({state, authFetch}) {
     return {
         async load() {
-            const response = await authenticatedFetch("https://storage.example/items");
-            if (!response.ok) throw new Error(`Request failed: ${response.status}`);
+            const response = await authFetch.fetch("https://storage.example/items", {connection:"work:company-files"});
+            if (!response.ok) throw new Error("Request failed: " + response.status);
             state.items = await response.json();
         }
     };
 }
 ```
 
-Services can likewise use `constructor({authenticatedFetch})`. Module, Command, and Query controllers receive the same stable callable facade.
-Explicit resolution returns the instance: `await services.resolve("authenticatedFetch").fetch(url, init)`.
-The facade passes arguments, results, errors, and cancellation through unchanged. It neither intercepts global Fetch nor falls back to it.
-
-An application can replace the implementation through `xshell.services.authenticatedFetch` at configuration time. A replacement must satisfy
-the instance contract and provide the `serviceForConsumer` hook for clients that inject a callable. Unit tests can supply a function such as
-`async () => Response.json({items: []})` without initializing Vault. The facade exposes no credential-management operations, but does not confer
-a new security boundary: the consumer descriptor is context, not authorization, and same-origin code can still resolve Vault.
+See [Auth Fetch](../30-subsystems/105-accounts.md#auth-fetch-service) for explicit Connection selection and native Fetch behavior.
 
 ### Initialization
 
@@ -265,7 +248,7 @@ Use the declaration or explicit external startup orchestration when one service 
 | Other public methods | Implement the service's business contract. |
 
 Keep construction, initialization, and disposal separate. Parameterized business or setup calls are not the container lifecycle:
-continue calling methods such as `areas.init({ menus })` and Vault initialization directly with their required arguments.
+continue calling methods such as `areas.init({ menus })` and `accounts.vault.initialize({password})` directly with their required arguments.
 
 ## Constructor dependency lifetimes
 
@@ -529,9 +512,9 @@ Duplicate registrations, including collisions with core names, fail.
 Successful singleton construction updates the state reported by `services.registry`. The Services diagnostics Page reads a fresh registry snapshot
 on load, when its filters change, and when the user clicks Refresh.
 
-The directly registered core names are `bus`, `config`, `loader`, `resolver`, `contracts`, and `services`; these preconstructed registrations are
-singletons. `areas`, `commands`, `i18n`, `identities`,
-`jsonValidator`, `modules`, `navigation`, `preferences`, `queries`, `registry`, `runtime`, `vault`, and `tasks` are framework-owned services
+The directly registered core names are `bus`, `config`, `loader`, `resolver`, `contracts`, and `services`. These preconstructed registrations
+are singletons. `areas`, `commands`, `i18n`, `jsonValidator`, `modules`, `navigation`, `preferences`, `queries`, `registry`, `runtime`, and
+`tasks` are framework-owned services
 registered through `xshell.services`. Modules still receives `bus`, `config`, `loader`, `resolver`, and `services` through normal constructor
 injection; each Module controller provider exposes its owner scope as `services`, resolves named services through that scope, and retains the
 module-specific `moduleAssetsPath` and `moduleConfig` values.
@@ -539,9 +522,8 @@ module-specific `moduleAssetsPath` and `moduleConfig` values.
 The `x` UI module registers the optional `dialog` singleton. Applications receive its service and contract when they select `x` directly or
 through a dependency. Core Navigation supports opening Pages in dialog mode independently of this service.
 
-The `identities` singleton binds to the admitted Profile at startup for change notifications and opens its
-[independent metadata registry](../30-subsystems/70-identity.md) on first use. It resolves Vault for restricted deletion across all four owned collections. A Diagnostics getter is not a registered service contract.
+`x-accounts` contributes `accounts` and `authFetch` when selected. The framework supplies the `auth-fetch` contract independently of its registration.
 
 See [Bus](../30-subsystems/20-bus.md), [Dialogs](../30-subsystems/30-dialogs.md), [Temp](../30-subsystems/50-temp.md),
-[Tasks](../30-subsystems/80-tasks.md), [Commands](../30-subsystems/90-commands.md), [Queries](../30-subsystems/95-queries.md), [Vault](../30-subsystems/100-vault.md), and
+[Tasks](../30-subsystems/80-tasks.md), [Commands](../30-subsystems/90-commands.md), [Queries](../30-subsystems/95-queries.md), [Accounts](../30-subsystems/105-accounts.md), and
 [Preferences](../30-subsystems/110-preferences.md).

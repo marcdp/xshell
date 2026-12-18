@@ -1,9 +1,8 @@
 # Profiles
 
-A Profile is a browser-local XShell environment. Tabs using the same profile at the same mount share its persistent settings, OPFS files and Vault worker;
-tabs using different profiles can run at the same time without sharing that state. Profiles are a Core capability, not a module.
-They provide logical isolation, not authorization or a security boundary between same-origin scripts. Vault encryption still protects
-Vault contents. Profiles do not supply user accounts, browser permission boundaries, backup, cloning, or synchronization.
+A Profile is a browser-local XShell environment. Tabs using the same Profile at the same mount share persistent settings, OPFS files, and
+Accounts Vault when selected. Different Profiles isolate those resources. Profiles are provided by Core and operate within the browser's
+same-origin trust boundary. Accounts Vault protects its confidential resources with encryption.
 
 ## Using Profiles
 
@@ -126,10 +125,8 @@ application-wide registry shared by all profiles at the mount.
 | --- | --- | --- | --- | --- |
 | Profiles registry | `xshell-profiles` | Shared | `/admin:xshell-profiles` | Shared |
 | Preferences | `xshell-preferences` | `xshell-preferences@work` | `/admin:xshell-preferences` | `/admin:xshell-preferences@work` |
-| Identities | `xshell-identities` | `xshell-identities@work` | `/admin:xshell-identities` | `/admin:xshell-identities@work` |
-| Vault | `xshell-vault` | `xshell-vault@work` | `/admin:xshell-vault` | `/admin:xshell-vault@work` |
+| Accounts | `xshell-accounts` | `xshell-accounts@work` | `/admin:xshell-accounts` | `/admin:xshell-accounts@work` |
 | Logs | `xshell-logs` | `xshell-logs@work` | `/admin:xshell-logs` | `/admin:xshell-logs@work` |
-| Historical Identity keys | `xshell-x-identity` | `xshell-x-identity@work` | `/admin:xshell-x-identity` | `/admin:xshell-x-identity@work` |
 | OPFS directory | `xshell-opfs` | `xshell-opfs@work` | `%2Fadmin:xshell-opfs` | `%2Fadmin:xshell-opfs@work` |
 
 Only the pathname of a full application URL participates in the name. Origins, query strings, and fragments are ignored.
@@ -151,8 +148,8 @@ The [OPFS provider](130-filesystems.md) still uses `opfs:` and logical root `/`.
 not at bootstrap, profile creation, or listing. Read-only access never creates it. Legacy origin-root files are not moved, copied,
 scanned for migration, or removed, and are no longer visible through the normal provider.
 
-Supported databases remain accessible in place. See [Identity storage](70-identity.md#storage-and-privacy) and
-[Vault storage](100-vault.md#vault-storage) for their independent schema policies.
+Earlier browser authentication generations left databases with service names `identities`, `vault`, and `x-identity`. Discovery recognizes
+exactly owned historical databases for inspection and explicit Profile deletion. Startup leaves those databases in place.
 Historical custom log databases are not renamed, merged, or deleted on update. A canonical name such as `:logs:/admin:xshell-logs:custom@work`
 identifies an owned named-Profile store by the exact historical application namespace, escaped resource name, and Profile suffix.
 Discovery works without historical `logNames` metadata. The registry continues to accept that metadata for compatibility. Raw historical
@@ -165,10 +162,10 @@ See [Persistent logging](150-logging.md) for logging and how to inspect historic
 | Remembered tab profile ID | Browser tab and application mount |
 | User-installed module selection | Application mount, root module ID, and profile ID; Default keeps the old application key |
 | Preferences, appearance, layout state | Active profile |
-| Independent Identity metadata, Vault resource owner UUIDs, and Identity change notifications | Application mount and active profile |
+| Account metadata, protected resource ownership, and Account events | Application mount and active Profile |
 | Language and shortcuts | No existing user persistence to migrate or isolate; configured languages and shortcut declarations remain application configuration |
-| Vault data, authentication, session, worker, and generation lock | Active profile |
-| Retired Identity registrations, credentials, and key databases | Original application and profile; no active authentication runtime |
+| Accounts Vault authentication, session, and worker | Application mount, active Profile and applicable storage generation |
+| Historical browser authentication databases | Original application mount and Profile |
 | User-created Filesystem registrations | Active profile through Preferences |
 | Persistent IndexedDB logs and matching notifications | Application mount and active profile |
 | Files written through the XShell OPFS provider | Application mount and active profile |
@@ -180,12 +177,9 @@ See [Persistent logging](150-logging.md) for logging and how to inspect historic
 Core language switching is still a placeholder, and the Keyboard Shortcuts Page is diagnostic. This feature does not introduce new
 language or shortcut customization. Module-specific settings stored through Preferences are automatically profile-local.
 
-Preferences keeps its existing API, record format, transaction revisions, and local Bus events. Vault uses the same profile-aware
-identity (for example, `/admin:xshell-vault@work`) for its database, SharedWorker name, and generation Web Lock. Its handshake validates the
-mount and ID and rejects incompatible protocol generations. Each worker has its own encryption key, authentication state and expiration
-policy. A reload leaves other tabs and
-any retained previous worker on their original profile. Older workers with the same Default name may have to terminate before
-an upgraded tab can connect; close older tabs and reload if Vault reports an incompatible worker.
+Preferences keeps its API, record format, transaction revisions, and local Bus events. The [Accounts worker](105-accounts.md#trust-boundary)
+uses the Profiles admission and incarnation rules. Its writer lock is scoped to the Accounts database. Worker names also include the physical
+script generation. Each Profile has its own Vault authentication state, key, and expiration.
 
 ## Estimated storage size
 
@@ -195,10 +189,10 @@ Empty or missing owned databases and OPFS directories contribute zero.
 A **partial** result displays the bytes that could be measured. **Unavailable** means the incomplete scan had no measurable bytes, such
 as when the browser could not enumerate databases. Estimates stay on the Page.
 
-The estimate includes all existing Profile-owned databases, including canonical historical Identity and named-Profile custom log databases.
+The estimate includes all existing Profile-owned databases, including historical authentication stores and named-Profile custom log databases.
 Profiles applies the same ownership rule during removal. The estimate excludes shared databases, raw historical Default custom logs, Web Storage including
 module selections, other apps and profiles, packages, Service Worker and Cache Storage data, unrelated and external files, and browser-managed
-credentials. Vault is measured from its stored encrypted records and can remain locked.
+credentials. Accounts Vault storage is measured from its stored encrypted records and can remain locked.
 
 The scan sums logical primary-key and value bytes from readonly IndexedDB cursors. It counts UTF-8 bytes for strings and property names,
 8 bytes for numbers and Dates, 1 for booleans, and 4 for null or undefined. BigInts use their decimal text size and regular expressions
@@ -234,20 +228,15 @@ and resources from other mounts or retired profiles remain visible under **Other
 
 Browser-reported usage, quota, and persistence describe the entire origin. Logical subtotals measure approximate IndexedDB payloads,
 OPFS file sizes, and UTF-16 Web Storage payloads. Browser overhead and different storage representations account for differences from
-the browser's usage figure. The Page uses read-only scans and does not create missing stores. Known Identity databases use a non-queueing
-shared database lock; inspection yields to verified maintenance and reports unavailable or partial data if it cannot complete. The Page
-leaves Vault locked and does not display record contents, names of confidential resources, claims, or owner associations. Counts are
-technical storage measurements, not authenticated ownership inventories. Refreshing or leaving the Page cancels the previous scan.
+the browser's usage figure. The Page uses read-only scans and creates no stores. For historical authentication stores it uses non-queueing
+reads and reports unavailable or partial data if maintenance intervenes. Accounts Vault can stay locked. The Page shows counts and storage
+sizes while keeping record contents and resource ownership private. Refreshing or leaving the Page cancels the previous scan.
 
 ## Resetting Vault within a profile
 
-**Reset vault** is available in [Vault reset](100-vault.md#resetting-the-vault) for the active Profile, including Default. It deletes
-only the Vault database at the admitted application mount and Profile. Identities and claims, Preferences, logs, optional module
-selections, Filesystem definitions, OPFS, and the Profile itself stay available. Reset acquires shared Profile admission where applicable,
-then exclusive Vault reset intent and the Vault generation barrier. It rechecks that a non-default Profile is still usable.
-Internal [Identity-only replacement](70-identity.md#identity-storage-generations) shares that intent to exclude concurrent reset.
-It preserves encrypted Vault storage but stops its worker, and also invalidates the independent Identity generation. Neither operation
-retargets another mount or Profile. Creating a Profile does not open its Identity or Vault database.
+In [Accounts Vault](105-accounts.md#vault-and-events), **Reset vault** clears confidential resources and authentication registrations for the
+active Profile. Published Account metadata, Preferences, logs, module choices, Filesystems, and OPFS stay available. Reset uses shared
+Profile admission where applicable and acquires the Accounts writer lock before clearing records. Profile creation leaves Accounts stores untouched.
 
 **Remove Profile** retires a selected non-default Profile and cleans up all its explicitly owned storage using the procedure below.
 
@@ -259,27 +248,19 @@ fails if any such document still holds admission. Close the other tabs using the
 a history entry that still holds a lock. Removal also requires the capabilities used by
 [cooperative IndexedDB maintenance](../60-adr/0009-cooperative-indexeddb-maintenance.md).
 
-After explicit confirmation, removal takes exclusive Profile admission, marks the record as deleting, and enumerates its databases before requesting
-storage maintenance. The shared storage coordinator still derives the Vault and Identity barriers from the application mount and Profile ID,
-including when their databases are absent. It queues the exclusive Vault database lock first. The current Vault worker closes request admission, cancels and drains its
-work, and releases its generation lock. Maintenance then holds the Vault restart barrier, takes exclusive Identity generation admission
-(`xshell:identity-generation:<identity database name>`), exclusive Identity lifecycle admission
-(`xshell:identity-lifecycle:<identity database name>`), the exclusive Identity database lock, and finally the remaining
-database locks in stable name order. Pending Connection work is cancelled, including upload handoffs, remote requests, and response streams.
-The worker can hold Identity database admission until a usage write commits or aborts. Maintenance drains the worker before taking any
-Identity lock. Preparation failure preserves the Profile's stores for retry. See
-[Cooperative IndexedDB Maintenance](../60-adr/0009-cooperative-indexeddb-maintenance.md#identity-generation-and-maintenance-order).
-Removal deletes the discovered databases at their exact names, including matching historical stores. Startup, Profile creation, and switching do
-not inspect or create these historical databases. Core also recursively removes the exact owned OPFS directory, even without the optional Filesystems module.
+After confirmation, removal takes exclusive Profile admission, marks the Profile deleting, and enumerates its databases. The Accounts worker
+uses Profile admission and the deleting record to cancel and settle work. Storage maintenance drains native users before deleting owned databases.
+It retains the older Vault generation and Identity admission locks solely so older tabs and workers can release native resources during cleanup.
+Preparation failure leaves the stores pending for another attempt. Removal can delete historical databases only when their exact names are owned
+by the Profile. Core also removes the owned OPFS directory, including when the Filesystems module is absent.
 A missing directory is a successful no-op. Unavailable or inaccessible OPFS keeps removal incomplete. Shared data, other profiles'
 storage, unrelated origin files, browser credentials, and the registry itself are not deleted.
 Cleanup also removes all committed and pending module selections owned by the profile at this mount, across all root module IDs.
 It does not evict shared ZIPs or mappings. A saved selection or an operation that still uses the ID may target a recreated profile.
 
-A blocked IndexedDB deletion cannot be canceled. XShell reports that it is pending and retains both admission barriers while
-the native requests are unresolved and the removing document remains alive. New Vault generations cannot reopen the stores during maintenance.
-Startup checks the durable Profile record under its generation lock before opening the Vault database. Close DevTools or tabs that hold the affected
-databases open. If cleanup is interrupted or partially fails, **Incomplete removals** offers a retry and the Profile stays unavailable.
+A blocked IndexedDB deletion cannot be canceled. XShell reports pending removal and keeps the admission and cleanup locks while the native
+requests remain unresolved and the removing document stays alive. The deleting record denies new admission. Close DevTools or tabs that hold
+the affected connections open. **Incomplete removals** offers a retry if cleanup was interrupted or partially failed.
 Closing the removing tab releases its locks. The committed deleting record still blocks admission and ID reuse until another tab finishes cleanup.
 Removal re-enumerates databases under the same locks and retires the Profile only after a successful catalog read confirms that no owned databases
 remain. Completed removals retain only a private retirement marker. Creation can replace that marker and reuse the ID once cleanup has finished.

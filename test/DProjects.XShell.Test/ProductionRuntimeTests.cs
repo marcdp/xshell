@@ -77,18 +77,13 @@ namespace DProjects.XShell.Test {
             return RunProductionRuntimeAsync("profiles");
         }
         [Fact]
-        public Task PackedIdentityAndVaultPreferencesUseTheRealRuntime() {
-            // Exercise identity and vault preferences through the production browser runtime.
-            return RunProductionRuntimeAsync("identity-preferences");
+        public Task PackedAccountsPreferencesAndProtectedRequestsWorkInFirefox() {
+            // Exercise packed Accounts Preferences and worker-owned Connections in Firefox.
+            return RunProductionRuntimeAsync("accounts-firefox");
         }
         [Fact]
-        public Task PackedIdentityAndVaultPreferencesRenderInFirefox() {
-            // Exercise the packaged identity and vault preference pages in Firefox.
-            return RunProductionRuntimeAsync("identity-preferences-firefox");
-        }
-        [Fact]
-        public Task PackedFilesystemsUseVaultConnectionReferences() {
-            // Verify that packed filesystem configuration resolves credentials through vault references.
+        public Task PackedFilesystemsUseAccountConnectionReferences() {
+            // Verify that packed filesystem configuration resolves credentials through Account Connection references.
             return RunProductionRuntimeAsync("filesystem-authentication");
         }
 
@@ -183,8 +178,7 @@ namespace DProjects.XShell.Test {
                         "zip-integrity" => "Verified ZIP integrity in Chromium",
                         "module-index-integrity" => "Verified module index integrity with mixed Production and Development repositories",
                         "charts" => "Verified packed Cookbook charts",
-                        "identity-preferences" => "Verified packed Identity and Vault Preferences",
-                        "identity-preferences-firefox" => "Verified packed Firefox Identity and Vault Preferences",
+                        "accounts-firefox" => "Verified packed Firefox Accounts Preferences and scoped authentication",
                         "filesystem-authentication" => "Verified packed authenticated Filesystems",
                         "development-filesystem" => "Verified the development Cookbook against the filesystem endpoint",
                         "development-temp" => "Verified named Temp providers in the development Cookbook",

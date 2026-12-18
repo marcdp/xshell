@@ -42,8 +42,7 @@ A missing Account rejects with `account-not-found`. An equally specific match re
 
 ## Accounts Preferences
 
-Selecting `x-accounts` adds one **Accounts** entry to Preferences, with Account management at the top and Accounts Vault management below.
-The legacy **Identities** and **Vault** entries continue to use their own services and storage.
+Selecting `x-accounts` adds an **Accounts** entry to Preferences, with **Accounts** and **Vault** tabs.
 
 **Accounts** lists published metadata even while Accounts Vault is locked. Use **Add Account** to select a manual or configured Provider. The name and UUID
 are fixed at creation. Labels can be edited and shared by multiple Accounts. The detail page shows the Provider, dates, description, issuer,
@@ -172,7 +171,7 @@ admission and active native transactions remain subject to the existing Profile 
 When a submitted Connection Fetch loses its reply, the caller receives `connection-outcome-indeterminate`. The server may already have processed
 the request. Each request is submitted once. Worker-reported errors and errors on a delivered response body retain their original semantics.
 
-## Legacy coexistence
+## Upgrading from the retired browser services
 
-Legacy `identities`, `vault`, and `authenticatedFetch` continue to resolve independently and use their existing storage. Selecting
-`x-accounts` creates a separate store when the first Accounts write needs it. Existing data remains in its original subsystem.
+Use [Accounts Preferences](#accounts-preferences) to create or enroll Accounts. Upgrade request code to [Auth Fetch](#auth-fetch-service).
+XShell leaves retired browser data in its original stores. Explicit Profile deletion still handles databases owned by that Profile.

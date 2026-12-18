@@ -950,18 +950,18 @@ test("Filesystems requires valid provider options definitions and resolves depen
             parseUrl(url) { const separator = url.indexOf(":"); return {scheme: url.slice(0, separator), resource: url.slice(separator + 1)}; },
             getUrl(options) { return options.scheme + ":" + options.resource; }
         };
-        constructor({vault, services}, options, transport) { this.vault = vault; this.services = services; this.options = options; this.authenticated = transport.authenticated; }
+        constructor({accounts, services}, options, transport) { this.accounts = accounts; this.services = services; this.options = options; this.authenticated = transport.authenticated; }
     }`);
     const jsonValidator = new JsonValidator();
-    const serviceScope = createServices({jsonValidator, vault: {credential: "work"}, unused: {}});
+    const serviceScope = createServices({jsonValidator, accounts: {profile: "work"}, unused: {}});
     const filesystems = new Filesystems({logger, config: testConfig, jsonValidator, services: serviceScope}, {
         providers: {test: {implementation, options: {timeout: 30}}}
     });
     const instance = await filesystems.open("test:demo");
-    assert.deepEqual(instance.vault, {credential: "work"});
+    assert.deepEqual(instance.accounts, {profile: "work"});
     assert.strictEqual(instance.services, serviceScope);
     assert.equal(instance.authenticated, false);
-    assert.deepEqual(serviceScope.resolved, ["vault"]);
+    assert.deepEqual(serviceScope.resolved, ["accounts"]);
     delete globalThis.__filesystemConstructions;
 });
 

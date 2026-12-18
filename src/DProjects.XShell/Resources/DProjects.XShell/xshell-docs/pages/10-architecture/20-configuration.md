@@ -212,8 +212,8 @@ Use effective resource addresses in application settings. Module-relative URL no
 are preserved as supplied. Native JSON values retain their types throughout composition, including strings such as `"true"` and explicit nulls.
 
 Application settings reserve the selected framework's identity, version, inventory, generation and repository metadata, asset addressing,
-`resolver.esm.xshell`, and Service Worker mappings. Existing Identity Provider registrations can receive options while their owners retain the
-registration. Keys are literal and case-sensitive. Prototype-sensitive keys are rejected at every depth. `XShell.init()` validates the effective configuration.
+`resolver.esm.xshell`, and Service Worker mappings. Keys are literal and case-sensitive. Prototype-sensitive keys are rejected at every depth.
+`XShell.init()` validates the effective configuration.
 
 [Handler configuration contributions](40-hosting.md#handler-configuration-contributions) are combined by the server before it applies authored
 application settings. Independent handlers can add compatible members to the same object and share equal values, including arrays. Different

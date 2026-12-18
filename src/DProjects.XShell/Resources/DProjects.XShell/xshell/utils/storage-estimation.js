@@ -148,12 +148,12 @@ export async function inspectIndexedDB(name, {signal, onRecord, coordinated = fa
 }
 
 export function inspectProfileIndexedDB(name, basePath, profileId, {signal} = {}) {
-    // Profile readers share the existing Identity transaction barrier when inspecting its database.
+    // Bound a readonly scan while an older tab may still hold the retired database's transaction barrier.
     return inspectIndexedDB(name, {signal, coordinated:name === indexedDBName("identities", basePath, profileId)});
 }
 
 async function scanIndexedDB(name, signal, onRecord, boundedOpen = false) {
-    // Vault holds its database lock for the worker generation. Readers yield through maintenance hints and native version changes.
+    // An older Vault worker may hold this historical database lock. Yield to maintenance and native version changes.
     const stop = new AbortController();
     const scanSignal = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
     let bytes = 0, records = 0, stores = 0, complete = true;
@@ -195,12 +195,12 @@ async function scanIndexedDB(name, signal, onRecord, boundedOpen = false) {
     return {bytes:complete || bytes > 0 ? bytes : null, complete, records, stores};
 }
 
-export function estimateIndexedDBSize(databaseNames, {signal, identityDatabase} = {}) {
+export function estimateIndexedDBSize(databaseNames, {signal} = {}) {
     // Intersect the requested names with the catalog before inspecting any database.
     return estimateDatabases(async () => {
         const existing = new Set((await listIndexedDBDatabases({signal})).map(database => database.name));
         return [...new Set(databaseNames)].filter(name => existing.has(name));
-    }, name => inspectIndexedDB(name, {signal, coordinated:name === identityDatabase}), signal);
+    }, name => inspectIndexedDB(name, {signal}), signal);
 }
 
 export function estimateProfileIndexedDBSize(basePath, profileId, {signal} = {}) {

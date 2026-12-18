@@ -101,11 +101,6 @@
             },
             "lifetime": "singleton"
         },
-        "identities": {
-            "contract": "identities",
-            "implementation": "/services/identities/identities.js",
-            "lifetime": "singleton"
-        },
         "jsonValidator": {
             "contract": "json-validator",
             "implementation": "/services/json-validator.js",
@@ -154,20 +149,6 @@
             "options": {
                 "page": null
             }
-        },
-        "vault": {
-            "contract": "vault",
-            "implementation": "/services/vault/vault.js",
-            "lifetime": "singleton",
-            "options": {
-                "pageUnlock": null,
-                "pageManager": null
-            }
-        },
-        "authenticatedFetch": {
-            "contract": "authenticated-fetch",
-            "implementation": "/services/authenticated-fetch.js",
-            "lifetime": "singleton"
         },
         "tasks":{
             "contract": "tasks",

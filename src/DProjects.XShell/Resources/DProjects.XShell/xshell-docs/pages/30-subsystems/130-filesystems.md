@@ -48,7 +48,7 @@ in-flight promise sharing, and failed-creation eviction. Provider construction d
 
 Use `getUrl(provider, options)` to compute a canonical URL from non-secret options. The method overlays the supplied options on configured defaults,
 validates them, and requires the resulting scheme to match the provider ID. It leaves the supplied options untouched and runs without opening a
-Filesystem, accessing Vault, or writing to storage.
+Filesystem, opening Accounts Vault, or writing to storage.
 
 ~~~js
 const url = await filesystems.getUrl("https", {
@@ -171,7 +171,7 @@ The read-only **URL** and **Reference** fields show the canonical URL and the na
 
 ### Authenticated read URLs
 
-Authenticated HTTP Filesystems reject `getReadUrl()` because a direct URL cannot carry Vault authentication. Normal reads such as
+Authenticated HTTP Filesystems reject `getReadUrl()` because a direct URL cannot use the Account Connection. Normal reads such as
 `loadReadStream()` work. Direct image preview and printing, PDF iframe preview, and the Explorer's direct single-file download are
 unavailable when they require `getReadUrl()`. Image filters that read bytes through the Filesystem API can still produce their own preview.
 Ordinary HTTP Filesystems continue to provide direct URLs.
@@ -196,7 +196,7 @@ page:x-filesystem:/pages/explorer.js?src=named%3Adocuments&path=%2F
 
 Open the public URL of a [hosted `FilesystemEndpoint`](../10-architecture/40-hosting.md#hosted-filesystems) with the existing HTTP or HTTPS provider.
 For example, `filesystems.open("http://localhost:5000/api/filesystems/documents")` connects to that mount on a local server listening on port 5000.
-For an authenticated service, use a named definition with a compatible Vault Connection.
+For an authenticated service, use a named definition with a compatible Account Connection.
 
 The provider uses the filesystem vendor media types for entry and directory data, metadata, copy, move, and synchronization. It uses the
 public mount in `X-DPROJECTS-FS-PATH-PREFIX` for server-side transfers, including when a proxy or embedding host supplies a path base.
@@ -312,7 +312,7 @@ Legacy root files and directories without established ownership appear under **O
 directly supplied `FileSystemDirectoryHandle` also remain outside declarative JSON configuration. Configuration UIs can therefore consume
 `Implementation.optionsDefinition.schema` directly; there is no parallel `configurationSchema`.
 
-A provider declares its Vault authentication capability with the optional static `authentication` property. The Service exposes
+A provider declares its Account Connection capability with the optional static `authentication` property. The Service exposes
 the capability in `listProviders()`.
 
 | Capability | Connection reference |
@@ -324,7 +324,7 @@ the capability in `listProviders()`.
 The provider constructor receives `(services, options, transport)`. The HTTP provider sends all operations through
 `transport.request(url, init)`. Filesystems passes the definition's reference as `init.connection` to `authFetch.fetch(url, init)`.
 The `authenticated` flag allows the HTTP provider to disallow direct read URLs. The provider options schema and URL projection do not
-receive the Connection reference. Memory, OPFS, and local-file providers use no Vault authentication.
+receive the Connection reference. Memory, OPFS, and local-file providers use no Account Connection.
 For raw URL opening, the round trip prevents the URL from becoming an independent configuration source:
 
 ~~~text

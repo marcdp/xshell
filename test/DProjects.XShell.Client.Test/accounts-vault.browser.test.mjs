@@ -1126,6 +1126,11 @@ test("Accounts isolate encrypted Secrets, Keys and Certificates by Account", {..
 
 
 test("Accounts Connections route, test, and stream within the bound Account", {...chromiumOnly, timeout:35000}, async () => {
+    const redirects = [];
+    const serve = (request, response) => {
+        if (request.url === "/accounts-connection-target/unexpected") redirects.push(request.headers.authorization ?? null);
+        return serveVaultAssets(request, response);
+    };
     await runInChromium(async () => {
         const mount = "/accounts-vault-connections";
         const framework = location.origin + mount + "/_assets/xshell/0.9.0.dev/";
@@ -1169,6 +1174,7 @@ test("Accounts Connections route, test, and stream within the bound Account", {.
             await failed(() => work.connections.fetch(realm + "/echo", {connection:"work:api"}));
             await failed(() => work.connections.fetch(realm + "/echo", {headers:{Authorization:"custom"}}));
             await failed(() => work.connections.fetch(realm + "/redirect", {redirect:"follow"}));
+            await failed(() => authFetch.fetch(realm + "/redirect", {connection:"work:api"}));
             document.cookie = "isolation=expected; Path=/";
             const native = new Request(realm + "/echo", {method:"POST", credentials:"include", referrer:location.href});
             const response = await authFetch.fetch(native, {connection:"work:api", body:new Uint8Array([0, 5, 255])});
@@ -1178,10 +1184,21 @@ test("Accounts Connections route, test, and stream within the bound Account", {.
 
             const tested = await work.connections.test({name:"api", url:realm + "/echo", expectedId:base.id, expectedRevision:base.revision});
             const info = await work.connections.getInfo("api");
-            check(tested.status === 200 && tested.statusText === "" && info.lastTestSucceeded && info.lastTestedAt &&
+            check(tested.status === 200 && tested.statusText === "" && info.lastTestSucceeded && info.lastTestedAt && info.lastUsedAt &&
                 info.revision === base.revision, "saved diagnostic metadata");
             const draft = await empty.connections.test({authType:"httpBearer", realm, authInfo:{token:"draft"}});
             check(draft.status === 200 && (await empty.connections.list()).length === 0, "draft became persistent");
+
+            // Replacing credentials invalidates old test preconditions and clears the saved diagnostic.
+            await client.manage(work.id, {edit:{collection:"connections", method:"update",
+                args:["api", {authInfo:{token:"work-replaced"}}, {expectedId:base.id, expectedRevision:base.revision}]}});
+            const stale = await failed(() => work.connections.test({name:"api", url:realm + "/echo",
+                expectedId:base.id, expectedRevision:base.revision}));
+            const replaced = await work.connections.getInfo("api");
+            check(stale.code === "vault-resource-conflict" && replaced.revision === base.revision + 1 &&
+                replaced.lastTestedAt === null && replaced.lastTestSucceeded === null, "stale diagnostic survived credential replacement");
+            check((await (await authFetch.fetch(realm + "/echo", {connection:"work:api"})).json()).authorization === "Bearer work-replaced",
+                "authenticated request used superseded credentials");
             const stop = new AbortController();
             const streamed = await authFetch.fetch(realm + "/stream", {connection:"work", signal:stop.signal});
             const reader = streamed.body.getReader();
@@ -1190,7 +1207,8 @@ test("Accounts Connections route, test, and stream within the bound Account", {.
             await failed(async () => { while (!(await reader.read()).done) {} });
             check((await work.connections.list()).length === 2, "canceled stream retired peer");
         } finally { client.dispose(); }
-    }, [""], {realTime:true, handleRequest:serveVaultAssets});
+    }, [""], {realTime:true, handleRequest:serve});
+    assert.deepEqual(redirects, []);
 });
 
 test("Accounts Providers hide reservations, drain provisioning, and revoke stale management authority", {...chromiumOnly, timeout:35000}, async () => {

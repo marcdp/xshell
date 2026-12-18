@@ -968,8 +968,10 @@ test("the browser runtime initializes without optional services and diagnoses a 
         const shell = new XShell();
         await shell.init(config);
         if (shell._services.has("dialog") || shell._contracts.getContractById("dialog")) throw new Error("Dialog is available without x");
-        const vault = shell._services.resolve("vault");
-        if (await vault.ready() !== "uninitialized") throw new Error("Vault did not start without Dialog");
+        for (const id of ["identities", "vault", "authenticatedFetch", "accounts", "authFetch"]) {
+            if (shell._services.has(id)) throw new Error("Unexpected Service without x-accounts: " + id);
+        }
+        if (!shell._contracts.getContractById("auth-fetch")) throw new Error("The Core Auth Fetch contract is missing");
         if (shell._services.has("search") || shell._contracts.getContractById("search")) throw new Error("Search is available without x");
         if (shell._services.has("shortcuts") || shell._contracts.getContractById("shortcuts")) throw new Error("Shortcuts is available without x");
         if (shell._services.has("temp") || shell._contracts.getContractById("temp")) throw new Error("Temp is available without x-temp");
@@ -1172,7 +1174,7 @@ test("bootstrap resolves Timer from the selected x inventory in Development and 
 
 test("bootstrap composes the x Search registration and discovers its contract and providers", async () => {
     // Select the real UI and provider module indexes and inventory the relocated Search resources.
-    const modules = Object.fromEntries(["x", "x-filesystem", "x-store"].map(id => {
+    const modules = Object.fromEntries(["x", "x-accounts", "x-filesystem", "x-store"].map(id => {
         const moduleIndex = readModuleIndex(id);
         const hash = generationHash(id, moduleIndex.version);
         return [id, { [moduleIndex.version]: { moduleIndex, hash, dependencies: moduleIndex.dependencies } }];
@@ -1196,6 +1198,7 @@ test("bootstrap composes the x Search registration and discovers its contract an
     assert.deepEqual(Object.keys(searchDefinition.options.providers), providers);
     for (const [moduleId, module] of Object.entries(modules)) {
         const contributed = Object.values(module)[0].moduleIndex.xshell.services.search;
+        if (!contributed) continue;
         if (moduleId !== "x") assert.deepEqual(Object.keys(contributed), ["options"]);
         for (const [id, provider] of Object.entries(contributed.options.providers)) {
             assert.deepEqual(plain(searchDefinition.options.providers[id]), {

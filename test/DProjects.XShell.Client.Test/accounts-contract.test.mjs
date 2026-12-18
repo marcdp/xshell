@@ -71,7 +71,7 @@ test("the Accounts implementation and frozen handles expose the contracted opera
     assert.ok(!pending.update && !pending.connections.fetch && !pending.connections.test);
 });
 
-test("selecting x-accounts registers the Accounts singleton and preserves legacy Service registrations", async () => {
+test("selecting x-accounts registers the optional Accounts services and adds one Preferences entry", async () => {
     const index = readIndex("x-accounts");
     assert.equal(index.type, "module");
     assert.equal(index.id, "x-accounts");
@@ -84,7 +84,7 @@ test("selecting x-accounts registers the Accounts singleton and preserves legacy
     assert.deepEqual(authoredAuthFetch, {contract:"auth-fetch", implementation:"/services/auth-fetch.js", lifetime:"singleton"});
 
     // Check the effective module against the resolved Module schema and compare both service configurations.
-    const framework = selectModule("xshell", ["identities", "vault", "authenticated-fetch", "auth-fetch"]);
+    const framework = selectModule("xshell", ["auth-fetch"]);
     const core = selectModule("x");
     const selected = selectModule("x-accounts", ["accounts"]);
     const baseline = fillModuleDefaults(composeModuleIndexes([framework, core, selected], core));
@@ -92,14 +92,14 @@ test("selecting x-accounts registers the Accounts singleton and preserves legacy
     assert.equal(baseline.modules["x-accounts"], undefined);
     assert.equal(baseline.xshell.services.accounts, undefined);
     assert.equal(baseline.xshell.services.authFetch, undefined);
-    const {accounts:registration, authFetch:authFetchRegistration, menus, ...legacy} = config.xshell.services;
-    const {menus:legacyMenus, ...baselineServices} = baseline.xshell.services;
-    assert.deepEqual(legacy, baselineServices);
+    const {accounts:registration, authFetch:authFetchRegistration, menus, ...selectedServices} = config.xshell.services;
+    const {menus:baselineMenus, ...baselineServices} = baseline.xshell.services;
+    assert.deepEqual(selectedServices, baselineServices);
     const menuItems = menus.options.definitions.preferences.items;
-    const legacyItems = legacyMenus.options.definitions.preferences.items;
-    assert.deepEqual(menuItems.slice(0, legacyItems.length), legacyItems);
-    assert.ok(legacyItems.some(item => item.id === "identities") && legacyItems.some(item => item.id === "vault"));
-    assert.deepEqual(menuItems.slice(legacyItems.length), [{id:"accounts", label:"Accounts", href:vault.pageManager}]);
+    const baselineItems = baselineMenus.options.definitions.preferences.items;
+    assert.deepEqual(menuItems.slice(0, baselineItems.length), baselineItems);
+    assert.ok(baselineItems.every(item => !["identities", "vault", "accounts"].includes(item.id)));
+    assert.deepEqual(menuItems.slice(baselineItems.length), [{id:"accounts", label:"Accounts", href:vault.pageManager}]);
     const ids = menuItems.flatMap(item => item.id ? [item.id] : []);
     assert.equal(new Set(ids).size, ids.length);
     const override = {services:{accounts:{options:{vault:{pageUnlock:null}}}}};
@@ -130,7 +130,9 @@ test("selecting x-accounts registers the Accounts singleton and preserves legacy
     await registry.init();
     assert.deepEqual(registry.getContractById("accounts"), accounts);
     assert.equal(registry.getContractItemById("accounts").moduleId, "x-accounts");
-    for (const id of ["identities", "vault", "authenticated-fetch", "auth-fetch"]) assert.equal(registry.getContractItemById(id).moduleId, "xshell");
+    assert.equal(registry.getContractItemById("auth-fetch").moduleId, "xshell");
+    for (const id of ["identities", "vault", "authenticated-fetch"]) assert.equal(registry.getContractById(id), undefined);
+    for (const id of ["identities", "vault", "authenticatedFetch"]) assert.ok(!Object.hasOwn(config.xshell.services, id));
     const {parameters} = registry.getContractById("auth-fetch").methods.fetch;
     assert.deepEqual(parameters.map(({name, required}) => [name, required]), [["input", true], ["init", undefined]]);
     const requestOptions = parameters[1].schema;

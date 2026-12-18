@@ -70,7 +70,6 @@ namespace DProjects.XShell.Services {
             ValidateFragment(authored, field);
             var baseline = new JsonObject(published.Select(property => KeyValuePair.Create(property.Key, JsonNode.Parse(property.Value.GetRawText()))));
             var settings = new JsonObject(authored.Select(property => KeyValuePair.Create(property.Key, JsonNode.Parse(property.Value.GetRawText()))));
-            ProtectIdentityProviders(baseline, settings, field);
             return (JsonObject)MergeValue(baseline, settings)!;
         }
 
@@ -158,23 +157,6 @@ namespace DProjects.XShell.Services {
             if (value.ValueKind != JsonValueKind.Object) throw new ServerConfigurationException($"{field}: '{path}' must be an object.");
             foreach (var key in owned) {
                 if (value.TryGetProperty(key, out _)) throw new ServerConfigurationException($"{field}: '{path}.{key}' is framework-owned configuration.");
-            }
-        }
-        private static void ProtectIdentityProviders(JsonObject baseline, JsonObject settings, string field) {
-            // Allow deployment options on registrations published by handlers while retaining their owners.
-            string[] path = ["services", "identities", "options", "providers"];
-            JsonNode? existing = baseline;
-            foreach (var key in path) existing = (existing as JsonObject)?[key];
-            if (existing is not JsonObject providers || providers.Count == 0) return;
-            var current = settings;
-            foreach (var key in path) {
-                if (!current.TryGetPropertyValue(key, out var member)) return;
-                current = member as JsonObject ?? throw new ServerConfigurationException($"{field}: Cannot replace objects that contain owned Identity Provider registrations.");
-            }
-            foreach (var (id, value) in current) {
-                if (providers.ContainsKey(id) && (value is not JsonObject provider || provider.Any(property => property.Key != "options"))) {
-                    throw new ServerConfigurationException($"{field}: Cannot replace owned Identity Provider registration '{id}'.");
-                }
             }
         }
         private static bool IsUnsafeKey(string key) {

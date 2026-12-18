@@ -181,9 +181,11 @@ function assertPackage(path, id, version = "1.0.0") {
     const canonical = JSON.parse(archive.get("index.json").toString());
     const publishedOwner = published;
     const canonicalOwner = canonical;
-    assertPackageLayout(directory, publishedOwner.package?.publish);
+    const files = [...(publishedOwner.package?.publish ?? []),
+        ...Object.keys(publishedOwner.package?.bootstraps ?? {}).map(name => "/bootstrap." + name + ".zip")];
+    assertPackageLayout(directory, files);
     assert.deepEqual(canonicalOwner.package, publishedOwner.package);
-    for (const file of publishedOwner.package?.publish ?? []) {
+    for (const file of files) {
         assert.deepEqual(readFileSync(join(directory, file.slice(1))), archive.get(file.slice(1)), file);
     }
     const hash = contentHash(archive);
@@ -334,6 +336,29 @@ test("immutable generations reject missing, changed, and unexpected files before
     assert.deepEqual(successfulPack(source, output), [manifest]);
     successfulPack(other, output);
     assertCatalog(output, ["demo", "other"]);
+});
+
+test("framework and Cookbook inventories omit retired browser authentication and retain selected resources", t => {
+    const root = fixture(t), output = join(root, "repository");
+    const resources = new URL("../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
+    const cases = [
+        ["xshell", ["contracts/auth-fetch.json", "services/profiles/profiles.js"],
+            /^(?:services\/(?:identities\/|vault\/|authenticated-fetch\.js$)|contracts\/(?:identities|vault|authenticated-fetch)\.json$|utils\/identity\.js$)/u],
+        ["x", ["pages/preferences/profiles.js"], /^(?:pages\/preferences\/(?:identities|vault)[.-]|(?:utils\/(?:identity|vault)|providers\/identity-manual)\.js$)/u],
+        ["x-demo", ["pages/90-advanced/11-accounts.js"], /^pages\/90-advanced\/10-vault\.js$/u],
+        ["x-accounts", ["contracts/accounts.json", "services/accounts/worker.js", "services/auth-fetch.js", "pages/preferences/accounts-vault.js"]],
+        ["x-vault", ["services/xvault.js", "providers/filter-filesystem-xvault.js"]]
+    ];
+    for (const [id, retained, retired] of cases) {
+        const [path] = successfulPack(fileURLToPath(new URL(id + "/", resources)), output);
+        const {published, archive} = assertPackage(path, id, "0.9.0");
+        const inventory = published.files.map(file => file.path.slice(1));
+        for (const file of retained) assert.ok(inventory.includes(file) && archive.has(file), id + "/" + file);
+        if (retired) {
+            assert.ok(inventory.every(file => !retired.test(file)), id);
+            assert.ok([...archive.keys()].every(file => !retired.test(file)), id);
+        }
+    }
 });
 
 test("the optional OIDC package preserves its native callback and pinned local browser modules", t => {

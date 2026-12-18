@@ -1,30 +1,10 @@
 // Cooperative IndexedDB admission within a browser storage partition.
-// Keep physical database lock names unchanged so earlier Vault workers also block replacement.
+// Preserve the historical lock names used when draining older browser generations for Profile cleanup.
 
-import {identityGenerationName, identityLifecycleName} from "./identity.js";
 import {indexedDBName} from "./storage-names.js";
 
 const channelName = name => "xshell:storage-maintenance:" + name;
 const preparationTimeout = 5000;
-const identityMaintenance = new WeakMap();
-
-export function requireIdentityMaintenance(admission, database) {
-    // The opaque admission only covers the exact Identity database while its maintenance callback is active.
-    const admitted = identityMaintenance.get(admission);
-    if (!admitted || admitted !== database) throw new Error("Exclusive Identity database maintenance is required.");
-}
-
-export function maintainIdentityStorage(basePath, profileId, signal, operation, prepareFailed) {
-    // Derive both barriers from one admitted scope before issuing a permit for the registry write.
-    const barriers = profileStorageBarriers(basePath, profileId);
-    return maintainStorage([], signal, async () => {
-        const admission = {};
-        identityMaintenance.set(admission, barriers.identities);
-        try { return await operation(admission); }
-        finally { identityMaintenance.delete(admission); }
-    }, prepareFailed, barriers);
-}
-
 export function maintainProfileStorage(basePath, profileId, names, operation, prepareFailed) {
     // Keep generation barriers even when the catalog does not yet contain their databases.
     const accounts = indexedDBName("accounts", basePath, profileId);
@@ -32,7 +12,7 @@ export function maintainProfileStorage(basePath, profileId, names, operation, pr
 }
 
 function profileStorageBarriers(basePath, profileId) {
-    // Preserve the established Vault worker and Identity lifecycle protocols during Profile maintenance.
+    // Drain older tabs during explicit Profile removal, including databases absent from the first inventory.
     return {vault:indexedDBName("vault", basePath, profileId), identities:indexedDBName("identities", basePath, profileId)};
 }
 
@@ -83,7 +63,7 @@ export async function maintainStorage(names, signal, operation, prepareFailed, {
     const preparation = AbortSignal.any([AbortSignal.timeout(preparationTimeout), failure.signal, ...(signal ? [signal] : [])]);
     let ready = false;
     const priority = [...(vault ? [vault] : []),
-        ...(identities ? [identityGenerationName(identities), identityLifecycleName(identities), identities] : [])];
+        ...(identities ? [`xshell:identity-generation:${identities}`, `xshell:identity-lifecycle:${identities}`, identities] : [])];
     const queue = [...new Set([...priority, ...[...names].sort()])];
     async function acquire(index) {
         preparation.throwIfAborted();

@@ -1,7 +1,7 @@
 # Preferences
 
-Use [Preferences → Identities](70-identity.md#identities-in-preferences) for Identity metadata, claims, and resources owned by an individual Identity.
-Use [Preferences → Vault](100-vault.md#vault-pages) to manage resources across owners and configure Vault authentication.
+Use [Preferences → Accounts](105-accounts.md#accounts-preferences) for Account metadata, claims, and resources. Use its **Vault** tab to
+manage authentication and the encrypted store.
 
 Preferences is the Core browser-local key/value service for non-secret application settings. Its implementation is
 `xshell/services/preferences/preferences.js`, its contract is `xshell/contracts/preferences.json`, and XShell registers it as `xshell.services.preferences`.
@@ -113,6 +113,6 @@ IndexedDB data belongs to the browser origin and profile. It is not automaticall
 service does not request persistent-storage status, and browsers may evict site data under their storage policies or when the user clears it.
 There is no synchronization, deletion tombstone, history, or automatic backup.
 
-Preferences data is **not encrypted**. Use [Vault](100-vault.md) for sensitive values requiring encrypted-at-rest storage and explicit vault
+Preferences data is **not encrypted**. Use [Accounts Vault](105-accounts.md#vault-and-events) for sensitive values requiring encrypted-at-rest storage and explicit vault
 authentication. Vault stores Secrets as JSON values; Preferences is intended for non-sensitive settings and supports native structured-clone
 values.

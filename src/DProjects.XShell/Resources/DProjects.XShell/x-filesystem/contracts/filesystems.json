@@ -92,7 +92,7 @@
             }
         },
         "removeDefinition": {
-            "description": "Removes a Preferences-backed registration and invalidates its named cache entry. Configured definitions are read-only. Referenced Identities and Connections are independent.",
+            "description": "Removes a Preferences-backed registration and invalidates its named cache entry. Configured definitions are read-only. Referenced Accounts and Connections are independent.",
             "parameters": [
                 {
                     "name": "name",

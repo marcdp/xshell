@@ -34,6 +34,8 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24.x'
+      - uses: browser-actions/setup-chrome@v2
+        id: chrome
       - name: Select and report test runtimes
         shell: pwsh
         run: |
@@ -45,6 +47,8 @@ jobs:
       - name: Build server and tests
         run: dotnet build test/DProjects.XShell.Test/DProjects.XShell.Test.csproj --configuration Release
       - name: Run authentication, endpoint and key command tests
+        env:
+          XSHELL_TEST_BROWSER: ${{ steps.chrome.outputs.chrome-path }}
         run: >
           dotnet test/DProjects.XShell.Test/bin/Release/net10.0/DProjects.XShell.Test.dll
           --filter-class '*.ServerSecurityTests'
@@ -53,6 +57,11 @@ jobs:
           --filter-class '*.ServerConfigurationTests'
           --filter-class '*.GenerateKeyPairTests'
           --filter-class '*.PublicApiTests'
+      - name: Run Accounts Connection and password security vectors
+        run: >
+          node --test
+          test/DProjects.XShell.Client.Test/accounts-connections.test.mjs
+          test/DProjects.XShell.Client.Test/accounts-password-kdf.test.mjs
       - name: Run server configuration schema and host tests
         if: runner.os == 'Linux'
         env:

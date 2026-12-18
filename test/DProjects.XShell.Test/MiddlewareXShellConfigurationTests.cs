@@ -300,27 +300,6 @@ namespace DProjects.XShell.Test {
             Assert.Equal("old", published["example"].GetProperty("settings").GetProperty("clear").GetString());
         }
         [Fact]
-        public void Compose_ProtectsIdentityProviderRegistrationsPublishedByHandlers() {
-            // Application settings can extend the options of a provider owned by a handler.
-            var published = MiddlewareRegistration.Prepare([Value("services", """
-                {"identities":{"options":{"providers":{"registered":{"implementation":"/provider.js","options":{"keep":true}}}}}}
-                """)]).XShellConfiguration;
-            var settings = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>("""
-                {"services":{"identities":{"options":{"providers":{"registered":{"options":{"enabled":false}}}}}}}
-                """);
-            var provider = XShellConfigurationContributions.Compose(settings, published)["services"]!["identities"]!["options"]!["providers"]!["registered"]!;
-            Assert.Equal("/provider.js", provider["implementation"]!.GetValue<string>());
-            Assert.False(provider["options"]!["enabled"]!.GetValue<bool>());
-
-            foreach (var json in new[] { """{"services":null}""",
-                """{"services":{"identities":{"options":{"providers":{"registered":{"implementation":"/private-marker.js"}}}}}}""" }) {
-                var authored = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json);
-                var error = Assert.Throws<ServerConfigurationException>(() => XShellConfigurationContributions.Compose(authored, published));
-                Assert.Contains("owned Identity Provider registration", error.Message);
-                Assert.DoesNotContain("private-marker", error.ToString());
-            }
-        }
-        [Fact]
         public void Prepare_ComposesMultipleTempEndpointProviderNames() {
             // Native endpoints coexist within the same structured provider dictionary.
             var contributions = new XShellConfigurationContributions();

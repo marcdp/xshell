@@ -8,7 +8,7 @@ import Workspace from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/p
 import Code from "../../src/DProjects.XShell/Resources/DProjects.XShell/x/components/x-code.js";
 import AreasContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/areas.json" with { type: "json" };
 import NavigationContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/navigation.json" with { type: "json" };
-import VaultContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/contracts/vault.json" with { type: "json" };
+import AccountsContract from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/contracts/accounts.json" with { type: "json" };
 import SchemaLoader from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/loaders/schema-json.js";
 import Page from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/page.js";
 import Services from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services.js";
@@ -221,19 +221,18 @@ test("Diagnostics displays qualified type methods without constructing the Servi
     assert.equal(loader.load.mock.callCount(), 0);
 });
 
-test("Diagnostics displays Vault lifecycle, settings and entity methods in their respective sections", async t => {
-    const {controller, state} = inspect(t, {kind:"service", id:"vault"}, {
-        services:{vault:{contractId:"vault", moduleId:"xshell"}}, contracts:{vault:VaultContract}
+test("Diagnostics displays Accounts operations and separates Vault and Connection type methods", async t => {
+    const {controller, state} = inspect(t, {kind:"service", id:"accounts"}, {
+        services:{accounts:{contractId:"accounts", moduleId:"x-accounts"}}, contracts:{accounts:AccountsContract}
     });
     await controller.load();
     assert.equal(state.error, "");
-    assert.deepEqual(section(state.detail, "Methods").map(entry => entry.name),
-        ["ready()", "reset(options)", "initialize(options)", "unlock(options)", "unlockWithPasskey(options)", "changePassword(options)", "setSessionMinutes(minutes)", "lock()"]);
-    assert.deepEqual(section(state.detail, "Type methods").map(entry => entry.name), [
-        "orphansApi.list(filter)", "orphansApi.remove(options)",
-        "connectionsApi.listProviders()", "connectionsApi.fetch(input, init)",
-        "passkeysApi.add(options)", "passkeysApi.list()", "passkeysApi.update(id, options, preconditions)", "passkeysApi.remove(id, preconditions)"
-    ]);
+    const methods = section(state.detail, "Methods").map(entry => entry.name);
+    const typeMethods = section(state.detail, "Type methods").map(entry => entry.name);
+    for (const name of ["list", "manage"]) assert.ok(methods.some(method => method.startsWith(name + "(")));
+    for (const name of ["vaultApi.unlock", "vaultApi.reset", "passkeysApi.list", "accountConnectionsApi.list"]) {
+        assert.ok(typeMethods.some(method => method.startsWith(name + "(")), name);
+    }
 });
 
 test("Registered contract lookup is independent of Service registrations", async t => {

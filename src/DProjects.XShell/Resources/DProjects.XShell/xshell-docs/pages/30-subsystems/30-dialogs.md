@@ -4,8 +4,8 @@ The `x` UI module registers the optional `dialog` singleton and owns its contrac
 or through a module dependency receive the service. Applications without `x` can still open Pages through Core Navigation's
 `navigation.navigate({ open: "dialog", ... })` with a configured dialog layout. The convenience methods await the Page's closing result.
 
-Vault resolves Dialog only for interactive authentication that opens a Page. Vault startup, explicit password or passkey unlock, and
-non-interactive operations work without the service.
+[Accounts](105-accounts.md#vault-and-events) uses Dialog when interactive authentication needs to open its configured unlock Page.
+Explicit Accounts Vault unlock calls use the supplied password or Passkey.
 
 | Method | Parameters and selected resource |
 | --- | --- |

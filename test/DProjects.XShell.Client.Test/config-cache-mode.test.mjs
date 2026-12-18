@@ -17,13 +17,7 @@ function effectiveConfig() {
             assets: { basePath: "/_assets", path: "/_assets/xshell" },
             resolver: {},
             services: {
-                navigation: { contract: "navigation", implementation: "/services/navigation.js", lifetime: "singleton", options: { mode: "path" } },
-                vault: {
-                    contract: "vault", implementation: "/services/vault/vault.js", lifetime: "singleton",
-                    options: {
-                        pageUnlock: "page:x:/pages/preferences/vault-unlock.js", pageManager: "page:x:/pages/preferences/vault.js"
-                    }
-                }
+                navigation: { contract: "navigation", implementation: "/services/navigation.js", lifetime: "singleton", options: { mode: "path" } }
             },
             ui: { layouts: {}, components: {} },
             configUrl: "https://example.test/xshell/index.json",
@@ -80,10 +74,10 @@ test("conventional defaults leave invalid explicit values for schema validation"
     }
 });
 
-test("effective configuration treats Vault options like other service options", () => {
+test("effective configuration accepts service options only inside the service registration", () => {
     const config = effectiveConfig();
     assert.equal(configValidator.validate(config).valid, true, JSON.stringify(configValidator.validate(config).errors));
 
-    config.xshell.vault = config.xshell.services.vault.options;
+    config.xshell.navigation = config.xshell.services.navigation.options;
     assert.equal(configValidator.validate(config).valid, false);
 });

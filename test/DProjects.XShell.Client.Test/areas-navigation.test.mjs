@@ -157,7 +157,7 @@ test("Navigation resolves Page resources through Resolver into public URLs in pa
         assert.equal(resolveNavigationTarget(navigation, href, page), "/demo/_assets/x-demo/pages/items.js?repositoryId=12#details");
         assert.equal(navigation.buildUrlAbsolute({ href, page, params: { sort: "name" } }), `${prefix}/demo/repository/12/items?sort=name#details`);
         assert.equal(navigation.buildUrlAbsolute({ href: "page:x-demo:/pages/about.js", page }), `${prefix}/demo/something`);
-        for (const file of ["vault.js", "vault-secret.js", "vault-passkey.js", "vault-key.js", "vault-unlock.js"]) {
+        for (const file of ["appearance.js", "keyboard-shortcuts.js", "profiles.js"]) {
             const path = `/pages/preferences/${file}`;
             assert.equal(navigation.buildUrlAbsolute({ href: `page:x:${path}`, page }), `${prefix}/demo/_assets/x${path}`);
         }

@@ -3,7 +3,7 @@ import {pbkdf2Sync} from "node:crypto";
 import test from "node:test";
 
 import {createPasswordKdf, validatePasswordKdf, derivePasswordKey, samePasswordKdf, createReplacementPasswordKdf}
-    from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/password-kdf.js";
+    from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/services/accounts/vault/password-kdf.js";
 
 const algorithm = "PBKDF2-SHA-256";
 const defaultIterations = 600_000;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import MeClient from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts-login/utils/me-client.js";
-import HttpBearerProvider from "../../src/DProjects.XShell/Resources/DProjects.XShell/xshell/services/vault/connections/providers/http-bearer.js";
+import HttpBearerProvider from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/services/accounts/connections/providers/http-bearer.js";
 
 const endpoint = "https://login.example.test/api/me";
 const token = "fixture.+/_~-token==";
@@ -9,7 +9,7 @@ const account = {issuer:" https://Auth.example ", subject:"Account-123", expires
     claims:[{type:"name", value:"Example"}, {type:"group", value:"One"}, {type:"group", value:"One"}, {type:"other", value:""}]};
 const error = {message:"MeEndpoint did not return valid authenticated account information."};
 
-test("MeClient pins its HTTPS endpoint and applies the Vault Bearer syntax with restrictive Fetch options", async () => {
+test("MeClient pins its HTTPS endpoint and applies the Account Connection Bearer syntax with restrictive Fetch options", async () => {
     const calls = [];
     const client = new MeClient({endpoint, fetch:async (...args) => {
         calls.push(args);

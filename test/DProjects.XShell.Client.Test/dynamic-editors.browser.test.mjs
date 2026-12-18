@@ -5,7 +5,7 @@ async function verifyEditors() {
     const [{createComponentClassFromJsDefinition}, {default: renderer}, {default: proxy}, {default: Events},
         {default: JsonValidator}, {listProviders}] = await Promise.all([
         "xshell/loaders/component-js.js", "xshell/render-engines/x-client.js", "xshell/state-engines/proxy.js", "xshell/services/events.js",
-        "xshell/services/json-validator.js", "xshell/services/vault/connections/registry.js"
+        "xshell/services/json-validator.js", "x-accounts/services/accounts/connections/registry.js"
     ].map(path => import("/resources/" + path)));
     const [componentSchema, contractSchema] = await Promise.all(["component", "contract"].map(async name =>
         (await fetch("/resources/xshell/schemas/" + name + ".schema.json")).json()));
@@ -183,7 +183,7 @@ async function verifyEditors() {
         return;
     }
 
-    // Use the Vault Connection registry schema in the same form composition as the Connection editor.
+    // Use the Account Connection registry schema in the same form composition as the Connection editor.
     const editor = document.createElement("x-schema");
     const basic = listProviders().find(provider => provider.id === "httpBasic").optionsSchema;
     const changes = [], readiness = [];

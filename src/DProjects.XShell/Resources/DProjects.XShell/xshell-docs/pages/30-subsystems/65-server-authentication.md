@@ -1,9 +1,8 @@
 # Server authentication and authorization
 
 The XShell host registers named ASP.NET Core authentication schemes and authorization policies. A scheme verifies HTTP credentials and produces a
-`ClaimsPrincipal`. Policies use that principal to authorize an operation. [Vault Connections](100-vault.md#connections) and
-[Authenticated Fetch](60-authentication.md) send credentials to a remote HTTP server. The server independently verifies those credentials.
-Vault unlock, local Identity IDs, and local Identity claims have no role in the server’s trust decision.
+`ClaimsPrincipal`. Policies use that principal to authorize an operation. [Auth Fetch](60-authentication.md) sends credentials through
+Account Connections. The server verifies those credentials independently of Accounts Vault unlock, browser Account IDs, and browser claims.
 
 ## Run the localhost demo
 
@@ -46,11 +45,11 @@ curl.exe --user test-user "$env:XSHELL_DEMO_ORIGIN/api/auth/basic/me"
 ```
 
 The API key and Basic requests to `/me` return the same `test-user` subject, issuer, `name` and `role` claims, and null expiration. Curl prompts for
-the demo password. For the signature variant, use a Vault `httpSignature` Connection scoped to `/api/auth/signature/me` on the same origin.
+the demo password. For the signature variant, use an Account `httpSignature` Connection scoped to `/api/auth/signature/me` on the same origin.
 The three demo policies also protect their own OpenAPI documents. Request `/api/auth/me/openapi.json`,
 `/api/auth/basic/me/openapi.json`, or `/api/auth/signature/me/openapi.json` with the corresponding credentials.
 Provision `demo-p256` with algorithm `ecdsa-p256-sha256` and `$demoSigningPrivateKey`, or `demo-hmac` with algorithm `hmac-sha256` and
-`XSHELL_DEMO_SIGNATURE_HMAC_KEY`. Authenticated Fetch returns the same identity with either signing key. Keep the signing material private.
+`XSHELL_DEMO_SIGNATURE_HMAC_KEY`. Auth Fetch returns the same identity with either signing key. Keep the signing material private.
 The protected URLs return `401` to anonymous requests. Use `Stop-Job $demoServer` when you finish.
 
 ## Private configuration
@@ -980,7 +979,7 @@ authorization evaluates it. Server code can also invoke the [password Login Prov
 
 ## HTTP Message Signatures
 
-`HttpSignatureAuthentication` registers a handler that verifies the [Vault RFC 9421 profile](100-vault.md#http-message-signature) with the `xshell` label and
+`HttpSignatureAuthentication` registers a handler that verifies the [Accounts RFC 9421 profile](60-authentication.md#http-message-signature) with the `xshell` label and
 `xshell-v1` tag. Each enrollment binds an exact case-sensitive `keyId` and one algorithm to its verification key. A scheme uses its inline
 `credentials` when provided and uses the Identity Store when omitted. Inline credentials can carry their own claims. Store enrollments take
 claims from the current identity and reject a missing, disabled, or unavailable identity.
@@ -1177,26 +1176,17 @@ If the client uses a Content Security Policy, allow the protected server’s ori
 
 ## Vault Connection examples
 
-Create a Connection owned by an existing Identity named `work`. Supply the credential selected by that provider. These examples use values
-obtained from the provisioning flow and the same destination as the server example.
+Create a Connection in the Account named `work`. In Accounts Preferences, select the protocol and supply the matching credential. In a trusted
+manual Account workflow, XShell can create a Connection through the owning Provider.
 
 ```js
-await identity.connections.create("backup-key", {
-    realm: "https://backup.example/api/backup/", authType: "httpApiKey",
-    authInfo: { headerName: "X-API-Key", apiKey: provisionedApiKey }
-});
-await identity.connections.create("backup-signature", {
-    realm: "https://backup.example/api/backup/", authType: "httpSignature",
-    authInfo: { algorithm: "ecdsa-p256-sha256", keyId: "backup-p256", key: provisionedPrivateKey }
-});
-await identity.connections.create("backup-bearer", {
-    realm: "https://backup.example/api/backup/", authType: "httpBearer",
-    authInfo: { token: provisionedAccessToken }
-});
-const response = await authenticatedFetch("https://backup.example/api/backup/report.json", {
-    connection: "work:backup-signature"
-});
+const account = await accounts.getByName("work");
+await accounts.manage(account.id, {edit:{collection:"connections", method:"create", args:["backup-signature", {
+    realm:"https://backup.example/api/backup/", authType:"httpSignature",
+    authInfo:{algorithm:"ecdsa-p256-sha256", keyId:"backup-p256", key:provisionedPrivateKey}
+}]}});
+const response = await authFetch.fetch("https://backup.example/api/backup/report.json", {connection:"work:backup-signature"});
 ```
 
-If several Connections can match the same URL, pass an explicit Connection reference or use an Identity-scoped Connections API. Vault
-enforces destination realms and transport safeguards independently of the server policy.
+For an API key Connection use `httpApiKey` with `headerName` and `apiKey`. For Bearer use `httpBearer` with `token`.
+Accounts enforces destination realms and transport safeguards independently of the server policy.

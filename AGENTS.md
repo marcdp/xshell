@@ -97,7 +97,7 @@ In particular:
 - use the same structured `xshell` contribution vocabulary in application settings and ordinary module indexes. Native server handlers publish structured fragments. Compose
   independent handler settings with conflict detection, then apply explicit application settings. Bootstrap uses the generic object and array merge
   for the application contribution as the final authored layer. Preserve deployment resource strings and protect generated framework and repository
-  metadata, the selected runtime entry point, and Identity Provider registration ownership;
+  metadata and the selected runtime entry point;
 - keep the selected root module distinct from `config.app` and from the composed application;
 - keep the generated `/_assets` namespace and effective `xshell.assets.basePath` aligned with ADR-0001 and ADR-0026;
 - derive virtual asset paths exclusively from the selected repository generation. Development directories use `<version>.dev` and immutable

@@ -25,7 +25,7 @@ virtualizes assets, initializes services/modules, and activates Pages through Ar
 [Architecture](10-architecture/index.md), [Specifications](50-specifications/index.md), [Extensions](40-extensions/index.md), and [ADRs](60-adr/index.md)
 provide detailed reference and decision context.
 
-Core [Vault](30-subsystems/100-vault.md) manages local Identities and their Connections. [Authenticated Fetch](30-subsystems/60-authentication.md)
-executes requests through the Vault SharedWorker.
+[Accounts](30-subsystems/105-accounts.md) manages browser-local Accounts and protects their resources in Accounts Vault.
+[Auth Fetch](30-subsystems/60-authentication.md) sends authenticated requests through Account-scoped Connections.
 Navigation intent mapping and dispatch remain outside V0. The Service Worker loads ZIPs at runtime from destinations whose pathname ends in
 `.zip`. Pack creates those archives. Descriptive contracts do not enforce every type or emit events.

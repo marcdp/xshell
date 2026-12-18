@@ -426,9 +426,10 @@ namespace DProjects.XShell.Test {
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public async Task VaultAuthenticatedFetch_InteroperatesOverHttps(bool useIdentityStore) {
-            // Start the real XShell pipeline over loopback TLS and invoke the unchanged Vault providers in Node.
+        public async Task AccountsAuthFetch_InteroperatesOverHttps(bool useIdentityStore) {
+            // Start the real XShell pipeline over loopback TLS and invoke the Accounts worker from Chromium.
             var cancellation = TestContext.Current.CancellationToken;
+            var project = typeof(XShellExtensions).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(item => item.Key == "ProjectDirectory").Value!;
             using var portProbe = new TcpListener(IPAddress.Loopback, 0);
             portProbe.Start();
             var port = ((IPEndPoint)portProbe.LocalEndpoint).Port;
@@ -442,7 +443,7 @@ namespace DProjects.XShell.Test {
             var publicKeyPem = keyPair.RootElement.GetProperty("publicKeyPem").GetString()!;
             using var ecdsa = ECDsa.Create();
             ecdsa.ImportFromPem(keyPair.RootElement.GetProperty("privateKeyPem").GetString()!);
-            // Enroll the CLI-generated value directly and use it to sign requests from Vault.
+            // Enroll the CLI-generated value and use it to sign requests from an Account Connection.
             var sharedKey = await GenerateSecretKeyTests.GenerateAsync(32);
             const string ecdsaId = "ECDSA \"\\";
             var signature = useIdentityStore
@@ -473,21 +474,27 @@ namespace DProjects.XShell.Test {
                         ["isolated"] = new() { Schemes = ["isolated"] }
                     } }
                 },
-                Middlewares = [Mount("/api-key", "api"), Mount("/bearer", "jwt"), Mount("/signed", "signature"), Mount("/isolated", "isolated")],
+                Middlewares = [
+                    Mount("/api-key", "api"), Mount("/bearer", "jwt"), Mount("/signed", "signature"), Mount("/isolated", "isolated"),
+                    new ServerConfiguration.Middleware {
+                        Path = "/_assets", Handler = "DProjects.XShell.Middlewares.DevRepositoryMiddleware",
+                        Options = JsonSerializer.SerializeToElement(new { directory = Path.Combine(project, "Resources", "DProjects.XShell") })
+                    }
+                ],
                 Endpoints = [MeMount("/signed/hmac/me", "signature", new { claims = new[] { "name", "role" } })]
             });
             UseIssuer(builder, rsa);
             await using var app = builder.Build();
             app.UseXShell();
+            app.MapGet("/interop", () => Results.Content("<!doctype html><title>Accounts HTTPS interoperability</title>", "text/html"));
             await app.StartAsync(cancellation);
-            var project = typeof(XShellExtensions).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(item => item.Key == "ProjectDirectory").Value!;
             var harness = Path.GetFullPath(Path.Combine(project, "..", "..", "test", "DProjects.XShell.Client.Test", "helpers", "server-security.mjs"));
             var trustFile = Path.GetTempFileName();
             try {
-                // Trust the ephemeral server certificate in the child process and pass credentials through stdin.
+                // Hand the ephemeral certificate and fixture credentials to the browser harness.
                 await File.WriteAllTextAsync(trustFile, certificate.ExportCertificatePem(), cancellation);
                 using var process = NodeTestRuntime.Start(harness, [origin], redirectInput: true,
-                    environment: new Dictionary<string, string> { ["NODE_EXTRA_CA_CERTS"] = trustFile });
+                    environment: new Dictionary<string, string> { ["XSHELL_INTEROP_CERTIFICATE"] = trustFile });
                 var output = process.StandardOutput.ReadToEndAsync(cancellation);
                 var errors = process.StandardError.ReadToEndAsync(cancellation);
                 try {

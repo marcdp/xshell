@@ -65,7 +65,7 @@ authentication method `none`.
 
 When upgrading from `x-login-oidc`, replace the application dependency and register the Provider under Accounts as shown above. Register the new
 callback URL with the authority before switching. Deployments with a stable explicit `redirectUri` can reuse that URL and update the files it serves.
-Existing local Identities stay in the legacy store. Users enroll new Accounts through Preferences.
+Enroll Accounts through Preferences after upgrading from the retired browser authentication services.
 
 - Enable Authorization Code Flow, PKCE with `S256`, and `response_mode=fragment` for the public client. The callback fragment keeps the
   authorization code out of the callback HTTP request. The authority must issue a signed ID token carrying the request nonce and publish

@@ -1245,7 +1245,7 @@ function mergeConfiguration(target, source) {
     return merge(target, source);
 }
 
-function validateApplicationContribution(xshell, identityProviders) {
+function validateApplicationContribution(xshell) {
     // Protect the selected framework and the objects that hold generated infrastructure.
     const owned = [...frameworkOwnedFields, "xshell"];
     const protect = (record, path, keys) => {
@@ -1261,35 +1261,13 @@ function validateApplicationContribution(xshell, identityProviders) {
         protect(xshell.resolver, "resolver", []);
         if (Object.hasOwn(xshell.resolver, "esm")) protect(xshell.resolver.esm, "resolver.esm", ["xshell"]);
     }
-
-    // Existing Identity Provider registrations may receive options while retaining their owners.
-    if (!identityProviders.size) return;
-    let providers = xshell;
-    for (const key of ["services", "identities", "options", "providers"]) {
-        if (!Object.hasOwn(providers, key)) return;
-        providers = providers[key];
-        if (!isConfigurationObject(providers)) throw new Error("Application xshell cannot replace objects that contain owned Identity Provider registrations.");
-    }
-    for (const [id, provider] of Object.entries(providers)) {
-        if (identityProviders.has(id) && (!isConfigurationObject(provider) || Object.keys(provider).some(key => key !== "options"))) {
-            throw new Error(`Application xshell cannot replace owned Identity Provider registration '${id}'.`);
-        }
-    }
 }
 
 function composeConfiguration(order, applicationXShell = {}) {
     // Combine the framework base and shared contributions while keeping each definition owned by its own index.
     const [framework] = order;
-    // Identity Provider identifiers own records. A second declaration would silently change that ownership.
-    const identityProviders = new Set();
     const config = { xshell: {}, modules: {} };
     for (const module of order) {
-        const providers = module.shared.services?.identities?.options?.providers;
-        if (providers !== undefined && !isConfigurationObject(providers)) throw new Error("Identity Provider registrations must be an object.");
-        for (const id of Object.keys(providers ?? {})) {
-            if (identityProviders.has(id)) throw new Error(`Duplicate Identity Provider registration '${id}'.`);
-            identityProviders.add(id);
-        }
         mergeConfiguration(config.xshell, module.shared);
         if (module !== framework) Object.defineProperty(config.modules, module.name, {
             value: module.definition, enumerable: true, writable: true, configurable: true
@@ -1297,7 +1275,7 @@ function composeConfiguration(order, applicationXShell = {}) {
     }
 
     // Apply the final authored layer verbatim, then project framework-owned metadata and its selected runtime entry.
-    validateApplicationContribution(applicationXShell, identityProviders);
+    validateApplicationContribution(applicationXShell);
     mergeConfiguration(config.xshell, applicationXShell);
 
     const frameworkEntry = framework.shared.resolver?.esm?.xshell;

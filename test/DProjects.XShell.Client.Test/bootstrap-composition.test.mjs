@@ -207,25 +207,6 @@ test("application contributions merge objects, preserve JSON values, and add ser
         { "/old": "/_assets/shop/1.0.0.dev/pages/old.js", ...routes });
 });
 
-test("the deployment may extend Identity Provider options while module registrations retain ownership", () => {
-    const framework = { name: "xshell", manifest: { resolver: { esm: { xshell: { src: "/xshell.js" } } } } };
-    const app = { name: "shop", manifest: { xshell: { services: { identities: { options: { providers: {
-        local: { implementation: "/module-provider.js", options: { keep: true } }
-    } } } } } } };
-    const identities = providers => ({ services: { identities: { options: { providers } } } });
-    const contribution = identities({
-        local: { options: { enabled: false } }, deployment: { implementation: "/host-provider.js" }
-    });
-    const config = composeModuleIndexes([app, framework], app, contribution);
-    assert.deepEqual(plain(config.xshell.services.identities.options.providers), {
-        local: { implementation: "/module-provider.js", options: { keep: true, enabled: false } },
-        deployment: { implementation: "/host-provider.js" }
-    });
-    for (const invalid of [identities({ local: { implementation: "/host.js" } }), identities({ local: null }), identities(null), { services: null }]) {
-        assert.throws(() => composeModuleIndexes([app, framework], app, invalid), /owned Identity Provider registration/);
-    }
-});
-
 test("manifest merging recursively applies value precedence inside matching array elements", () => {
     const framework = { name: "xshell", manifest: { resolver: { esm: { xshell: { src: "/xshell.js" } } } } };
     const base = { name: "base", manifest: { xshell: { options: {

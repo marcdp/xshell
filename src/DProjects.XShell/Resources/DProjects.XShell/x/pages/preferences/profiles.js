@@ -5,7 +5,7 @@ export default {
     contract: {description:"Manage application profiles and retry incomplete removals."},
     meta: {title:"Profiles", description:"Manage independent XShell environments.", icon:"x-admin"},
     template: `
-        <p>Each profile has its own Preferences, Vault, persistent logs, files, and optional modules. Switching profiles reloads this tab.</p>
+        <p>Each profile has its own Preferences, Accounts, persistent logs, files, and optional modules. Switching profiles reloads this tab.</p>
         <x-notice x-if="state.error" type="error" label="Profiles" x-attr:message="state.error"></x-notice>
 
         <x-datafield label="Profiles" class="no-padding">
@@ -162,7 +162,7 @@ export default {
                 return this.run(async () => {
                     const choice = await dialog.confirm({
                         title:"Permanently remove profile?",
-                        message:`Permanently delete '${profileId}' and its local data, including settings, Vault data, persistent logs, optional module selections, and OPFS files? This cannot be undone.`,
+                        message:`Permanently delete '${profileId}' and its local data, including settings, Accounts data, persistent logs, optional module selections, and OPFS files? This cannot be undone.`,
                         variant:"yesno"
                     });
                     if (choice === "yes" && alive) await profiles.remove(profileId);

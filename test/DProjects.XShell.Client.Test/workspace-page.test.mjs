@@ -85,7 +85,7 @@ test("Workspace leaves browser-target links out of its embedded selection", () =
     const help = {id: "help", label: "Help", href: "/pages/help.js", target: "_blank"};
     const menus = createMenus({reports: {...reports, items: [help, ...reports.items]}});
     const {state, page, navigations} = createPage("reports", "help", menus);
-    assert.equal(state.menu[0].target, "_blank");
+    assert.equal(state.menu.find(item => item.id === "help").target, "_blank");
     assert.equal(state.item, "overview");
     assert.deepEqual(navigations, [{href, page, open: "embed", outlet: "content"}]);
 });
@@ -144,8 +144,6 @@ test("bundled manifests select named Area navigation menus and compose global sh
         const module = { name, assetsPath, indexUrl: "https://example.test/" + name + "/index.json" };
         const definition = manifest;
         if (definition) definition.files = [{ path: name === "xshell-docs" ? "/pages/index.md" : "/pages/index.js" }];
-        if (name === "x") definition.files.push(...["identities", "vault"].map(id =>
-            ({ path: `/pages/preferences/${id}.js`, resource: { type: "page" } })));
         assert.ok(!Object.hasOwn(definition?.dependencies ?? {}, "x-identity"), `${name} depends on the retired module`);
         if (name === "xshell-diagnostics") {
             const pages = [...diagnosticPages, ...detailPages.map(id => `/pages/detail/${id}.js`)];
@@ -157,7 +155,7 @@ test("bundled manifests select named Area navigation menus and compose global sh
     });
     const config = composeModuleIndexes(modules, modules.at(-1));
     assert.ok(!Object.hasOwn(config.xshell.services, "principal"));
-    assert.equal(config.xshell.services.authenticatedFetch.contract, "authenticated-fetch");
+    for (const id of ["identities", "vault", "authenticatedFetch", "accounts", "authFetch"]) assert.ok(!Object.hasOwn(config.xshell.services, id));
     config.app = { baseUrl: "https://example.test/" };
     config.xshell.assets.basePath = "/_assets";
     fillResolverRules(config);
@@ -184,7 +182,7 @@ test("bundled manifests select named Area navigation menus and compose global sh
         ["preferences", "global", "Preferences", "Manage application preferences.", "x-settings"]);
     assert.equal(menu.items.find(item => item.href).href, "/_assets/x/0.9.0.dev/pages/preferences/appearance.js");
     const preferenceIds = menu.items.filter(item => item.href).map(item => item.id);
-    for (const id of ["about", "appearance", "browser-permissions", "filesystems", "i18n", "identities", "keyboard", "modules", "profiles", "vault"]) {
+    for (const id of ["about", "appearance", "browser-permissions", "filesystems", "i18n", "keyboard", "modules", "profiles"]) {
         assert.ok(preferenceIds.includes(id), `Missing Preferences item: ${id}`);
     }
     assert.equal(createPage("preferences", "keyboard", menus).navigations[0].href,
@@ -192,12 +190,7 @@ test("bundled manifests select named Area navigation menus and compose global sh
     assert.equal(createPage("preferences", "filesystems", menus).navigations[0].href, "/_assets/x-filesystem/0.9.0.dev/pages/preferences/filesystems.js");
     assert.equal(createPage("preferences", "profiles", menus).navigations[0].href,
         "/_assets/x/0.9.0.dev/pages/preferences/profiles.js");
-    const identitiesHref = "/_assets/x/0.9.0.dev/pages/preferences/identities.js";
-    assert.equal(createPage("preferences", "identities", menus).navigations[0].href, identitiesHref);
-    assert.equal(resolver.resolve("page:" + identitiesHref).definition.moduleId, "x");
-    const vaultHref = "/_assets/x/0.9.0.dev/pages/preferences/vault.js";
-    assert.equal(createPage("preferences", "vault", menus).navigations[0].href, vaultHref);
-    assert.equal(resolver.resolve("page:" + vaultHref).definition.moduleId, "x");
+    assert.ok(!preferenceIds.includes("identities") && !preferenceIds.includes("vault"));
     const workspaceSrc = "/_assets/x/0.9.0.dev/pages/workspace.js?menu-name=preferences";
     assert.equal(config.xshell.services.preferences.options.page, workspaceSrc);
     const profile = menus.getMenu("global").items.filter(item => item.id === "profile");
