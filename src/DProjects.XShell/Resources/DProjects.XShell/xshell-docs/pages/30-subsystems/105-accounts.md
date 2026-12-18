@@ -117,7 +117,8 @@ The worker loads configured Account Providers from same-origin generation-qualif
 configuration. Each Provider is a worker-compatible ES module with a default-exported class, a static `optionsSchema`, and `create` and
 `manage` methods. The constructor receives a worker service resolver and validated options. The resolver exposes the JSON Validator
 and the Accounts Connection realm normalizer as `jsonValidator` and `normalizeRealm`. The readonly `deployment` dependency exposes the application
-mount URL as `baseUrl` and the Development flag as `development`. Provider Page references stay in the document.
+mount URL as `baseUrl` and the worker's generation mode as `development`. The Accounts worker, framework, and Account Provider assets must all use
+Development generations or all use packaged generations. Provider Page references stay in the document.
 `create({input, providerId, signal})` may return `{metadata, provision}`. A provisioning callback receives the pending Account
 handle and `{signal}`. `manage(account, {input, providerId, signal})` receives the handle for the Provider recorded on the Account.
 

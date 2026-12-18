@@ -73,7 +73,7 @@ test("Accounts storage uses native readonly access and one transaction-owning wo
     await runInChromium(async () => {
         const mount = "/accounts-test";
         const framework = mount + "/_assets/xshell/0.9.0." + "a".repeat(64);
-        const {default: Client} = await import(mount + "/_assets/x-accounts/0.9.0.dev/services/accounts/client.js");
+        const {default: Client} = await import(mount + "/_assets/x-accounts/0.9.0." + "b".repeat(64) + "/services/accounts/client.js");
         const {indexedDBName} = await import(framework + "/utils/storage-names.js");
         const database = indexedDBName("accounts", mount);
         const check = (condition, message) => { if (!condition) throw new Error(message); };
@@ -125,7 +125,7 @@ test("Accounts storage uses native readonly access and one transaction-owning wo
             check((await handle.getInfo()).label !== snapshot.label, "snapshot is not detached");
 
             // A second script generation cannot admit another writer to the same database.
-            const alternate = await import(mount + "/_assets/x-accounts/0.8.0.dev/services/accounts/client.js");
+            const alternate = await import(mount + "/_assets/x-accounts/0.8.0." + "c".repeat(64) + "/services/accounts/client.js");
             const competing = new alternate.default(dependencies);
             try {
                 let denied = false;
@@ -227,7 +227,7 @@ test("Accounts storage uses native readonly access and one transaction-owning wo
 test("Profile removal drains Accounts admission and stale incarnations cannot reopen storage", {...chromiumOnly, timeout:35000}, async () => {
     await runInChromium(async () => {
         const mount = "/accounts-test-profile";
-        const framework = mount + "/_assets/xshell/0.9.0.dev";
+        const framework = mount + "/_assets/xshell/0.9.0." + "a".repeat(64);
         const {default: Profiles} = await import(framework + "/services/profiles/profiles.js");
         const {indexedDBName} = await import(framework + "/utils/storage-names.js");
         const module = mount + "/_assets/x-accounts/0.9.0." + "b".repeat(64) + "/services/accounts/";

@@ -1,7 +1,7 @@
 import {accountsError, TIMEOUT} from "./protocol.js";
 
 const generation = "[0-9]+\\.[0-9]+\\.[0-9]+\\.(?:dev|[0-9a-f]{64})";
-const workerPath = new RegExp("/_assets/x-accounts/" + generation + "/services/accounts/worker\\.js$", "u");
+const workerPath = new RegExp("/_assets/x-accounts/(" + generation + ")/services/accounts/worker\\.js$", "u");
 const frameworkPath = new RegExp("^" + generation + "/$", "u");
 
 export async function makeScope(workerUrl, frameworkUrl, profile) {
@@ -10,10 +10,16 @@ export async function makeScope(workerUrl, frameworkUrl, profile) {
     const match = workerPath.exec(worker.pathname);
     const basePath = match && worker.pathname.slice(0, match.index);
     const prefix = basePath + "/_assets/xshell/";
+    const frameworkGeneration = framework.pathname.slice(prefix.length);
     if (!match || worker.origin !== framework.origin || worker.origin !== globalThis.location.origin ||
         worker.search || worker.hash || framework.username || framework.password || framework.search || framework.hash ||
-        !framework.pathname.startsWith(prefix) || !frameworkPath.test(framework.pathname.slice(prefix.length))) {
+        !framework.pathname.startsWith(prefix) || !frameworkPath.test(frameworkGeneration)) {
         throw accountsError("accounts-context-invalid", "Invalid Accounts framework or worker URL.");
+    }
+    // The executing worker's generation determines the mode. Its selected framework must agree.
+    const development = match[1].endsWith(".dev");
+    if (development !== frameworkGeneration.endsWith(".dev/")) {
+        throw accountsError("accounts-context-invalid", "Accounts worker and framework generation types differ.");
     }
     const [names, maintenance, registry, ids] = await Promise.all([
         import(new URL("utils/storage-names.js", framework)),
@@ -55,7 +61,7 @@ export async function makeScope(workerUrl, frameworkUrl, profile) {
         };
         return () => channel.close();
     };
-    return {name, profileId, incarnation, frameworkUrl:framework.href, maintenance, inProfile, watchProfile};
+    return {name, profileId, incarnation, frameworkUrl:framework.href, development, maintenance, inProfile, watchProfile};
 }
 
 function invalidContext() {

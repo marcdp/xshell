@@ -97,6 +97,49 @@ function findControl(selector, pagePath = "") {
     }
 }
 
+async function workerAdmission({framework, accountsPath, packed, admitted}) {
+    // Send raw hellos to the actual selected worker under the same peer lock a document client uses.
+    const workerUrl = new URL(accountsPath + "services/accounts/worker.js", location.href);
+    const {accountsPeerLock, accountsWorkerName, VERSION} = await import(new URL("./protocol.js", workerUrl));
+    const {resolveProviders} = await import(new URL("./providers/registry.js", workerUrl));
+    const frameworkUrl = new URL(framework, location.href).href;
+    const {indexedDBName} = await import(frameworkUrl + "utils/storage-names.js");
+    const {services} = oidcTest;
+    const config = services.resolve("config");
+    const {id:profileId} = services.resolve("profiles").current;
+    const name = accountsWorkerName(indexedDBName("accounts", config.app.basePath, profileId), workerUrl);
+    const registrations = resolveProviders({providers:config.xshell.services.accounts.options.providers},
+        services.resolve("resolver"), services.resolve("jsonValidator")).map(({page, ...registration}) => registration);
+    const opposite = packed ? "dev" : "a".repeat(64);
+    const otherGeneration = url => url.replace(packed ? /\.[a-f0-9]{64}\//u : /\.dev\//u, "." + opposite + "/");
+    const reject = overrides => {
+        const peerId = crypto.randomUUID();
+        return navigator.locks.request(accountsPeerLock(name, peerId), async () => {
+            const {port} = new SharedWorker(workerUrl, {type:"module", name, extendedLifetime:true});
+            const reply = Promise.withResolvers();
+            const timeout = setTimeout(() => reply.reject(new Error("Accounts hello did not receive a reply.")), 5000);
+            port.onmessage = ({data}) => reply.resolve(data);
+            try {
+                port.postMessage({type:"hello", version:VERSION, frameworkUrl, profileId, peerId, providers:registrations, ...overrides});
+                const message = await reply.promise;
+                if (message.type !== "closed") throw new Error("Accounts admitted an invalid hello.");
+                return message.error.code ?? message.error.message;
+            } finally {
+                clearTimeout(timeout);
+                port.close();
+            }
+        });
+    };
+
+    // Exercise mode injection both before and after the writer lease is established.
+    const spoofed = await reject({development:!admitted || packed});
+    const mixedFramework = await reject({frameworkUrl:otherGeneration(frameworkUrl)});
+    if (admitted) return {spoofed, mixedFramework};
+    const malformed = await reject({frameworkUrl:new URL("../invalid/", frameworkUrl).href});
+    const mixedProvider = await reject({providers:registrations.map(entry => ({...entry, url:otherGeneration(entry.url)}))});
+    return {spoofed, mixedFramework, malformed, mixedProvider};
+}
+
 async function verifyPreferences(page, authority, packed) {
     // Bind tests to the live application and its actual resolved Accounts and OIDC generations.
     const go = expression => page.evaluate(expression);
@@ -132,11 +175,18 @@ async function verifyPreferences(page, authority, packed) {
     }`});
     assert.equal(bound.result.value, true, bound.exceptionDetails?.exception?.description);
 
+    // Exercise the real handshake before a valid client owns the worker, then try changing mode from another port.
+    const admission = {framework:paths.xshell, accountsPath:paths["x-accounts"], packed};
+    const probe = admitted => go(`(${workerAdmission})(${JSON.stringify({...admission, admitted})})`);
+    const rejected = {spoofed:"accounts-protocol-incompatible", mixedFramework:"accounts-context-invalid"};
+    assert.deepEqual(await probe(false), {...rejected, malformed:"accounts-context-invalid", mixedProvider:"Invalid Account Provider asset."});
+
     // Begin with a locked Vault so the worker must reserve a pending Account while waiting for unlock.
     const vault = "oidcTest.accounts.vault";
     await go(vault + ".ready()");
     await go(vault + ".initialize({password:" + JSON.stringify(password) + "})");
     await go(vault + ".lock()");
+    assert.deepEqual(await probe(true), rejected);
     const workerUrl = new URL(paths["x-accounts"] + "services/accounts/worker.js", authority.appOrigin).href;
     const {targetInfos} = await page.browserCommand("Target.getTargets");
     const target = targetInfos.find(item => item.type === "shared_worker" && item.url === workerUrl);
@@ -162,6 +212,10 @@ async function verifyPreferences(page, authority, packed) {
             return post.call(this, message, ...args);
         };
     })()`);
+    // Invoke the Provider directly so its transport decision is independent of the Page's configuration check.
+    assert.equal(await go(`oidcTest.accounts.createWithProvider("insecure", {idToken:"fixture", nonce:"fixture"})
+        .then(() => "admitted", error => error.code)`), "account-provider-unavailable");
+    assert.equal(await worker.evaluate("oidcWorker.discovery"), 0);
 
     const list = "/preferences/accounts.js", detail = "/preferences/accounts-detail.js";
     const picker = "/pages/dialog-picker.js", oidc = "/pages/account-oidc.js", unlock = "/preferences/accounts-vault-unlock.js";
@@ -436,6 +490,9 @@ for (const environment of ["Development", "Production"]) {
         const provision = {label:"Fixture OIDC", implementation, page:providerPage, options:{authority:authority.origin + issuerPath,
             clientId:"public-one", provisioningUrl:authority.origin + issuerPath + "/provision", provisioningResource:authority.origin + "/api"}};
         const simple = {label:"Metadata only", implementation, page:providerPage, options:{authority:authority.origin + issuerPath, clientId:"public-two"}};
+        const insecure = {label:"Insecure OIDC", implementation, page:providerPage, options:{
+            authority:(packed ? authority.origin.replace("https:", "http:") : "http://identity.example.test") + issuerPath, clientId:"public-two"
+        }};
         const dev = "DProjects.XShell.Middlewares.DevRepositoryMiddleware";
         const settings = {server:{environment}, middlewares:[
             {path:"/repository", handler:packed ? "DProjects.XShell.Middlewares.StaticFilesMiddleware" : dev, options:{directory:repository}},
@@ -443,7 +500,7 @@ for (const environment of ["Development", "Production"]) {
             {path:"/mount", handler:"DProjects.XShell.Middlewares.AppMiddleware", options:{root:"module:oidc-test-app:1.0.0",
                 repositories:["/repository/index.json", ...(!packed ? ["/fixture/index.json"] : [])],
                 contentSecurityPolicy:"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-src 'self' blob:; connect-src 'self' " + authority.origin,
-                xshell:{services:{accounts:{options:{providers:{corporate:provision, simple}}}}}}}
+                xshell:{services:{accounts:{options:{providers:{corporate:provision, simple, insecure}}}}}}}
         ]};
         const config = join(workspace, "server.json");
         await writeFile(config, JSON.stringify(settings));

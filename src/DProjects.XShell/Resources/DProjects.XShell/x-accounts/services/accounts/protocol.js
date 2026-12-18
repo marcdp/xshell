@@ -1,6 +1,6 @@
 import {validAccountId} from "./metadata.js";
 
-export const VERSION = 4;
+export const VERSION = 5;
 export const TIMEOUT = 10000;
 export const CHANGED = "accounts:changed";
 export const INVALIDATED = "accounts:generation-invalidated";

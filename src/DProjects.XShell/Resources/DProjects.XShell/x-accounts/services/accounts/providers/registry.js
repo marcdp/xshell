@@ -31,7 +31,7 @@ export function providerInfo(registrations) {
         ({id, label, ...(description !== undefined && {description}), ...(icon !== undefined && {icon}), ...(page !== undefined && {page})}))];
 }
 
-export function workerProviders(registrations, frameworkUrl, development = false) {
+export function workerProviders(registrations, {frameworkUrl, development}) {
     // Admit only resolved same-origin module assets within the selected application mount.
     if (!Array.isArray(registrations) || !isJsonValue(registrations)) throw new TypeError("Invalid Account Provider registrations.");
     const root = new URL("../../", frameworkUrl);
@@ -48,8 +48,11 @@ export function workerProviders(registrations, frameworkUrl, development = false
         }
         const url = new URL(registration.url);
         const path = url.pathname.slice(root.pathname.length);
+        const generation = /^[^/]+\/\d+\.\d+\.\d+\.(dev|[a-f0-9]{64})\/.+$/u.exec(path);
         if (url.origin !== root.origin || !url.pathname.startsWith(root.pathname) || url.search || url.hash ||
-            url.username || url.password || !/^[^/]+\/\d+\.\d+\.\d+\.(?:dev|[a-f0-9]{64})\/.+$/u.test(path)) throw new TypeError("Invalid Account Provider asset.");
+            url.username || url.password || !generation || (generation[1] === "dev") !== development) {
+            throw new TypeError("Invalid Account Provider asset.");
+        }
         let loaded;
         providers.set(id, () => loaded ??= (async () => {
             // Providers run in the worker and receive only worker-compatible dependencies.
