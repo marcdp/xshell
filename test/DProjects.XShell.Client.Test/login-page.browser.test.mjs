@@ -16,7 +16,7 @@ async function verifyLoginPage() {
         {default: JsonValidator}, {default: SchemaLoader}, {default: login}] = await Promise.all([
         "xshell/services/areas.js", "xshell/services/menus.js", "xshell/services/navigation.js", "xshell/services/events.js",
         "xshell/x-page.js", "xshell/loaders/page-js.js", "xshell/loaders/component-js.js", "xshell/render-engines/x-client.js",
-        "xshell/state-engines/proxy.js", "xshell/services/json-validator.js", "xshell/loaders/schema-json.js", "x-accounts-login/pages/login.js"
+        "xshell/state-engines/proxy.js", "xshell/services/json-validator.js", "xshell/loaders/schema-json.js", "x-accounts-login-native/pages/login.js"
     ].map(load));
     const check = (condition, message) => { if (!condition) throw new Error(message); };
     const until = async (condition, message) => {
@@ -46,8 +46,8 @@ async function verifyLoginPage() {
     };
 
     // Load the shipped Page, native dialog layout and controls through Navigation.
-    const pagePath = "/_assets/x-accounts-login/0.9.0.dev/pages/login.js";
-    const href = "page:x-accounts-login:/pages/login.js";
+    const pagePath = "/_assets/x-accounts-login-native/0.9.0.dev/pages/login.js";
+    const href = "page:x-accounts-login-native:/pages/login.js";
     const defaults = {renderEngine:"x-client", stateEngine:"proxy"};
     const config = {
         app:{basePath:"/app", baseUrl:location.origin + "/app/", label:"Fixture"},
@@ -58,7 +58,7 @@ async function verifyLoginPage() {
                 alternate:{page:href, label:"Alternate account",
                     options:{...options, endpoint:"https://elsewhere.example.test/account"}}
             }}}}},
-        modules:{x:{defaults:{component:defaults, page:defaults}}, "x-accounts-login":{defaults:{page:defaults}}}
+        modules:{x:{defaults:{component:defaults, page:defaults}}, "x-accounts-login-native":{defaults:{page:defaults}}}
     };
     const bus = new EventTarget();
     bus.emit = (type, detail) => {
@@ -86,7 +86,7 @@ async function verifyLoginPage() {
         }
     };
     const services = {accounts, config, navigation, bus, logger, areas, menus, jsonValidator:new JsonValidator(),
-        modules:{resolveModuleId:path => path.startsWith("/_assets/x-accounts-login/") ? "x-accounts-login" : "x"}, timer:window, loader:{
+        modules:{resolveModuleId:path => path.startsWith("/_assets/x-accounts-login-native/") ? "x-accounts-login-native" : "x"}, timer:window, loader:{
         async load(resource) {
             if (resource === "state-engine:proxy") return proxy;
             if (resource === "render-engine:x-client") return renderer;
@@ -140,7 +140,7 @@ async function verifyLoginPage() {
     pages.set("/home.js", await createPageClassFromJsDefinition("/home.js", context("home", "x", "/home.js"),
         {template:'<button id="previous">Home</button>'}));
     pages.set("/other.js", pages.get("/home.js"));
-    pages.set(pagePath, await createPageClassFromJsDefinition(pagePath, context("login", "x-accounts-login", pagePath), login));
+    pages.set(pagePath, await createPageClassFromJsDefinition(pagePath, context("login", "x-accounts-login-native", pagePath), login));
     history.replaceState(null, "", "/app/home.js");
     await navigation.init();
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {setImmediate as tick, setTimeout as delay} from "node:timers/promises";
 import test from "node:test";
-import definition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts-login/pages/login.js";
+import definition from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts-login-native/pages/login.js";
 import {passwordSchema, verificationSchema} from "./fixtures/login-challenge-schemas.mjs";
 
 const endpoint = "https://login.example.test/account";
@@ -37,7 +37,7 @@ function workflow(t, replies, options = {}, query = {provider:providerId}, layou
     const accounts = {
         generationSignal,
         vault:vault ?? {status:"unlocked", ready:async () => {}, generationSignal:new AbortController().signal, sessionSignal:new AbortController().signal},
-        listProviders:() => Object.keys(config.xshell.services.accounts.options.providers).map(id => ({id, page:"page:x-accounts-login:/pages/login.js"})),
+        listProviders:() => Object.keys(config.xshell.services.accounts.options.providers).map(id => ({id, page:"page:x-accounts-login-native:/pages/login.js"})),
         async get() { return account; },
         async createWithProvider(id, input, options) {
             assert.equal(id, context.providerId ?? providerId);

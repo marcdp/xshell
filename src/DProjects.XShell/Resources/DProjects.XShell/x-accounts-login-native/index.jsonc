@@ -1,12 +1,12 @@
 {
     // module
     "type": "module",
-    "id": "x-accounts-login",
+    "id": "x-accounts-login-native",
     "label": "Login",
     "description": "Interactive LoginEndpoint authentication for XShell Accounts.",
     "version": "0.9.0",
     "copyright": "",
-    "icon": "x-accounts-login",
+    "icon": "x-accounts-login-native",
     "dependencies": {
         "x": "module:x:latest",
         "x-accounts": "module:x-accounts:latest"

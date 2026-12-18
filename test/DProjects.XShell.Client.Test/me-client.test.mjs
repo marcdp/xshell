@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import MeClient from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts-login/utils/me-client.js";
+import MeClient from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts-login-native/utils/me-client.js";
 import HttpBearerProvider from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/services/accounts/connections/providers/http-bearer.js";
 
 const endpoint = "https://login.example.test/api/me";

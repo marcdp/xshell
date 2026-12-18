@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import Provider from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts-login/providers/account-login.js";
+import Provider from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts-login-native/providers/account-login.js";
 import normalizeRealm from "../../src/DProjects.XShell/Resources/DProjects.XShell/x-accounts/services/accounts/connections/realm.js";
 
 const origin = "https://login.example.test";

@@ -79,12 +79,13 @@ manage protected resources through the owning Account Provider. Callers hold an 
 
 ## LoginEndpoint client
 
-`x-accounts-login` is an optional module for the [LoginEndpoint HTTP protocol](65-server-authentication.md#login-http-endpoint).
-Declare a dependency on `module:x-accounts-login:latest` to use the client and the Login Account Provider. The module depends on `x` and
+`x-accounts-login-native` is the optional Accounts integration for XShell's native
+[LoginEndpoint HTTP protocol](65-server-authentication.md#login-http-endpoint).
+Declare a dependency on `module:x-accounts-login-native:latest` to use the client and the Login Account Provider. The module depends on `x` and
 `x-accounts`. For popup sign-in with an external OpenID Connect authority, see the [OIDC Account Provider](../40-extensions/x-oidc.md).
 
 ```js
-const LoginClient = await loader.load("esm:x-accounts-login:/utils/login-client.js");
+const LoginClient = await loader.load("esm:x-accounts-login-native:/utils/login-client.js");
 const client = new LoginClient({endpoint: "https://server.example/api/login"});
 const {signal} = new AbortController();
 const providers = await client.listProviders({signal});
@@ -133,7 +134,7 @@ operation and returned result. The server's renewal response uses the same opaqu
 In **Preferences → Accounts**, choose **Add Account** and select a configured Login Account Provider. To sign in again, open the existing
 Account and choose **Manage Account**. The account detail view displays metadata and keeps manual editing disabled for Provider-owned Accounts.
 
-The dialog opens the registration's `page:x-accounts-login:/pages/login.js` Page. The `provider` query parameter and the document-side
+The dialog opens the registration's `page:x-accounts-login-native:/pages/login.js` Page. The `provider` query parameter and the document-side
 context both identify the Account Provider registration. The context carries the caller's lifetime and, for reauthentication, the Account UUID.
 The Page reads the label and HTTPS endpoint from the selected registration. Direct navigation displays instructions for opening the dialog.
 A server Login Provider ID such as `local` comes from LoginClient discovery and identifies the server-side sign-in method.
@@ -170,8 +171,8 @@ Register the provider and its Page in the application's XShell contribution. Eac
                     "providers": {
                         "company-login": {
                             "label": "Company sign-in",
-                            "implementation": "esm:x-accounts-login:/providers/account-login.js",
-                            "page": "page:x-accounts-login:/pages/login.js",
+                            "implementation": "esm:x-accounts-login-native:/providers/account-login.js",
+                            "page": "page:x-accounts-login-native:/pages/login.js",
                             "options": {
                                 "endpoint": "https://server.example/api/login",
                                 "meEndpoint": "https://server.example/api/me",

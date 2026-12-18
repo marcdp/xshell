@@ -39,8 +39,8 @@ async function exercise({framework, loginPath, accountsPath, password, vaultPass
     };
     const endpoint = location.origin + "/api/login", me = location.origin + "/api/me";
     const options = {endpoint, meEndpoint:me, resource:location.origin + "/api/"};
-    const providerReference = "esm:x-accounts-login:/providers/account-login.js";
-    const page = "page:x-accounts-login:/pages/login.js";
+    const providerReference = "esm:x-accounts-login-native:/providers/account-login.js";
+    const page = "page:x-accounts-login-native:/pages/login.js";
     const providers = {
         login:{label:"Fixture Login", implementation:providerReference, page, options},
         denied:{label:"Fixture denied", implementation:providerReference, options:{...options, meEndpoint:location.origin + "/api/admin/me"}},
@@ -498,7 +498,7 @@ for (const environment of ["Development", "Production"]) {
         t.after(() => { if (listener.listening) return new Promise(resolve => listener.close(resolve)); });
         const expectedOrigin = "https://127.0.0.1:" + listener.address().port;
         const loginProvider = {
-            label:"Fixture Login", implementation:"esm:x-accounts-login:/providers/account-login.js", page:"page:x-accounts-login:/pages/login.js",
+            label:"Fixture Login", implementation:"esm:x-accounts-login-native:/providers/account-login.js", page:"page:x-accounts-login-native:/pages/login.js",
             options:{endpoint:expectedOrigin + "/api/login", meEndpoint:expectedOrigin + "/api/me", resource:expectedOrigin + "/api/"}
         };
         config.middlewares = [
@@ -548,7 +548,7 @@ for (const environment of ["Development", "Production"]) {
                 paths = await page.evaluate(`(async () => {
                     if (!navigator.serviceWorker.controller || !document.querySelector("x-page[layout=main]")) return;
                     const catalog = await (await fetch("/repository/index.json")).json();
-                    return Object.fromEntries(["xshell", "x-accounts", "x-accounts-login"].map(id =>
+                    return Object.fromEntries(["xshell", "x-accounts", "x-accounts-login-native"].map(id =>
                         [id, "/_assets/" + id + "/" + catalog.modules[id].versions["0.9.0"].baseUrl.split("/").at(-2) + "/"]));
                 })()`);
                 if (paths) break;
@@ -556,7 +556,7 @@ for (const environment of ["Development", "Production"]) {
             }
             assert.ok(paths, "The application did not start");
             for (const path of Object.values(paths)) assert.match(path, packed ? /\.[a-f0-9]{64}\/$/ : /\.dev\/$/);
-            await verify(page, {framework:paths.xshell, loginPath:paths["x-accounts-login"], accountsPath:paths["x-accounts"], password, vaultPassword});
+            await verify(page, {framework:paths.xshell, loginPath:paths["x-accounts-login-native"], accountsPath:paths["x-accounts"], password, vaultPassword});
         }, ["--ignore-certificate-errors-spki-list=" + pin]);
         await t.test("Accounts Preferences signs in through the configured Login Page and worker", () =>
             launch("ui-profile", (page, paths) => verifyPreferences(page, paths, () => output)));

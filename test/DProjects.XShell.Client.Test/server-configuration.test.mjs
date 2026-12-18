@@ -601,7 +601,7 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         const { url } = host;
         const authenticated = { "X-API-Key": apiKey };
 
-        // Validate the catalog and follow the selected manifests for the demo and framework.
+        // Validate the catalog and follow the selected manifests for the demo and its dependencies.
         const catalogUrl = url + "/_repositories/xshell-dev/index.json";
         const catalog = await (await fetch(catalogUrl)).json();
         const repositoryValidator = new Validator(RepositorySchema, "2020-12");
@@ -609,7 +609,7 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         const catalogResult = repositoryValidator.validate(catalog);
         assert.equal(catalogResult.valid, true, JSON.stringify(catalogResult.errors));
         const { modules, ...metadata } = catalog;
-        for (const id of ["x-demo", "xshell", "x-temp"]) {
+        for (const id of ["x-demo", "xshell", "x-temp", "x-accounts-login-native"]) {
             const entry = modules[id].versions["0.9.0"];
             assert.equal(entry.baseUrl, id + "/0.9.0.dev/");
             assert.deepEqual(entry.files.find(file => file.path === "/index.json"), { path: "/index.json", size: null, hash: null });
@@ -627,9 +627,14 @@ test("the checked-in demo starts with its repository and API mounts", async () =
                 assert.equal(definition.xshell.services.temp.implementation, "/services/temp.js");
                 for (const path of ["/contracts/temp.json", "/services/temp.js", "/providers/temp-http.js"])
                     assert.ok(definition.files.some(file => file.path === path), path);
-            } else {
+            } else if (id === "x-demo") {
                 assert.ok(definition.xshell.services);
                 assert.equal(definition.dependencies["x-temp"], "module:x-temp:latest");
+                assert.equal(definition.dependencies["x-accounts-login-native"], "module:x-accounts-login-native:latest");
+            } else {
+                assert.equal(definition.icon, "x-accounts-login-native");
+                for (const path of ["/providers/account-login.js", "/pages/login.js", "/icons/x-accounts-login-native.svg"])
+                    assert.ok(definition.files.some(file => file.path === path), path);
             }
             assert.deepEqual(Object.entries(entry.dependencies), Object.entries(definition.dependencies ?? {}));
             assert.equal((await fetch(new URL(entry.baseUrl + "manifest.json", catalogUrl))).status, 404);
@@ -648,6 +653,10 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         assert.equal(startup.root, "module:x-demo:0.9.0");
         assert.deepEqual(startup.repositories, ["/_repositories/xshell-dev/index.json"]);
         assert.equal(startup.xshell.services.temp.options.providers.default.options.url, "/api/temp");
+        const login = startup.xshell.services.accounts.options.providers["local-login"];
+        assert.equal(login.implementation, "esm:x-accounts-login-native:/providers/account-login.js");
+        assert.equal(login.page, "page:x-accounts-login-native:/pages/login.js");
+        assert.equal(login.icon, "x-accounts-login-native");
         // The Temp catch-all belongs to the protected route group, as does a valid but missing download.
         for (const path of ["/api/temp/missing.txt", "/api/temp/" + randomUUID() + "/missing.txt"]) {
             const denied = await fetch(url + path);

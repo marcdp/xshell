@@ -18,7 +18,7 @@
         "x-accounts":           "module:x-accounts:latest",
         "x-chart":              "module:x-chart:latest",
         "x-filesystem":         "module:x-filesystem:latest",
-        "x-accounts-login":     "module:x-accounts-login:latest",
+        "x-accounts-login-native": "module:x-accounts-login-native:latest",
         "x-logs":               "module:x-logs:latest",
         "x-store":              "module:x-store:latest",
         "x-temp":               "module:x-temp:latest",

@@ -229,9 +229,9 @@
                                     "local-login": {
                                         "label": "Local demo account",
                                         "description": "Sign in to the local XShell demo server.",
-                                        "icon": "x-accounts-login",
-                                        "implementation": "esm:x-accounts-login:/providers/account-login.js",
-                                        "page": "page:x-accounts-login:/pages/login.js",
+                                        "icon": "x-accounts-login-native",
+                                        "implementation": "esm:x-accounts-login-native:/providers/account-login.js",
+                                        "page": "page:x-accounts-login-native:/pages/login.js",
                                         "options": {
                                             "endpoint": "https://localhost:5000/api/login",
                                             "meEndpoint": "https://localhost:5000/api/me",
