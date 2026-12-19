@@ -57,7 +57,7 @@ fully specified caret or tilde requirements such as `^1.2.3` or `~1.2.3`. Numeri
 except for `0`. The entire reference must match, without whitespace. Producers reject unsupported expressions before publishing a catalog.
 
 A module's own published version can include semantic version prerelease and build metadata. Browser resolution selects only stable
-`major.minor.patch` version keys.
+`major.minor.patch` semantic versions. The last generation for the matching version supplies its dependency map.
 
 Pack identifies module sources by the declared document type and the owning directory context. Bootstrap generates `configUrl` from the selected repository generation.
 

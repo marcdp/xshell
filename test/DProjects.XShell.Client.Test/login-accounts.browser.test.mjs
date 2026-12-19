@@ -549,7 +549,7 @@ for (const environment of ["Development", "Production"]) {
                     if (!navigator.serviceWorker.controller || !document.querySelector("x-page[layout=main]")) return;
                     const catalog = await (await fetch("/repository/index.json")).json();
                     return Object.fromEntries(["xshell", "x-accounts", "x-accounts-login-native"].map(id =>
-                        [id, "/_assets/" + id + "/" + catalog.modules[id].versions["0.9.0"].baseUrl.split("/").at(-2) + "/"]));
+                        [id, "/_assets/" + id + "/" + catalog.modules[id].versions[0].version + "/"]));
                 })()`);
                 if (paths) break;
                 await delay(50);

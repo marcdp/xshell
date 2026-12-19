@@ -321,9 +321,9 @@ test("x-logs providers are selected, configured or disabled by the application",
     const catalogUrl = appBaseUrl + "index.json";
     const fetch = t.mock.method(globalThis, "fetch", async url => {
         assert.equal(url, catalogUrl);
-        return Response.json({ type: "repository", modules: { "x-logs": { versions: { [module.version]: {
-            baseUrl: `x-logs/${module.version}.dev/`, dependencies: module.dependencies, files: [{ path: "/index.json", size: null, hash: null }]
-        } } } } });
+        return Response.json({ type: "repository", modules: { "x-logs": { versions: [{
+            version: module.version + ".dev", dependencies: module.dependencies, files: [{ path: "/index.json", size: null, hash: null }]
+        }] } } });
     });
     const { resolveVersion } = await loadRepositories([catalogUrl], appBaseUrl);
     const discovered = await resolveVersion(reference);

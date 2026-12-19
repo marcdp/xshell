@@ -113,7 +113,7 @@ namespace DProjects.XShell.Test {
                 var app = moduleIndexes.Single(module => module.Module == "x-demo");
                 var descriptor = ModuleIndex.FindIndex(Path.Combine(resources, app.Module))!;
                 using var developmentCatalog = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(resources, token));
-                var dependencies = developmentCatalog.RootElement.GetProperty("modules").GetProperty(app.Module).GetProperty("versions").GetProperty(app.Version).GetProperty("dependencies");
+                var dependencies = developmentCatalog.RootElement.GetProperty("modules").GetProperty(app.Module).GetProperty("versions")[0].GetProperty("dependencies");
                 Assert.Equal(app.Dependencies, dependencies.EnumerateObject().Select(property => new KeyValuePair<string, string>(property.Name, property.Value.GetString()!)));
                 using var developmentDescriptor = JsonDocument.Parse(await new DescriptorInventory().CreateJsonAsync(descriptor,  token));
                 var developmentPage = developmentDescriptor.RootElement.GetProperty("files")

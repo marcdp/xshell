@@ -610,10 +610,10 @@ test("the checked-in demo starts with its repository and API mounts", async () =
         assert.equal(catalogResult.valid, true, JSON.stringify(catalogResult.errors));
         const { modules, ...metadata } = catalog;
         for (const id of ["x-demo", "xshell", "x-temp", "x-accounts-login-native"]) {
-            const entry = modules[id].versions["0.9.0"];
-            assert.equal(entry.baseUrl, id + "/0.9.0.dev/");
+            const entry = modules[id].versions[0];
+            assert.equal(entry.version, "0.9.0.dev");
             assert.deepEqual(entry.files.find(file => file.path === "/index.json"), { path: "/index.json", size: null, hash: null });
-            const response = await fetch(new URL(entry.baseUrl + "index.json", catalogUrl));
+            const response = await fetch(new URL(id + "/" + entry.version + "/index.json", catalogUrl));
             assert.equal(response.status, 200);
             const definition = await response.json();
             assert.equal(definition.id, id);

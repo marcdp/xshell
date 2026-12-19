@@ -15,8 +15,8 @@ navigation query, fragment, or document base URL.
 
 The [configuration embedded in `index.js`](../50-specifications/application.md#application-startup-configuration) supplies the root module,
 environment, ordered repository index URLs, string parameters, and a structured `xshell` contribution. The stable host validates this configuration
-before loading repositories. Relative repository URLs resolve against the application mount. Generation `baseUrl` values resolve against their
-own repository index. The host requires `type: "repository"` on each catalog before resolving dependencies.
+before loading repositories. Relative repository URLs resolve against the application mount. Bootstrap derives each generation's `baseUrl` from
+the module ID and composite version, relative to its repository index. The host requires `type: "repository"` on each catalog before resolving dependencies.
 
 ## Startup sequence
 
@@ -85,11 +85,11 @@ for compatible versions and checks that every dependency key in a selected gener
 index builders reject unsupported dependency expressions such as `*`, shortened ranges such as `^1.2`, prerelease or build-metadata
 requirements, and general npm SemVer expressions.
 For each reference, bootstrap examines repositories in configured order and selects the highest compatible stable version from the first repository
-with a compatible version. Bootstrap warns about malformed module entries and uses the remaining entries in that catalog. An unavailable or
+with a compatible version. For that semantic version, the last entry in its generation history supplies the dependencies and artifacts.
+Bootstrap warns about malformed module entries and uses the remaining entries in that catalog. An unavailable or
 invalid catalog is excluded from resolution.
 
-The repository's root `index.json` contains module IDs, semantic versions, and the selected generation for each version, along with optional
-repository metadata. This example shows the same catalog shape used by Development and Production.
+The repository's root `index.json` contains an ordered `versions` array for each module ID, along with optional repository metadata. This example shows the same catalog shape used by Development and Production.
 
 ```json
 {
@@ -99,22 +99,22 @@ repository metadata. This example shows the same catalog shape used by Developme
   "tags": ["framework"],
   "modules": {
     "x": {
-      "versions": {
-        "1.2.3": {
-          "baseUrl": "x/1.2.3.dev/",
+      "versions": [
+        {
+          "version": "1.2.3.dev",
           "dependencies": { "xshell": "module:xshell:^1.0.0" },
           "files": [{ "path": "/index.json", "size": null, "hash": null }]
         }
-      }
+      ]
     },
     "xshell": {
-      "versions": {
-        "1.0.0": {
-          "baseUrl": "xshell/1.0.0.dev/",
+      "versions": [
+        {
+          "version": "1.0.0.dev",
           "dependencies": {},
           "files": [{ "path": "/bootstrap/index.js", "size": null, "hash": null }, { "path": "/index.json", "size": null, "hash": null }]
         }
-      }
+      ]
     }
   }
 }
@@ -132,7 +132,7 @@ Discovery follows the dependency map in the selected version entry. Bootstrap do
 after extending the graph. Authored `modules.<id>.configUrl` values describe configuration references and do not participate in discovery.
 
 The catalog can publish full semantic versions, including prerelease and build metadata. Bootstrap selects only plain stable
-`major.minor.patch` keys.
+`major.minor.patch` versions. The final dot in the composite version separates the full SemVer from the generation suffix.
 
 ## Module index normalization and merge
 

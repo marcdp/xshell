@@ -77,13 +77,16 @@ function readDescriptor(path) {
 const sri = bytes => "sha256-" + createHash("sha256").update(bytes).digest("base64");
 
 const fileMetadata = (path, bytes) => ({ path, size: Buffer.byteLength(bytes), hash: createHash("sha256").update(bytes).digest("hex") });
+const semanticVersion = identity => identity.slice(0, identity.lastIndexOf("."));
+const selectedEntry = (versions, version) => versions.findLast(entry => semanticVersion(entry.version) === version);
+
 const physicalFile = (entry, path) => entry.files.find(file => file.path === path);
 
 function pinManifest(output, id, version, path, bytes, zipBytes) {
     // Pin fixture bytes so tests can reach validations that follow the manifest digest check.
     const catalogPath = join(output, "index.json");
     const catalog = readDescriptor(catalogPath);
-    const entry = catalog.modules[id].versions[version];
+    const entry = selectedEntry(catalog.modules[id].versions, version);
     Object.assign(physicalFile(entry, "/index.json"), fileMetadata("/index.json", bytes));
     if (zipBytes) Object.assign(physicalFile(entry, "/module.zip"), fileMetadata("/module.zip", zipBytes));
     writeFileSync(path, bytes);
@@ -99,17 +102,17 @@ function assertCatalog(output, ids) {
     assert.deepEqual(Object.keys(modules), [...ids].sort());
     assert.ok(ids.every(id => !existsSync(join(output, id, "index.json"))));
     for (const [id, { versions }] of Object.entries(modules)) {
-        for (const [version, entry] of Object.entries(versions)) {
-            const hash = entry.baseUrl.split("/").at(-2).slice(version.length + 1);
+        for (const entry of versions) {
+            const version = semanticVersion(entry.version);
+            const hash = entry.version.slice(version.length + 1);
             assert.match(hash, /^[0-9a-f]{64}$/);
-            assert.equal(entry.baseUrl, `${id}/${version}.${hash}/`);
-            const manifestPath = join(output, entry.baseUrl, "index.json");
+            const manifestPath = join(output, id, entry.version, "index.json");
             const manifest = readDescriptor(manifestPath);
             const owner = manifest;
             assertPackageLayout(dirname(manifestPath), owner.package?.publish);
             assert.equal(owner.version, version);
             assert.equal(owner.hash, hash);
-            assert.deepEqual(Object.keys(entry), ["baseUrl", "dependencies", "files"]);
+            assert.deepEqual(Object.keys(entry), ["version", "dependencies", "files"]);
             assert.deepEqual(entry.files.map(file => file.path), ["/index.json", "/module.zip", ...(owner.package?.publish ?? [])].sort());
             for (const file of entry.files) {
                 assert.deepEqual(file, fileMetadata(file.path, readFileSync(join(dirname(manifestPath), file.path.slice(1)))));
@@ -714,10 +717,10 @@ for (const indexed of [true, false]) {
         assert.deepEqual(successfulPack(source, output), [manifestPath]);
         assert.equal(readFileSync(manifestPath, "utf8"), publishedBytes);
         assert.deepEqual(readFileSync(zipPath), zip);
-        const selection = readDescriptor(join(output, "index.json")).modules.app.versions["1.0.0"];
+        const selection = readDescriptor(join(output, "index.json")).modules.app.versions[0];
         assert.deepEqual(physicalFile(selection, "/index.json"), fileMetadata("/index.json", publishedBytes));
         assert.deepEqual(physicalFile(selection, "/module.zip"), fileMetadata("/module.zip", zip));
-        assert.equal(selection.baseUrl, `app/1.0.0.${canonicalHash}/`);
+        assert.equal(selection.version, "1.0.0." + canonicalHash);
     });
 }
 
@@ -755,7 +758,7 @@ test("packing additional versions and reselecting a historical generation preser
     const [changed] = successfulPack(source, output, "--keep-generations");
     assert.notEqual(changed, original);
     const indexPath = join(output, "index.json");
-    assert.equal(readDescriptor(indexPath).modules.app.versions["1.0.0"].baseUrl, "app/" + basename(dirname(changed)) + "/");
+    assert.deepEqual(readDescriptor(indexPath).modules.app.versions.map(entry => entry.version), [original, changed].map(path => basename(dirname(path))));
 
     module(source, "app", {}, { version: "2.0.0" });
     const [newer] = successfulPack(source, output);
@@ -764,11 +767,9 @@ test("packing additional versions and reselecting a historical generation preser
     module(source, "app");
     assert.deepEqual(successfulPack(source, output, "--keep-generations"), [original]);
 
-    const selected = readDescriptor(indexPath).modules.app.versions;
-    assert.deepEqual(Object.keys(selected), ["0.9.0", "1.0.0", "2.0.0"]);
-    for (const [version, path] of [["0.9.0", older], ["1.0.0", original], ["2.0.0", newer]]) {
-        assert.equal(selected[version].baseUrl, "app/" + basename(dirname(path)) + "/");
-    }
+    const history = readDescriptor(indexPath).modules.app.versions;
+    assert.deepEqual(history.map(entry => entry.version), [changed, newer, older, original].map(path => basename(dirname(path))));
+    assert.equal(selectedEntry(history, "1.0.0").version, basename(dirname(original)));
     assert.equal(generationNames(output, "app").length, 4);
     assert.deepEqual(readFileSync(original), originalManifest);
     assert.deepEqual(readFileSync(join(dirname(original), "module.zip")), originalZip);
@@ -812,7 +813,7 @@ test("pack rejects incompatible legacy catalogs and preserves their selections a
     const catalogPath = join(output, "index.json");
     const legacyPath = join(output, "existing", "index.json");
     const { versions } = readDescriptor(catalogPath).modules.existing;
-    const generation = { ...versions["1.0.0"], url: versions["1.0.0"].baseUrl.slice("existing/".length) + "index.json" };
+    const generation = { ...versions[0], url: versions[0].version + "/index.json" };
     const legacyIndex = JSON.stringify({ module: "existing", versions: { "1.0.0": generation } });
     const legacyCatalog = JSON.stringify({ type: "repository", modules: { existing: { url: "existing/index.json" } } });
     writeFileSync(legacyPath, legacyIndex);
@@ -837,8 +838,8 @@ test("pack rejects truncated generation catalogs without changing legacy files o
     const [current] = successfulPack(source, output);
     const catalogPath = join(output, "index.json");
     const catalog = readDescriptor(catalogPath);
-    const entry = catalog.modules.demo.versions["1.0.0"];
-    const oldHash = entry.baseUrl.split("/").at(-2).slice("1.0.0.".length, "1.0.0.".length + 16);
+    const entry = catalog.modules.demo.versions[0];
+    const oldHash = entry.version.slice("1.0.0.".length, "1.0.0.".length + 16);
     const legacy = join(output, "demo", "1.0.0." + oldHash);
     mkdirSync(legacy);
     const legacyManifest = readDescriptor(current);
@@ -847,8 +848,8 @@ test("pack rejects truncated generation catalogs without changing legacy files o
     const zipBytes = readFileSync(join(dirname(current), "module.zip"));
     writeFileSync(join(legacy, "index.json"), manifestBytes);
     writeFileSync(join(legacy, "module.zip"), zipBytes);
-    catalog.modules.demo.versions["1.0.0"] = {
-        ...entry, baseUrl: `demo/1.0.0.${oldHash}/`, files: entry.files.map(file => file.path === "/index.json" ? fileMetadata(file.path, manifestBytes) : file)
+    catalog.modules.demo.versions[0] = {
+        ...entry, version: "1.0.0." + oldHash, files: entry.files.map(file => file.path === "/index.json" ? fileMetadata(file.path, manifestBytes) : file)
     };
     const legacyCatalog = Buffer.from(JSON.stringify(catalog));
     writeFileSync(catalogPath, legacyCatalog);
@@ -870,7 +871,7 @@ test("Pack rejects incomplete or inconsistent published metadata before installi
     const originalManifest = readFileSync(manifestPath);
     const catalogPath = join(output, "index.json");
     const catalog = readDescriptor(catalogPath);
-    const entry = catalog.modules.existing.versions["1.0.0"];
+    const entry = catalog.modules.existing.versions[0];
     const incoming = join(root, "incoming");
     module(incoming, "incoming");
     for (const files of [
@@ -897,7 +898,7 @@ test("Pack validates the catalog ZIP and installed bytes for a generation with n
     const catalogPath = join(output, "index.json");
     const original = readFileSync(catalogPath);
     const catalog = JSON.parse(original);
-    const entry = catalog.modules.existing.versions["1.0.0"];
+    const entry = catalog.modules.existing.versions[0];
     const files = entry.files;
     const incoming = join(root, "incoming");
     module(incoming, "incoming");
@@ -934,15 +935,15 @@ test("invalid existing selections and filesystem conflicts are rejected before a
     const catalogPath = join(output, "index.json");
     const catalogBytes = readFileSync(catalogPath);
     const catalog = JSON.parse(catalogBytes);
-    const entry = catalog.modules.existing.versions["1.0.0"];
+    const entry = catalog.modules.existing.versions[0];
 
     for (const [value, message] of [
         ["{", /contains invalid JSON/],
-        [JSON.stringify({ ...catalog, modules: { existing: { versions: { "1.0.0": { ...entry, files: [] } } } } }),
+        [JSON.stringify({ ...catalog, modules: { existing: { versions: [{ ...entry, files: [] }] } } }),
             /must list \/index.json/],
-        [JSON.stringify({ ...catalog, modules: { existing: { versions: { bad: entry } } } }), /valid semantic version/],
-        [catalogBytes.toString().replace(entry.baseUrl, "existing/1.0.0.invalid/"), /lowercase hexadecimal hash/],
-        [catalogBytes.toString().replace(entry.baseUrl, "../elsewhere/"), /relative generation directory/]
+        [JSON.stringify({ ...catalog, modules: { existing: { versions: [{ ...entry, version: "bad." + "a".repeat(64) }] } } }), /valid semantic version/],
+        [catalogBytes.toString().replace(entry.version, "1.0.0.invalid"), /lowercase hexadecimal hash/],
+        [catalogBytes.toString().replace(entry.version, "../" + entry.version), /valid semantic version/]
     ]) {
         writeFileSync(catalogPath, value);
         assertPackFails(incoming, output, message);
@@ -1011,7 +1012,7 @@ for (const [description, secondId, secondVersion] of [
         assert.equal(results.some(result => result.status === 0), true, JSON.stringify(results));
         const successful = inputs.filter((_, index) => results[index].status === 0);
         assertCatalog(output, [...new Set(successful.map(input => input.id))]);
-        for (const { id, version } of successful) assert.ok(readDescriptor(join(output, "index.json")).modules[id].versions[version]);
+        for (const { id, version } of successful) assert.ok(selectedEntry(readDescriptor(join(output, "index.json")).modules[id].versions, version));
         for (const [index, result] of results.entries()) {
             if (result.status !== 0) {
                 assert.match(result.stderr, /publication lock/);
@@ -1022,7 +1023,7 @@ for (const [description, secondId, secondVersion] of [
         assertCatalog(output, ids);
         for (const id of ids) {
             const versions = [...new Set(inputs.filter(input => input.id === id).map(input => input.version))].sort();
-            assert.deepEqual(Object.keys(readDescriptor(join(output, "index.json")).modules[id].versions), versions);
+            assert.deepEqual(readDescriptor(join(output, "index.json")).modules[id].versions.map(entry => semanticVersion(entry.version)).sort(), versions);
             assert.equal(generationNames(output, id).length, versions.length);
         }
         assertNoTemporaryFiles(root);

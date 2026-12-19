@@ -77,8 +77,8 @@ namespace DProjects.XShell.Services.Packaging {
                     }
                     var target = Path.Combine(repositoryPath, package.RelativeDirectory);
                     if (Directory.Exists(target)) {
-                        var selected = previous?.Modules.GetValueOrDefault(package.Id)?.GetValueOrDefault(package.Version);
-                        var indexedEntry = selected?.Hash == package.Hash ? selected : null;
+                        var indexedEntry = previous?.Modules.GetValueOrDefault(package.Id)?.Find(
+                            entry => entry.Version == package.Version && entry.Hash == package.Hash);
                         var (moduleIndexFile, zipFile) = await builder.ValidateExistingPackageAsync(target, package, indexedEntry, cancellationToken);
                         publishedPackages.Add(package with { ModuleIndexFile = moduleIndexFile, ZipFile = zipFile });
                         validatedPackages.Add(package.RelativeDirectory);
@@ -89,24 +89,25 @@ namespace DProjects.XShell.Services.Packaging {
                     pendingPackages.Add(package);
                     publishedPackages.Add(package);
                 }
-                var merged = RepositoryIndexBuilder.MergeProduction(previous, publishedPackages, metadata);
+                var merged = RepositoryIndexBuilder.MergeProduction(previous, publishedPackages, metadata, keepGenerations);
                 var catalog = RepositoryIndexBuilder.CreateJson(merged);
 
-                // Validate previously indexed selections that were not already checked against a staged generation.
+                // Verify the history before changing its selections or retiring catalog entries.
                 if (previous != null) {
                     foreach (var (id, versions) in previous.Modules) {
-                        foreach (var (version, entry) in versions) {
+                        foreach (var entry in versions) {
                             cancellationToken.ThrowIfCancellationRequested();
-                            var relativePath = Path.Combine(id, $"{version}.{entry.Hash}");
+                            var relativePath = Path.Combine(id, $"{entry.Version}.{entry.Hash}");
                             if (!validatedPackages.Contains(relativePath)) {
-                                await builder.ValidateSelectedPackageAsync(Path.Combine(repositoryPath, relativePath), id, version, entry, cancellationToken);
+                                await builder.ValidateSelectedPackageAsync(Path.Combine(repositoryPath, relativePath), id, entry.Version, entry, cancellationToken);
                             }
                         }
                     }
                 }
 
                 // Reserve destination-local staging for completed packages or a changed catalog.
-                var catalogChanged = catalog != previousContent;
+                var catalogChanged = catalog != previousContent &&
+                    (previous == null || metadata != null || catalog != RepositoryIndexBuilder.CreateJson(previous));
                 if (pendingPackages.Count != 0 || catalogChanged) {
                     // Reject mounts and redirections that could turn a sibling catalog move into a copy.
                     RequireUnredirectedDirectory(new DirectoryInfo(repositoryPath));
@@ -157,7 +158,7 @@ namespace DProjects.XShell.Services.Packaging {
                 }
                 cancellationToken.ThrowIfCancellationRequested();
                 if (catalogChanged) await WriteIndexAsync(catalogPath, Path.Combine(staging.FullName, IndexName), catalog, cancellationToken);
-                if (!keepGenerations) await CleanupGenerationsAsync(repositoryPath, merged, publishedPackages, reportWarning, cancellationToken);
+                if (!keepGenerations) await CleanupGenerationsAsync(repositoryPath, publishedPackages, reportWarning, cancellationToken);
                 return publishedPackages;
             }
         }
@@ -252,7 +253,7 @@ namespace DProjects.XShell.Services.Packaging {
             await using var output = new FileStream(Path.Combine(target, name), FileMode.CreateNew, FileAccess.Write, FileShare.None);
             await input.CopyToAsync(output, cancellationToken);
         }
-        private static async Task CleanupGenerationsAsync(string repositoryPath, RepositoryIndex committed, IReadOnlyList<BuiltPackage> packages,
+        private static async Task CleanupGenerationsAsync(string repositoryPath, IReadOnlyList<BuiltPackage> packages,
             Func<string, Task>? reportWarning, CancellationToken cancellationToken) {
             // Enumerate only the modules in this publication after the catalog has been committed or confirmed unchanged.
             foreach (var package in packages) {
@@ -268,7 +269,7 @@ namespace DProjects.XShell.Services.Packaging {
                 }
 
                 // Split at the final dot so prerelease and build metadata stay part of the exact version.
-                var selectedHash = committed.Modules[package.Id][package.Version].Hash;
+                var selectedHash = package.Hash;
                 foreach (var generation in generations) {
                     if (cancellationToken.IsCancellationRequested) return;
                     var separator = generation.Name.LastIndexOf('.');

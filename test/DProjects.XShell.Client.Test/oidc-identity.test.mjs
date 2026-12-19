@@ -156,7 +156,7 @@ async function verifyPreferences(page, authority, packed) {
     const paths = await go(`(async () => {
         const catalog = await (await fetch("/repository/index.json")).json();
         return Object.fromEntries(["xshell", "x-accounts", "${moduleId}"].map(id =>
-            [id, "/mount/_assets/" + id + "/" + catalog.modules[id].versions["0.9.0"].baseUrl.split("/").at(-2) + "/"]));
+            [id, "/mount/_assets/" + id + "/" + catalog.modules[id].versions[0].version + "/"]));
     })()`);
     for (const path of Object.values(paths)) assert.match(path, packed ? /\.[a-f0-9]{64}\/$/u : /\.dev\/$/u);
     const {result:{objectId:prototypeObjectId}} = await page.send("Runtime.evaluate", {

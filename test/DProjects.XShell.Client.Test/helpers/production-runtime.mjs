@@ -27,6 +27,7 @@ const readJson = async path => JSON.parse(await readFile(path, "utf8"));
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const sri = bytes => "sha256-" + createHash("sha256").update(bytes).digest("base64");
 const rawHash = integrity => Buffer.from(integrity.slice(7), "base64").toString("hex");
+const generationPath = (id, entry) => id + "/" + entry.version + "/";
 const physicalFile = (entry, path) => entry.files.find(file => file.path === path);
 const fileMetadata = (path, bytes) => ({ path, size: Buffer.byteLength(bytes), hash: sha256(bytes) });
 const packageCacheKey = (base, url, hash) => new URL("?" + new URLSearchParams({url, hash}), base).href;
@@ -182,25 +183,24 @@ async function verifyRepository() {
     for (const [id, module] of expected) {
         const { versions } = productionModules[id];
         const dev = developmentModules[id].versions;
-        assert.deepEqual(Object.keys(versions), [module.Version]);
-        assert.deepEqual(Object.keys(versions), Object.keys(dev));
-        const entry = versions[module.Version];
-        const hash = entry.baseUrl.slice(`${id}/${module.Version}.`.length, -1);
+        assert.equal(versions.length, 1);
+        assert.equal(dev.length, 1);
+        const entry = versions[0];
+        const hash = entry.version.slice(module.Version.length + 1);
         assert.match(hash, /^[0-9a-f]{64}$/);
-        assert.equal(entry.baseUrl, `${id}/${module.Version}.${hash}/`);
+        assert.equal(entry.version, module.Version + "." + hash);
         const dependencies = module.Dependencies.map(({Key, Value}) => [Key, Value]);
         assert.deepEqual(Object.entries(entry.dependencies), dependencies);
-        assert.deepEqual(dev[module.Version], { baseUrl: `${id}/${module.Version}.dev/`, dependencies: entry.dependencies,
+        assert.deepEqual(dev[0], { version: module.Version + ".dev", dependencies: entry.dependencies,
             files: entry.files.filter(file => file.path !== "/module.zip" && !/^\/bootstrap\.[a-z0-9-]+\.zip$/.test(file.path))
                 .map(({path}) => ({ path, size: null, hash: null })) });
-        assert.deepEqual(Object.entries(dev[module.Version].dependencies), dependencies);
         const directory = join(repository, id, `${module.Version}.${hash}`);
         const moduleIndexPath = join(directory, "index.json");
         const archivePath = join(directory, "module.zip");
         files.push(moduleIndexPath, archivePath);
         const indexBytes = await readFile(moduleIndexPath);
         const archive = await readFile(archivePath);
-        assert.deepEqual(Object.keys(entry), ["baseUrl", "dependencies", "files"]);
+        assert.deepEqual(Object.keys(entry), ["version", "dependencies", "files"]);
         assert.deepEqual(physicalFile(entry, "/index.json"), fileMetadata("/index.json", indexBytes));
         const moduleIndex = JSON.parse(indexBytes);
         const owner = moduleIndex;
@@ -214,7 +214,7 @@ async function verifyRepository() {
             const segments = path.slice(1).split("/");
             for (let count = 1; count <= segments.length; count++) layout.add(segments.slice(0, count).join("/"));
             const artifact = join(directory, path.slice(1));
-            publishedResources.set("/repository/" + entry.baseUrl + segments.map(encodeURIComponent).join("/"), artifact);
+            publishedResources.set("/repository/" + generationPath(id, entry) + segments.map(encodeURIComponent).join("/"), artifact);
             files.push(artifact);
         }
         assert.deepEqual((await readdir(directory, {recursive: true})).map(path => path.replaceAll("\\", "/")).sort(), [...layout].sort());
@@ -344,7 +344,7 @@ async function verifyRepository() {
             assert.equal(moduleIndex.xshell?.resolver?.component, undefined);
             assert.equal(owner.resolver?.component, undefined);
         }
-        packages.set(id, {entry, hash, moduleIndexPath, archivePath, zipHash: physicalFile(entry, "/module.zip").hash, version: module.Version});
+        packages.set(id, {id, entry, hash, moduleIndexPath, archivePath, zipHash: physicalFile(entry, "/module.zip").hash, version: module.Version});
     }
     return {files, packages};
 }
@@ -2896,7 +2896,7 @@ async function verifyBootstrapIntegrity(packages, firefox = false) {
     site = {name: "prefix", prefix: "/apps/demo"};
     const app = localhostOrigin(appServer), base = app + site.prefix;
     const framework = packages.get("xshell");
-    const route = "/repository/" + framework.entry.baseUrl + "bootstrap/index.js";
+    const route = "/repository/" + generationPath("xshell", framework.entry) + "bootstrap/index.js";
     const physicalUrl = app + route;
     const file = publishedResources.get(route);
     const original = await readFile(file);
@@ -2964,7 +2964,7 @@ async function verifyBootstrapIntegrity(packages, firefox = false) {
             const fetched = countRequests(physicalUrl);
             assert.equal(fetched - beforeCache, 1, "The evaluated module must reuse the preload and fresh HTTP cache.");
             const catalog = JSON.parse(originalCatalog);
-            Object.assign(physicalFile(catalog.modules.xshell.versions[framework.version], "/bootstrap/index.js"), fileMetadata("/bootstrap/index.js", altered));
+            Object.assign(physicalFile(catalog.modules.xshell.versions.at(-1), "/bootstrap/index.js"), fileMetadata("/bootstrap/index.js", altered));
             await writeFile(catalogPath, JSON.stringify(catalog));
             const since = requests.length, sinceEvent = page.events?.length;
             await page.navigate(base + "/?verify-cached-bootstrap");
@@ -2989,7 +2989,7 @@ async function verifyWorkerLifecycle(packages, firefox) {
     const outsideScope = app + "/worker-fixture", catalogPath = join(repository, "index.json");
     const catalog = await readFile(catalogPath);
     const framework = packages.get("xshell");
-    const route = "/repository/" + framework.entry.baseUrl + "bootstrap/sw.js";
+    const route = "/repository/" + generationPath("xshell", framework.entry) + "bootstrap/sw.js";
     const file = publishedResources.get(route), original = await readFile(file);
     const browse = async (label, url, run) => {
         const profile = join(workspace, "profile-worker-" + label);
@@ -3006,11 +3006,11 @@ async function verifyWorkerLifecycle(packages, firefox) {
     };
     const scriptUrl = version => {
         const url = new URL("sw.js", base);
-        url.search = new URLSearchParams({ src: app + "/repository/" + version.baseUrl + "bootstrap/sw.js",
+        url.search = new URLSearchParams({ src: app + "/repository/" + generationPath("xshell", version) + "bootstrap/sw.js",
             hash: physicalFile(version, "/bootstrap/sw.js").hash });
         return url.href;
     };
-    const runtimeUrl = version => new URL("_assets/" + version.baseUrl + "xshell.js", base).href;
+    const runtimeUrl = version => new URL("_assets/" + generationPath("xshell", version) + "xshell.js", base).href;
     const checkController = (page, version) => assertWorker(page, scriptUrl(version));
     const oldScript = scriptUrl(framework.entry);
 
@@ -3040,16 +3040,16 @@ async function verifyWorkerLifecycle(packages, firefox) {
             await cp(join(resources, "xshell"), nextSource, {recursive:true});
             const publishFramework = async () => {
                 await pack(nextSource, "--keep-generations");
-                const entry = (await readJson(catalogPath)).modules.xshell.versions[framework.version];
+                const entry = (await readJson(catalogPath)).modules.xshell.versions.at(-1);
                 for (const artifact of ["bootstrap/index.js", "bootstrap/sw.js"]) {
-                    publishedResources.set("/repository/" + entry.baseUrl + artifact, join(repository, entry.baseUrl, artifact));
+                    publishedResources.set("/repository/" + generationPath("xshell", entry) + artifact, join(repository, generationPath("xshell", entry), artifact));
                 }
                 return entry;
             };
             const bootstrap = join(nextSource, "bootstrap", "index.js");
             await writeFile(bootstrap, (await readFile(bootstrap, "utf8")) + "\n// Repacked framework fixture.\n");
             equivalent = await publishFramework();
-            assert.notEqual(equivalent.baseUrl, framework.entry.baseUrl);
+            assert.notEqual(equivalent.version, framework.entry.version);
             assert.equal(physicalFile(equivalent, "/bootstrap/sw.js").hash, physicalFile(framework.entry, "/bootstrap/sw.js").hash);
             const since = requests.length;
             const reused = await page.createPage(base);
@@ -3058,14 +3058,14 @@ async function verifyWorkerLifecycle(packages, firefox) {
                 await checkController(reused, framework.entry);
                 assert.equal(await reused.evaluate("navigator.serviceWorker.ready.then(r => Boolean(r.installing || r.waiting))"), false);
                 assert.equal(await reused.evaluate(`fetch(${JSON.stringify(runtimeUrl(equivalent))}).then(response => response.status)`), 200);
-                assert.ok(requests.slice(since).some(request => request.url === app + "/repository/" + equivalent.baseUrl + "bootstrap/sw.js"));
+                assert.ok(requests.slice(since).some(request => request.url === app + "/repository/" + generationPath("xshell", equivalent) + "bootstrap/sw.js"));
             } finally {
                 await reused.close();
             }
 
             await writeFile(join(nextSource, "bootstrap", "sw.js"), Buffer.concat([original, Buffer.from("\n// Updated worker fixture.\n")]));
             updated = await publishFramework();
-            assert.notEqual(updated.baseUrl, equivalent.baseUrl);
+            assert.notEqual(updated.version, equivalent.version);
             assert.notEqual(physicalFile(updated, "/bootstrap/sw.js").hash, physicalFile(equivalent, "/bootstrap/sw.js").hash);
 
             const next = await page.createPage(base);
@@ -3104,8 +3104,8 @@ async function verifyWorkerLifecycle(packages, firefox) {
     }
 
     // Install an authorized historical URL that declares the right digest but runs an incompatible protocol.
-    const historical = { ...framework.entry, baseUrl: `xshell/${framework.version}.${"a".repeat(64)}/` };
-    const historicalRoute = "/repository/" + historical.baseUrl + "bootstrap/sw.js";
+    const historical = { ...framework.entry, version: framework.version + "." + "a".repeat(64) };
+    const historicalRoute = "/repository/" + generationPath("xshell", historical) + "bootstrap/sw.js";
     const historicalFile = join(workspace, "historical-sw.js");
     const incompatible = original.toString().replace("const MAPPING_VERSION = 2;", "const MAPPING_VERSION = 1;");
     assert.notEqual(incompatible, original.toString());
@@ -3127,8 +3127,8 @@ async function verifyWorkerLifecycle(packages, firefox) {
     }
 
     // Serve a Development framework alongside the packed application and its ordinary dependencies.
-    const development = developmentCatalog.modules.xshell.versions[framework.version];
-    const developmentRoute = "/repository/" + development.baseUrl;
+    const development = developmentCatalog.modules.xshell.versions.at(-1);
+    const developmentRoute = "/repository/" + generationPath("xshell", development);
     const developmentFolder = join(workspace, "development-framework");
     await cp(join(resources, "xshell"), developmentFolder, {recursive:true});
     const developmentIndex = await readJson(framework.moduleIndexPath);
@@ -3142,7 +3142,7 @@ async function verifyWorkerLifecycle(packages, firefox) {
     const applicationPath = join(workspace, site.name, "index.js");
     const application = await readFile(applicationPath, "utf8");
     const mixedCatalog = JSON.parse(catalog);
-    mixedCatalog.modules.xshell.versions[framework.version] = development;
+    mixedCatalog.modules.xshell.versions = [development];
     try {
         await writeFile(catalogPath, JSON.stringify(mixedCatalog));
         const { script } = editEmbeddedApplication(application, config => { config.environment = "Development"; });
@@ -3204,26 +3204,29 @@ async function verifyModuleIndexIntegrity(packages) {
     const originalCatalog = await readFile(catalogPath);
     const updateDigest = (id, digest, size) => {
         const catalog = JSON.parse(originalCatalog);
-        const file = physicalFile(catalog.modules[id].versions[packages.get(id).version], "/index.json");
+        const file = physicalFile(catalog.modules[id].versions.at(-1), "/index.json");
         file.hash = rawHash(digest);
         if (size !== undefined) file.size = size;
         return writeFile(catalogPath, JSON.stringify(catalog));
     };
     const wrongDigest = sri("different module index bytes");
     const optionalId = "x-test", optional = packages.get(optionalId);
-    const optionalBase = "/repository/" + optional.entry.baseUrl;
+    const optionalBase = "/repository/" + generationPath(optionalId, optional.entry);
     const optionalUrl = optionalBase + "index.json";
+    const alternateCatalog = "/repository/" + optionalId + "/index.json";
     const alternatePath = join(repository, optionalId, "index.json");
-    const writeAlternate = integrity => writeFile(alternatePath, JSON.stringify({ type: "repository", modules: { [optionalId]: { versions: {
-        [optional.version]: { ...optional.entry, baseUrl: optionalBase, files: optional.entry.files.map(file => file.path === "/index.json" ? { ...file, hash: rawHash(integrity) } : file) }
-    } } } }));
+    const alternateUrl = "/repository/" + optionalId + "/" + generationPath(optionalId, optional.entry) + "index.json";
+    publishedResources.set(alternateUrl, optional.moduleIndexPath);
+    const writeAlternate = integrity => writeFile(alternatePath, JSON.stringify({ type: "repository", modules: { [optionalId]: { versions: [
+        { ...optional.entry, files: optional.entry.files.map(file => file.path === "/index.json" ? { ...file, hash: rawHash(integrity) } : file) }
+    ] } } }));
     const indexPath = join(workspace, "prefix", "index.js"), index = await readFile(indexPath, "utf8");
     const workerPath = join(workspace, "prefix", "sw.js"), worker = await readFile(workerPath, "utf8");
     try {
-        // Advertise the same immutable URL from two catalogs with independently selected digests.
+        // Serve the same immutable bytes from two catalog-relative paths with independent digests.
         await writeAlternate(wrongDigest);
         const updated = editEmbeddedApplication(index, application => {
-            application.repositories.push(`/repository/${optionalId}/index.json`);
+            application.repositories.push(alternateCatalog);
         });
         await writeFile(indexPath, updated.script);
         await writeFile(workerPath, worker.replace(/(const repositories = )(.+);/, (_, prefix) =>
@@ -3245,8 +3248,8 @@ async function verifyModuleIndexIntegrity(packages) {
             const rejected = options => page.evaluate(`${inspect(options)}.then(
                 result => ({definition:result.definition}), error => ({message:error.message, cause:error.cause?.name}))`);
             const failure = {message: `Cannot fetch module index: ${optionalId}@${version} (${app + optionalUrl})`, cause: "TypeError"};
-            assert.deepEqual(await rejected({version, repositoryPosition: 1}), failure);
-            assert.equal(countDownloads(app + optionalUrl), before + 1, "The mismatched digest should be checked against the cached response");
+            assert.deepEqual(await rejected({version, repositoryPosition: 1}), { ...failure, message: failure.message.replace(optionalUrl, alternateUrl) });
+            assert.equal(countDownloads(app + optionalUrl), before + 1, "Inspection of the alternate catalog should leave the preferred cache entry alone");
 
             // Change the preferred catalog's digest while leaving a valid alternative available.
             await updateDigest(optionalId, wrongDigest);
@@ -3260,6 +3263,7 @@ async function verifyModuleIndexIntegrity(packages) {
         await writeFile(catalogPath, originalCatalog);
         await writeFile(indexPath, index);
         await writeFile(workerPath, worker);
+        publishedResources.delete(alternateUrl);
         await rm(alternatePath, {force: true});
     }
 
@@ -3271,7 +3275,7 @@ async function verifyModuleIndexIntegrity(packages) {
             site = cross ? {name: "cross", prefix: ""} : {name: "prefix", prefix: "/apps/demo"};
             const {entry, moduleIndexPath, version} = packages.get(id);
             const original = await readFile(moduleIndexPath);
-            const indexUrl = `${cross ? origin(repoServer) : app}/repository/${entry.baseUrl}index.json`;
+            const indexUrl = `${cross ? origin(repoServer) : app}/repository/${generationPath(id, entry)}index.json`;
             const navigation = app + site.prefix + `/?integrity-test=${name}`;
             const downloads = countDownloads(indexUrl);
             const events = page.events.length;
@@ -3321,7 +3325,7 @@ async function verifyZipIntegrity(packages) {
     const app = localhostOrigin(appServer), base = app + "/apps/demo/";
     const cacheName = "xshell-sw-verified-packages-apps-demo";
     const framework = packages.get("xshell"), root = packages.get("x-demo"), alternate = packages.get("x-chart");
-    const archiveUrl = (origin, info) => new URL("module.zip", `${origin}/repository/${info.entry.baseUrl}index.json`).href;
+    const archiveUrl = (origin, info) => new URL("module.zip", `${origin}/repository/${generationPath(info.id, info.entry)}index.json`).href;
     const asset = (mount, id, info, path) => `${mount}_assets/${id}/${info.version}.${info.hash}/${path}`;
     const status = (page, url) => page.evaluate(`fetch(${JSON.stringify(url)}).then(response => response.status)`);
     const rootZip = archiveUrl(app, root), frameworkZip = archiveUrl(app, framework);
@@ -3348,7 +3352,7 @@ async function verifyZipIntegrity(packages) {
                 const catalog = JSON.parse(catalogBytes);
                 const invalid = Buffer.from("This is not a ZIP file");
                 if (name === "invalid-structure") await writeFile(info.archivePath, invalid);
-                const entry = catalog.modules[id].versions[info.version];
+                const entry = catalog.modules[id].versions.at(-1);
                 const zip = physicalFile(entry, "/module.zip");
                 if (name === "wrong-digest") zip.hash = wrongDigest;
                 else Object.assign(zip, fileMetadata("/module.zip", invalid));
@@ -3405,7 +3409,7 @@ async function verifyZipIntegrity(packages) {
         const workerScript = await readFile(workerPath);
         const workerUrl = new URL("sw.js", base);
         const installed = new URL(workerUrl);
-        installed.search = new URLSearchParams({ src: app + "/repository/" + framework.entry.baseUrl + "bootstrap/sw.js",
+        installed.search = new URLSearchParams({ src: app + "/repository/" + generationPath("xshell", framework.entry) + "bootstrap/sw.js",
             hash: physicalFile(framework.entry, "/bootstrap/sw.js").hash });
         const installWorker = script => page.evaluate(`(async () => {
             const registration = await navigator.serviceWorker.register(${JSON.stringify(script.href)},
@@ -3546,7 +3550,7 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
         assert.equal(await page.evaluate("isSecureContext"), true);
         const frameworkWorker = new URL(base + "/sw.js");
         const framework = packages.get("xshell");
-        frameworkWorker.search = new URLSearchParams({ src: packageOrigin + "/repository/" + framework.entry.baseUrl + "bootstrap/sw.js",
+        frameworkWorker.search = new URLSearchParams({ src: packageOrigin + "/repository/" + generationPath("xshell", framework.entry) + "bootstrap/sw.js",
             hash: physicalFile(framework.entry, "/bootstrap/sw.js").hash });
         assert.deepEqual(await page.evaluate("(async () => { const registration = await navigator.serviceWorker.ready; return [registration.scope, navigator.serviceWorker.controller.scriptURL]; })()"),
             [base + "/", frameworkWorker.href]);
@@ -3567,7 +3571,7 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
             assert.equal(definition.hash, info.hash);
             assert.equal(definition.assets.path, assets(id, info).slice(prefix.length));
             assert.deepEqual(physical[id], { url: zipUrl(id, info), hash: info.zipHash, size: physicalFile(info.entry, "/module.zip").size });
-            assert.equal(definition.configUrl, `${packageOrigin}/repository/${info.entry.baseUrl}index.json`);
+            assert.equal(definition.configUrl, `${packageOrigin}/repository/${generationPath(info.id, info.entry)}index.json`);
             assert.ok(countDownloads(definition.configUrl), definition.configUrl);
             assert.equal(countDownloads(`${packageOrigin}/repository/${id}/index.json`), 0, id);
         }
@@ -3658,12 +3662,12 @@ async function runSite(packages, name, prefix, {startupOnly = false} = {}) {
             changedManifest.package = {publish: ["/" + compiledPath, "/empty.txt"]};
             await writeFile(sourceManifest, JSON.stringify(changedManifest));
             await pack(copy, "--keep-generations");
-            const updated = (await readJson(join(repository, "index.json"))).modules["x-demo"].versions[first.version];
-            const updatedHash = updated.baseUrl.split("/").at(-2).slice(first.version.length + 1);
+            const updated = (await readJson(join(repository, "index.json"))).modules["x-demo"].versions.at(-1);
+            const updatedHash = updated.version.slice(first.version.length + 1);
             assert.notEqual(updatedHash, first.hash);
             assert.deepEqual(await snapshot([first.moduleIndexPath, first.archivePath]), original);
             const next = {...first, entry: updated, hash: updatedHash};
-            const physicalPath = "/repository/" + updated.baseUrl + compiledPath;
+            const physicalPath = "/repository/" + generationPath("x-demo", updated) + compiledPath;
             publishedResources.set(physicalPath, join(repository, physicalPath.slice("/repository/".length)));
             await page.send("Page.navigate", {url: base + "/"});
             await waitForPage(page, changedHome);
@@ -3833,10 +3837,10 @@ async function prepareBootstrapSource() {
     return source;
 }
 
-async function extractBootstrapSites({entry}) {
+async function extractBootstrapSites({id, entry}) {
     // Extract the application files served by the static fixtures directly from the named archives.
     for (const name of ["root", "prefix", "cross"]) {
-        const archive = await readFile(join(repository, entry.baseUrl, `bootstrap.${name}.zip`));
+        const archive = await readFile(join(repository, generationPath(id, entry), `bootstrap.${name}.zip`));
         const zip = createZipWorker({archive});
         assert.equal((await zip.register()).type, "registered");
         assert.equal((await zip.request("index.json")).status, 404);
@@ -3939,7 +3943,7 @@ async function verifyConcurrentProfiles(packages) {
         // Exercise the packed Preferences UI against Default before composing the other profiles.
         const version = packages.get("x-demo").version;
         const {versions} = (await readJson(join(repository, "index.json"))).modules["x-demo"];
-        await verifyProfilesPreferences(development, `${base}/repository/${versions[version].baseUrl}module.zip`);
+        await verifyProfilesPreferences(development, `${base}/repository/${generationPath("x-demo", versions.findLast(entry => entry.version.startsWith(version + ".")))}module.zip`);
         assertBrowserHealthy(development);
         await bindServices(development);
         await start(production);

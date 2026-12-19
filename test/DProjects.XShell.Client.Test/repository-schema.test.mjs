@@ -11,10 +11,10 @@ repositoryValidator.addSchema(ContractSchema, ContractSchema.$id);
 
 const developmentFile = path => ({ path, size: null, hash: null });
 const productionFile = path => ({ path, size: 13, hash: "a".repeat(64) });
-const manifest = { baseUrl: "x/0.9.0.dev/", dependencies: {}, files: [developmentFile("/index.json")] };
-const production = { ...manifest, baseUrl: `x/0.9.0.${"a".repeat(64)}/`,
+const manifest = { version: "0.9.0.dev", dependencies: {}, files: [developmentFile("/index.json")] };
+const production = { ...manifest, version: "0.9.0." + "a".repeat(64),
     files: [productionFile("/index.json"), productionFile("/module.zip"), productionFile("/scripts/start here.js")] };
-const catalog = (entry = manifest, version = "0.9.0") => ({ type: "repository", modules: { x: { versions: { [version]: entry } } } });
+const catalog = (entry = manifest) => ({ type: "repository", modules: { x: { versions: [entry] } } });
 
 test("repository schema accepts minimal catalogs, complete metadata and empty catalogs", () => {
     // Validate catalog forms shared by Development and Production.
@@ -25,8 +25,7 @@ test("repository schema accepts minimal catalogs, complete metadata and empty ca
         {
             type: "repository", id: "official", label: "XShell Official", description: "Official XShell modules",
             author: "XShell Team", website: "https://example.test", icon: "x-module", tags: ["framework", "file-management"],
-            modules: { xshell: { versions: { "0.9.0": { ...manifest, baseUrl: "xshell/0.9.0.dev/" } } },
-                "x-tools": { versions: { "1.0.0": { ...production, baseUrl: `https://packages.example.test/x-tools/1.0.0.${"a".repeat(64)}/` } } } }
+            modules: { xshell: { versions: [manifest] }, "x-tools": { versions: [production] } }
         }
     ]) {
         const result = repositoryValidator.validate(index);
@@ -41,7 +40,7 @@ test("repository schema rejects malformed catalogs, legacy entries and tags", ()
         ...[null, 1, "Repository", "application", "framework"].map(type => ({ type, modules: {} })),
         { type: "repository", modules: { X: { versions: {} } } }, { type: "repository", modules: { x: "x/index.json" } },
         { type: "repository", modules: { x: {} } }, { type: "repository", modules: { x: { url: "x/index.json" } } },
-        { type: "repository", modules: { x: { versions: [] } } }, { type: "repository", modules: { x: { versions: {}, latest: "0.9.0" } } },
+        { type: "repository", modules: { x: { versions: {} } } }, { type: "repository", modules: { x: { versions: [], latest: "0.9.0" } } },
         ...["ui", [1], ["UI"], ["file management"], ["ui", "ui"]].map(tags => ({ type: "repository", modules: {}, tags }))
     ]) {
         assert.equal(repositoryValidator.validate(index).valid, false, JSON.stringify(index));
@@ -49,16 +48,15 @@ test("repository schema rejects malformed catalogs, legacy entries and tags", ()
 });
 
 test("repository schema accepts Development and Production generations and full semantic versions", () => {
-    // Accept full published SemVer keys while retaining requirements for later resolution.
+    // Accept full published SemVer generation identities while retaining requirements for later resolution.
     for (const index of [
         catalog(),
         catalog({ ...manifest, dependencies: { xshell: "module:xshell:latest" } }),
-        catalog({ ...production, baseUrl: `https://packages.example.test/x/0.9.0.${"a".repeat(64)}/` }),
         catalog({
             ...production,
             dependencies: { xshell: "module:xshell:1.0.0", "x-tools": "module:x-tools:^1.0.0", "x-data": "module:x-data:~1.0.0" }
         }),
-        { type: "repository", modules: { x: { versions: { "1.0.0-rc.1": manifest, "1.0.0+build.001": manifest, "1.0.0-01a.0+build": manifest } } } }
+        { type: "repository", modules: { x: { versions: ["1.0.0-rc.1", "1.0.0+build.001", "1.0.0-01a.0+build"].map(version => ({ ...manifest, version: version + ".dev" })) } } }
     ]) {
         const result = repositoryValidator.validate(index);
         assert.equal(result.valid, true, JSON.stringify(result.errors));
@@ -97,13 +95,13 @@ test("repository schema requires the generated files and Production size and SHA
 });
 
 test("repository schema rejects malformed identities, versions and entries", () => {
-    // Check the version keys and each required entry field.
+    // Check the version identities and each required entry field.
     for (const index of [
-        ...["v1.0.0", "1.0", "01.0.0", "1.0.0-01", "1.0.0-rc..1", "1.0.0+build..1", "1.0.0+"].map(version => catalog(manifest, version)),
-        catalog(null), catalog({}), catalog({ ...manifest, baseUrl: 1 }), catalog({ ...manifest, baseUrl: "" }), catalog({ ...manifest, baseUrl: "bad url" }),
-        catalog({ url: "x/index.json", hash: "dev", dependencies: {} }), catalog({ baseUrl: manifest.baseUrl, dependencies: {} }),
-        catalog({ ...manifest, baseUrl: "x/0.9.0.dev/?bad" }), catalog({ ...manifest, baseUrl: "x/0.9.0.dev" }), catalog({ ...manifest, dependencies: [] }),
-        ...["a".repeat(16), "a".repeat(63), "a".repeat(65), "A".repeat(64), "g".repeat(64)].map(hash => catalog({ ...production, baseUrl: `x/0.9.0.${hash}/` })),
+        ...["v1.0.0", "1.0", "01.0.0", "1.0.0-01", "1.0.0-rc..1", "1.0.0+build..1", "1.0.0+"].map(version => catalog({ ...manifest, version: version + ".dev" })),
+        catalog(null), catalog({}), catalog({ ...manifest, version: 1 }), catalog({ ...manifest, version: "" }), catalog({ ...manifest, baseUrl: "x/0.9.0.dev/" }),
+        catalog({ url: "x/index.json", hash: "dev", dependencies: {} }), catalog({ version: manifest.version, dependencies: {} }),
+        catalog({ ...manifest, version: "0.9.0.dev?bad" }), catalog({ ...manifest, version: "0.9.0" }), catalog({ ...manifest, dependencies: [] }),
+        ...["a".repeat(16), "a".repeat(63), "a".repeat(65), "A".repeat(64), "g".repeat(64)].map(hash => catalog({ ...production, version: "0.9.0." + hash })),
         catalog({ ...manifest, dependencies: { "X-tools": "module:x-tools:latest" } }),
         ...[null, "latest", "module:X:latest", "module:x:", "module:x:  "].map(reference =>
             catalog({ ...manifest, dependencies: { x: reference } })),

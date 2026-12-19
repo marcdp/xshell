@@ -32,9 +32,9 @@ The host owns browser bootstrap through `bootstrap/index.js` and supplies:
 - ordered repository index URLs through repeatable `xshell:app.repository` metadata; and
 - the Temp service URL.
 
-Each repository index contains the available modules and versions. Each version entry locates a manifest and declares the selected generation
-hash and direct dependencies.
-Bootstrap recursively resolves those dependencies and selects the highest compatible stable generation from the first suitable repository.
+Each repository index lists an ordered generation history for each module. Each generation's composite version identifies its physical directory,
+with its own direct dependencies and artifact inventory. Bootstrap selects the highest compatible stable version from the first suitable repository,
+then uses that semantic version's last entry to resolve its dependencies.
 It registers one generation per module ID, rejecting a conflict in version, manifest URL, generation hash, or expected digest as soon as the second reference resolves.
 Graph traversal rejects cycles and orders the selected manifests for the separate configuration merge with the root last.
 
@@ -77,14 +77,15 @@ semantic checks. The Service Worker uses the manifest's ZIP digest to verify net
 manifests and directory mappings omit artifact integrity.
 See [Artifact integrity](../10-architecture/50-packaging.md#artifact-integrity).
 
-After publication, Pack uses the committed selections to prune superseded directories for the exact module and version pairs in the batch.
-It performs cleanup under the publication lock and preserves those directories when invoked with `--keep-generations`.
+Pack appends new generations and moves reselected historical entries to the end of the array. By default the commit removes superseded entries
+for the exact module and semantic version pairs in the batch, then Pack cleans up their directories under the lock.
+`--keep-generations` preserves history entries and directories.
 
 ## Superseded indexing decisions
 
 The original repository-driven design used a root catalog of module index URLs. Per-module indexes selected generations and were committed
 individually before Pack updated the root catalog. That layout and its individual publication boundaries were superseded by the single
-repository index. The earlier `latest` catalog field remains retired. See the [migration instructions](../10-architecture/50-packaging.md#migrating-an-existing-repository).
+repository index. The earlier `latest` catalog field and semantic-version-keyed generation maps are retired. See the [migration instructions](../10-architecture/50-packaging.md#migrating-an-existing-repository).
 
 The initial single-index publisher kept all superseded generation directories. This behavior is now available through the
 [retention option](../10-architecture/50-packaging.md#generation-retention).

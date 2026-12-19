@@ -255,9 +255,9 @@ namespace DProjects.XShell.Test {
             using var catalog = await host.Client.GetAsync(repositoryUrl, cancellationToken);
             Assert.Equal(HttpStatusCode.OK, catalog.StatusCode);
             using var repository = JsonDocument.Parse(await catalog.Content.ReadAsStringAsync(cancellationToken));
-            var generation = repository.RootElement.GetProperty("modules").GetProperty("xshell").GetProperty("versions").GetProperty("0.9.0");
+            var generation = repository.RootElement.GetProperty("modules").GetProperty("xshell").GetProperty("versions")[0];
             Assert.Equal(JsonValueKind.Null, generation.GetProperty("files").EnumerateArray().Single(file => file.GetProperty("path").GetString() == "/index.json").GetProperty("hash").ValueKind);
-            var indexPath = generation.GetProperty("baseUrl").GetString() + "index.json";
+            var indexPath = "xshell/" + generation.GetProperty("version").GetString() + "/index.json";
             Assert.Equal("xshell/0.9.0.dev/index.json", indexPath);
 
             // Verify that the versioned development route serves the module index and framework asset.

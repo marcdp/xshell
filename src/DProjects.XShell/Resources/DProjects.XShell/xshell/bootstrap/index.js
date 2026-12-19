@@ -117,9 +117,25 @@ function matches(version, requirement) {
     return b[0] > 0n ? v[0] === b[0] : b[1] > 0n ? v[0] === 0n && v[1] === b[1] : v[0] === 0n && v[1] === 0n && v[2] === b[2];
 }
 
-function selectVersion(versions, requirement) {
-    // Select the highest stable version matching the requested requirement.
-    return Object.keys(versions).filter(version => matches(version, requirement)).sort((a, b) => compareVersions(b, a))[0];
+function* readHistory(name, entries, repositoryUrl, position) {
+    // Reject duplicate directory identities and validate every advertised generation in this history.
+    const identities = new Set();
+    for (const entry of entries) {
+        const generation = readGeneration(name, entry, repositoryUrl, position);
+        if (identities.has(entry.version)) throw new Error("Duplicate generation identity: " + name + "@" + entry.version);
+        identities.add(entry.version);
+        yield generation;
+    }
+}
+
+function selectGeneration(name, entries, requirement, repositoryUrl, position) {
+    // Select the highest matching stable version, replacing ties in catalog order.
+    let selected;
+    for (const generation of readHistory(name, entries, repositoryUrl, position)) {
+        const { version } = generation;
+        if (matches(version, requirement) && (!selected || compareVersions(version, selected.version) >= 0)) selected = generation;
+    }
+    return selected;
 }
 
 // Keep catalog URL validation aligned with the self-contained host Bootstrap and worker.
@@ -155,32 +171,22 @@ function resolvePublishedUrl(baseUrl, path) {
     return url;
 }
 
-function readGeneration(name, version, entry, repositoryUrl, repositoryPosition) {
-    // Interpret the physical directory and require exactly the catalog entry properties.
-    const context = `${name}@${version}`;
+function readGeneration(name, entry, repositoryUrl, repositoryPosition) {
+    // Split at the final dot to keep prerelease and build metadata in the semantic version.
     const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
-    if (!isRecord(entry)) throw new Error(`Invalid repository version entry: ${context}`);
-    if (["url", "hash", "integrity", "published"].some(key => Object.hasOwn(entry, key))) {
-        throw new Error(`Incompatible legacy repository index for ${context}. Regenerate the repository into a new destination or migrate its catalog.`);
+    if (!isRecord(entry) || typeof entry.version !== "string") throw new Error("Invalid repository generation version: " + name);
+    const context = name + "@" + entry.version;
+    const separator = entry.version.lastIndexOf(".");
+    const version = entry.version.slice(0, separator), hash = entry.version.slice(separator + 1);
+    const semanticVersion = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?![\s\S])/;
+    if (separator < 0 || !semanticVersion.test(version) || (hash !== "dev" && !generationHashPattern.test(hash))) {
+        const reason = /^[0-9a-f]{16}$/.test(hash) ? "Legacy 16-character generation hash" : "Invalid generation version";
+        throw new Error(reason + ": " + context + ". Regenerate the repository into a new destination.");
     }
-    const url = typeof entry.baseUrl === "string" && entry.baseUrl.endsWith("/") && !/[\\?#\s]/.test(entry.baseUrl) ?
-        URL.parse(entry.baseUrl, repositoryUrl) : null;
-    if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-        throw new Error(`Invalid generation baseUrl: ${context}`);
-    }
-    const baseUrl = url.href;
-    let directory;
-    try { directory = decodeURIComponent(url.pathname.split("/").at(-2)); }
-    catch { throw new Error(`Invalid generation directory: ${context}`); }
-    const prefix = version + ".";
-    const hash = directory.startsWith(prefix) ? directory.slice(prefix.length) : "";
-    if (hash !== "dev" && !generationHashPattern.test(hash)) {
-        const generation = /^[0-9a-f]{16}$/.test(hash) ? "Legacy 16-character generation hash" : "Invalid generation directory";
-        throw new Error(`${generation}: ${context}. Regenerate the repository from its source versions into a new destination.`);
-    }
+    const baseUrl = new URL(name + "/" + entry.version + "/", repositoryUrl).href;
     if (!isRecord(entry.dependencies)) throw new Error(`Invalid dependencies: ${context}`);
     if (!Array.isArray(entry.files) || Object.keys(entry).length !== 3) {
-        throw new Error(`Invalid file inventory: ${context}. Expected baseUrl, dependencies and files.`);
+        throw new Error(`Invalid file inventory: ${context}. Expected version, dependencies and files.`);
     }
 
     // Validate the entire physical inventory and reject duplicate and colliding paths.
@@ -320,8 +326,7 @@ function readRepositorySize(catalog, position) {
     let total = 0;
     try {
         for (const [id, versions] of catalog.modules) {
-            for (const [version, entry] of Object.entries(versions)) {
-                const generation = readGeneration(id, version, entry, catalog.url, position);
+            for (const generation of readHistory(id, versions, catalog.url, position)) {
                 if (generation.hash === "dev") return null;
                 for (const file of generation.files.values()) total += file.size;
             }
@@ -359,7 +364,7 @@ async function loadRepositories(repositoryUrls, baseUrl, { repositoryPosition, s
         // A malformed module entry should leave the other catalog entries usable.
         const modules = new Map();
         for (const [id, descriptor] of Object.entries(repositoryIndex.modules)) {
-            if (!moduleIdPattern.test(id) || !isRecord(descriptor?.versions) || Object.keys(descriptor).length !== 1) {
+            if (!moduleIdPattern.test(id) || !Array.isArray(descriptor?.versions) || Object.keys(descriptor).length !== 1) {
                 console.warn(`Skipping invalid module '${id}' in repository: ${url}`);
                 continue;
             }
@@ -381,10 +386,8 @@ async function loadRepositories(repositoryUrls, baseUrl, { repositoryPosition, s
         for (const [repositoryPosition, repository] of repositoriesByPosition) {
             const versions = repository.modules.get(name);
             if (!versions) continue;
-            const version = selectVersion(versions, requirement);
-            if (!version) continue;
-
-            return readGeneration(name, version, versions[version], repository.url, repositoryPosition);
+            const generation = selectGeneration(name, versions, requirement, repository.url, repositoryPosition);
+            if (generation) return generation;
         }
         throw new Error(`Cannot resolve module: ${reference}`);
     }
@@ -845,10 +848,9 @@ function createModuleSelection({ app, modules = {} }, profileId, activeAssets = 
 
                     // The catalog already has the ZIP size. Directory sizes need the owning resource inventory.
                     entry.size = null;
-                    const version = selectVersion(versions, "latest");
-                    if (!version) continue;
                     try {
-                        const generation = readGeneration(id, version, versions[version], url, position);
+                        const generation = selectGeneration(id, versions, "latest", url, position);
+                        if (!generation) continue;
                         if (generation.hash === "dev") directories.push({ entry, generation });
                         else entry.size = generation.files.get("/module.zip").size;
                     } catch {
@@ -881,13 +883,11 @@ function createModuleSelection({ app, modules = {} }, profileId, activeAssets = 
             // Report the latest stable version and its module index URL from the catalog.
             const { repository, modules } = await inspectRepository(position, signal);
             const entries = Array.from(modules, ([id, versions]) => {
-                const version = selectVersion(versions, "latest") ?? null;
-                let indexUrl = null;
-                if (version) {
-                    try { indexUrl = readGeneration(id, version, versions[version], repository.url, position).baseUrl + "index.json"; }
-                    catch { /* Leave a broken entry visible without offering its module index URL. */ }
-                }
-                return { id, version, url: repository.url, indexUrl };
+                let generation;
+                try { generation = selectGeneration(id, versions, "latest", repository.url, position); }
+                catch { /* Leave a broken entry visible without offering its module index URL. */ }
+                return { id, version: generation?.version ?? null, url: repository.url,
+                    indexUrl: generation ? generation.baseUrl + "index.json" : null };
             });
             return { ...repository, position, modules: entries };
         },

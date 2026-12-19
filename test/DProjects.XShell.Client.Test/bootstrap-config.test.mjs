@@ -52,13 +52,14 @@ function inventoryFile(id, path) {
 }
 
 function repository(modules, repositoryIndexUrl = repositoryUrl) {
-    // Publish one catalog plus the selected module indexes.
+    // Publish one catalog plus every generation's module index.
     const catalog = { type: "repository", modules: {} };
     const documents = new Map([[repositoryIndexUrl, catalog]]);
     for (const [id, versions] of Object.entries(modules)) {
-        const entries = {};
+        const entries = [];
         catalog.modules[id] = { versions: entries };
-        for (const [version, { moduleIndex, hash, dependencies = {} }] of Object.entries(versions)) {
+        const history = Array.isArray(versions) ? versions : Object.entries(versions);
+        for (const [version, { moduleIndex, hash, dependencies = {} }] of history) {
             const owner = moduleIndex;
             owner.files ??= [];
             const files = [fileEntry("/index.json", hash === "dev" ? null : indexIntegrity)];
@@ -70,7 +71,7 @@ function repository(modules, repositoryIndexUrl = repositoryUrl) {
                 if (!file) owner.files.push({ path, size: 10, hash: digest });
                 files.push({ path, size: hash === "dev" ? null : (file?.size ?? 10), hash: hash === "dev" ? null : digest });
             }
-            entries[version] = { baseUrl: `${id}/${version}.${hash}/`, dependencies, files };
+            entries.push({ version: `${version}.${hash}`, dependencies, files });
             if (hash !== "dev") {
                 if (owner) {
                     owner.hash ??= hash;
@@ -164,10 +165,10 @@ async function start(documents, { repositories = [repositoryUrl], root = "module
             const value = structuredClone(documents.get(url));
             if (!preserveIndexSize && value?.modules && url.endsWith("/index.json")) {
                 // These in-memory fixtures can edit their module indexes between startup attempts.
-                for (const module of Object.values(value.modules)) {
-                    for (const generation of Object.values(module?.versions ?? {})) {
+                for (const [id, module] of Object.entries(value.modules)) {
+                    for (const generation of Array.isArray(module?.versions) ? module.versions : []) {
                         const file = generation.files?.find(file => file.path === "/index.json");
-                        const base = URL.parse(generation.baseUrl, url);
+                        const base = URL.parse(id + "/" + generation.version + "/", url);
                         const moduleIndex = base && documents.get(new URL("index.json", base).href);
                         if (file?.size !== null && file && moduleIndex !== undefined && moduleIndex !== false && moduleIndex !== null) {
                             file.size = indexBytes(moduleIndex).byteLength;
@@ -357,7 +358,7 @@ test("both Bootstraps exclude repositories with missing or incompatible document
 });
 
 test("both repository resolvers validate requirements before looking for version candidates", async t => {
-    // Cover an absent ID, an empty version map, and a map with only published non-stable versions.
+    // Cover an absent ID, an empty history, and a history with only published non-stable versions.
     const nonStable = ["1.2.3-beta.1", "1.2.3+build.1"];
     let catalog;
     t.mock.method(globalThis, "fetch", async () => Response.json(catalog));
@@ -376,7 +377,7 @@ test("both repository resolvers validate requirements before looking for version
     }
 });
 
-test("both repository resolvers preserve stable selection and validate only selected generations", async t => {
+test("both repository resolvers preserve stable selection and validate the referenced module history", async t => {
     // Include exclusive upper bounds and adjacent versions above JavaScript's safe integer precision.
     const versions = ["0.0.3", "0.0.4", "0.2.3", "0.2.9", "0.3.0", "1.2.2", "1.2.3", "1.2.9", "1.3.0", "2.0.0",
         "9007199254740992.0.0", "9007199254740993.0.0", "9007199254740993.0.1", "9007199254740994.0.0-beta.1",
@@ -398,6 +399,54 @@ test("both repository resolvers preserve stable selection and validate only sele
             assert.throws(() => resolveVersion(`module:x:${requirement}`), /Cannot resolve module:/, requirement);
         }
         assert.throws(() => resolveVersion("module:unused:latest"), /Invalid version requirement in dependency 'missing' of unused@1\.0\.0/);
+    }
+});
+
+test("both Bootstraps select the last generation of the highest matching stable version", async t => {
+    // Interleave semantic versions and put the lexically smaller generation hash last.
+    const app = (version, hash, label, dependency = "^0.9.0") => [version, entry("app", version, {
+        hash, label, dependencies: { xshell: "module:xshell:" + dependency }
+    })];
+    const oldHash = "f".repeat(64), selectedHash = "a".repeat(64), minorHash = "b".repeat(64), patchHash = "c".repeat(64);
+    const docs = repository({
+        xshell: { "0.9.0": framework() },
+        app: [
+            app("1.0.0", oldHash, "Old", "9.0.0"),
+            app("1.1.0", minorHash, "Minor"),
+            app("1.0.2", patchHash, "Patch"),
+            app("2.0.0-rc.1+build.7", "d".repeat(64), "Preview"),
+            app("2.0.0+build.8", "e".repeat(64), "Build"),
+            app("1.0.0", selectedHash, "Selected")
+        ]
+    });
+    const catalog = docs.get(repositoryUrl);
+    t.mock.method(globalThis, "fetch", async () => Response.json(catalog));
+    for (const load of [loadHostRepositories, loadRepositories]) {
+        const { resolveVersion } = await load([repositoryUrl], origin);
+        for (const [requirement, hash] of [["1.0.0", selectedHash], ["latest", minorHash], ["^1.0.0", minorHash], ["~1.0.0", patchHash]]) {
+            assert.equal(resolveVersion("module:app:" + requirement).hash, hash);
+        }
+    }
+
+    // Start through the host, verify the selected artifact mapping, and reject a duplicate historical identity.
+    const result = await start(docs, { environment: "Production", root: "module:app:1.0.0" });
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.config.app.label, "Selected");
+    assert.equal(result.config.modules.app.configUrl, moduleIndexHref("app", "1.0.0", repositoryUrl, selectedHash));
+    const mapping = result.worker.message.payload.rules.find(rule => rule.src.endsWith("/app/1.0.0." + selectedHash));
+    assert.equal(mapping.dst, new URL("module.zip", result.config.modules.app.configUrl).href);
+    assert.ok(!result.calls.includes(moduleIndexHref("app", "1.0.0", repositoryUrl, oldHash)));
+    const versions = catalog.modules.app.versions;
+    versions.unshift({ ...versions[0], dependencies: {} });
+    for (const load of [loadHostRepositories, loadRepositories]) {
+        const { resolveVersion } = await load([repositoryUrl], origin);
+        assert.throws(() => resolveVersion("module:app:1.0.0"), /Duplicate generation identity/);
+    }
+    versions.shift();
+    versions[0].files = [];
+    for (const load of [loadHostRepositories, loadRepositories]) {
+        const { resolveVersion } = await load([repositoryUrl], origin);
+        assert.throws(() => resolveVersion("module:app:1.0.0"), /inventory must list \/index.json/);
     }
 });
 
@@ -496,26 +545,13 @@ test("repository indexes select the root and dependencies before bootstrapping e
     assert.equal(imported, origin + "/app" + assetPath("xshell", "0.9.0") + "/xshell.js");
 });
 
-test("the host delegates to the catalog Bootstrap but rejects a relocated executable worker", async () => {
+test("the host rejects catalog entries with an authored generation URL", async () => {
     const docs = application();
-    const catalog = docs.get(repositoryUrl);
-    const entry = catalog.modules.xshell.versions["0.9.0"];
-    const definition = docs.get(new URL("index.json", new URL(entry.baseUrl, repositoryUrl)).href);
-    entry.baseUrl = `https://packages.test/framework/0.9.0.${generationHash("xshell", "0.9.0")}/`;
-    const indexUrl = entry.baseUrl + "index.json";
-    docs.set(indexUrl, definition);
+    docs.get(repositoryUrl).modules.xshell.versions[0].baseUrl = "https://packages.test/framework/";
     const result = await start(docs, { environment: "Production" });
-    assert.match(result.errors[0]?.message, /selected executable repository/);
+    assert.match(result.errors[0]?.message, /Invalid file inventory/);
     assert.equal(result.worker.registration, undefined);
-    assert.equal(result.delegated, entry.baseUrl + "bootstrap/index.js");
-    assert.deepEqual(result.phases.slice(0, 4), [repositoryUrl, result.delegated, "profile", indexUrl]);
-    assert.equal(result.calls.filter(url => url === repositoryUrl).length, 1);
-    assert.equal(result.calls.filter(url => url === indexUrl).length, 1);
-    assert.deepEqual({ ...result.requests.find(({url}) => url === indexUrl).options }, { signal: undefined, integrity: indexIntegrity });
-
-    const rejected = await start(docs, { fetchFailure(url) { if (url === indexUrl) throw new TypeError("Integrity check failed"); } });
-    assert.match(rejected.errors[0].message, /Cannot fetch module index: xshell@0.9.0/);
-    assert.deepEqual(rejected.phases, [repositoryUrl, rejected.delegated, "profile", indexUrl, moduleIndexHref("app", "1.0.0")]);
+    assert.equal(result.delegated, undefined);
 });
 
 test("the host rejects invalid framework startup before admitting a Profile", async () => {
@@ -532,14 +568,14 @@ test("the host rejects invalid framework startup before admitting a Profile", as
     }
 
     const unpublished = application();
-    const framework = unpublished.get(repositoryUrl).modules.xshell.versions["0.9.0"];
+    const framework = unpublished.get(repositoryUrl).modules.xshell.versions[0];
     framework.files = framework.files.filter(file => file.path !== "/bootstrap/index.js");
     const failed = await start(unpublished);
     assert.match(failed.errors[0].message, /does not advertise published Bootstrap/);
     assert.deepEqual(failed.phases, [repositoryUrl]);
 
     const withFrameworkDependency = application();
-    withFrameworkDependency.get(repositoryUrl).modules.xshell.versions["0.9.0"].dependencies.extra = "module:extra:latest";
+    withFrameworkDependency.get(repositoryUrl).modules.xshell.versions[0].dependencies.extra = "module:extra:latest";
     const rejected = await start(withFrameworkDependency);
     assert.match(rejected.errors[0].message, /framework must precede its application modules/);
     assert.deepEqual(rejected.phases, [repositoryUrl]);
@@ -547,7 +583,7 @@ test("the host rejects invalid framework startup before admitting a Profile", as
 
 test("an installed module cannot supply a missing framework dependency of the root", async () => {
     const docs = application();
-    delete docs.get(repositoryUrl).modules.app.versions["1.0.0"].dependencies.xshell;
+    delete docs.get(repositoryUrl).modules.app.versions[0].dependencies.xshell;
     const failed = await start(docs, { storage: storeSelection({ modules: [], pending: ["module:addon:1.0.0"] }) });
     assert.match(failed.errors[0].message, /application root must select the XShell framework/);
     assert.deepEqual(failed.phases, [repositoryUrl]);
@@ -560,54 +596,54 @@ test("both repository parsers enforce the same generation and published-artifact
     const framework = vm.compileFunction(frameworkScript + "\nreturn readGeneration;")();
     const version = "1.2.3-rc.2+build.7", hash = generationHash("app", version);
     for (const parse of [host, framework]) {
-        const generation = { baseUrl: `https://cdn.test/app/${version}.${hash}/`, dependencies: {},
+        const generation = { version: `${version}.${hash}`, dependencies: {},
             files: [fileEntry("/index.json", indexIntegrity), fileEntry("/module.zip", zipIntegrity), fileEntry("/assets/logo image.svg", zipIntegrity)] };
-        assert.equal(parse("app", version, generation, repositoryUrl, 0).hash, hash);
-        assert.equal(parse("app", version, { baseUrl: `app/${version}.dev/`, dependencies: {}, files: [fileEntry("/index.json", null)] },
+        assert.equal(parse("app", generation, repositoryUrl, 0).hash, hash);
+        assert.equal(parse("app", { version: `${version}.dev`, dependencies: {}, files: [fileEntry("/index.json", null)] },
             repositoryUrl, 0).baseUrl, new URL(`app/${version}.dev/`, repositoryUrl).href);
-        for (const baseUrl of [generation.baseUrl.slice(0, -1), generation.baseUrl + "?#", generation.baseUrl.replace("1.2.3", "2.0.0"),
-            generation.baseUrl.replace("cdn.test", "user:password@cdn.test"), generation.baseUrl.replace("https:", "ftp:")]) {
-            assert.throws(() => parse("app", version, { ...generation, baseUrl }, repositoryUrl, 0), /Invalid generation/);
+        for (const invalid of ["../" + generation.version, generation.version + "/",
+            generation.version + "?query", "https://cdn.test/" + generation.version, "01.2.3." + hash]) {
+            assert.throws(() => parse("app", { ...generation, version: invalid }, repositoryUrl, 0), /Invalid generation version/);
         }
         for (const path of ["/module.zip/nested.txt", "/MODULE.ZIP", "/%2e/script.js", "//other.test/script.js", "/folder/../script.js",
             "/COM1.txt", "/index.json/script.js", "/BOOTSTRAP.Default.ZIP", "/bootstrap.default.zip/file"]) {
-            assert.throws(() => parse("app", version, { ...generation, files: [...generation.files, fileEntry(path, zipIntegrity)] },
+            assert.throws(() => parse("app", { ...generation, files: [...generation.files, fileEntry(path, zipIntegrity)] },
                 repositoryUrl, 0), /Invalid published artifact path/);
         }
-        assert.ok(parse("app", version, { ...generation, files: [...generation.files, fileEntry("/bootstrap.default.zip", zipIntegrity)] },
+        assert.ok(parse("app", { ...generation, files: [...generation.files, fileEntry("/bootstrap.default.zip", zipIntegrity)] },
             repositoryUrl, 0).files.has("/bootstrap.default.zip"));
-        assert.throws(() => parse("app", version, { baseUrl: `app/${version}.dev/`, dependencies: {},
+        assert.throws(() => parse("app", { version: `${version}.dev`, dependencies: {},
             files: [fileEntry("/index.json", null), fileEntry("/bootstrap.default.zip", null)] }, repositoryUrl, 0), /Development cannot advertise/);
         for (const name of ["manifest.json", "manifest.jsonc", "MANIFEST.JSON", "MANIFEST.JSONC"]) {
             for (const path of [`/${name}`, `/${name}/file.js`]) {
-                assert.throws(() => parse("app", version, { ...generation, files: [...generation.files, fileEntry(path, zipIntegrity)] },
+                assert.throws(() => parse("app", { ...generation, files: [...generation.files, fileEntry(path, zipIntegrity)] },
                     repositoryUrl, 0), /Incompatible legacy repository index.*Regenerate/);
             }
         }
         const nested = ["index.json", "index.jsonc", "manifest.json", "manifest.jsonc"].map(name => fileEntry(`/data/${name}`, zipIntegrity));
-        assert.equal(parse("app", version, { ...generation, files: [...generation.files, ...nested] }, repositoryUrl, 0).files.size, 7);
+        assert.equal(parse("app", { ...generation, files: [...generation.files, ...nested] }, repositoryUrl, 0).files.size, 7);
         const missingZip = [fileEntry("/index.json", indexIntegrity)];
-        assert.throws(() => parse("app", version, { ...generation, files: missingZip }, repositoryUrl, 0), /Invalid ZIP publication/);
-        assert.throws(() => parse("app", version, { ...generation, files: [...missingZip, fileEntry("/module.zip", "sha256-AA==")] },
+        assert.throws(() => parse("app", { ...generation, files: missingZip }, repositoryUrl, 0), /Invalid ZIP publication/);
+        assert.throws(() => parse("app", { ...generation, files: [...missingZip, fileEntry("/module.zip", "sha256-AA==")] },
             repositoryUrl, 0), /Invalid published file size or SHA-256 hash/);
-        assert.throws(() => parse("app", version, { baseUrl: `app/${version}.dev/`, dependencies: {},
+        assert.throws(() => parse("app", { version: `${version}.dev`, dependencies: {},
             files: [fileEntry("/index.json", null), fileEntry("/module.zip", null)] }, repositoryUrl, 0), /Invalid ZIP publication/);
         for (const extra of [
             generation.files[0], { ...generation.files[0], size: 20 },
             { ...generation.files[2], path: "/Assets/second.js" }
         ]) {
-            assert.throws(() => parse("app", version, { ...generation, files: [...generation.files, extra] },
+            assert.throws(() => parse("app", { ...generation, files: [...generation.files, extra] },
                 repositoryUrl, 0), /Conflicting published artifact path/);
         }
-        assert.throws(() => parse("app", version, { baseUrl: generation.baseUrl, dependencies: {}, published: {} },
-            repositoryUrl, 0), /Regenerate the repository/);
-        assert.throws(() => parse("app", version, { ...generation, url: "index.json" }, repositoryUrl, 0), /Regenerate the repository/);
+        assert.throws(() => parse("app", { version: generation.version, dependencies: {}, published: {} },
+            repositoryUrl, 0), /Invalid file inventory/);
+        assert.throws(() => parse("app", { ...generation, url: "index.json" }, repositoryUrl, 0), /Invalid file inventory/);
 
         // Validate identical dependency syntax and ID agreement for both publication modes.
-        for (const publication of [generation, { baseUrl: `app/${version}.dev/`, files: [fileEntry("/index.json", null)] }]) {
+        for (const publication of [generation, { version: `${version}.dev`, files: [fileEntry("/index.json", null)] }]) {
             for (const [id, reference, outcome] of dependencyRequirements) {
                 const dependencies = { first: "module:first:latest", [id]: reference };
-                const read = () => parse("app", version, { ...publication, dependencies }, repositoryUrl, 0);
+                const read = () => parse("app", { ...publication, dependencies }, repositoryUrl, 0);
                 if (outcome === "valid") {
                     assert.deepEqual(Object.entries(read().dependencies), Object.entries(dependencies));
                 } else {
@@ -623,7 +659,7 @@ test("framework Bootstrap checks advertised paths and inventory digests before w
     for (const issue of ["declaration", "inventory", "catalog"]) {
         const docs = application();
         const moduleIndex = docs.get(moduleIndexHref("xshell", "0.9.0"));
-        const generation = docs.get(repositoryUrl).modules.xshell.versions["0.9.0"];
+        const generation = docs.get(repositoryUrl).modules.xshell.versions[0];
         if (issue === "declaration") delete moduleIndex.package;
         else if (issue === "inventory") moduleIndex.files.find(file => file.path === "/bootstrap/index.js").hash = generationHash("test", "1.0.0");
         else generation.files.push(fileEntry("/more.js", zipIntegrity));
@@ -638,7 +674,7 @@ test("named Bootstrap archives agree with the selected catalog and stay outside 
         const development = issue === "development";
         const docs = application(development ? { hash: "dev" } : {});
         const descriptor = docs.get(moduleIndexHref("app", "1.0.0", repositoryUrl, development ? "dev" : undefined));
-        const entry = docs.get(repositoryUrl).modules.app.versions["1.0.0"];
+        const entry = docs.get(repositoryUrl).modules.app.versions[0];
         const catalogFile = fileEntry("/bootstrap.default.zip", zipIntegrity);
         const definition = { repositories: ["../../repo/index.json"], basePath: "/apps/demo", params: { keep: "JSON" } };
         descriptor.package = { bootstraps: { default: definition } };
@@ -675,7 +711,7 @@ test("framework Bootstrap validates named package mounts and catalog references"
         if (valid) {
             const file = fileEntry("/bootstrap.default.zip", zipIntegrity);
             descriptor.files.push({ ...file });
-            docs.get(repositoryUrl).modules.app.versions["1.0.0"].files.push(file);
+            docs.get(repositoryUrl).modules.app.versions[0].files.push(file);
         }
         const result = await start(docs);
         if (valid) assert.deepEqual(result.errors, []);
@@ -690,7 +726,7 @@ test("active ZIP inspection remains pinned to the original catalog selection", a
     for (const id of ["app", "xshell"]) {
         const docs = application();
         const version = id === "xshell" ? "0.9.0" : "1.0.0";
-        const selected = docs.get(repositoryUrl).modules[id].versions[version];
+        const selected = docs.get(repositoryUrl).modules[id].versions.find(entry => entry.version.startsWith(version + "."));
         const zip = selected.files.find(file => file.path === "/module.zip");
         zip.hash = rawHash(indexIntegrity);
         zip.size = 1234;
@@ -723,9 +759,9 @@ test("framework Bootstrap rejects inaccurate module index and published resource
     const docs = application();
     for (const id of ["app", "xshell"]) {
         const version = id === "xshell" ? "0.9.0" : "1.0.0";
-        docs.get(repositoryUrl).modules[id].versions[version].files[0].size = indexBytes(docs.get(moduleIndexHref(id, version))).byteLength;
+        docs.get(repositoryUrl).modules[id].versions.find(entry => entry.version.startsWith(version + ".")).files[0].size = indexBytes(docs.get(moduleIndexHref(id, version))).byteLength;
     }
-    const framework = docs.get(repositoryUrl).modules.xshell.versions["0.9.0"];
+    const framework = docs.get(repositoryUrl).modules.xshell.versions[0];
     framework.files[0].size++;
     const badIndex = await start(docs, { preserveIndexSize: true });
     assert.match(badIndex.errors[0]?.message, /Module index size does not match the repository index/);
@@ -748,7 +784,7 @@ test("the pinned worker is verified before registration, with Development omitti
     const docs = application();
     const frameworkUrl = moduleIndexHref("xshell", "0.9.0");
     const url = new URL("bootstrap/sw.js", frameworkUrl).href;
-    const entry = docs.get(repositoryUrl).modules.xshell.versions["0.9.0"];
+    const entry = docs.get(repositoryUrl).modules.xshell.versions[0];
     const metadata = entry.files.find(file => file.path === "/bootstrap/sw.js");
     const loaded = await start(docs);
     assert.deepEqual(loaded.errors, []);
@@ -1355,12 +1391,9 @@ test("bootstrap completes defaults owned by each selected Module generation", as
 
 test("repository priority wins when an earlier repository satisfies a requested version", async t => {
     const fallbackUrl = "https://fallback.test/index.json";
-    const externalIndexUrl = moduleIndexHref("app", "2.0.0", "https://packages.test/index.json");
+    const externalIndexUrl = moduleIndexHref("app", "2.0.0", fallbackUrl);
     const docs = new Map([...application({ label: "First" }),
         ...repository({ app: { "2.0.0": entry("app", "2.0.0", { label: "Later", dependencies: { xshell: "module:xshell:latest" } }) } }, fallbackUrl)]);
-    // Let the fallback repository advertise a module whose artifacts are hosted elsewhere.
-    docs.get(fallbackUrl).modules.app.versions["2.0.0"].baseUrl = new URL("./", externalIndexUrl).href;
-    docs.set(externalIndexUrl, docs.get(moduleIndexHref("app", "2.0.0", fallbackUrl)));
     const metadata = { id: "primary", label: "Primary modules", description: "Preferred repository.", author: "XShell Team",
         website: "https://example.test", icon: "x-module", tags: ["ui", "core-framework"] };
     Object.assign(docs.get(repositoryUrl), metadata);
@@ -1422,7 +1455,7 @@ const storeSelection = value => new Map([[selectionKey, JSON.stringify(value)]])
 test("malformed catalog entries do not hide valid modules in the same repository", async () => {
     const docs = application();
     Object.assign(docs.get(repositoryUrl).modules, {
-        "invalid_id": { versions: {} }, broken: { versions: [] },
+        "invalid_id": { versions: {} }, broken: { versions: {} },
         legacy: { url: "legacy/index.json" }, missing: {}
     });
     const invalidRepository = "https://invalid.test/index.json";
@@ -1721,7 +1754,7 @@ test("immutable generations use identical virtual paths and mappings in both app
         const { config, worker, errors } = await start(docs, { basePath, environment: "Production" });
         assert.deepEqual(errors, []);
         const registration = new URL(basePath + "/sw.js", origin);
-        const artifact = docs.get(repositoryUrl).modules.xshell.versions["0.9.0"].files.find(file => file.path === "/bootstrap/sw.js");
+        const artifact = docs.get(repositoryUrl).modules.xshell.versions[0].files.find(file => file.path === "/bootstrap/sw.js");
         registration.search = new URLSearchParams({ src: new URL("bootstrap/sw.js", frameworkUrl).href, hash: artifact.hash });
         assert.deepEqual(worker.registration, [registration.href, { scope: origin + basePath + "/", type: "classic", updateViaCache: "none" }]);
         const rules = [
@@ -1860,12 +1893,12 @@ test("startup requires an integrity-aware controlling worker before importing th
 test("bootstrap rejects invalid production generation identities in catalogs and module indexes", async () => {
     const rootUrl = moduleIndexHref("app", "1.0.0");
     for (const [hash, error] of [
-        [undefined, /Invalid generation directory/], ["", /Invalid generation directory/],
+        [undefined, /Invalid generation version/], ["", /Invalid generation version/],
         ["a".repeat(16), /Legacy 16-character generation hash.*Regenerate.*new destination/],
-        ...["a".repeat(63), "a".repeat(65), "A".repeat(64), "g".repeat(64)].map(hash => [hash, /Invalid generation directory/])
+        ...["a".repeat(63), "a".repeat(65), "A".repeat(64), "g".repeat(64)].map(hash => [hash, /Invalid generation version/])
     ]) {
         const docs = application();
-        docs.get(repositoryUrl).modules.app.versions["1.0.0"].baseUrl = `app/1.0.0.${hash}/`;
+        docs.get(repositoryUrl).modules.app.versions[0].version = "1.0.0." + hash;
         const result = await start(docs, { environment: "Production" });
         assert.match(result.errors[0]?.message, error);
         assert.ok(!result.calls.includes(rootUrl));
@@ -1948,7 +1981,7 @@ test("bootstrap enforces integrity structure and keeps Development free of publi
     const rootUrl = moduleIndexHref("app", "1.0.0");
     for (const invalid of [undefined, null, "", "sha384-" + "A".repeat(43) + "=", "sha256-AA==", "sha256-" + "A".repeat(42) + "B="]) {
         const catalog = application();
-        const selected = catalog.get(repositoryUrl).modules.app.versions["1.0.0"];
+        const selected = catalog.get(repositoryUrl).modules.app.versions[0];
         if (invalid === undefined) selected.files = selected.files.filter(file => file.path !== "/index.json");
         else selected.files.find(file => file.path === "/index.json").hash = invalid;
         const badCatalog = await start(catalog);
@@ -1975,7 +2008,7 @@ test("bootstrap enforces integrity structure and keeps Development free of publi
     assert.ok(result.worker.message.payload.rules.every(rule => !Object.hasOwn(rule, "hash")));
     development.get(moduleIndexHref("app", "1.0.0", repositoryUrl, "dev")).assets = { integrity: zipIntegrity };
     assert.match((await start(development)).errors[0]?.message, /Module index must not define assets/);
-    development.get(repositoryUrl).modules.app.versions["1.0.0"].files[0].hash = rawHash(indexIntegrity);
+    development.get(repositoryUrl).modules.app.versions[0].files[0].hash = rawHash(indexIntegrity);
     assert.match((await start(development)).errors[0]?.message, /Invalid published file size or SHA-256 hash/);
 });
 
@@ -1984,7 +2017,7 @@ test("the shared module index loader validates selected integrity before calling
     const hash = generationHash("app", "1.0.0");
     const documents = application();
     const module = { name: "app", version: "1.0.0", hash, baseUrl: new URL("./", indexUrl).href,
-        dependencies: documents.get(repositoryUrl).modules.app.versions["1.0.0"].dependencies };
+        dependencies: documents.get(repositoryUrl).modules.app.versions[0].dependencies };
     const fetch = t.mock.method(globalThis, "fetch", async url => new Response(JSON.stringify(documents.get(url))));
     for (const invalid of [module, { ...module, files: fixtureFiles(fileEntry("/index.json", "sha256-AA==")) }]) {
         await assert.rejects(loadModuleIndex(invalid), /Invalid or missing SHA-256 hash/);
@@ -2065,7 +2098,7 @@ test("dependency disagreements stop startup with the graph still pinned", async 
         const version = target === "xshell" ? "0.9.0" : "1.0.0";
         const indexUrl = moduleIndexHref(target, version, repositoryUrl, target === "app" ? appHash : generationHash(target, version));
         const descriptor = docs.get(indexUrl);
-        const generation = docs.get(repositoryUrl).modules[target].versions[version];
+        const generation = docs.get(repositoryUrl).modules[target].versions.find(entry => entry.version.startsWith(version + "."));
         const pinned = Object.entries(generation.dependencies);
         const storage = storeSelection(target === "addon" ? { modules: [], pending: ["module:addon:1.0.0"] } : { modules: [] });
         const mismatch = () => {
@@ -2120,7 +2153,7 @@ test("moduleIndex Fetch policy follows the selected generation in mixed reposito
     const rootUrl = moduleIndexHref("app", "1.0.0");
     const frameworkUrl = moduleIndexHref("xshell", "0.9.0");
     const addonUrl = moduleIndexHref("addon", "1.0.0", secondary, "dev");
-    const rootEntry = docs.get(repositoryUrl).modules.app.versions["1.0.0"];
+    const rootEntry = docs.get(repositoryUrl).modules.app.versions[0];
     const rootIntegrity = "sha256-" + Buffer.alloc(32, 3).toString("base64");
     rootEntry.files[0].hash = rawHash(rootIntegrity);
     const repositories = [repositoryUrl, secondary];
@@ -2158,7 +2191,7 @@ test("bootstrap reports malformed roots, invalid assets and unresolved dependenc
         [application({ assets: { path: "/forged" } }), {}, /must not define assets/],
         [application({ xshell: { assets: {} } }), {}, /framework-owned metadata/],
         [application({ xshell: { serviceWorker: { mappings: [] } } }), {}, /framework-owned metadata/],
-        [application({ hash: "" }), { environment: "Production" }, /Invalid generation directory: app@1.0.0/],
+        [application({ hash: "" }), { environment: "Production" }, /Invalid generation version: app@1.0.0/],
         [application({ controller: "../outside.js" }), {}, /Module URL escapes asset root/],
         [application({ dependencies: { child: "module:child:latest" } },
             { child: { "1.0.0": entry("child", "1.0.0", { dependencies: { app: "module:app:latest" } }) } }), {},

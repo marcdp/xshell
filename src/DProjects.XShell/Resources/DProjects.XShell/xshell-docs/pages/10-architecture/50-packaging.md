@@ -163,12 +163,13 @@ starts with empty metadata.
 ## Production index documents
 
 The [repository index schema](../50-specifications/index.md#repository-index-schemas) describes the shared Development and Production format.
-The root `index.json` declares `type: "repository"` and maps module IDs to `versions` objects. Each version entry contains exactly `baseUrl`, `dependencies`, and `files`.
+The root `index.json` declares `type: "repository"` and maps module IDs to ordered `versions` arrays. Each entry contains exactly
+`version`, `dependencies`, and `files`. Composite `version` values are unique within each module's history.
 For example, a Production framework entry can look like this:
 
 ```json
 {
-    "baseUrl": "xshell/1.0.0.89b18906079d0e203c080ac57e5bc8eb0c0b4f2cdd7532772c74e1e1d339fabd/",
+    "version": "1.0.0.89b18906079d0e203c080ac57e5bc8eb0c0b4f2cdd7532772c74e1e1d339fabd",
     "dependencies": {},
     "files": [
         {"path": "/bootstrap/index.js", "size": 83106, "hash": "1ae6f090a24aec367ca3e8a98cd95671a3cc9a85e198e43b6713924e97506ce2"},
@@ -184,15 +185,14 @@ before reusing a generation or retaining a selection in a new catalog. Browser B
 the owning module index. The normal startup path fetches neither the named Bootstrap archives nor their local icon copies from the repository.
 Administrators extract the named archive to deploy the application. The Service Worker uses `module.zip` to serve runtime resources.
 
-The same Development entry uses `"baseUrl": "xshell/1.0.0.dev/"` and lists the module index and Bootstrap with null sizes and hashes.
+The same Development entry uses `"version": "1.0.0.dev/"` and lists the module index and Bootstrap with null sizes and hashes.
 Its directory-backed generation omits `module.zip` and named Bootstrap archives. Canonical artifact paths
 start with `/` and resolve within the generation directory. Use decoded path names with their exact case. The validator rejects
 percent-encoded octets, traversal, and ambiguous path names.
 
-Browser Bootstrap accepts a relative generation directory resolved against the catalog or an absolute HTTP(S) directory. Its URL must end
-in a slash and have no credentials, query, or fragment. The final segment starts with the complete version key followed by a dot and
-either `dev` or a 64-character lowercase hexadecimal hash. Pack validates the exact local layout
-`<module-id>/<version>.<hash>/`. The Production module index's hash must match the directory hash. The selected generation also qualifies the
+Bootstrap derives the physical directory from `<module-id>/<version>/` relative to the repository index. It splits the composite version at
+its final dot to recover the full SemVer and either `dev` or a 64-character lowercase hexadecimal hash. The Production module index's hash must
+match the directory hash. The selected generation also qualifies the
 virtual path as `/_assets/<module-id>/<version>.<hash>` for a Production package or `/_assets/<module-id>/<version>.dev` for a Development directory,
 independently of the application's environment. Each Production file, including the ZIP, records its exact byte size and physical hash.
 The catalog sorts the files by ordinal path.
@@ -202,18 +202,20 @@ The optional `tags` field defaults to `[]` and preserves the order of unique low
 [shared tag rules](../20-components/10-manifest.md#shared-contract-model) and has no effect on resolution.
 
 `RepositoryIndexBuilder` generates the Development catalog from authored descriptors and merges built package metadata into the Production
-catalog. It serializes module and version keys in ordinal order and preserves dependency declaration order for bootstrap composition.
+catalog. It serializes module IDs in ordinal order and keeps each generation array in publication order. Dependency declarations retain their
+order for bootstrap composition.
 
-Published version keys support full SemVer, including prerelease and build metadata. Browser bootstrap selects stable `major.minor.patch`
-versions. Pack and the Development and Production catalog paths reject dependency requirements outside the supported forms of an exact
+Published versions support full SemVer, including prerelease and build metadata. Browser Bootstrap selects stable `major.minor.patch`
+versions, then uses the last occurrence of the chosen semantic version in the array. Pack and the Development and Production catalog paths reject dependency requirements outside the supported forms of an exact
 stable version, `latest`, or a full stable version prefixed with `^` or `~`. Pack validates syntax without resolving dependencies.
 The schema checks the complete reference syntax. Producers and both Bootstraps also check that the dependency key matches the reference ID.
 
 ## Incremental publication and recovery
 
-The root index is authoritative for the last successfully published generation of each module and semantic version. Pack adds new modules and
-versions and replaces the selection when a published version gets a new hash. Repacking identical content preserves the selection and skips
-the catalog write when the serialized contents match. Pack rejects duplicate incoming selections and conflicting metadata for an identical hash.
+The root index records the ordered generation history. Pack appends a new generation and selects it for its semantic version. Repacking the
+already selected generation preserves its position and skips an unnecessary catalog write. Republishing an indexed historical generation
+moves its existing entry to the end of the array and selects it again. Pack rejects duplicate incoming selections and conflicting metadata for
+an identical generation.
 
 Pack holds an exclusive lock on a stable sibling file such as `.repository.pack.lock` from catalog read through cleanup. It validates the existing
 index and builds incoming packages. For an incoming generation already on disk, Pack checks the published module index against any indexed digest
@@ -222,7 +224,7 @@ For unindexed generations it validates the layout, module index, archive, and in
 catalog uses the metadata of the artifacts that stay on disk, preserving their bytes and the module index build timestamp.
 
 Before installation, Pack checks previously indexed module indexes and ZIPs against the catalog sizes and hashes. It verifies the canonical archive
-identity independently and compares separately published bytes for any selected generation that declares external files.
+identity independently and compares separately published bytes for any indexed generation that declares external files.
 Pack rejects missing or undeclared artifacts, unexpected directories, redirections, and mismatched copies. It leaves damaged generations in place.
 
 After installing every required generation directory, Pack writes the new catalog to `.<repository>.pack.tmp/index.json` and atomically publishes
@@ -233,9 +235,9 @@ names alone cannot identify which hash was last published.
 
 ### Generation retention
 
-By default, Pack reads the selected hash from the committed catalog and removes the other recognized `<version>.<hash>` directories for each
-module and exact semantic version included in the run. Publishing a new semantic version keeps all existing version selections and their packages.
-Only publication of the same version can prune its generation history. Other modules and their generation history stay available until packed.
+By default, Pack drops superseded entries for each module and semantic version in the batch from the committed catalog. After commit it removes
+their recognized `<version>.<hash>` directories, including abandoned unindexed generations of those same versions. Generations of other modules
+and semantic versions stay indexed and on disk.
 
 Cleanup runs after catalog replacement or validation of an unchanged catalog, while Pack still holds the publication lock. It skips unrelated
 directory names, including legacy 16-character generations, as well as files beside the generation directories and paths or generation contents
@@ -244,7 +246,8 @@ If cleanup cannot remove an eligible directory, Pack reports a warning and conti
 already published. Retry the same Pack command to finish cleanup, including after an interruption. An identical repack can clean superseded
 generations without rewriting the index.
 
-Use `--keep-generations` on any run that should preserve superseded files. The flag affects disk storage and applies only to that invocation.
+Use `--keep-generations` to retain all history entries and their immutable artifacts. The flag applies to the current publication.
+To roll back to an indexed generation, repack its source with `--keep-generations` to move that generation to the end of its module's array.
 An existing browser session can retain a Service Worker mapping to a superseded generation. Once Pack removes the directory, uncached requests
 through that mapping may fail. Cached ZIPs may still serve requests, but continued availability depends on the browser cache. Use
 `--keep-generations` for deployments that need uninterrupted existing sessions, access to old generations, or manual rollback.
@@ -269,11 +272,10 @@ fresh destination. Remove authored physical asset overrides and deploy the new r
 keep the same generation name while its external module index bytes and catalog digest change. Reusing the old immutable URL can therefore return stale
 module index bytes from browser or intermediary caches. Deploy the matching host and framework together and reload after the new worker activates.
 
-Repositories with the legacy `published` dictionary or older `url`, `hash`, or `integrity` version-entry properties require a new catalog. Pack rejects incompatible catalogs
-and preserves their selections and artifacts. Build into a fresh destination and pack every required version from its corresponding source
-revision. For source that already produces a complete package, the format change leaves the canonical generation hashing algorithm intact. To preserve repository metadata, copy the previous catalog's metadata fields into the
-[authored source index](#source-repository-metadata), keeping tags in their published order. Move metadata from existing Pack scripts into
-the same file and remove the metadata arguments.
+Repositories with a semantic-version-keyed `versions` object, including entries with `baseUrl` or the older `published` dictionary, require a
+new catalog. Build into a fresh destination and pack every required version from its corresponding source revision. To retain multiple generations
+of a version, pack each source revision with `--keep-generations` in the desired catalog order. The format change preserves the canonical generation
+hashing algorithm. Copy repository metadata to the [authored source index](#source-repository-metadata) and retain the order of its tags.
 
 Deploy the stable host Bootstrap with a catalog selecting framework generations that publish the compatible versioned Bootstrap. Republish
 older framework generations before deploying them with this host. Legacy 16-character generation directories acquire a different name when

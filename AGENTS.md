@@ -112,8 +112,8 @@ In particular:
 - repository generation inventories and module index inventories share the path, size, and hash vocabulary. Repository files are directly
   accessible physical artifacts. Manifest files are canonical module resources. File hashes are complete lowercase hexadecimal SHA-256.
   Browser consumers encode those digest bytes as SRI for native loading APIs. Development repository file sizes and hashes are null.
-- repository version entries advertise generation directories, dependencies, and individually published artifacts. The directory encodes the
-  generation identity. The stable host resolves the root graph and loads the advertised framework Bootstrap without interpreting module indexes.
+- repository indexes advertise an ordered `versions` array per module, with a unique composite `version`, dependencies, and individually published
+  artifacts per generation. Derive the generation directory from the module ID and composite version. Use the last entry for each semantic version. The stable host resolves the root graph and loads the advertised framework Bootstrap without interpreting module indexes.
   Bootstrap compatibility version 10 hands off the application base URL, startup settings, ordered repository metadata, the dependency-first
   root selections, a resolver bound to the same catalog snapshot, and timings. Keep XShell first and the application root last. Derive the
   mount path and physical module index URLs in the framework from the application and generation base URLs.
@@ -129,8 +129,8 @@ In particular:
 - keep Bootstrap module index normalization independent of service contracts, implementations, and providers. Preserve the implicit module-relative URL
   conventions and use `literal:` for authored strings that must remain unchanged. New services and providers use the same normalization rules.
 - keep reusable package generation, local repository publication, and Service Worker ZIP consumption distinct. Pack installs immutable production
-  packages incrementally and atomically commits their selections in the root repository index. It cleans superseded generations of the published
-  module and version pairs under the publication lock after the commit. The `--keep-generations` flag preserves generation directories.
+  packages incrementally and atomically commits their selections in the root repository index. The commit drops superseded entries for the published module and version pairs and Pack cleans their directories under the lock after commit.
+  The `--keep-generations` flag preserves history entries and directories. Reselecting an indexed historical generation moves it to the end of its array.
   Build under the system temporary directory in `xshell/pack/<execution-id>`. Under the publication lock, recover the reserved sibling
   `.<repository>.pack.tmp`, copy and validate only completed package artifacts there, and install with same-filesystem directory moves.
   Prepare the catalog at `.<repository>.pack.tmp/index.json` and atomically publish it as the root `index.json` under the lock.

@@ -22,9 +22,12 @@ plus an ordered `tags` array of unique lowercase kebab-case identifiers. Pack an
 
 Development and Production generate their catalogs with `type: "repository"` using the same metadata vocabulary. The generated format is described by
 `xshell/schemas/repository.schema.json`.
-The generated `modules` map has a `versions` map for each Module and the framework. Each entry requires `baseUrl`, `dependencies`, and
-`files`. The directory URL is relative to the catalog or absolute HTTP(S) and ends with `<version>.<hash>/` for Production or
-`<version>.dev/` for Development. Entries in `files[]` contain exactly `path`, `size`, and `hash`, sorted by ordinal path.
+The generated `modules` map has an ordered `versions` array for each Module and the framework. Each entry requires `version`, `dependencies`,
+and `files`. The composite `version` is a full SemVer followed by `.<hash>` in Production or `.dev` in Development. Bootstrap resolves
+`<module-id>/<version>/` relative to the repository index URL. Composite identities are unique within each module. Array order selects the
+last entry for each semantic version. For example, an array containing two generations of `0.9.0` with a generation of `0.9.1` between them
+selects the second `0.9.0` for an exact request and the `0.9.1` for `latest`.
+Entries in `files[]` contain exactly `path`, `size`, and `hash`, sorted by ordinal path.
 Production sizes are non-negative safe integers and hashes are complete lowercase hexadecimal SHA-256. Development uses null for both
 metadata values. Paths are unique and resolve within the selected generation directory.
 

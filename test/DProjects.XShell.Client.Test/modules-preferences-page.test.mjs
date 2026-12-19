@@ -227,7 +227,7 @@ test("module details load an inactive exact version from its repository without 
     assert.equal(fetch.mock.callCount(), 0);
 });
 
-const developmentModule = directory => ({ versions: { "1.0.0": { baseUrl: directory + "/1.0.0.dev/", dependencies: {}, files: [{ path: "/index.json", size: null, hash: null }] } } });
+const developmentModule = () => ({ versions: [{ version: "1.0.0.dev", dependencies: {}, files: [{ path: "/index.json", size: null, hash: null }] }] });
 
 function loadPage(t, repositories, fetchIndex) {
     // Exercise the load hook and capture its background work separately from Page startup.
@@ -246,9 +246,9 @@ function loadPage(t, repositories, fetchIndex) {
 test("Modules Preferences lists only uninstalled modules in alphabetical order using repository precedence", async t => {
     // Hold back the first response so completion order differs from configured precedence.
     const pending = Promise.withResolvers();
-    const hash = "a".repeat(64), alphaIndex = "https://example.test/modules/alpha/1.0.0.dev/index.json";
-    const sharedIndex = "https://example.test/first/shared/1.0.0.dev/index.json";
-    const packed = (id, version, zipSize, files = []) => ({ baseUrl: `${id}/${version}.${hash}/`, dependencies: {}, files: [
+    const hash = "a".repeat(64), alphaIndex = new URL("alpha/1.0.0.dev/index.json", first.url).href;
+    const sharedIndex = new URL("shared/1.0.0.dev/index.json", first.url).href;
+    const packed = (version, zipSize, files = []) => ({ version: version + "." + hash, dependencies: {}, files: [
         { path: "/index.json", size: 16, hash }, { path: "/module.zip", size: zipSize, hash }, ...files
     ] });
     const {state, fetch, completed} = loadPage(t, [first, second], async url => {
@@ -257,11 +257,12 @@ test("Modules Preferences lists only uninstalled modules in alphabetical order u
             { path: "/index.html", size: 31, hash }, { path: "/icon.png", size: 450, hash }
         ] });
         if (url === second.url) return Response.json({ type: "repository", modules: {
-            beta: { versions: {
-                "1.0.0": packed("beta", "1.0.0", 256),
-                "0.9.0": packed("beta", "0.9.0", 100, [{ path: "/preview.png", size: 64, hash }])
-            } },
-            shared: { versions: { "1.0.0": packed("shared", "1.0.0", 32) } }
+            beta: { versions: [
+                { ...packed("1.0.0", 50), version: "1.0.0." + "b".repeat(64) },
+                packed("0.9.0", 100, [{ path: "/preview.png", size: 64, hash }]),
+                packed("1.0.0", 256)
+            ] },
+            shared: { versions: [packed("1.0.0", 32)] }
         } });
         return new Response(null, { status: 404 });
     });
@@ -273,8 +274,8 @@ test("Modules Preferences lists only uninstalled modules in alphabetical order u
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [first.url, second.url]);
 
     pending.resolve(Response.json({type: "repository", id: "ignored-catalog-id", modules: {
-        xshell: developmentModule("xshell"), x: developmentModule("x"), "x-test": developmentModule("x-test"),
-        shared: developmentModule("../shared"), alpha: developmentModule("/modules/alpha")
+        xshell: developmentModule(), x: developmentModule(), "x-test": developmentModule(),
+        shared: developmentModule(), alpha: developmentModule()
     }}));
     await completed;
 
@@ -284,7 +285,7 @@ test("Modules Preferences lists only uninstalled modules in alphabetical order u
         {id: "shared", repository: first.id, url: first.url, size: null}
     ]);
     assert.equal(state.availableModulesMessage, "");
-    assert.deepEqual(state.repositories.map(repo => [repo.position, repo.size]), [[0, null], [1, 500]]);
+    assert.deepEqual(state.repositories.map(repo => [repo.position, repo.size]), [[0, null], [1, 566]]);
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [first.url, second.url, sharedIndex, alphaIndex]);
     assert.ok(fetch.mock.calls.every(call => call.arguments[1].signal === fetch.mock.calls[0].arguments[1].signal));
 });
@@ -297,7 +298,7 @@ test("Modules Preferences keeps successful catalog results when other indexes fa
         () => new Response("broken JSON"),
         () => Response.json({type: "repository", modules: []}),
         () => Response.json({type: "repository", modules: {invalid: {url: "javascript:void(0)"}}}),
-        () => Response.json({type: "repository", modules: {available: developmentModule("available")}})
+        () => Response.json({type: "repository", modules: {available: developmentModule()}})
     ];
     const repositories = responses.map((_, index) => ({id: `repo-${index}`, url: `https://example.test/${index}/index.json`}));
     const {state, completed} = loadPage(t, repositories, url => responses[repositories.findIndex(repo => repo.url === url)]?.() ?? new Response(null, { status: 404 }));
@@ -320,7 +321,7 @@ test("Modules Preferences distinguishes an empty list from unavailable catalogs"
     });
 
     await t.test("only installed modules are advertised and an empty catalog has zero bytes", async t => {
-        const {state, completed} = loadPage(t, [first, second], async url => Response.json({type: "repository", modules: url === first.url ? {x: developmentModule("x")} : {}}));
+        const {state, completed} = loadPage(t, [first, second], async url => Response.json({type: "repository", modules: url === first.url ? {x: developmentModule()} : {}}));
         await completed;
         assert.deepEqual(state.availableModules, []);
         assert.deepEqual(state.repositories.map(repo => repo.size), [null, 0]);
@@ -340,7 +341,7 @@ test("Modules Preferences cancels discovery when the Page is unloaded", async t 
     const {state, controller, fetch, completed} = loadPage(t, [first], () => pending.promise);
     controller.unload();
     assert.equal(fetch.mock.calls[0].arguments[1].signal.aborted, true);
-    pending.resolve(Response.json({type: "repository", modules: {available: developmentModule("available")}}));
+    pending.resolve(Response.json({type: "repository", modules: {available: developmentModule()}}));
     await completed;
     assert.deepEqual(state.availableModules, []);
 });

@@ -147,7 +147,7 @@ namespace DProjects.XShell.Test {
             var canonical = ReadZipFiles(Path.Combine(generation, "module.zip"));
             var owner = ReadModuleDescriptor(generation);
             Assert.True(JsonElement.DeepEquals(JsonSerializer.Deserialize<JsonElement>(declaration), owner.GetProperty("package")));
-            var selected = RepositoryIndexBuilder.ParseProduction(File.ReadAllText(Path.Combine(output, "index.json"))).Modules[ModuleId][ModuleVersion];
+            var selected = RepositoryIndexBuilder.ParseProduction(File.ReadAllText(Path.Combine(output, "index.json"))).Modules[ModuleId].Last(entry => entry.Version == ModuleVersion);
             var archives = new Dictionary<string, Dictionary<string, byte[]>>();
             foreach (var name in new[] { "default", "enterprise" }) {
                 var filename = $"bootstrap.{name}.zip";
@@ -214,7 +214,7 @@ namespace DProjects.XShell.Test {
             await ExecutePackAsync(parent, output, keepGenerations: true);
             var catalogPath = Path.Combine(output, "index.json");
             var committed = File.ReadAllText(catalogPath);
-            var selected = RepositoryIndexBuilder.ParseProduction(committed).Modules[ModuleId][ModuleVersion];
+            var selected = RepositoryIndexBuilder.ParseProduction(committed).Modules[ModuleId].Last(entry => entry.Version == ModuleVersion);
             Assert.Contains("/bootstrap.default.zip", selected.Files.Keys);
             Assert.DoesNotContain("/bootstrap.second.zip", selected.Files.Keys);
             var next = Path.Combine(output, ModuleId, $"{ModuleVersion}.{selected.Hash}");
@@ -224,7 +224,7 @@ namespace DProjects.XShell.Test {
 
             // Development preserves declarations without materializing or advertising the archives.
             using var development = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(parent, TestContext.Current.CancellationToken));
-            var files = development.RootElement.GetProperty("modules").GetProperty(ModuleId).GetProperty("versions").GetProperty(ModuleVersion).GetProperty("files");
+            var files = development.RootElement.GetProperty("modules").GetProperty(ModuleId).GetProperty("versions")[0].GetProperty("files");
             Assert.Equal("/index.json", Assert.Single(files.EnumerateArray()).GetProperty("path").GetString());
             using var devIndex = JsonDocument.Parse(await new DescriptorInventory().CreateJsonAsync(descriptor, TestContext.Current.CancellationToken));
             Assert.True(devIndex.RootElement.GetProperty("package").GetProperty("bootstraps").TryGetProperty("default", out _));
@@ -762,7 +762,7 @@ namespace DProjects.XShell.Test {
                 Assert.Equal(expected, ReadDependencies(owner.GetProperty("dependencies")));
                 Assert.Equal(package.Version, owner.GetProperty("version").GetString());
             }
-            Assert.Equal(expected, ReadDependencies(index.RootElement.GetProperty("modules").GetProperty(id).GetProperty("versions").GetProperty(package.Version).GetProperty("dependencies")));
+            Assert.Equal(expected, ReadDependencies(index.RootElement.GetProperty("modules").GetProperty(id).GetProperty("versions")[0].GetProperty("dependencies")));
             Assert.Equal(id, package.Id);
             Assert.Equal("1.2.3", package.Version);
             Assert.Equal(Path.Combine(id, $"1.2.3.{package.Hash}"), package.RelativeDirectory);
@@ -775,9 +775,9 @@ namespace DProjects.XShell.Test {
             var production = RepositoryIndexBuilder.MergeProduction(null, [package]);
             var productionJson = RepositoryIndexBuilder.CreateJson(production);
             var parsed = RepositoryIndexBuilder.ParseProduction(productionJson);
-            var entry = parsed.Modules[id][package.Version];
+            var entry = parsed.Modules[id].Last(entry => entry.Version == package.Version);
             using var productionDocument = JsonDocument.Parse(productionJson);
-            var url = productionDocument.RootElement.GetProperty("modules").GetProperty(id).GetProperty("versions").GetProperty(package.Version).GetProperty("baseUrl").GetString() + "index.json";
+            var url = id + "/" + productionDocument.RootElement.GetProperty("modules").GetProperty(id).GetProperty("versions")[0].GetProperty("version").GetString() + "/index.json";
             var repositoryDirectory = Path.GetDirectoryName(Path.GetDirectoryName(package.StagedDirectory))!;
             var manifestUri = new Uri(new Uri(Path.Combine(repositoryDirectory, "index.json")), url);
             Assert.Equal(publishedManifest, manifestUri.LocalPath);

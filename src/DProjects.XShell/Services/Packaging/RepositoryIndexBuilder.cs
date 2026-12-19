@@ -9,9 +9,9 @@ namespace DProjects.XShell.Services.Packaging {
         IReadOnlyList<string>? Tags);
 
     internal sealed record RepositoryFile(string Path, long? Size, string? Hash);
-    internal sealed record RepositoryVersionEntry(string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies,
+    internal sealed record RepositoryVersionEntry(string Version, string Hash, IReadOnlyList<KeyValuePair<string, string>> Dependencies,
         IReadOnlyDictionary<string, RepositoryFile> Files);
-    internal sealed record RepositoryIndex(RepositoryMetadata Metadata, Dictionary<string, Dictionary<string, RepositoryVersionEntry>> Modules);
+    internal sealed record RepositoryIndex(RepositoryMetadata Metadata, Dictionary<string, List<RepositoryVersionEntry>> Modules);
 
     // Builds development catalogs and composes and validates production package selections.
     internal sealed class RepositoryIndexBuilder {
@@ -31,7 +31,7 @@ namespace DProjects.XShell.Services.Packaging {
             var metadata = await ReadAuthoredMetadataAsync(repositoryPath, cancellationToken);
 
             // Discover the authored generation of every module in the Development repository.
-            var modules = new Dictionary<string, Dictionary<string, RepositoryVersionEntry>>(StringComparer.Ordinal);
+            var modules = new Dictionary<string, List<RepositoryVersionEntry>>(StringComparer.Ordinal);
             foreach (var directory in Directory.EnumerateDirectories(repositoryPath)) {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!ModuleIds.IsValid(Path.GetFileName(directory)) || isContained?.Invoke(directory) == false) continue;
@@ -42,7 +42,7 @@ namespace DProjects.XShell.Services.Packaging {
                 PackagePublication.ValidateSourceArchiveNames(directory);
                 var files = info.PublishedFiles.Select(path => "/" + path).Append(ModuleIndexPath)
                     .ToDictionary(path => path, path => new RepositoryFile(path, null, null), StringComparer.Ordinal);
-                modules.Add(info.Module, new(StringComparer.Ordinal) { [info.Version] = new("dev", info.Dependencies, files) });
+                modules.Add(info.Module, [new(info.Version, "dev", info.Dependencies, files)]);
             }
             return CreateJson(new(metadata ?? default, modules));
         }
@@ -77,7 +77,7 @@ namespace DProjects.XShell.Services.Packaging {
                 var root = document.RootElement;
                 var metadata = ReadMetadata(root, context, authored: false, readTags);
                 var declaredModules = RequireProperty(root, "modules", JsonValueKind.Object, context);
-                var modules = new Dictionary<string, Dictionary<string, RepositoryVersionEntry>>(StringComparer.Ordinal);
+                var modules = new Dictionary<string, List<RepositoryVersionEntry>>(StringComparer.Ordinal);
                 foreach (var module in declaredModules.EnumerateObject()) {
                     ValidateModuleId(module.Name);
                     var moduleContext = $"Production module '{module.Name}'";
@@ -85,27 +85,25 @@ namespace DProjects.XShell.Services.Packaging {
                     if (module.Value.TryGetProperty("url", out _) && !module.Value.TryGetProperty("versions", out _)) {
                         throw new InvalidOperationException(LegacyIndexError);
                     }
-                    var declaredVersions = RequireProperty(module.Value, "versions", JsonValueKind.Object, moduleContext);
+                    var declaredVersions = RequireProperty(module.Value, "versions", JsonValueKind.Array, moduleContext);
                     if (module.Value.GetPropertyCount() != 1) throw new InvalidOperationException($"{moduleContext} contains unexpected properties.");
 
-                    // Validate the local immutable package address and retain dependency declaration order.
-                    var versions = new Dictionary<string, RepositoryVersionEntry>(StringComparer.Ordinal);
-                    foreach (var version in declaredVersions.EnumerateObject()) {
-                        var versionContext = $"{moduleContext} version '{version.Name}'";
-                        if (version.Value.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"{versionContext} must contain an object.");
-                        if (version.Value.TryGetProperty("url", out _) || version.Value.TryGetProperty("hash", out _) ||
-                            version.Value.TryGetProperty("integrity", out _) || version.Value.TryGetProperty("published", out _)) throw new InvalidOperationException(LegacyIndexError);
-                        ValidateVersion(version.Name, versionContext);
-                        var baseUrl = RequireProperty(version.Value, "baseUrl", JsonValueKind.String, versionContext).GetString()!;
-                        var generationPrefix = $"{module.Name}/{version.Name}.";
-                        if (!baseUrl.StartsWith(generationPrefix, StringComparison.Ordinal) || !baseUrl.EndsWith('/')) {
-                            throw new InvalidOperationException($"{versionContext} must use a relative generation directory for its module and version.");
-                        }
-                        var hash = baseUrl[generationPrefix.Length..^1];
+                    // Retain catalog order and split the directory identity at its final dot.
+                    var versions = new List<RepositoryVersionEntry>();
+                    var identities = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var entry in declaredVersions.EnumerateArray()) {
+                        if (entry.ValueKind != JsonValueKind.Object) throw new InvalidOperationException($"{moduleContext} version entries must be objects.");
+                        var identity = RequireProperty(entry, "version", JsonValueKind.String, moduleContext).GetString()!;
+                        var versionContext = $"{moduleContext} generation '{identity}'";
+                        var separator = identity.LastIndexOf('.');
+                        var version = separator < 0 ? "" : identity[..separator];
+                        var hash = identity[(separator + 1)..];
+                        ValidateVersion(version, versionContext);
                         ValidateGenerationHash(hash, versionContext);
-                        var dependencies = ModuleIndex.ReadDependencies(RequireProperty(version.Value, "dependencies", JsonValueKind.Object, versionContext), versionContext);
+                        if (!identities.Add(identity)) throw new InvalidOperationException($"{versionContext} is a duplicate generation identity.");
+                        var dependencies = ModuleIndex.ReadDependencies(RequireProperty(entry, "dependencies", JsonValueKind.Object, versionContext), versionContext);
                         var files = new Dictionary<string, RepositoryFile>(StringComparer.Ordinal);
-                        foreach (var file in RequireProperty(version.Value, "files", JsonValueKind.Array, versionContext).EnumerateArray()) {
+                        foreach (var file in RequireProperty(entry, "files", JsonValueKind.Array, versionContext).EnumerateArray()) {
                             if (file.ValueKind != JsonValueKind.Object || file.GetPropertyCount() != 3) {
                                 throw new InvalidOperationException($"{versionContext} file entries must contain only path, size and hash.");
                             }
@@ -123,23 +121,24 @@ namespace DProjects.XShell.Services.Packaging {
                                 throw new InvalidOperationException($"{versionContext} contains duplicate file path '{path}'.");
                             }
                         }
-                        if (!files.ContainsKey(ModuleIndexPath) || version.Value.GetPropertyCount() != 3) {
-                            throw new InvalidOperationException($"{versionContext} must list /index.json and contain only baseUrl, dependencies and files. {RegenerationGuidance}");
+                        if (!files.ContainsKey(ModuleIndexPath) || entry.GetPropertyCount() != 3) {
+                            throw new InvalidOperationException($"{versionContext} must list /index.json and contain only version, dependencies and files. {RegenerationGuidance}");
                         }
                         if (!files.ContainsKey(ArchivePath)) {
                             throw new InvalidOperationException($"{versionContext} must list /module.zip. {RegenerationGuidance}");
                         }
                         PackagePublication.ValidateArtifactPaths(files.Keys.Where(path => path != ArchivePath), versionContext);
-                        versions.Add(version.Name, new(hash, dependencies, files));
+                        versions.Add(new(version, hash, dependencies, files));
                     }
                     modules.Add(module.Name, versions);
                 }
                 return new(metadata, modules);
             }
         }
-        internal static RepositoryIndex MergeProduction(RepositoryIndex? existing, IEnumerable<BuiltPackage> packages, RepositoryMetadata? metadata = null) {
-            // Preserve all existing selections and require one incoming selection per module and version.
-            var modules = existing?.Modules.ToDictionary(module => module.Key, module => new Dictionary<string, RepositoryVersionEntry>(module.Value, StringComparer.Ordinal),
+        internal static RepositoryIndex MergeProduction(RepositoryIndex? existing, IEnumerable<BuiltPackage> packages, RepositoryMetadata? metadata = null,
+            bool keepGenerations = false) {
+            // Copy each history and require one incoming selection per module and semantic version.
+            var modules = existing?.Modules.ToDictionary(module => module.Key, module => new List<RepositoryVersionEntry>(module.Value),
                 StringComparer.Ordinal) ?? new(StringComparer.Ordinal);
             var incoming = new HashSet<(string Module, string Version)>();
             foreach (var package in packages) {
@@ -160,31 +159,39 @@ namespace DProjects.XShell.Services.Packaging {
                 }
                 PackagePublication.ValidateArtifactPaths(files.Keys.Where(path => path != ArchivePath), context);
 
-                // Preserve matching metadata or select a different immutable generation.
-                if (!modules.TryGetValue(package.Id, out var versions)) modules.Add(package.Id, versions = new(StringComparer.Ordinal));
-                if (versions.TryGetValue(package.Version, out var previous) && previous.Hash == package.Hash) {
+                // Reuse immutable metadata, appending only when the incoming generation changes this version's selection.
+                if (!modules.TryGetValue(package.Id, out var versions)) modules.Add(package.Id, versions = []);
+                var selected = versions.FindLastIndex(entry => entry.Version == package.Version);
+                var matching = versions.FindIndex(entry => entry.Version == package.Version && entry.Hash == package.Hash);
+                if (matching >= 0) {
+                    var previous = versions[matching];
                     if (previous.Files.Count != files.Count || files.Any(file => previous.Files.GetValueOrDefault(file.Key) != file.Value) || !previous.Dependencies.SequenceEqual(package.Dependencies)) {
                         throw new InvalidOperationException($"Conflicting metadata for '{package.Id}' version '{package.Version}' and hash '{package.Hash}'.");
                     }
-                    continue;
+                    if (matching != selected) {
+                        versions.RemoveAt(matching);
+                        versions.Add(previous);
+                    }
+                } else {
+                    versions.Add(new(package.Version, package.Hash, package.Dependencies.ToArray(), files));
                 }
-                versions[package.Version] = new(package.Hash, package.Dependencies.ToArray(), files);
+                if (!keepGenerations) versions.RemoveAll(entry => entry.Version == package.Version && entry.Hash != package.Hash);
             }
             return new(metadata ?? existing?.Metadata ?? default, modules);
         }
         internal static string CreateJson(RepositoryIndex index) {
-            // Sort module and version keys ordinally while retaining authored dependency order.
+            // Sort module keys while retaining generation and dependency order.
             var modules = new JsonObject();
             foreach (var (id, entries) in index.Modules.OrderBy(module => module.Key, StringComparer.Ordinal)) {
-                var versions = new JsonObject();
-                foreach (var (version, entry) in entries.OrderBy(item => item.Key, StringComparer.Ordinal)) {
-                    versions[version] = new JsonObject {
-                        ["baseUrl"] = GetBaseUrl(id, version, entry.Hash),
+                var versions = new JsonArray();
+                foreach (var entry in entries) {
+                    versions.Add(new JsonObject {
+                        ["version"] = $"{entry.Version}.{entry.Hash}",
                         ["dependencies"] = new JsonObject(entry.Dependencies.Select(dependency =>
                             new KeyValuePair<string, JsonNode?>(dependency.Key, JsonValue.Create(dependency.Value)))),
                         ["files"] = new JsonArray(entry.Files.Values.OrderBy(file => file.Path, StringComparer.Ordinal).Select(file =>
                             (JsonNode)new JsonObject { ["path"] = file.Path, ["size"] = file.Size, ["hash"] = file.Hash }).ToArray())
-                    };
+                    });
                 }
                 modules[id] = new JsonObject { ["versions"] = versions };
             }
@@ -221,10 +228,6 @@ namespace DProjects.XShell.Services.Packaging {
         private static bool IsValidFileSize(long size) {
             // Keep the byte length exact in browser consumers.
             return size is >= 0 and <= MaximumFileSize;
-        }
-        private static string GetBaseUrl(string id, string version, string hash) {
-            // Build the relative directory for a selected repository generation.
-            return $"{id}/{version}.{hash}/";
         }
         private static void ValidateModuleId(string id) {
             // Reject invalid catalog keys before identifying module paths.

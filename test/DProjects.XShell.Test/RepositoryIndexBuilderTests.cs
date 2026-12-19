@@ -50,13 +50,13 @@ namespace DProjects.XShell.Test {
                 {
                     "type":"repository",
                     "modules":{
-                        "demo":{"versions":{
-                            "1.0.0":{
-                                "baseUrl":"demo/1.0.0.{{{hash}}}/",
+                        "demo":{"versions":[
+                            {
+                                "version":"1.0.0.{{{hash}}}",
                                 "dependencies":{{{dependencies}}},
                                 "files":[{"path":"/index.json","size":10,"hash":"{{{hash}}}"},{"path":"/module.zip","size":10,"hash":"{{{hash}}}"}]
                             }
-                        }}
+                        ]}
                     }
                 }
                 """;
@@ -68,9 +68,9 @@ namespace DProjects.XShell.Test {
                 var expected = new KeyValuePair<string, string>(id, declared.RootElement.GetProperty(id).GetString()!);
                 Assert.Equal(expected, Assert.Single(ModuleIndex.ReadDependencies(declared.RootElement, "Module 'demo'")));
                 using var development = JsonDocument.Parse(await builder.BuildAsync(files.Root, token));
-                var generated = development.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("versions").GetProperty("1.0.0");
+                var generated = development.RootElement.GetProperty("modules").GetProperty("demo").GetProperty("versions")[0];
                 Assert.Equal(expected.Value, generated.GetProperty("dependencies").GetProperty(id).GetString());
-                Assert.Equal(expected, Assert.Single(RepositoryIndexBuilder.ParseProduction(productionJson).Modules["demo"]["1.0.0"].Dependencies));
+                Assert.Equal(expected, Assert.Single(RepositoryIndexBuilder.ParseProduction(productionJson).Modules["demo"].Last(entry => entry.Version == "1.0.0").Dependencies));
             } else {
                 var errors = new[] {
                     Assert.Throws<InvalidOperationException>(() => ModuleIndex.ReadDependencies(declared.RootElement, "Module 'demo'")),
@@ -207,11 +207,11 @@ namespace DProjects.XShell.Test {
 
             Assert.Equal(["x-demo", "x-filesystem", "xshell"], modules.EnumerateObject().Select(item => item.Name));
             foreach (var (id, version) in new[] { ("x-demo", "1.2.3"), ("x-filesystem", "2.1.0"), ("xshell", "0.9.0") }) {
-                var generation = Assert.Single(modules.GetProperty(id).GetProperty("versions").EnumerateObject());
-                Assert.Equal(version, generation.Name);
-                Assert.Equal($"{id}/{version}.dev/", generation.Value.GetProperty("baseUrl").GetString());
-                Assert.Equal(JsonValueKind.Null, generation.Value.GetProperty("files").EnumerateArray().Single(file => file.GetProperty("path").GetString() == "/index.json").GetProperty("hash").ValueKind);
-                Assert.Empty(generation.Value.GetProperty("dependencies").EnumerateObject());
+                var generation = Assert.Single(modules.GetProperty(id).GetProperty("versions").EnumerateArray());
+
+                Assert.Equal($"{version}.dev", generation.GetProperty("version").GetString());
+                Assert.Equal(JsonValueKind.Null, generation.GetProperty("files").EnumerateArray().Single(file => file.GetProperty("path").GetString() == "/index.json").GetProperty("hash").ValueKind);
+                Assert.Empty(generation.GetProperty("dependencies").EnumerateObject());
             }
         }
         [Fact]
@@ -223,9 +223,9 @@ namespace DProjects.XShell.Test {
             using var index = JsonDocument.Parse(await new RepositoryIndexBuilder().BuildAsync(files.Root, TestContext.Current.CancellationToken));
             var demo = index.RootElement.GetProperty("modules").GetProperty("demo");
 
-            var generation = Assert.Single(demo.GetProperty("versions").EnumerateObject());
-            Assert.Equal("1.0.0-rc.1", generation.Name);
-            Assert.Equal("demo/1.0.0-rc.1.dev/", generation.Value.GetProperty("baseUrl").GetString());
+            var generation = Assert.Single(demo.GetProperty("versions").EnumerateArray());
+
+            Assert.Equal("1.0.0-rc.1.dev", generation.GetProperty("version").GetString());
         }
         [Fact]
         public async Task Builder_IgnoresDirectoriesWithoutManifestOrValidId() {

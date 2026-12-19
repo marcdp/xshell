@@ -7,7 +7,7 @@ Implemented. The inventory contract remains current. The handoff version and man
 
 ## Decision
 
-A repository version entry contains `baseUrl`, `dependencies`, and `files[]`. The `path`, `size`, and `hash` vocabulary matches the
+Each repository history entry contains `version`, `dependencies`, and `files[]`. Its composite version determines the catalog-relative directory. The `path`, `size`, and `hash` vocabulary matches the
 manifest inventory. Repository entries describe directly accessible generation files. Manifest entries describe canonical module resources
 and can also carry resource metadata. The authored `package.publish` declaration selects additional canonical resources to publish.
 

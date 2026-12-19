@@ -149,7 +149,7 @@ namespace DProjects.XShell.Test {
             File.WriteAllText(manifestPath, manifest.ToJsonString());
             var catalogPath = Path.Combine(repository, "index.json");
             var catalog = JsonNode.Parse(File.ReadAllText(catalogPath))!;
-            var files = catalog["modules"]!["demo"]!["versions"]![original.Version]!["files"]!.AsArray();
+            var files = catalog["modules"]!["demo"]!["versions"]![0]!["files"]!.AsArray();
             foreach (var item in new[] { zipFile, await FilesIndexer.ReadFileAsync(manifestPath, "/index.json", token) }) {
                 var file = files.Single(file => file!["path"]!.GetValue<string>() == item.Path)!;
                 file["size"] = item.Size;
@@ -190,7 +190,7 @@ namespace DProjects.XShell.Test {
                 token, default(RepositoryMetadata) with { Label = "After" });
 
             var catalog = RepositoryIndexBuilder.ParseProduction(File.ReadAllText(catalogPath));
-            Assert.Equal(package.Hash, catalog.Modules["demo"][package.Version].Hash);
+            Assert.Equal(package.Hash, catalog.Modules["demo"].Last(entry => entry.Version == package.Version).Hash);
             Assert.Equal("After", catalog.Metadata.Label);
             Assert.Equal("", catalog.Metadata.Id);
             Assert.Equal("", catalog.Metadata.Description);
@@ -453,7 +453,14 @@ namespace DProjects.XShell.Test {
                 var second = await BuildAsync(workspace.FullName, id, version, "Second");
                 await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([second]), token, keepGenerations: true);
                 Assert.True(File.Exists(Path.Combine(repository, first.RelativeDirectory, "module.zip")));
-                Assert.Equal(second.Hash, RepositoryIndexBuilder.ParseProduction(File.ReadAllText(catalogPath)).Modules[id][version].Hash);
+                var history = RepositoryIndexBuilder.ParseProduction(File.ReadAllText(catalogPath)).Modules[id];
+                Assert.Equal([first.Hash, other.Hash, second.Hash], history.Select(entry => entry.Hash));
+
+                // Reselect an indexed historical generation and keep its existing immutable bytes.
+                await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([first]), token, keepGenerations: true);
+                history = RepositoryIndexBuilder.ParseProduction(File.ReadAllText(catalogPath)).Modules[id];
+                Assert.Equal([other.Hash, second.Hash, first.Hash], history.Select(entry => entry.Hash));
+                Assert.True(File.Exists(Path.Combine(repository, second.RelativeDirectory, "module.zip")));
 
                 // Include an abandoned generation, a similarly named generation of another version, and unrelated entries.
                 var abandoned = Directory.CreateDirectory(Path.Combine(module, $"{version}.0000000000000000000000000000000000000000000000000000000000000000"));
@@ -470,8 +477,8 @@ namespace DProjects.XShell.Test {
                 var latest = await BuildAsync(workspace.FullName, id, version, "Latest");
                 await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([latest]), token);
                 var versions = RepositoryIndexBuilder.ParseProduction(File.ReadAllText(catalogPath)).Modules[id];
-                Assert.Equal(latest.Hash, versions[version].Hash);
-                Assert.Equal(other.Hash, versions[otherVersion].Hash);
+                Assert.Equal([other.Hash, latest.Hash], versions.Select(entry => entry.Hash));
+                Assert.Equal([otherVersion, version], versions.Select(entry => entry.Version));
                 Assert.True(File.Exists(Path.Combine(repository, latest.RelativeDirectory, "module.zip")));
                 Assert.True(File.Exists(Path.Combine(repository, other.RelativeDirectory, "module.zip")));
                 Assert.False(Directory.Exists(Path.Combine(repository, first.RelativeDirectory)));
@@ -609,9 +616,12 @@ namespace DProjects.XShell.Test {
                 var token = TestContext.Current.CancellationToken;
                 var original = await BuildAsync(workspace.FullName, "demo");
                 await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([original]), token);
+                var previous = await BuildAsync(workspace.FullName, "demo", label: "Previous");
+                await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([previous]), token, keepGenerations: true);
                 var oldCatalog = File.ReadAllBytes(catalogPath);
                 var incoming = await BuildAsync(workspace.FullName, "demo", label: "Replacement");
                 var originalDirectory = Path.Combine(repository, original.RelativeDirectory);
+                var previousDirectory = Path.Combine(repository, previous.RelativeDirectory);
 
                 // keep the old catalog readable and block the atomic replacement after the generation is installed
                 using (var reader = new FileStream(catalogPath, FileMode.Open, FileAccess.Read, FileShare.Read)) {
@@ -620,6 +630,7 @@ namespace DProjects.XShell.Test {
                     Assert.Contains("Cannot publish index", error.Message);
                     Assert.Equal(oldCatalog, File.ReadAllBytes(catalogPath));
                     Assert.True(File.Exists(Path.Combine(originalDirectory, "module.zip")));
+                    Assert.True(File.Exists(Path.Combine(previousDirectory, "module.zip")));
                     Assert.True(File.Exists(Path.Combine(repository, incoming.RelativeDirectory, "index.json")));
                     Assert.Empty(Directory.GetFiles(repository, "*.tmp", SearchOption.AllDirectories));
                     Assert.False(Directory.Exists(Path.Combine(workspace.FullName, ".repository.pack.tmp")));
@@ -631,9 +642,10 @@ namespace DProjects.XShell.Test {
                 var retried = await BuildAsync(workspace.FullName, "demo", label: "Replacement");
                 await publisher.PublishAsync(repository, (_, _) => Task.FromResult<IReadOnlyList<BuiltPackage>>([retried]), token);
                 var committed = RepositoryIndexBuilder.ParseProduction(File.ReadAllText(catalogPath));
-                Assert.Equal(incoming.Hash, committed.Modules["demo"][incoming.Version].Hash);
+                Assert.Equal(incoming.Hash, Assert.Single(committed.Modules["demo"]).Hash);
                 Assert.Equal(installedTime, File.GetLastWriteTimeUtc(installedManifest));
                 Assert.False(Directory.Exists(originalDirectory));
+                Assert.False(Directory.Exists(previousDirectory));
             } finally {
                 workspace.Delete(recursive: true);
             }
@@ -665,7 +677,8 @@ namespace DProjects.XShell.Test {
                         Assert.Throws<IOException>(() => {
                             using var competingLock = new FileStream(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
                         });
-                        Assert.Equal(incoming.Hash, RepositoryIndexBuilder.ParseProduction(File.ReadAllText(catalogPath)).Modules["demo"][incoming.Version].Hash);
+                        var committed = RepositoryIndexBuilder.ParseProduction(File.ReadAllText(catalogPath));
+                        Assert.Equal(incoming.Hash, Assert.Single(committed.Modules["demo"]).Hash);
                         warnings.Add(warning);
                         if (cancelAfterCommit) cleanup.Cancel();
                         return Task.CompletedTask;

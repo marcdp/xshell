@@ -11,7 +11,7 @@ const frameworkUrl = new URL("../../src/DProjects.XShell/Resources/DProjects.XSh
 const baseUrl = "https://example.test/app/";
 const rawHash = integrity => Buffer.from(integrity.slice(7), "base64").toString("hex");
 const physicalFile = (path, integrity, size = 10) => ({ path, size, hash: rawHash(integrity) });
-const generation = (path, dependencies = {}) => ({ baseUrl: path + ".dev/", dependencies, files: [{ path: "/index.json", size: null, hash: null }] });
+const generation = (version, dependencies = {}) => ({ version: version + ".dev", dependencies, files: [{ path: "/index.json", size: null, hash: null }] });
 
 function useSelection(t, value) {
     // Expose the browser storage contract without a real application host.
@@ -37,14 +37,14 @@ test("Modules prepares and persists the highest stable version in configured pre
     const first = "https://first.test/index.json", second = "https://second.test/index.json";
     const nodes = {
         [first]: { type: "repository", modules: {
-            addon: { versions: Object.fromEntries(["1.9.0", "1.10.0", "2.0.0-rc.1"].map(version => [version, generation("addon/" + version)])) },
-            fallback: { versions: { "1.0.0-rc.1": generation("fallback/preview") } },
-            orders: { versions: { "1.0.0": generation("orders/1.0.0") } },
-            xshell: { versions: { "1.0.0": generation("xshell/1.0.0") } }
+            addon: { versions: ["1.9.0", "1.10.0", "2.0.0-rc.1"].map(version => generation(version)) },
+            fallback: { versions: [generation("1.0.0-rc.1")] },
+            orders: { versions: [generation("1.0.0")] },
+            xshell: { versions: [generation("1.0.0")] }
         } },
         [second]: { type: "repository", modules: {
-            addon: { versions: { "3.0.0": generation("addon/3.0.0") } },
-            fallback: { versions: { "1.0.0": generation("fallback/1.0.0") } }
+            addon: { versions: [generation("3.0.0")] },
+            fallback: { versions: [generation("1.0.0")] }
         } }
     };
     const fetch = t.mock.method(globalThis, "fetch", async url => new Response(JSON.stringify(nodes[url]), { status: Object.hasOwn(nodes, url) ? 200 : 404 }));
@@ -75,7 +75,7 @@ test("Modules prepares and persists the highest stable version in configured pre
     ]);
     assert.ok(fetch.mock.calls.slice(-2).every(call => call.arguments[1].signal === request.signal));
     const versions = nodes[first].modules.addon.versions;
-    versions["1.11.0"] = generation("addon/1.11.0");
+    versions.push(generation("1.11.0"));
     assert.equal((await modules.resolveInstallation("addon")).reference, "module:addon:1.11.0");
 
     await assert.rejects(modules.install("module:addon:latest"), /exact stable module version/);
@@ -83,16 +83,19 @@ test("Modules prepares and persists the highest stable version in configured pre
     await assert.rejects(modules.install("module:orders:1.0.0"), /Cannot select/);
     await assert.rejects(modules.install("https://external.test/index.json"), /Invalid module reference/);
     // A changed module index or repository requires fresh confirmation even for the same exact version.
-    const initial = versions["1.10.0"];
-    versions["1.10.0"] = generation("new/addon/1.10.0");
+    const initial = versions[1], replacement = { ...initial, version: "1.10.0." + "a".repeat(64), files: [
+        { path: "/index.json", hash: "b".repeat(64), size: 10 }, { path: "/module.zip", hash: "b".repeat(64), size: 20 }
+    ] };
+    versions.push(replacement);
     await assert.rejects(modules.install(confirmed.reference, confirmed), /Confirm installation again/);
-    delete versions["1.10.0"];
-    nodes[second].modules.addon.versions["1.10.0"] = { ...initial, baseUrl: new URL("./", confirmed.configUrl).href };
+    versions.pop();
+    versions.splice(1, 1);
+    nodes[second].modules.addon.versions.push(initial);
     await assert.rejects(modules.install(confirmed.reference, confirmed), /Confirm installation again/);
-    delete nodes[second].modules.addon.versions["1.10.0"];
+    nodes[second].modules.addon.versions.pop();
     await assert.rejects(modules.install(confirmed.reference, confirmed), /Confirm installation again/);
     assert.throws(saved, SyntaxError);
-    versions["1.10.0"] = initial;
+    versions.push(initial);
     const attempts = await Promise.allSettled([modules.install(confirmed.reference, confirmed), modules.install(confirmed.reference)]);
     assert.deepEqual(attempts.map(result => result.status), ["fulfilled", "rejected"]);
     assert.match(attempts[1].reason.message, /awaiting initialization|selection changed/);
@@ -121,8 +124,8 @@ test("Modules requires fresh confirmation when the generation directory or modul
     const saved = useSelection(t);
     const repository = { id: "packages", url: "https://packages.test/index.json" };
     const hash = "a".repeat(64), integrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
-    const current = { baseUrl: `addon/1.0.0.${hash}/`, dependencies: {}, files: [physicalFile("/index.json", integrity), physicalFile("/module.zip", integrity)] };
-    const versions = { "1.0.0": current };
+    const current = { version: "1.0.0." + hash, dependencies: {}, files: [physicalFile("/index.json", integrity), physicalFile("/module.zip", integrity)] };
+    const versions = [current];
     const fetch = t.mock.method(globalThis, "fetch", async url => {
         assert.equal(url, repository.url);
         return Response.json({ type: "repository", modules: { addon: { versions } } });
@@ -133,8 +136,8 @@ test("Modules requires fresh confirmation when the generation directory or modul
     assert.equal(candidate.hash, hash);
     assert.equal(candidate.indexHash, rawHash(integrity));
 
-    for (const change of [{ baseUrl: `addon/1.0.0.${"b".repeat(64)}/` }, { files: [physicalFile("/index.json", "sha256-" + Buffer.alloc(32, 2).toString("base64")), current.files[1]] }]) {
-        versions["1.0.0"] = { ...current, ...change };
+    for (const change of [{ version: "1.0.0." + "b".repeat(64) }, { files: [physicalFile("/index.json", "sha256-" + Buffer.alloc(32, 2).toString("base64")), current.files[1]] }]) {
+        versions[0] = { ...current, ...change };
         await assert.rejects(modules.install(candidate.reference, candidate), /Confirm installation again/);
         assert.throws(saved, SyntaxError);
     }
@@ -172,9 +175,7 @@ test("Modules inspects only the requested repository descriptor and its indexed 
     const definition = { label: "Add-on", version: "1.0.0", dependencies: { ...dependencies },
         files: [{ path: "/index.js", size: 12, hash: "a".repeat(64) }] };
     const responses = new Map([
-        [repository.url, { type: "repository", modules: { addon: { versions: {
-            "1.0.0": generation("addon/1.0.0", dependencies), "2.0.0": generation("addon/2.0.0")
-        } } } }],
+        [repository.url, { type: "repository", modules: { addon: { versions: [generation("1.0.0", dependencies), generation("2.0.0")] } } }],
         [indexUrl, { type: "module", id: "addon", ...definition }]
     ]);
     const fetch = t.mock.method(globalThis, "fetch", async url => {
@@ -193,7 +194,7 @@ test("Modules inspects only the requested repository descriptor and its indexed 
     assert.ok(fetch.mock.calls.every(call => call.arguments[1].signal === request.signal));
 
     // A later inspection uses a fresh catalog even when the physical Development URL is unchanged.
-    const updated = responses.get(repository.url).modules.addon.versions["1.0.0"];
+    const updated = responses.get(repository.url).modules.addon.versions[0];
     updated.dependencies = { x: "module:x:^1.0.0" };
     await assert.rejects(modules.getRepositoryModule("addon", { version: "1.0.0", repositoryPosition: 0 }),
         /addon@1\.0\.0.*module:x:latest.*module:x:\^1\.0\.0/);
@@ -218,12 +219,12 @@ test("Modules reads only the selected catalog and retains its configured identit
         return Response.json({
             id: "new-advertised-id", label: "Fresh label", description: "Products", author: "Example", website: "https://example.test/",
             type: "repository", icon: "x-module", tags: ["catalog", "ui"], modules: {
-                xshell: { versions: { "1.0.0": generation("xshell/1.0.0") } },
-                orders: { versions: { "1.9.0": generation("../orders/1.9.0"), "1.10.0": generation("../orders/1.10.0"),
-                    "2.0.0-rc.1": generation("../orders/2.0.0-rc.1") } },
-                external: { versions: { "1.0.0": generation("https://cdn.test/external/1.0.0") } },
-                preview: { versions: { "2.0.0-rc.1": generation("preview/2.0.0-rc.1") } },
-                "broken-link": { versions: { "1.0.0": generation("ftp://cdn.test/broken-link/1.0.0") } },
+                xshell: { versions: [generation("1.0.0")] },
+                orders: { versions: [generation("1.9.0"), generation("1.10.0"),
+                    generation("2.0.0-rc.1")] },
+                external: { versions: [generation("1.0.0")] },
+                preview: { versions: [generation("2.0.0-rc.1")] },
+                "broken-link": { versions: [{ ...generation("1.0.0"), files: [] }] },
                 "Invalid ID": { versions: {} }, missing: {}, wrong: { versions: 123 }, legacy: { url: "legacy/index.json" }
             }
         });
@@ -236,10 +237,10 @@ test("Modules reads only the selected catalog and retains its configured identit
         website: "https://example.test/", icon: "x-module", tags: ["catalog", "ui"],
         modules: [
             { id: "xshell", version: "1.0.0", url: secondUrl, indexUrl: new URL("xshell/1.0.0.dev/index.json", secondUrl).href },
-            { id: "orders", version: "1.10.0", url: secondUrl, indexUrl: new URL("../orders/1.10.0.dev/index.json", secondUrl).href },
-            { id: "external", version: "1.0.0", url: secondUrl, indexUrl: "https://cdn.test/external/1.0.0.dev/index.json" },
+            { id: "orders", version: "1.10.0", url: secondUrl, indexUrl: new URL("orders/1.10.0.dev/index.json", secondUrl).href },
+            { id: "external", version: "1.0.0", url: secondUrl, indexUrl: new URL("external/1.0.0.dev/index.json", secondUrl).href },
             { id: "preview", version: null, url: secondUrl, indexUrl: null },
-            { id: "broken-link", version: "1.0.0", url: secondUrl, indexUrl: null }
+            { id: "broken-link", version: null, url: secondUrl, indexUrl: null }
         ]
     });
     assert.deepEqual(fetch.mock.calls.map(call => call.arguments), [[secondUrl, { signal: request.signal }]]);
@@ -285,12 +286,12 @@ test("Modules inspects the chosen repository generation without fallback and kee
     const second = { id: "duplicate", url: "https://second.test/index.json", label: "Secondary at bootstrap" };
     const firstIndex = new URL("addon/2.0.0.dev/index.json", first.url).href;
     const hash = "a".repeat(64), integrity = "sha256-" + Buffer.alloc(32, 1).toString("base64");
-    const production = { baseUrl: `addon/1.0.0.${hash}/`, dependencies: {}, files: [physicalFile("/index.json", integrity), physicalFile("/module.zip", integrity)] };
-    const secondIndex = new URL(production.baseUrl + "index.json", second.url).href;
+    const production = { version: "1.0.0." + hash, dependencies: {}, files: [physicalFile("/index.json", integrity), physicalFile("/module.zip", integrity)] };
+    const secondIndex = new URL("addon/" + production.version + "/index.json", second.url).href;
     const responses = new Map([
-        [first.url, { type: "repository", modules: { addon: { versions: { "2.0.0": generation("addon/2.0.0") } },
-            missing: { versions: { "1.0.0": generation("missing/1.0.0") } } } }],
-        [second.url, { type: "repository", id: first.id, label: "Secondary now", modules: { addon: { versions: { "1.0.0": production } } } }],
+        [first.url, { type: "repository", modules: { addon: { versions: [generation("2.0.0")] },
+            missing: { versions: [generation("1.0.0")] } } }],
+        [second.url, { type: "repository", id: first.id, label: "Secondary now", modules: { addon: { versions: [production] } } }],
         [firstIndex, { type: "module", id: "addon", version: "2.0.0", files: [] }],
         [secondIndex, { type: "module", id: "addon", version: "1.0.0", hash, files: [], label: "Alternate add-on" }]
     ]);

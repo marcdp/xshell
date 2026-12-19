@@ -9,7 +9,7 @@
   "properties": {
     "modules": {
       "type": "object",
-      "description": "Version maps keyed by canonical Module ID.",
+      "description": "Module histories keyed by canonical Module ID.",
       "propertyNames": { "$ref": "#/$defs/moduleId" },
       "additionalProperties": { "$ref": "#/$defs/moduleEntry" }
     }
@@ -35,28 +35,23 @@
       "required": ["versions"],
       "properties": {
         "versions": {
-          "type": "object",
-          "description": "Generation selections keyed by full semantic version. Browser bootstrap selects plain major.minor.patch versions.",
-          "propertyNames": { "$ref": "#/$defs/semanticVersion" },
-          "additionalProperties": { "$ref": "#/$defs/versionEntry" }
+          "type": "array",
+          "description": "Ordered generations. The last entry for each semantic version is selected. Composite version identities must be unique.",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/versionEntry" }
         }
       },
       "additionalProperties": false
     },
     "moduleId": { "type": "string", "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\\s\\S])" },
-    "semanticVersion": {
-      "type": "string",
-      "description": "Published SemVer version, including optional prerelease identifiers and build metadata.",
-      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
-    },
     "versionEntry": {
       "type": "object",
-      "required": ["baseUrl", "dependencies", "files"],
+      "required": ["version", "dependencies", "files"],
       "properties": {
-        "baseUrl": {
-          "type": "string", "format": "uri-reference",
-          "pattern": "^[^?#\\\\\\s]+\\.(?:dev|[0-9a-f]{64})/$",
-          "description": "HTTP(S) generation directory or reference relative to this repository index."
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?\\.(?:dev|[0-9a-f]{64})(?![\\s\\S])",
+          "description": "Full semantic version followed by .dev or a full lowercase SHA-256 generation hash."
         },
         "dependencies": {
           "type": "object",
@@ -81,7 +76,7 @@
           "contains": { "properties": { "path": { "const": "/index.json" } }, "required": ["path"] }
         }
       },
-      "if": { "properties": { "baseUrl": { "pattern": "\\.dev/$" } }, "required": ["baseUrl"] },
+      "if": { "properties": { "version": { "pattern": "\\.dev(?![\\s\\S])" } }, "required": ["version"] },
       "then": { "properties": { "files": {
         "not": { "contains": { "properties": { "path": { "pattern": "^/(?:module\\.zip|bootstrap\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.zip)(?![\\s\\S])" } }, "required": ["path"] } },
         "items": { "properties": { "size": { "type": "null" }, "hash": { "type": "null" } } }

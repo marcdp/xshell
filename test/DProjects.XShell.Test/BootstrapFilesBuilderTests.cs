@@ -117,7 +117,7 @@ namespace DProjects.XShell.Test {
         [Fact]
         public async Task GeneratedIndex_ResolvesExactXShellVersion() {
             // Verify that the generated index resolves exact XShell version.
-            using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", """{"0.9.0":{"dependencies":{},"baseUrl":"xshell/0.9.0.dev/","files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]},"0.9.10":{"dependencies":{},"baseUrl":"xshell/0.9.10.dev/","files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}}""");
+            using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", """[{"version":"0.9.0.dev","dependencies":{},"files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]},{"version":"0.9.10.dev","dependencies":{},"files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}]""");
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
             var xshell = result.RootElement.GetProperty("started").GetProperty("xshell");
             Assert.Equal("0.9.0", xshell.GetProperty("version").GetString());
@@ -128,8 +128,8 @@ namespace DProjects.XShell.Test {
         [Fact]
         public async Task GeneratedIndex_LatestUsesNumericStableVersionFromFirstSuitableRepository() {
             // Verify that the generated index latest uses numeric stable version from first suitable repository.
-            using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.9":{"dependencies":{},"baseUrl":"xshell/0.9.9.dev/","files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]},"0.9.10":{"dependencies":{},"baseUrl":"xshell/0.9.10.dev/","files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]},"0.9.11-rc.1":{"dependencies":{},"baseUrl":"xshell/0.9.11-rc.1.dev/","files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]},"bad":{"dependencies":{},"baseUrl":"xshell/bad.dev/","files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}}""",
-                """{"9.0.0":{"dependencies":{},"baseUrl":"xshell/9.0.0.dev/","files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}}""");
+            using var result = await RunGeneratedIndexAsync("module:xshell:latest", """[{"version":"0.9.9.dev","dependencies":{},"files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]},{"version":"0.9.10.dev","dependencies":{},"files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]},{"version":"0.9.11-rc.1.dev","dependencies":{},"files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}]""",
+                """[{"version":"9.0.0.dev","dependencies":{},"files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}]""");
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
             var started = result.RootElement.GetProperty("started");
             var xshell = started.GetProperty("xshell");
@@ -148,8 +148,8 @@ namespace DProjects.XShell.Test {
         [Fact]
         public async Task GeneratedIndex_FallsBackToNextRepository() {
             // Verify that the generated index falls back to next repository.
-            using var result = await RunGeneratedIndexAsync("module:xshell:latest", """{"0.9.10-rc.1":{"dependencies":{},"baseUrl":"xshell/0.9.10-rc.1.dev/","files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}}""",
-                """{"0.9.9":{"dependencies":{},"baseUrl":"xshell/0.9.9.dev/","files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}}""");
+            using var result = await RunGeneratedIndexAsync("module:xshell:latest", """[{"version":"0.9.10-rc.1.dev","dependencies":{},"files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}]""",
+                """[{"version":"0.9.9.dev","dependencies":{},"files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}]""");
             Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
             var xshell = result.RootElement.GetProperty("started").GetProperty("xshell");
             Assert.Equal("0.9.9", xshell.GetProperty("version").GetString());
@@ -159,52 +159,21 @@ namespace DProjects.XShell.Test {
         [Fact]
         public async Task GeneratedIndex_RejectsUnsupportedVersionExpression() {
             // Verify that the generated index rejects unsupported version expression.
-            using var result = await RunGeneratedIndexAsync("module:xshell:^0.9", """{"0.9.0":{"dependencies":{},"baseUrl":"xshell/0.9.0.dev/","files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}}""");
+            using var result = await RunGeneratedIndexAsync("module:xshell:^0.9", """[{"version":"0.9.0.dev","dependencies":{},"files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}]""");
             Assert.False(result.RootElement.GetProperty("ok").GetBoolean());
             Assert.Contains("Invalid version requirement", result.RootElement.GetProperty("error").GetString());
         }
         [Theory]
-        [InlineData(null, "Invalid generation baseUrl")]
-        [InlineData("ftp://cdn.example.test/module/index.json", "Invalid generation baseUrl")]
-        [InlineData("https://cdn.example.test/module/other.json", "Invalid generation baseUrl")]
-        [InlineData("package/index.json?cache=1", "Invalid generation baseUrl")]
-        [InlineData("package/index.json#section", "Invalid generation baseUrl")]
-        [InlineData("http://[invalid", "Invalid generation baseUrl")]
-        public async Task GeneratedIndex_RejectsMissingOrInvalidGenerationBaseUrl(string? url, string error) {
-            // Verify that the generated index rejects a missing or invalid generation directory URL.
-            var versions = url == null ? """{"0.9.0":{}}""" : "{\"0.9.0\":{\"baseUrl\":" + JsonSerializer.Serialize(url) + "}}";
-            using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", versions);
-            Assert.False(result.RootElement.GetProperty("ok").GetBoolean());
-            Assert.Contains(error, result.RootElement.GetProperty("error").GetString());
-        }
-        [Fact]
-        public async Task GeneratedIndex_DoesNotFallBackToObsoletePathProperty() {
-            // Verify that the generated index does not fall back to obsolete path property.
-            using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", """{"0.9.0":{"url":"legacy/index.json"}}""");
-
-            Assert.False(result.RootElement.GetProperty("ok").GetBoolean());
-            Assert.Contains("Incompatible legacy repository index", result.RootElement.GetProperty("error").GetString());
-        }
-        [Theory]
-        [InlineData("""{"0.9.0":{"dependencies":{},"baseUrl":"xshell/0.9.0.bad/","files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}}""", "Invalid generation directory")]
-        [InlineData("""{"0.9.0":{"dependencies":[],"baseUrl":"xshell/0.9.0.dev/","files":[{"path":"/index.json","size":null,"hash":null},{"path":"/bootstrap/index.js","size":null,"hash":null}]}}""", "Invalid dependencies")]
-        public async Task GeneratedIndex_RejectsMalformedVersionEntries(string versions, string message) {
-            // Verify that the generated index rejects malformed version entries.
+        [InlineData("""[{}]""", "Invalid repository generation version")]
+        [InlineData("""[{"version":"xshell/0.9.0.dev/","dependencies":{},"files":[]}]""", "Invalid generation version")]
+        [InlineData("""[{"version":"0.9.0.bad","dependencies":{},"files":[]}]""", "Invalid generation version")]
+        [InlineData("""[{"version":"0.9.0.dev","dependencies":[],"files":[]}]""", "Invalid dependencies")]
+        [InlineData("""[{"version":"0.9.0.dev","baseUrl":"https://cdn.example.test/xshell/","dependencies":{},"files":[]}]""", "Invalid file inventory")]
+        public async Task GeneratedIndex_RejectsMalformedGenerationEntries(string versions, string message) {
+            // Validate the generation identity and entry before invoking Framework Bootstrap.
             using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", versions);
             Assert.False(result.RootElement.GetProperty("ok").GetBoolean());
             Assert.Contains(message, result.RootElement.GetProperty("error").GetString());
-        }
-        [Theory]
-        [InlineData("xshell/0.9.0.dev/", "https://example.test/first/xshell/0.9.0.dev/")]
-        [InlineData("https://cdn.example.test/xshell/0.9.0.dev/", "https://cdn.example.test/xshell/0.9.0.dev/")]
-        [InlineData("http://cdn.example.test/xshell/0.9.0.dev/", "http://cdn.example.test/xshell/0.9.0.dev/")]
-        [InlineData("/assets/0.9.0.dev/", "https://example.test/assets/0.9.0.dev/")]
-        public async Task GeneratedIndex_ResolvesGenerationBaseUrlsFromTheRepository(string url, string expected) {
-            // Verify that the host resolves physical generation directories against the repository index.
-            var versions = JsonSerializer.Serialize(new Dictionary<string, object> { ["0.9.0"] = new { baseUrl = url, dependencies = new { }, files = new[] { new { path = "/index.json", size = (long?)null, hash = (string?)null }, new { path = "/bootstrap/index.js", size = (long?)null, hash = (string?)null } } } });
-            using var result = await RunGeneratedIndexAsync("module:xshell:0.9.0", versions);
-            Assert.True(result.RootElement.GetProperty("ok").GetBoolean());
-            Assert.Equal(expected, result.RootElement.GetProperty("started").GetProperty("xshell").GetProperty("baseUrl").GetString());
         }
         [Fact]
         public async Task ProductionRepositories_ResolveAndLoadSelectedModuleIndexesInActiveBootstrap() {
@@ -364,8 +333,8 @@ namespace DProjects.XShell.Test {
                 // Give each repository a complete catalog for the host's generation selection.
                 var indexes = new Dictionary<string, object> {
                     ["/first/index.json"] = new { type = "repository", modules = new Dictionary<string, object> {
-                        ["app"] = new { versions = new Dictionary<string, object> {
-                            ["1.0.0"] = new { baseUrl = "app/1.0.0.dev/", files = new[] { new { path = "/index.json", size = (long?)null, hash = (string?)null } },
+                        ["app"] = new { versions = new[] {
+                            new { version = "1.0.0.dev", files = new[] { new { path = "/index.json", size = (long?)null, hash = (string?)null } },
                                 dependencies = new Dictionary<string, string> { ["xshell"] = xshellReference } }
                         } },
                         ["xshell"] = new { versions = JsonSerializer.Deserialize<JsonElement>(firstVersions) }
