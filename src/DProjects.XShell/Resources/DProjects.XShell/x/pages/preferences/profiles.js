@@ -2,8 +2,15 @@ import {formatProfileTimestamp, resolveProfileIcon} from "../../utils/profiles.j
 import {formatBytes} from "../../utils/format.js";
 
 export default {
-    contract: {description:"Manage application profiles and retry incomplete removals."},
-    meta: {title:"Profiles", description:"Manage independent XShell environments.", icon:"x-admin"},
+    contract: {
+        description:"Manage application profiles and retry incomplete removals."
+    },
+    meta: {
+        title:"Profiles", 
+        description:"Manage independent XShell environments.", 
+        classes: ["stack-size-medium"],
+        icon:"x-admin"
+    },
     template: `
         <p>Each profile has its own Preferences, Accounts, persistent logs, files, and optional modules. Switching profiles reloads this tab.</p>
         <x-notice x-if="state.error" type="error" label="Profiles" x-attr:message="state.error"></x-notice>

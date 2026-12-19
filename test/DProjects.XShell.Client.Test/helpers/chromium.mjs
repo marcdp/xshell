@@ -12,7 +12,7 @@ const browser = process.env.XSHELL_TEST_BROWSER;
 export const chromiumOnly = { skip: !browser && "Set XSHELL_TEST_BROWSER to a Chromium executable" };
 const chromiumFlags = ["--headless", "--disable-gpu", "--disable-background-networking", "--no-first-run"];
 
-export async function runInChromium(verify, scenarios, {realTime = false, handleRequest, csp} = {}) {
+export async function runInChromium(verify, scenarios, {realTime = false, handleRequest, csp, reloads = false} = {}) {
     // Serve the actual runtime modules to an isolated Chromium profile for each scenario.
     const root = new URL("../../../src/DProjects.XShell/Resources/DProjects.XShell/", import.meta.url);
     let ready;
@@ -58,9 +58,31 @@ export async function runInChromium(verify, scenarios, {realTime = false, handle
         for (const [index, params] of scenarios.entries()) {
             if (realTime) ready = Promise.withResolvers();
             const url = `http://127.0.0.1:${server.address().port}/app/test?${params}`;
+            const profile = join(temp, "profile-" + index);
+            if (reloads) {
+                // Observe the result across document reloads, which can interrupt --dump-dom.
+                await withChromiumPage(profile, async page => {
+                    await page.send("Page.navigate", {url});
+                    for (let attempt = 0; attempt < 150; attempt++) {
+                        const result = await page.evaluate(`(() => {
+                            const status = document.body?.dataset.result;
+                            if (status && status !== "pending") return {status, message: document.body.firstChild?.textContent};
+                        })()`).catch(error => {
+                            if (!/context|navigated/i.test(error.message)) throw error;
+                        });
+                        if (result) {
+                            assert.equal(result.status, "passed", params + " " + result.message);
+                            return;
+                        }
+                        await delay(100);
+                    }
+                    assert.fail(params + " Browser did not complete checks");
+                });
+                continue;
+            }
             const { stdout } = await promisify(execFile)(browser, [
                 ...chromiumFlags,
-                `--user-data-dir=${join(temp, "profile-" + index)}`,
+                `--user-data-dir=${profile}`,
                 realTime ? "--timeout=15000" : "--virtual-time-budget=1500", "--dump-dom", url
             ], { timeout: 30_000 });
             const status = stdout.match(/<body[^>]*data-result="([^"]+)"/)?.[1];

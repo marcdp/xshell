@@ -59,7 +59,7 @@
                                 {"label": "-", "order": 100},
                                 {"id": "about", "order": 101, "label": "About", "href": "/pages/about.js"},
                                 {"label": "-", "class": "flex", "order": 999},
-                                {"id": "profiles", "label": "Manage profiles", "icon": "x-settings", "href": "/pages/preferences/profiles.js", "order": 999}
+                                {"id": "profiles", "label": "Manage profiles", "icon": "x-settings", "href": "/pages/preferences/profiles.js", "open":"stack", "order": 999}
                             ]
                         }
                     }

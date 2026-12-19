@@ -7,7 +7,7 @@ export default {
         description: "Workspace menu and pages.",
         properties: {
             menuName: {type:"string", default:"", state:true, query:true},
-            item: {type:"string", default:null, state:true, query:true, reflect:true},
+            item: {type:"string", default:null, state:true, query:true, reflect:true, description:"Selected section in the Workspace content outlet."},
             showTitle: {type:"boolean", default:true, state:true, query:true}
         },
         examples: [
@@ -136,7 +136,7 @@ export default {
                 if (this._releaseMenu) postRender("bindMenu");
             },
             collectItems(items, result = new Map()) {
-                // Collect embedded destinations in depth-first menu order.
+                // Collect navigable menu items in depth-first order.
                 for (const item of items) {
                     if (item.label !== "-" && !item.command && !item.target && (item.path || item.href)) {
                         if (item.id) {
@@ -150,12 +150,17 @@ export default {
                 }
                 return result;
             },
+            isContentItem(item) {
+                // Identify enabled destinations that populate the Workspace content outlet.
+                return !!item && !item.disabled && (item.open || "embed") === "embed" && (item.outlet || "content") === "content";
+            },
             openInitialItem() {
                 // Discard the obsolete query parameter without using it as a destination.
                 if (query.has("src")) page.replaceQuery({ src: null });
                 const items = this.collectItems(state.menu);
-                // Honor a section ID before choosing the first destination in the Workspace outlet.
-                const initial = items.get(state.item) ?? [...items.values()].find(item => !item.outlet);
+                // Restore an embedded section or choose the first eligible destination.
+                const selected = items.get(state.item);
+                const initial = this.isContentItem(selected) ? selected : [...items.values()].find(item => this.isContentItem(item));
                 if (initial) return this.openItem(initial);
                 state.item = null;
             },
@@ -176,9 +181,9 @@ export default {
                 return this.openItem(item);
             },
             openItem(item) {
-                // Reflect the selection and navigate the existing outlet, including after its x-once render.
-                state.item = item.id;
-                return navigation.navigate({ href: item.path || item.href, page, open: "embed", outlet: "content" });
+                // Reflect content selection while dispatching each item's configured navigation.
+                if (this.isContentItem(item)) state.item = item.id;
+                return navigation.navigate({ href: item.path || item.href, page, open: item.open || "embed", outlet: item.outlet || "content" });
             },
             refresh({event}) {
                 // Track the embedded Page and heading independently of the Workspace selection.

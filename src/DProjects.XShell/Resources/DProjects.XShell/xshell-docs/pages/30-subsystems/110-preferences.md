@@ -14,10 +14,10 @@ page:x:/pages/workspace.js?menu-name=preferences&item=i18n
 page:x:/pages/workspace.js?menu-name=preferences&item=filesystems
 page:x:/pages/workspace.js?menu-name=preferences&item=vault
 page:x:/pages/workspace.js?menu-name=preferences&item=modules
-page:x:/pages/workspace.js?menu-name=preferences&item=profiles
 ```
 
-The `profiles` section opens **Manage profiles**. The Profile choices above the Preferences sections switch profiles after confirmation.
+Choose **Manage profiles** in the Preferences menu to open it as a stacked Page. The Profile choices above the Preferences sections
+switch profiles after confirmation.
 
 The Filesystems section is available when the application includes the `x-filesystem` module.
 

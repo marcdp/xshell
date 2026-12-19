@@ -90,6 +90,53 @@ test("Workspace leaves browser-target links out of its embedded selection", () =
     assert.deepEqual(navigations, [{href, page, open: "embed", outlet: "content"}]);
 });
 
+test("Workspace restores only enabled destinations in its content outlet", () => {
+    const actions = [
+        ...["stack", "dialog", "dock", "auto", "top"].map(open => ({id: open, href: "/pages/" + open + ".js", open})),
+        {id: "self", href: "/pages/self.js", open: "embed", outlet: "self"},
+        {id: "sidebar", href: "/pages/sidebar.js", outlet: "sidebar"},
+        {id: "disabled", href: "/pages/disabled.js", disabled: true}
+    ].map(item => ({label: item.id, ...item}));
+    const section = {id: "overview", label: "Overview", href, open: "embed", outlet: "content"};
+    const menus = createMenus({
+        reports: {...reports, items: [...actions, section]},
+        actions: {...reports, items: actions}
+    });
+
+    for (const id of [null, "unknown", ...actions.map(item => item.id)]) {
+        const {state, page, navigations} = createPage("reports", id, menus);
+        assert.equal(state.item, "overview");
+        assert.deepEqual(navigations, [{href, page, open: "embed", outlet: "content"}]);
+    }
+
+    for (const id of [null, "stack"]) {
+        const {state, navigations} = createPage("actions", id, menus);
+        assert.equal(state.item, null);
+        assert.deepEqual(navigations, []);
+    }
+});
+
+test("Workspace activation honors navigation mode and outlet without selecting separate destinations", () => {
+    const actions = [
+        ...["stack", "dialog", "dock", "auto", "top"].map(open => ({id: open, href: "/pages/" + open + ".js", open, outlet: "content"})),
+        {id: "sidebar", href: "/pages/sidebar.js", open: "embed", outlet: "sidebar"}
+    ].map(item => ({label: item.id, ...item}));
+    const menus = createMenus({reports: {...reports, items: [...reports.items, ...actions]}});
+    const {state, page, controller, navigations} = createPage("reports", "other", menus);
+    for (const {id, href, open, outlet} of actions) {
+        const event = {
+            button: 0,
+            composedPath: () => [{localName: "a"}, {localName: "x-menuitem", dataset: {item: id}}],
+            preventDefault() { this.defaultPrevented = true; }
+        };
+        const previousCount = navigations.length;
+        controller.selectItem({event});
+        assert.equal(event.defaultPrevented, true);
+        assert.deepEqual(navigations.slice(previousCount), [{href, page, open, outlet}]);
+        assert.equal(state.item, "other");
+    }
+});
+
 test("Workspace leaves missing and empty menus without embedded navigation", () => {
     for (const name of ["unknown", "empty"]) {
         const { state, navigations } = createPage(name, "overview");
@@ -188,8 +235,9 @@ test("bundled manifests select named Area navigation menus and compose global sh
     assert.equal(createPage("preferences", "keyboard", menus).navigations[0].href,
         "/_assets/x/0.9.0.dev/pages/preferences/keyboard-shortcuts.js");
     assert.equal(createPage("preferences", "filesystems", menus).navigations[0].href, "/_assets/x-filesystem/0.9.0.dev/pages/preferences/filesystems.js");
-    assert.equal(createPage("preferences", "profiles", menus).navigations[0].href,
-        "/_assets/x/0.9.0.dev/pages/preferences/profiles.js");
+    const profiles = createPage("preferences", "profiles", menus);
+    assert.equal(profiles.state.item, "appearance");
+    assert.deepEqual(profiles.navigations.map(request => request.href), ["/_assets/x/0.9.0.dev/pages/preferences/appearance.js"]);
     assert.ok(!preferenceIds.includes("identities") && !preferenceIds.includes("vault"));
     const workspaceSrc = "/_assets/x/0.9.0.dev/pages/workspace.js?menu-name=preferences";
     assert.equal(config.xshell.services.preferences.options.page, workspaceSrc);
@@ -237,7 +285,8 @@ test("bundled manifests select named Area navigation menus and compose global sh
     assert.deepEqual(profileSelector, { source: "profiles", order: -10 });
     const preferences = config.xshell.services.menus.options.definitions.preferences.items;
     assert.deepEqual(preferences[0], profileSelector);
-    assert.equal(preferences.find(item => item.id === "profiles").href, "/_assets/x/0.9.0.dev/pages/preferences/profiles.js");
+    const profilesItem = preferences.find(item => item.id === "profiles");
+    assert.deepEqual([profilesItem.href, profilesItem.open], ["/_assets/x/0.9.0.dev/pages/preferences/profiles.js", "stack"]);
     const [filesystemShortcut] = config.xshell.services.menus.options.definitions.global.items.find(item => item.label === "Filesystems").children;
     assert.deepEqual([filesystemShortcut.href, filesystemShortcut.open, filesystemShortcut.outlet], ["/_assets/x-filesystem/0.9.0.dev/pages/global/filesystems.js", "embed", "self"]);
     assert.ok(!Object.hasOwn(filesystemShortcut, "embedded"));

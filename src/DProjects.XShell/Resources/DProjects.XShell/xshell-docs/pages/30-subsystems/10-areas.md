@@ -291,10 +291,13 @@ in `item`. It uses the effective menu's label, description, and icon for Page me
 Give each navigable Workspace item a stable, non-empty `id` that is unique throughout the effective menu tree. Contributions with the same ID
 in one sibling array still merge under the generic manifest merge. Separators, command items, and groups without a Page target do not need IDs.
 
-Workspace looks up the requested ID throughout the tree and opens the item's effective destination. If the ID is missing or unknown, Workspace
-selects the first navigable item in depth-first menu order. A missing menu or a menu with no navigable items leaves the content empty.
-Workspace reflects the selected ID by replacing the current URL. Navigation within the embedded Page keeps that selection. The former `src`
-query parameter has been removed. Use `show-title=false` to hide the embedded Page heading.
+Workspace uses `item` to restore an enabled section that opens in its `content` outlet. Menu items default to `open: "embed"` and
+`outlet: "content"`. If the requested ID is missing or ineligible, Workspace selects the first eligible item in depth-first menu order.
+A missing menu or a menu with no eligible items leaves the content empty.
+
+Workspace reflects the selected section ID by replacing the current URL. Activating a menu item honors its configured `open` and `outlet`.
+Opening another Page or navigating within the embedded Page preserves the section selection. Navigation restores stacked Pages from the browser URL.
+Use `show-title=false` to hide the embedded Page heading. The former `src` query parameter has been removed.
 
 See [Preferences](110-preferences.md) for links to individual sections.
 
